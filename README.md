@@ -1,13 +1,13 @@
 # Aster
 
-Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は [Zenzai](https://github.com/azooKey/AzooKeyKanaKanjiConverter/blob/main/Docs/zenzai.md)（zenz GPT-2 モデル）を llama.cpp で実行して行います。
+Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）です。かな漢字変換は [Zenzai](https://github.com/azooKey/AzooKeyKanaKanjiConverter/blob/main/Docs/zenzai.md)（zenz GPT-2 モデル）を llama.cpp で実行して行います。
 
 ## 特徴
 
 - ローマ字かな入力（促音・撥音・拗音・記号）
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
 - 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
-- 絵文字変換（例: ねこ → 🐱、すし → 🍣。Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を引く）
+- 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
 - Shift+英字で英単語入力（変換後も綴りをそのまま保持）
 - zenz-v3.1 によるニューラルかな漢字変換（ビームサーチで複数候補）
 - 読みとの整合性で枝刈りする制約付きデコード（文脈の丸写しなど、読みと合わない出力を除外）
@@ -29,6 +29,23 @@ Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は 
 インストール後に `aster-download-model` でモデルと辞書を取得し、`fcitx5 -rd` で Fcitx5 を再起動して、`fcitx5-configtool` で「Aster」を追加します。
 
 Ubuntu と Arch のパッケージは llama.cpp（b9840）を静的に組み込んでおり、AVX2 対応の CPU（Intel Haswell / AMD Excavator 以降）が必要です。Fedora のパッケージはシステムの llama-cpp を使います。
+
+### Windows
+
+[Releases](https://github.com/katabame/aster/releases) の `aster-*-windows-x64-setup.exe` を実行します（Windows 10 / 11 の x64、AVX2 対応 CPU）。モデルと辞書もインストーラに含まれています。インストールすると、そのユーザーのキーボード一覧（設定 → 時刻と言語 → 言語と地域 → 日本語 → キーボード）に「Aster」が追加されるので、Win+Space で切り替えて使います。
+
+- 半角/全角キー（US キーボードでは Alt+`）でオン/オフ。タスクバーの「あ / A」でも切り替えられます
+- 64bit と 32bit の両方のアプリで使えます
+- 変換は常駐する `aster-server.exe` が行います（モデルを 1 回だけ読み込み、各アプリの IME から名前付きパイプで依頼を受けます）。ログオン時に起動し、止まっていれば IME が起動し直します
+
+設定は `%APPDATA%\Aster\config.ini` に書きます（UTF-8。項目は下の「設定」と同じ名前で、次にアプリへフォーカスしたときに反映）。学習履歴は `%APPDATA%\Aster\history.tsv`、ログは `%LOCALAPPDATA%\Aster\` にあります。
+
+```ini
+[Aster]
+Profile=山田/エンジニア
+NumCandidates=8
+EnableEmoji=false
+```
 
 ## ソースからビルド
 
@@ -55,9 +72,19 @@ fcitx5 -rd                      # Fcitx5 を再起動
 
 `-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。
 
+### Windows
+
+Visual Studio 2022 以降、CMake、Python、Inno Setup を用意して Git Bash で実行します。
+
+```sh
+bash packaging/windows/build-installer.sh 0.1.0 dist   # ビルド、テスト、インストーラ作成
+```
+
+開発中は `cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON` でビルドし、管理者権限で `regsvr32 build\Release\aster.dll` を実行して登録します。`aster-tip-test.exe` は登録した IME で RichEdit に実際に入力して確認するテストです。
+
 ## リリース
 
-GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージをビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
+GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージを、Windows ランナーでインストーラをビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
@@ -86,7 +113,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 
 ## 設定
 
-`fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で設定します。
+Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Windows では `%APPDATA%\Aster\config.ini` で設定します。
 
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
 - `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます
@@ -109,9 +136,10 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 
 - zenz の GGUF は独自の pre-tokenizer 名 `gpt2-small-japanese-char` を持ち、upstream の llama.cpp では読み込めません。BPE の merges が文字境界をまたがないため、読み込み時に `kv_overrides` で `default` に差し替えています（モデルファイルは変更しません）。
 - プロンプト形式: `[U+EE03 profile][U+EE02 左文脈]U+EE00<カタカナ読み>U+EE01<出力></s>`
+- 入力の状態遷移（キー操作・変換・予測・学習）は `src/session.cpp` にあり、Fcitx5 アドオン（`src/engine.cpp`）と Windows の TSF テキストサービス（`windows/tip/`）が共有します。
 
 ## ライセンス
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。どちらもリポジトリとパッケージには同梱せず、`aster-download-model` で取得します。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
