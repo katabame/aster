@@ -1,0 +1,96 @@
+name: Release
+
+# Builds binary packages when a GitHub release is published and attaches them
+# to the release. Run it by hand to build the packages as workflow artifacts.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (e.g. 0.1.0)
+        required: true
+        default: 0.0.0
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: fedora
+            image: registry.fedoraproject.org/fedora:45
+          - distro: ubuntu
+            image: docker.io/library/ubuntu:26.04
+          - distro: arch
+            image: docker.io/library/archlinux:latest
+    steps:
+      - name: Install git
+        run: |
+          case "${{ matrix.distro }}" in
+            fedora) dnf install -y git ;;
+            ubuntu) apt-get update && apt-get install -y --no-install-recommends git ca-certificates ;;
+            arch) pacman -Syu --noconfirm --needed git ;;
+          esac
+
+      # actions/checkout initializes a SHA-1 repository before fetching, which
+      # cannot hold this SHA-256 repository, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Determine version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ -n "$TAG" ]; then version="${TAG#v}"; else version="$INPUT"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Packaging version $version"
+
+      - name: Build package
+        run: sh packaging/build-package.sh "${{ matrix.distro }}" "${{ steps.version.outputs.version }}" dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.distro }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Attach packages to the release
+    if: github.event_name == 'release'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          ls -l dist
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

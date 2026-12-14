@@ -16,6 +16,7 @@ case $version in
 esac
 
 src=$(pwd)
+cd /
 work=$(mktemp -d)
 chmod 755 "$work"
 mkdir -p "$out"
@@ -41,17 +42,19 @@ build_fedora() {
     cp "$work"/rpmbuild/RPMS/*/*.rpm "$out/"
 }
 
+# Debian/Ubuntu ship llama.cpp in a private directory (not meant for other
+# programs) and an older release, so the package bundles llama.cpp like Arch.
 build_ubuntu() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends \
         git ca-certificates cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
-        libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
-        libllama-dev
+        libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev
     make_tarball "$work"
     tar -xzf "$work/$tarball" -C "$work"
     cmake -S "$work/aster-${version}" -B "$work/build" \
-        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}"
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}" \
+        -DASTER_BUNDLED_LLAMA=ON
     cmake --build "$work/build" -j"$(nproc)"
     "$work/build/aster-test"
     (cd "$work/build" && cpack -G DEB)
