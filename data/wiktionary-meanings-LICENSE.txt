@@ -1,0 +1,16 @@
+wiktionary-meanings.tsv: meanings of Japanese words from the Japanese
+Wiktionary (https://ja.wiktionary.org/), by the Wiktionary contributors
+(see each entry's history there for its authors).
+
+Source: the dump of 2026-12-01,
+https://dumps.wikimedia.org/jawiktionary/20261201/jawiktionary-20261201-pages-articles.xml.bz2
+(SHA-1 ce18f0d489657cebc7b1585646250c27e10ba8ca).
+
+Changes: the first two senses of each word's 日本語 section were taken,
+stripped of wiki markup, examples, references and usage labels, and cut to
+50 characters, by scripts/build-wiktionary.py of Aster
+(https://github.com/katabame/aster).
+
+This file is licensed under the Creative Commons Attribution-ShareAlike 4.0
+International License (CC BY-SA 4.0), like the text of Wiktionary:
+https://creativecommons.org/licenses/by-sa/4.0/

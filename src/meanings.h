@@ -12,7 +12,10 @@ namespace aster {
 class Meanings {
 public:
     bool load(const std::string &path) { return dictionary_.load(path); }
-    bool loaded() const { return dictionary_.loaded(); }
+    // Meanings in the same format preferred for Japanese words
+    // (wiktionary-meanings.tsv).
+    bool loadJapanese(const std::string &path) { return japanese_.load(path); }
+    bool loaded() const { return dictionary_.loaded() || japanese_.loaded(); }
 
     // The meaning of `text` in one line (at most `maxChars` characters), or
     // empty if it is not a known word.
@@ -20,6 +23,7 @@ public:
 
 private:
     Dictionary dictionary_;
+    Dictionary japanese_;
 };
 
 } // namespace aster

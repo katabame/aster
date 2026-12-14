@@ -371,12 +371,17 @@ void AsterEngine::applyConfig() {
 
     // Meanings and English words (optional, like the dictionary).
     const std::string meaningsPath = resolveDataFile("", "ASTER_MEANINGS", "meanings.tsv");
-    if (meaningsPath != meaningsPath_) {
+    const std::string japaneseMeaningsPath =
+        resolveDataFile("", "ASTER_WIKTIONARY", "wiktionary-meanings.tsv");
+    if (meaningsPath + '\n' + japaneseMeaningsPath != meaningsPath_) {
         meanings_ = std::make_unique<Meanings>();
         if (!meaningsPath.empty() && !meanings_->load(meaningsPath)) {
             FCITX_WARN() << "aster: failed to load " << meaningsPath;
         }
-        meaningsPath_ = meaningsPath;
+        if (!japaneseMeaningsPath.empty() && !meanings_->loadJapanese(japaneseMeaningsPath)) {
+            FCITX_WARN() << "aster: failed to load " << japaneseMeaningsPath;
+        }
+        meaningsPath_ = meaningsPath + '\n' + japaneseMeaningsPath;
     }
     const std::string englishPath = resolveDataFile("", "ASTER_ENGLISH", "english.txt");
     if (englishPath != englishWordsPath_) {

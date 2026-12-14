@@ -117,6 +117,8 @@ void sessionTests() {
 
     {
         const auto path = std::filesystem::temp_directory_path() / "aster-test-meanings.tsv";
+        const auto japanese =
+            std::filesystem::temp_directory_path() / "aster-test-meanings-japanese.tsv";
         {
             std::ofstream out(path, std::ios::binary);
             out << "beautiful\t《形》美しい\t0\nbeautiful\t《形》みごとな\t1\n"
@@ -130,9 +132,23 @@ void sessionTests() {
             expect("meanings-japanese", meanings.describe("記者"), "新聞や雑誌の記者");
             expect("meanings-unknown", meanings.describe("汽車"), "");
             expect("meanings-truncate", meanings.describe("長い", 10), "あいうえおかきくけ…");
+            // Wiktionary's meanings come first for Japanese words, never for
+            // English ones.
+            {
+                std::ofstream out(japanese, std::ios::binary);
+                out << "beautiful\t美しい\t1\n記者\t記事を書く人\t1\n";
+            }
+            expect("meanings-japanese-load", meanings.loadJapanese(japanese.string()) ? "y" : "n",
+                   "y");
+            expect("meanings-japanese-preferred", meanings.describe("記者"), "記事を書く人");
+            expect("meanings-japanese-fallback", meanings.describe("長い", 10),
+                   "あいうえおかきくけ…");
+            expect("meanings-english-kept", meanings.describe("beautiful"),
+                   "《形》美しい / 《形》みごとな");
         }
         std::error_code ec;
         std::filesystem::remove(path, ec);
+        std::filesystem::remove(japanese, ec);
     }
 
     {

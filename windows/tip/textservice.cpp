@@ -140,6 +140,9 @@ public:
             if (!service_->meanings_.load(service_->meaningsPath_)) {
                 log(L"tip", "no meanings: " + service_->meaningsPath_);
             }
+            if (!service_->meanings_.loadJapanese(service_->japaneseMeaningsPath_)) {
+                log(L"tip", "no meanings: " + service_->japaneseMeaningsPath_);
+            }
         }
         return service_->meanings_.describe(text);
     }
@@ -249,6 +252,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     emoji_.load(narrow(installDir + L"\\data\\emoji.tsv"));
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
     meaningsPath_ = narrow(installDir + L"\\data\\meanings.tsv");
+    japaneseMeaningsPath_ = narrow(installDir + L"\\data\\wiktionary-meanings.tsv");
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     host_ = std::make_unique<Host>(this);

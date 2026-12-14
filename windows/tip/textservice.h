@@ -140,6 +140,7 @@ private:
     bool englishLoaded_ = false;
     Meanings meanings_; // mapped on first use
     std::string meaningsPath_;
+    std::string japaneseMeaningsPath_;
     bool meaningsLoaded_ = false;
     Extras extras_; // mapped on first use
     std::string extrasPath_;

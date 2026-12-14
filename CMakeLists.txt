@@ -239,6 +239,7 @@ if(NOT WIN32)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
+                data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()
 
