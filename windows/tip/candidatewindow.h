@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session.h"
+#include "textrenderer.h"
 
 #include <windows.h>
 
@@ -43,11 +44,23 @@ private:
     void paint(HDC dc);
     int hitTest(POINT pt) const;
     void updateFonts(UINT dpi);
+    // A line of text drawn by paint().
+    struct TextItem {
+        const std::wstring *text;
+        bool smallText;
+        RECT rect;
+        COLORREF color;
+        bool alignRight;
+        bool ellipsis;
+    };
+    int measure(HDC dc, const std::wstring &text, bool smallText) const;
+    void drawGdi(HDC dc, const TextItem &item) const;
 
     SelectCallback onSelect_;
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     HFONT smallFont_ = nullptr;
+    TextRenderer renderer_; // color emoji; GDI when it is not available
     UINT fontDpi_ = 0;
     std::wstring aux_;
     std::wstring description_; // meaning of the selected candidate

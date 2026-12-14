@@ -33,13 +33,9 @@ UINT windowDpi(HWND hwnd) {
     return dpi;
 }
 
-SIZE textSize(HDC dc, const std::wstring &text) {
-    SIZE size{0, 0};
-    if (!text.empty()) {
-        GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
-    }
-    return size;
-}
+constexpr wchar_t kFontFamily[] = L"Yu Gothic UI";
+constexpr int kFontPoints = 12;
+constexpr int kSmallFontPoints = 9;
 
 } // namespace
 
@@ -88,6 +84,10 @@ bool CandidateWindow::ensureWindow() {
 
 void CandidateWindow::updateFonts(UINT dpi) {
     if (font_ && dpi == fontDpi_) {
+        if (!renderer_.available()) {
+            // Made again after the drawing failed (or fails again quickly).
+            renderer_.setFonts(kFontFamily, kFontPoints, kSmallFontPoints, dpi);
+        }
         return;
     }
     if (font_) {
@@ -99,11 +99,26 @@ void CandidateWindow::updateFonts(UINT dpi) {
     auto make = [dpi](int points) {
         return CreateFontW(-MulDiv(points, static_cast<int>(dpi), 72), 0, 0, 0, FW_NORMAL, FALSE,
                            FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                           CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Yu Gothic UI");
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, kFontFamily);
     };
-    font_ = make(12);
-    smallFont_ = make(9);
+    font_ = make(kFontPoints);
+    smallFont_ = make(kSmallFontPoints);
     fontDpi_ = dpi;
+    renderer_.setFonts(kFontFamily, kFontPoints, kSmallFontPoints, dpi);
+}
+
+int CandidateWindow::measure(HDC dc, const std::wstring &text, bool smallText) const {
+    if (text.empty()) {
+        return 0;
+    }
+    if (renderer_.available()) {
+        return renderer_.width(text, smallText ? TextRenderer::Font::Small : TextRenderer::Font::Normal);
+    }
+    HGDIOBJ old = SelectObject(dc, smallText ? smallFont_ : font_);
+    SIZE size{0, 0};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    SelectObject(dc, old);
+    return size.cx;
 }
 
 void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
@@ -168,31 +183,34 @@ void CandidateWindow::layout(SIZE &size) {
     const int gap = MulDiv(10, scale, 96);
 
     HDC dc = GetDC(hwnd_);
-    HGDIOBJ old = SelectObject(dc, font_);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(dc, &tm);
-    rowHeight_ = tm.tmHeight + MulDiv(6, scale, 96);
+    int lineHeight = 0, smallLineHeight = 0;
+    if (renderer_.available()) {
+        lineHeight = renderer_.lineHeight(TextRenderer::Font::Normal);
+        smallLineHeight = renderer_.lineHeight(TextRenderer::Font::Small);
+    } else {
+        TEXTMETRICW tm{};
+        HGDIOBJ old = SelectObject(dc, font_);
+        GetTextMetricsW(dc, &tm);
+        lineHeight = tm.tmHeight;
+        SelectObject(dc, smallFont_);
+        GetTextMetricsW(dc, &tm);
+        smallLineHeight = tm.tmHeight;
+        SelectObject(dc, old);
+    }
+    rowHeight_ = lineHeight + MulDiv(6, scale, 96);
     labelWidth_ = 0;
     textWidth_ = 0;
     int commentWidth = 0;
     for (const auto &row : rows_) {
-        labelWidth_ = std::max<int>(labelWidth_, textSize(dc, row.label).cx);
-        textWidth_ = std::max<int>(textWidth_, textSize(dc, row.text).cx);
+        labelWidth_ = std::max(labelWidth_, measure(dc, row.label, false));
+        textWidth_ = std::max(textWidth_, measure(dc, row.text, false));
+        commentWidth = std::max(commentWidth, measure(dc, row.comment, true));
     }
-    SelectObject(dc, smallFont_);
-    for (const auto &row : rows_) {
-        commentWidth = std::max<int>(commentWidth, textSize(dc, row.comment).cx);
-    }
-    TEXTMETRICW smallMetrics{};
-    GetTextMetricsW(dc, &smallMetrics);
-    const int auxWidth = textSize(dc, aux_).cx;
-    auxHeight_ = aux_.empty() ? 0 : smallMetrics.tmHeight + MulDiv(6, scale, 96);
+    const int auxWidth = measure(dc, aux_, true);
+    auxHeight_ = aux_.empty() ? 0 : smallLineHeight + MulDiv(6, scale, 96);
     // The meaning below the candidates, cut off with "..." past a width.
-    const int descriptionWidth =
-        std::min<int>(textSize(dc, description_).cx, MulDiv(420, scale, 96));
-    descriptionHeight_ =
-        description_.empty() ? 0 : smallMetrics.tmHeight + MulDiv(8, scale, 96);
-    SelectObject(dc, old);
+    const int descriptionWidth = std::min(measure(dc, description_, true), MulDiv(420, scale, 96));
+    descriptionHeight_ = description_.empty() ? 0 : smallLineHeight + MulDiv(8, scale, 96);
     ReleaseDC(hwnd_, dc);
 
     if (labelWidth_ > 0) {
@@ -214,17 +232,14 @@ void CandidateWindow::paint(HDC dc) {
     DeleteObject(background);
     HBRUSH border = CreateSolidBrush(kBorder);
     FrameRect(dc, &client, border);
-    DeleteObject(border);
 
-    SetBkMode(dc, TRANSPARENT);
+    // Backgrounds with GDI; the text after them, in one go.
+    std::vector<TextItem> items;
     const int left = 1 + padding_;
     int y = 1 + padding_;
     if (!aux_.empty()) {
-        HGDIOBJ old = SelectObject(dc, smallFont_);
-        SetTextColor(dc, kDim);
-        RECT rc{left, y, client.right - padding_, y + auxHeight_};
-        DrawTextW(dc, aux_.c_str(), -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(dc, old);
+        items.push_back({&aux_, true, {left, y, client.right - padding_, y + auxHeight_}, kDim,
+                         false, false});
         y += auxHeight_;
     }
     for (const auto &row : rows_) {
@@ -234,40 +249,53 @@ void CandidateWindow::paint(HDC dc) {
             FillRect(dc, &line, selected);
             DeleteObject(selected);
         }
-        HGDIOBJ old = SelectObject(dc, font_);
         if (!row.label.empty()) {
-            SetTextColor(dc, kDim);
-            RECT rc{left, y, left + labelWidth_, y + rowHeight_};
-            DrawTextW(dc, row.label.c_str(), -1, &rc,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            items.push_back({&row.label, false, {left, y, left + labelWidth_, y + rowHeight_},
+                             kDim, false, false});
         }
-        SetTextColor(dc, kText);
-        RECT text{left + labelWidth_, y, client.right - padding_, y + rowHeight_};
-        DrawTextW(dc, row.text.c_str(), -1, &text,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        const RECT text{left + labelWidth_, y, client.right - padding_, y + rowHeight_};
+        items.push_back({&row.text, false, text, kText, false, false});
         if (!row.comment.empty()) {
-            SelectObject(dc, smallFont_);
-            SetTextColor(dc, kDim);
-            DrawTextW(dc, row.comment.c_str(), -1, &text,
-                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            items.push_back({&row.comment, true, text, kDim, true, false});
         }
-        SelectObject(dc, old);
         y += rowHeight_;
     }
     if (!description_.empty()) {
-        HBRUSH border = CreateSolidBrush(kBorder);
-        RECT rule{left, y + MulDiv(2, static_cast<int>(fontDpi_), 96), client.right - padding_ - 1,
-                  y + MulDiv(2, static_cast<int>(fontDpi_), 96) + 1};
+        const int dpi = static_cast<int>(fontDpi_);
+        RECT rule{left, y + MulDiv(2, dpi, 96), client.right - padding_ - 1,
+                  y + MulDiv(2, dpi, 96) + 1};
         FillRect(dc, &rule, border);
-        DeleteObject(border);
-        HGDIOBJ old = SelectObject(dc, smallFont_);
-        SetTextColor(dc, kText);
-        RECT rc{left, y + MulDiv(3, static_cast<int>(fontDpi_), 96), client.right - padding_,
-                y + descriptionHeight_};
-        DrawTextW(dc, description_.c_str(), -1, &rc,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SelectObject(dc, old);
+        items.push_back({&description_, true,
+                         {left, y + MulDiv(3, dpi, 96), client.right - padding_,
+                          y + descriptionHeight_},
+                         kText, false, true});
     }
+    DeleteObject(border);
+
+    if (renderer_.begin(dc, client)) {
+        for (const auto &item : items) {
+            renderer_.draw(*item.text,
+                           item.smallText ? TextRenderer::Font::Small : TextRenderer::Font::Normal,
+                           item.rect, item.color, item.alignRight, item.ellipsis);
+        }
+        if (renderer_.end()) {
+            return;
+        }
+    }
+    for (const auto &item : items) {
+        drawGdi(dc, item);
+    }
+}
+
+void CandidateWindow::drawGdi(HDC dc, const TextItem &item) const {
+    SetBkMode(dc, TRANSPARENT);
+    HGDIOBJ old = SelectObject(dc, item.smallText ? smallFont_ : font_);
+    SetTextColor(dc, item.color);
+    RECT rc = item.rect;
+    DrawTextW(dc, item.text->c_str(), -1, &rc,
+              (item.alignRight ? DT_RIGHT : DT_LEFT) | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                  (item.ellipsis ? DT_END_ELLIPSIS : 0));
+    SelectObject(dc, old);
 }
 
 int CandidateWindow::hitTest(POINT pt) const {
@@ -299,6 +327,11 @@ LRESULT CALLBACK CandidateWindow::windowProc(HWND hwnd, UINT message, WPARAM wPa
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_PRINTCLIENT: // painting into a bitmap (aster-candidate-test)
+        if (self) {
+            self->paint(reinterpret_cast<HDC>(wParam));
+        }
+        return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_LBUTTONUP:

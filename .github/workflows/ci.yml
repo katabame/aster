@@ -159,6 +159,18 @@ jobs:
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 
+      # Draws the candidate window with an emoji: is it in color?
+      - name: Test the candidate window
+        run: ./build/Release/aster-candidate-test.exe candidate-window.bmp
+
+      - name: Upload the candidate window
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate-window
+          path: candidate-window.bmp
+          if-no-files-found: ignore
+
       - name: Show logs
         if: always()
         run: cat "$LOCALAPPDATA"/Aster/*.log 2>/dev/null || true
