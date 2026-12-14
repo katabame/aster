@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-set(ASTER_VERSION "0.3.0" CACHE STRING "Version of Aster (set from the release tag)")
+set(ASTER_VERSION "0.3.1" CACHE STRING "Version of Aster (set from the release tag)")
 project(aster VERSION ${ASTER_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
