@@ -39,7 +39,10 @@ build_fedora() {
         --define "_topdir $work/rpmbuild" \
         --define "version_override ${version}" \
         "$src/packaging/fedora/fcitx5-aster.spec"
-    cp "$work"/rpmbuild/RPMS/*/*.rpm "$out/"
+    for rpm in "$work"/rpmbuild/RPMS/*/*.rpm; do
+        case $rpm in *-debuginfo-* | *-debugsource-*) continue ;; esac
+        cp "$rpm" "$out/"
+    done
 }
 
 # Debian/Ubuntu ship llama.cpp in a private directory (not meant for other

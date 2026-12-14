@@ -9,6 +9,7 @@ url="https://github.com/katabame/aster"
 license=('MIT')
 depends=('fcitx5' 'curl' 'gcc-libs' 'glibc')
 makedepends=('cmake' 'extra-cmake-modules')
+options=('!debug' '!lto')
 _llama=b9840
 source=("aster-${pkgver}.tar.gz"
         "llama.cpp-${_llama}.tar.gz::https://github.com/ggml-org/llama.cpp/archive/refs/tags/${_llama}.tar.gz")
