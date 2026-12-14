@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+Aster は Zenzai（zenz GPT-2 モデルを llama.cpp で実行）を使う日本語 IME です。Linux（Fcitx5 アドオン）と Windows（TSF テキストサービス）に対応しています。使い方は README.md を参照してください。
+
+## ビルドとテスト（Linux）
+
+```sh
+cmake -S . -B build && cmake --build build -j
+ctest --test-dir build --output-on-failure   # aster-test（単体）と aster-fcitx-test（結合、モデルが必要）
+./build/aster-cli -r kyouhaiitenkidesune      # 変換を手で試す
+```
+
+- モデルは `$ASTER_MODEL` で指定するか、`scripts/download-model.sh` で `~/.local/share/aster/` に取得します。
+- `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
+
+## 構成
+
+- `src/session.*`: 入力の状態遷移（キー処理、変換、予測、学習）。プラットフォームに依存しません。プラットフォーム側は `SessionHost`、変換は `Backend`（`src/request.h`）を通して呼びます。
+- `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
+- `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。`src/dictionary.*`: Mozc 辞書の TSV（読み→語→コストの順にバイト順でソート済み）をメモリマップして二分探索します。
+- `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
+- `windows/`: Windows 版。
+  - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。
+  - `server.cpp`: `aster-server.exe`。ユーザーセッションごとに 1 つ動き、モデルと学習履歴を持ちます。
+  - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
+  - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
+- CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
+
+## Windows
+
+- MinGW でのクロスビルドと Wine でのテストができます。ただし Wine では TSF の登録が動かないので、TSF は GitHub Actions の Windows ジョブ（`aster-tip-test`）で確かめます。
+- MinGW に足りない TSF の宣言は `windows/tsfcompat.h` で補っています。
+- Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
+- インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
+- GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
+
+## リポジトリ
+
+- SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
+- CI（`ci.yml`）: Fedora 45 のコンテナと windows-latest。リリース（`release.yml`）: Fedora、Ubuntu、Arch のパッケージと、Windows のインストーラ。
+- モデル（`*.gguf`）と `build*/` はコミットしないでください。モデルは CC-BY-SA-4.0、辞書は Mozc（IPAdic）由来です。Windows のインストーラだけが両方を同梱します。
+- コミットメッセージは英語で書きます。ユーザーとのやり取りは日本語です。
