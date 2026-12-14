@@ -4,6 +4,7 @@
 #include "comptr.h"
 #include "dictionary.h"
 #include "meanings.h"
+#include "shortcodes.h"
 #include "pipebackend.h"
 #include "session.h"
 #include "wordlist.h"
@@ -139,6 +140,9 @@ private:
     Meanings meanings_; // mapped on first use
     std::string meaningsPath_;
     bool meaningsLoaded_ = false;
+    Shortcodes shortcodes_; // read on first use
+    std::string shortcodesPath_;
+    bool shortcodesLoaded_ = false;
 
     std::vector<Op> ops_;
     SessionView shownView_;

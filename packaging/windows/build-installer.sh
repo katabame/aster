@@ -54,6 +54,8 @@ mkdir -p "$stage/x86" "$stage/data" "$stage/licenses"
 python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc"
 mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
 mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
+cp "$src/data/emoji-shortcodes.tsv" "$stage/data/"
+cp "$src/data/emoji-shortcodes-LICENSE.txt" "$stage/licenses/"
 for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done

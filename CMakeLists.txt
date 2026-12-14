@@ -100,6 +100,7 @@ add_library(aster-input STATIC
   src/protocol.cpp
   src/wordlist.cpp
   src/meanings.cpp
+  src/shortcodes.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 
@@ -224,6 +225,8 @@ if(NOT WIN32)
   install(PROGRAMS scripts/download-model.sh
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()
 
 # Debian / Ubuntu package (cpack -G DEB) ------------------------------------

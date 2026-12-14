@@ -122,6 +122,11 @@ std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &
     return engine_->lookupEmoji(keys);
 }
 
+std::vector<std::pair<std::string, std::string>>
+FcitxHost::lookupShortcodes(const std::string &prefix, size_t limit) {
+    return engine_->shortcodes().complete(prefix, limit);
+}
+
 std::string FcitxHost::describe(const std::string &text) {
     return engine_->meanings().describe(text);
 }
@@ -264,6 +269,17 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 
     sessionConfig_.showMeanings = *config_.showMeanings;
+    sessionConfig_.enableEmojiShortcodes = *config_.enableEmojiShortcodes;
+
+    const std::string shortcodesPath =
+        resolveDataFile("", "ASTER_SHORTCODES", "emoji-shortcodes.tsv");
+    if (shortcodesPath != shortcodesPath_) {
+        shortcodes_ = Shortcodes();
+        if (!shortcodesPath.empty() && !shortcodes_.load(shortcodesPath)) {
+            FCITX_WARN() << "aster: failed to load " << shortcodesPath;
+        }
+        shortcodesPath_ = shortcodesPath;
+    }
 
     // Meanings and English words (optional, like the dictionary).
     const std::string meaningsPath = resolveDataFile("", "ASTER_MEANINGS", "meanings.tsv");

@@ -291,21 +291,75 @@ bool isWordChar(char32_t c) {
     return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || c == U'\'';
 }
 
+bool isShortcodeChar(char32_t c) {
+    return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || (c >= U'0' && c <= U'9') ||
+           c == U'_' || c == U'+' || c == U'-';
+}
+
+bool isAsciiAlnum(char32_t c) {
+    return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || (c >= U'0' && c <= U'9');
+}
+
 } // namespace
 
-void Session::updateEnglishCompletion() {
-    if (englishSelected_ >= 0) {
+// Characters of the shortcode left of the caret (":" included), or 0.
+size_t Session::shortcodeLength() const {
+    const std::u32string text = composer_.displayText();
+    const size_t cursor = std::min(composer_.displayCursor(), text.size());
+    size_t begin = cursor;
+    while (begin > 0 && isShortcodeChar(text[begin - 1])) {
+        --begin;
+    }
+    if (begin == 0 || text[begin - 1] != U':') {
+        return 0;
+    }
+    return cursor - begin + 1;
+}
+
+void Session::endShortcode() {
+    if (shortcodeMode_) {
+        shortcodeMode_ = false;
+        composer_.setAlphaMode(alphaBeforeShortcode_);
+    }
+}
+
+void Session::updateCompletions() {
+    if (completionSelected_ >= 0) {
         return; // keep the list while choosing from it
     }
-    englishCompletions_.clear();
-    englishWordLength_ = 0;
-    if (!config_.enableEnglishCompletion || mode_ != Mode::Input || pendingId_ != 0 ||
-        !composer_.alphaMode()) {
+    completions_.clear();
+    completionLength_ = 0;
+    completionIsShortcode_ = false;
+    if (shortcodeMode_ && shortcodeLength() == 0) {
+        endShortcode(); // the ":" was deleted, or something else was typed
+    }
+    if (mode_ != Mode::Input || pendingId_ != 0) {
+        return;
+    }
+    const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 1));
+    const std::u32string text = composer_.displayText();
+    const size_t cursor = std::min(composer_.displayCursor(), text.size());
+
+    if (shortcodeMode_) {
+        const size_t length = shortcodeLength();
+        if (length < 3) {
+            return; // ":" and one character: too many matches
+        }
+        const std::string code = toU8(text.substr(cursor - length + 1, length - 1));
+        for (auto &[name, emoji] : host_.lookupShortcodes(code, limit)) {
+            completions_.push_back({std::move(emoji), ":" + name + ":"});
+        }
+        if (!completions_.empty()) {
+            completionLength_ = length;
+            completionIsShortcode_ = true;
+        }
+        return;
+    }
+
+    if (!config_.enableEnglishCompletion || !composer_.alphaMode()) {
         return;
     }
     // The word left of the caret, if the caret is at its end.
-    const std::u32string text = composer_.displayText();
-    const size_t cursor = std::min(composer_.displayCursor(), text.size());
     if (cursor < text.size() && isWordChar(text[cursor])) {
         return;
     }
@@ -322,7 +376,6 @@ void Session::updateEnglishCompletion() {
     const bool allUpper = std::none_of(typed.begin(), typed.end(), [](char c) {
         return c >= 'a' && c <= 'z';
     });
-    const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 1));
     for (const auto &completion : host_.completeEnglish(typed, limit)) {
         if (completion.size() <= typed.size()) {
             continue;
@@ -333,27 +386,30 @@ void Session::updateEnglishCompletion() {
                 c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             }
         }
-        englishCompletions_.push_back(typed + rest);
+        completions_.push_back({typed + rest, ""});
     }
-    if (!englishCompletions_.empty()) {
-        englishWordLength_ = word.size();
+    if (!completions_.empty()) {
+        completionLength_ = word.size();
     }
 }
 
-void Session::acceptEnglish(int index) {
-    if (index >= 0 && index < static_cast<int>(englishCompletions_.size())) {
-        composer_.replaceBeforeCursor(englishWordLength_, toU32(englishCompletions_[index]));
+void Session::acceptCompletion(int index) {
+    if (index >= 0 && index < static_cast<int>(completions_.size())) {
+        composer_.replaceBeforeCursor(completionLength_, toU32(completions_[index].text));
+        if (completionIsShortcode_) {
+            endShortcode();
+        }
     }
-    englishSelected_ = -1;
+    completionSelected_ = -1;
     updateUI();
 }
 
-bool Session::handleEnglishSelectKey(const Key &key) {
+bool Session::handleCompletionSelectKey(const Key &key) {
     using S = Key::Sym;
-    const int total = static_cast<int>(englishCompletions_.size());
+    const int total = static_cast<int>(completions_.size());
     if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
         if (ch - '1' < total) {
-            acceptEnglish(ch - '1');
+            acceptCompletion(ch - '1');
             return true;
         }
     }
@@ -363,22 +419,22 @@ bool Session::handleEnglishSelectKey(const Key &key) {
         case S::Down:
         case S::Space:
             if (key.shift && key.sym == S::Tab) {
-                englishSelected_ = (englishSelected_ + total - 1) % total;
+                completionSelected_ = (completionSelected_ + total - 1) % total;
             } else {
-                englishSelected_ = (englishSelected_ + 1) % total;
+                completionSelected_ = (completionSelected_ + 1) % total;
             }
             updateUI();
             return true;
         case S::Up:
-            englishSelected_ = (englishSelected_ + total - 1) % total;
+            completionSelected_ = (completionSelected_ + total - 1) % total;
             updateUI();
             return true;
         case S::Return:
-            acceptEnglish(englishSelected_);
+            acceptCompletion(completionSelected_);
             return true;
         case S::Escape:
         case S::BackSpace:
-            englishSelected_ = -1; // back to the word as typed
+            completionSelected_ = -1; // back to what was typed
             updateUI();
             return true;
         default:
@@ -386,11 +442,44 @@ bool Session::handleEnglishSelectKey(const Key &key) {
         }
     }
     // Anything else takes the completion and then does what it does.
-    acceptEnglish(englishSelected_);
+    acceptCompletion(completionSelected_);
     return dispatchKey(key);
 }
 
 void Session::insertChar(char ch) {
+    if (ch == ':' && config_.enableEmojiShortcodes) {
+        if (shortcodeMode_) {
+            // The closing ":": an exact code becomes its emoji.
+            const size_t length = shortcodeLength();
+            const std::u32string text = composer_.displayText();
+            const size_t cursor = std::min(composer_.displayCursor(), text.size());
+            if (length >= 2) {
+                const std::string code = toU8(text.substr(cursor - length + 1, length - 1));
+                auto found = host_.lookupShortcodes(code, 1);
+                if (!found.empty() && found[0].first == code) {
+                    composer_.replaceBeforeCursor(length, toU32(found[0].second));
+                    endShortcode();
+                    updateUI();
+                    return;
+                }
+            }
+            endShortcode();
+        } else {
+            // ":" starts a shortcode at the start or after a space or symbol
+            // (not in 12:30).
+            composer_.flush();
+            const std::u32string text = composer_.displayText();
+            const size_t cursor = std::min(composer_.displayCursor(), text.size());
+            if (cursor == 0 || !isAsciiAlnum(text[cursor - 1])) {
+                alphaBeforeShortcode_ = composer_.alphaMode();
+                composer_.setAlphaMode(true);
+                composer_.insert(ch);
+                shortcodeMode_ = true;
+                updateUI();
+                return;
+            }
+        }
+    }
     // Shift+letter (an upper-case letter) starts an English word: letters are
     // kept as typed until Space ends it.
     if (std::isupper(static_cast<unsigned char>(ch))) {
@@ -404,8 +493,8 @@ bool Session::handleInputKey(const Key &key) {
     auto &c = composer_;
     using S = Key::Sym;
 
-    if (englishSelected_ >= 0) {
-        return handleEnglishSelectKey(key);
+    if (completionSelected_ >= 0) {
+        return handleCompletionSelectKey(key);
     }
 
     if (c.empty()) {
@@ -433,6 +522,7 @@ bool Session::handleInputKey(const Key &key) {
             c.insertLiteral(U" "); // Shift+Space: a space inside English text
         } else {
             c.setAlphaMode(false); // Space ends the English word
+            shortcodeMode_ = false;
         }
         updateUI();
         return true;
@@ -468,8 +558,8 @@ bool Session::handleInputKey(const Key &key) {
     case S::Return: commitAll(); return true;
     case S::Tab:
     case S::Down:
-        if (!englishCompletions_.empty()) {
-            englishSelected_ = 0;
+        if (!completions_.empty()) {
+            completionSelected_ = 0;
             updateUI();
             return true;
         }
@@ -673,8 +763,8 @@ void Session::selectVariant(int variant) {
 
 void Session::selectCandidate(int index) {
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
-        index < static_cast<int>(englishCompletions_.size())) {
-        acceptEnglish(index);
+        index < static_cast<int>(completions_.size())) {
+        acceptCompletion(index);
         return;
     }
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
@@ -742,9 +832,11 @@ void Session::commitText(const std::string &text) {
 void Session::clear() {
     cancelPending();
     clearPrediction();
-    englishCompletions_.clear();
-    englishWordLength_ = 0;
-    englishSelected_ = -1;
+    completions_.clear();
+    completionLength_ = 0;
+    completionSelected_ = -1;
+    completionIsShortcode_ = false;
+    shortcodeMode_ = false;
     emojiCandidates_.clear();
     composer_.clear();
     candidates_.clear();
@@ -764,11 +856,11 @@ std::string Session::leftContext() {
 void Session::updateUI() {
     // Every change of the composition passes through here: keep the
     // predictions in step with it.
-    updateEnglishCompletion();
-    if (englishCompletions_.empty()) {
+    updateCompletions();
+    if (completions_.empty() && !shortcodeMode_) {
         requestPrediction();
     } else if (mode_ == Mode::Input && pendingId_ == 0) {
-        clearPrediction(); // the English completions take their place
+        clearPrediction(); // the completions take their place
     }
 
     SessionView view;
@@ -795,13 +887,13 @@ void Session::updateUI() {
                        std::to_string(selected_ + 1) + "/" +
                        std::to_string(candidates_.size()) + "]";
         }
-    } else if (!composer_.empty() && !englishCompletions_.empty()) {
+    } else if (!composer_.empty() && !completions_.empty()) {
         const auto text = composer_.displayText();
         const size_t cursor = std::min(composer_.displayCursor(), text.size());
-        const size_t begin = cursor - englishWordLength_;
-        if (englishSelected_ >= 0) {
+        const size_t begin = cursor - completionLength_;
+        if (completionSelected_ >= 0) {
             // The chosen completion in place of the word.
-            const std::string &chosen = englishCompletions_[englishSelected_];
+            const std::string &chosen = completions_[completionSelected_].text;
             if (begin > 0) {
                 view.preedit.push_back({toU8(text.substr(0, begin)), false});
             }
@@ -811,23 +903,24 @@ void Session::updateUI() {
                 view.preedit.push_back({toU8(text.substr(cursor)), false});
             }
             view.conversion = true;
-            view.selected = englishSelected_;
-            if (config_.showMeanings) {
+            view.selected = completionSelected_;
+            if (config_.showMeanings && !completionIsShortcode_) {
                 view.description = host_.describe(chosen);
             }
-            view.aux = "英単語  [" + std::to_string(englishSelected_ + 1) + "/" +
-                       std::to_string(englishCompletions_.size()) + "]";
+            view.aux = std::string(completionIsShortcode_ ? "絵文字" : "英単語") + "  [" +
+                       std::to_string(completionSelected_ + 1) + "/" +
+                       std::to_string(completions_.size()) + "]";
         } else {
             view.preedit.push_back({toU8(text), false});
             view.cursor = toU8(text.substr(0, cursor)).size();
-            view.aux = "英単語  Tab で補完";
+            view.aux = completionIsShortcode_ ? "絵文字  Tab で選択" : "英単語  Tab で補完";
         }
         view.pageSize = std::max(config_.numPredictions, 1);
-        for (const auto &c : englishCompletions_) {
-            view.candidates.push_back({c, ""});
+        for (const auto &c : completions_) {
+            view.candidates.push_back({c.text, c.comment});
         }
     } else if (!composer_.empty()) {
-        view.aux = composer_.alphaMode() ? "英単語" : "";
+        view.aux = shortcodeMode_ ? "絵文字" : composer_.alphaMode() ? "英単語" : "";
         if (pendingId_ != 0) {
             // Tab was pressed and the predictions are still being computed.
             view.aux = "変換中…";

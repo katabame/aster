@@ -19,6 +19,7 @@ ctest --test-dir build --output-on-failure   # aster-test（単体）と aster-f
 - `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
 - `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。`src/dictionary.*`: Mozc 辞書の TSV（読み→語→コストの順にバイト順でソート済み）をメモリマップして二分探索します。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
+- `src/shortcodes.*`: 絵文字コード（`:+1:`）。データ `data/emoji-shortcodes.tsv` は `scripts/build-shortcodes.py` で作ってリポジトリに入れ、パッケージとインストーラに含めます。Session の補完（英単語・絵文字コード）は `completions_` にまとめています。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。`scripts/download-model.sh` と `packaging/windows/build-data.py` が同じファイルを作ります（`meanings.tsv` も同様。片方を変えたらもう片方も変え、出力が一致することを確かめる）。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
 - `windows/`: Windows 版。

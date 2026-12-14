@@ -44,3 +44,4 @@ rm -rf %{buildroot}%{_docdir}/aster
 %{_datadir}/fcitx5/addon/aster.conf
 %{_datadir}/fcitx5/inputmethod/aster.conf
 %{_datadir}/icons/hicolor/scalable/apps/fcitx-aster.svg
+%{_datadir}/aster/

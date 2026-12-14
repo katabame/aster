@@ -115,6 +115,16 @@ public:
         }
         return found;
     }
+    std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
+                                                                      size_t limit) override {
+        if (!service_->shortcodesLoaded_) {
+            service_->shortcodesLoaded_ = true;
+            if (!service_->shortcodes_.load(service_->shortcodesPath_)) {
+                log(L"tip", "no emoji shortcodes: " + service_->shortcodesPath_);
+            }
+        }
+        return service_->shortcodes_.complete(prefix, limit);
+    }
     std::string describe(const std::string &text) override {
         if (!service_->meaningsLoaded_) {
             service_->meaningsLoaded_ = true;
@@ -230,6 +240,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     emoji_.load(narrow(installDir + L"\\data\\emoji.tsv"));
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
     meaningsPath_ = narrow(installDir + L"\\data\\meanings.tsv");
+    shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     host_ = std::make_unique<Host>(this);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
@@ -315,6 +326,7 @@ void TextService::loadConfig() {
     config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);
+    config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
 }
 
 // Results from the server ----------------------------------------------------

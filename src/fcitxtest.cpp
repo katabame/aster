@@ -304,7 +304,16 @@ void setup(TestRunner &t) {
         key(f, u, "Return"); // takes the completion
         key(f, u, "Return"); // commits
     }));
-    // 15. Keys pass through when nothing is being composed.
+    // 15. Emoji shortcodes (":+1:" → 👍).
+    t.steps.push_back(step([=] {
+        expect("👍");
+        key(f, u, "colon");
+        key(f, u, "plus");
+        typeString(f, u, "1");
+        key(f, u, "colon");
+        key(f, u, "Return");
+    }));
+    // 16. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -336,6 +345,8 @@ int main() {
         words << "help\nhello\n";
         std::ofstream meanings(tmp / "aster" / "meanings.tsv");
         meanings << "help\t《他》手伝う\t0\n嘔吐\t口から胃の内容を放出する\t0\n";
+        std::ofstream shortcodes(tmp / "aster" / "emoji-shortcodes.tsv");
+        shortcodes << "+1\t👍\nthumbsup\t👍\n";
     }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);

@@ -6,6 +6,7 @@
 #include "meanings.h"
 #include "protocol.h"
 #include "session.h"
+#include "shortcodes.h"
 #include "wordlist.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -58,6 +59,11 @@ struct FakeHost : aster::SessionHost {
     std::string describe(const std::string &text) override {
         auto it = meanings.find(text);
         return it == meanings.end() ? "" : it->second;
+    }
+    aster::Shortcodes shortcodes;
+    std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
+                                                                      size_t limit) override {
+        return shortcodes.complete(prefix, limit);
     }
     aster::WordList words;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
@@ -129,6 +135,78 @@ void sessionTests() {
         expect("words-case", joined(words.complete("TOK", 3)), "tokyo,");
         expect("words-longer-only", joined(words.complete("help", 3)), "");
         expect("words-none", joined(words.complete("x", 3)), "");
+    }
+
+    {
+        aster::Shortcodes codes;
+        codes.assign("smile\t😄\n+1\t👍\nthumbsup\t👍\nthumbsdown\t👎\nthu\t⚡\r\n");
+        std::string got;
+        for (const auto &[code, emoji] : codes.complete("thu", 5)) got += code + "=" + emoji + ",";
+        expect("shortcodes-complete", got, "thu=⚡,thumbsup=👍,thumbsdown=👎,");
+        got.clear();
+        for (const auto &[code, emoji] : codes.complete("+", 5)) got += code + "=" + emoji + ",";
+        expect("shortcodes-one-per-emoji", got, "+1=👍,");
+        expect("shortcodes-find", codes.find("THUMBSUP"), "👍");
+        expect("shortcodes-find-none", codes.find("thumb"), "");
+    }
+
+    {
+        // :code: becomes the emoji; ":" and a prefix offer completions.
+        FakeBackend backend;
+        FakeHost host;
+        host.shortcodes.assign("smile\t😄\n+1\t👍\nthumbsup\t👍\nthumbsdown\t👎\n");
+        host.words.assign("thumbs\n");
+        aster::Session session(backend, host, config);
+        typeKeys(session, "ryoukaidesu:+1:");
+        expect("shortcode-exact", host.view.preeditText(), "りょうかいです👍");
+        typeKeys(session, "ne");
+        expect("shortcode-romaji-after", host.view.preeditText(), "りょうかいです👍ね");
+        session.processKey(Key::special(S::Return));
+        expect("shortcode-commit", host.committed, "りょうかいです👍ね");
+
+        host.committed.clear();
+        typeKeys(session, ":t");
+        expect("shortcode-one-char", candidateTexts(host.view), "");
+        typeKeys(session, "hu");
+        expect("shortcode-completions", candidateTexts(host.view), "👍,👎,");
+        expect("shortcode-comment", host.view.candidates.size() == 2
+                                        ? host.view.candidates[0].comment : "", ":thumbsup:");
+        expect("shortcode-aux", host.view.aux, "絵文字  Tab で選択");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(Key::special(S::Tab));
+        expect("shortcode-select", host.view.preeditText(), "👎");
+        session.processKey(Key::special(S::Return));
+        expect("shortcode-accepted", host.view.preeditText(), "👎");
+        typeKeys(session, "a");
+        expect("shortcode-mode-ended", host.view.preeditText(), "👎あ");
+        session.processKey(Key::special(S::Escape));
+
+        typeKeys(session, "12:30");
+        expect("shortcode-not-after-digit", host.view.preeditText(), "12:30");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, ":foo:a");
+        expect("shortcode-unknown", host.view.preeditText(), ":foo:あ");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, ":s");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::BackSpace));
+        typeKeys(session, "a");
+        expect("shortcode-deleted", host.view.preeditText(), "あ");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, ":");
+        session.processKey(Key::special(S::Return));
+        expect("shortcode-lone-colon", host.committed, ":");
+        // English word mode: "Note:" is not a shortcode, and stays English.
+        typeKeys(session, "Note:thu");
+        expect("shortcode-after-letter", host.view.preeditText(), "Note:thu");
+        expect("shortcode-english-after", candidateTexts(host.view), "thumbs,");
+        session.processKey(Key::special(S::Escape));
+        // After a space in English word mode, ":" starts one; English mode
+        // is back after it.
+        typeKeys(session, "Hi");
+        session.processKey(Key::special(S::Space, true));
+        typeKeys(session, ":smile:x");
+        expect("shortcode-in-english", host.view.preeditText(), "Hi 😄x");
     }
 
     {

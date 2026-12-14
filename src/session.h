@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -74,6 +75,7 @@ struct SessionConfig {
     bool enableLearning = true;
     bool enableEmoji = true;
     bool enableEnglishCompletion = true; // complete words in English word mode
+    bool enableEmojiShortcodes = true;   // :+1: → 👍
     bool showMeanings = true;            // meaning of the selected candidate
     bool fullWidthSpace = true;
 };
@@ -124,6 +126,12 @@ public:
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
     // The meaning of a word in Japanese, in one line (empty: unknown).
     virtual std::string describe(const std::string & /*text*/) { return {}; }
+    // Emoji shortcodes starting with `prefix` (code without colons, emoji):
+    // an exact match first.
+    virtual std::vector<std::pair<std::string, std::string>>
+    lookupShortcodes(const std::string & /*prefix*/, size_t /*limit*/) {
+        return {};
+    }
     // English words starting with `prefix` (lower case, most frequent first).
     virtual std::vector<std::string> completeEnglish(const std::string & /*prefix*/,
                                                      size_t /*limit*/) {
@@ -168,9 +176,11 @@ private:
     void requestPrediction();
     void clearPrediction();
     void selectSuggestions();
-    void updateEnglishCompletion();
-    bool handleEnglishSelectKey(const Key &key);
-    void acceptEnglish(int index);
+    void updateCompletions();
+    bool handleCompletionSelectKey(const Key &key);
+    void acceptCompletion(int index);
+    size_t shortcodeLength() const;
+    void endShortcode();
     void insertChar(char ch);
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
@@ -208,10 +218,20 @@ private:
     std::vector<std::string> suggestions_;
     std::u32string suggestionKana_; // reading the suggestions were made for
 
-    // Completions of the English word left of the caret (English word mode).
-    std::vector<std::string> englishCompletions_;
-    size_t englishWordLength_ = 0; // characters of the word being completed
-    int englishSelected_ = -1;     // >= 0 while choosing a completion (Tab)
+    // Completions of what is left of the caret: the English word (English
+    // word mode) or an emoji shortcode (":thu" → 👍).
+    struct Completion {
+        std::string text;    // replaces what was typed
+        std::string comment; // shown next to it (the shortcode)
+    };
+    std::vector<Completion> completions_;
+    size_t completionLength_ = 0; // characters replaced by a completion
+    int completionSelected_ = -1; // >= 0 while choosing a completion (Tab)
+    bool completionIsShortcode_ = false;
+
+    // A shortcode is being typed (":" started it); letters go in as typed.
+    bool shortcodeMode_ = false;
+    bool alphaBeforeShortcode_ = false; // English word mode before the ":"
 };
 
 } // namespace aster

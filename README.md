@@ -8,6 +8,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
 - 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
+- Slack / Discord 風の絵文字コード入力（`:+1:` → 👍、`:thu` まで打つと 👍 👎 … を候補に表示）
 - Shift+英字で英単語入力（変換後も綴りをそのまま保持）。英単語は 2 文字目から補完候補を表示（例: Bea → Beautiful。英語版 Wikipedia の頻出 5 万語から頻度順）
 - zenz-v3.1 によるニューラルかな漢字変換（ビームサーチで複数候補）
 - 読みとの整合性で枝刈りする制約付きデコード（文脈の丸写しなど、読みと合わない出力を除外）
@@ -101,6 +102,8 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 入力中 | Shift+英字 | 英単語モード開始（以降の英字はローマ字変換しない） |
 | 英単語モード | Tab / ↓ | 補完候補を選ぶ（続けて Tab / ↓ / Space で次、Shift+Tab / ↑ で前、Enter か 1–9 で決定、Esc / BS で入力どおりに戻す、ほかのキーは決定してから入力） |
 | 英単語モード | Space | 英単語モードを抜ける（ローマ字入力に戻る） |
+| 入力の先頭・空白や記号の後 | `:` | 絵文字コード入力を開始（`:+1:` のように閉じると絵文字に置き換え。一致しなければ文字のまま。`12:30` のような英数字の直後では始まらない） |
+| 絵文字コード入力 | Tab / ↓ | 候補の絵文字を選ぶ（操作は英単語の補完と同じ） |
 | 英単語モード | Shift+Space | 空白を入れる（`New York` など） |
 | 入力中 | Enter | ひらがなのまま確定 |
 | 入力中 | ← → Home End BS Del | 編集（Ctrl+A/E/B/F/H も可） |
@@ -123,6 +126,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
 - `EnableEmoji`: 変換候補に絵文字を含めるか
+- `EnableEmojiShortcodes`: `:+1:` のような絵文字コード入力を使うか
 - `ShowMeanings`: 選択中の候補の意味を表示するか。データは `meanings.tsv`（`$ASTER_MEANINGS` でも指定可）
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
@@ -146,4 +150,4 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）を使います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことや、語によっては最初に出る意味が一般的でないことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）を使います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことや、語によっては最初に出る意味が一般的でないことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
