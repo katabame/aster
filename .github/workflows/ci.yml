@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL_URL: https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/main/ggml-model-Q5_K_M.gguf
+  MODEL_PATH: /tmp/aster-model/zenz-v3.1-small.gguf
+
+jobs:
+  build:
+    name: Build and test (Fedora ${{ matrix.fedora }})
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["45"]
+    steps:
+      # fcitx5 provides the testfrontend/testim/testui addons used by the
+      # integration test; fcitx5-devel does not pull it in.
+      - name: Install dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git cmake gcc-c++ extra-cmake-modules \
+            fcitx5 fcitx5-devel llama-cpp-devel
+
+      # actions/checkout initializes a SHA-1 repository before fetching, which
+      # cannot hold this SHA-256 repository, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Cache zenz model
+        uses: actions/cache@v4
+        with:
+          path: /tmp/aster-model
+          key: zenz-v3.1-small-Q5_K_M
+
+      - name: Download zenz model
+        run: |
+          if [ ! -s "$MODEL_PATH" ]; then
+            mkdir -p "$(dirname "$MODEL_PATH")"
+            curl -fL --retry 3 -o "$MODEL_PATH" "$MODEL_URL"
+          fi
+          ls -l "$MODEL_PATH"
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Test
+        env:
+          ASTER_MODEL: ${{ env.MODEL_PATH }}
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Install
+        run: |
+          DESTDIR="$PWD/stage" cmake --install build
+          find stage -type f | sort
+
+      - name: Smoke test CLI
+        env:
+          ASTER_MODEL: ${{ env.MODEL_PATH }}
+        run: ./build/aster-cli -r kyouhaiitenkidesune

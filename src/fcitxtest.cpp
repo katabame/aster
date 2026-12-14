@@ -90,7 +90,8 @@ void setup(TestRunner &t) {
     group.setDefaultInputMethod("");
     instance->inputMethodManager().setGroup(group);
 
-    t.frontend = instance->addonManager().addon("testfrontend");
+    t.frontend = instance->addonManager().addon("testfrontend", true);
+    FCITX_ASSERT(t.frontend) << "testfrontend addon not found (install the fcitx5 package)";
     t.uuid = t.frontend->call<ITestFrontend::createInputContext>("testapp");
     t.ic = instance->inputContextManager().findByUUID(t.uuid);
     FCITX_ASSERT(t.ic);

@@ -723,7 +723,10 @@ void AsterEngine::updateUI(fcitx::InputContext *ic, AsterState *s) {
         }
     } else if (!s->composer.empty()) {
         std::string aux = s->composer.alphaMode() ? "英単語" : "";
-        if (!s->suggestions.empty()) {
+        if (s->pendingId != 0) {
+            // Tab was pressed and the predictions are still being computed.
+            aux = "変換中…";
+        } else if (!s->suggestions.empty()) {
             auto list = std::make_unique<fcitx::CommonCandidateList>();
             list->setPageSize(*config_.numPredictions);
             list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
