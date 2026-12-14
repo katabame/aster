@@ -14,6 +14,7 @@ namespace aster {
 
 struct ZenzOptions {
     std::string modelPath;
+    std::string dictionaryPath; // optional word dictionary (used by the worker)
     int threads = 4;
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
@@ -53,6 +54,13 @@ public:
                                        const ZenzCondition &condition,
                                        int maxCandidates,
                                        const std::function<bool()> &cancelled = {});
+
+    // Log probability of each candidate (followed by the end of output) as the
+    // conversion of `reading`. Used to rank dictionary words alongside the
+    // model's own results. Thread-safe.
+    std::vector<float> score(const std::string &reading, const ZenzCondition &condition,
+                             const std::vector<std::string> &candidates,
+                             const std::function<bool()> &cancelled = {});
 
     // Predicts how the reading continues (zenz-v3 input prediction). Returns
     // the predicted additional reading in hiragana (possibly empty). The

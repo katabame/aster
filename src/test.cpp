@@ -1,11 +1,13 @@
 // Minimal unit tests for the parts that do not need the model.
 #include "composer.h"
+#include "dictionary.h"
 #include "history.h"
 #include "kana.h"
 #include "utf8.h"
 #include "zenz.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 static int failures = 0;
@@ -123,6 +125,35 @@ int main() {
         aster::UserHistory loaded;
         loaded.load(path);
         expect("load", loaded.lookup("はし").front() + loaded.lookup("あ").front(), "橋亜");
+        std::filesystem::remove(path);
+    }
+
+    {
+        const std::string path = std::filesystem::temp_directory_path() / "aster-dict-test.tsv";
+        {
+            std::ofstream out(path);
+            out << "あ\t亜\t3000\n"
+                   "おう\t王\t2000\n"
+                   "おう\t追う\t2500\n"
+                   "おうと\t嘔吐\t4872\n"
+                   "おうと\t王都\t5551\n"
+                   "おうとつ\t凹凸\t5000\n"
+                   "ん\tん\t100\n";
+        }
+        aster::Dictionary dict;
+        expect("dict-load", dict.load(path) ? "ok" : "ng", "ok");
+        auto words = [&](const char *reading, size_t limit = 10) {
+            std::string joined;
+            for (const auto &e : dict.lookup(reading, limit)) joined += e.word + ",";
+            return joined;
+        };
+        expect("dict-exact", words("おうと"), "嘔吐,王都,");
+        expect("dict-prefix-shorter", words("おう"), "王,追う,");
+        expect("dict-longer", words("おうとつ"), "凹凸,");
+        expect("dict-first", words("あ"), "亜,");
+        expect("dict-last", words("ん"), "ん,");
+        expect("dict-missing", words("おうとう"), "");
+        expect("dict-limit", words("おうと", 1), "嘔吐,");
         std::filesystem::remove(path);
     }
 

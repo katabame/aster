@@ -1,5 +1,7 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
 #include "composer.h"
+#include "dictionary.h"
+#include "worker.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -27,9 +29,25 @@ std::string defaultModelPath() {
     return {};
 }
 
+std::string defaultDictionaryPath() {
+    if (const char *env = std::getenv("ASTER_DICTIONARY")) {
+        return env;
+    }
+    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
+    for (const std::string &p : {home + "/.local/share/aster/dictionary.tsv",
+                                 std::string("/usr/share/aster/dictionary.tsv")}) {
+        if (std::filesystem::exists(p)) {
+            return p;
+        }
+    }
+    return {};
+}
+
 void usage() {
-    std::cerr << "usage: aster-cli [-m model.gguf] [-n N] [-c left-context] [-p profile] "
+    std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
                  "[-r] [-P] [reading...]\n"
+                 "  -d  word dictionary (default: ~/.local/share/aster/dictionary.tsv)\n"
+                 "  -D  do not use a dictionary\n"
                  "  -r  treat input as romaji\n"
                  "  -P  predict the continuation of the reading first\n"
                  "  readings are read from stdin when none are given\n";
@@ -43,6 +61,7 @@ int main(int argc, char **argv) {
     options.modelPath = defaultModelPath();
     aster::ZenzCondition cond;
     int n = 5;
+    std::string dictionaryPath = defaultDictionaryPath();
     bool romaji = false;
     bool predict = false;
     std::vector<std::string> inputs;
@@ -56,6 +75,8 @@ int main(int argc, char **argv) {
             return argv[++i];
         };
         if (a == "-m") options.modelPath = next();
+        else if (a == "-d") dictionaryPath = next();
+        else if (a == "-D") dictionaryPath.clear();
         else if (a == "-n") n = std::atoi(next().c_str());
         else if (a == "-c") cond.leftContext = next();
         else if (a == "-p") cond.profile = next();
@@ -76,6 +97,11 @@ int main(int argc, char **argv) {
         std::cerr << error << "\n";
         return 1;
     }
+    aster::Dictionary dictionary;
+    if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {
+        std::cerr << "failed to open dictionary: " << dictionaryPath << "\n";
+        return 1;
+    }
     auto run = [&](const std::string &input) {
         std::string reading = input;
         if (romaji) {
@@ -92,12 +118,13 @@ int main(int argc, char **argv) {
             reading += extension;
             t0 = std::chrono::steady_clock::now();
         }
-        auto cands = zenz.convert(reading, cond, n);
+        const auto cands = aster::ConversionWorker::convertWithDictionary(
+            zenz, dictionary.loaded() ? &dictionary : nullptr, reading, cond, n);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();
         std::cout << reading << "  (" << ms << " ms)\n";
-        for (size_t i = 0; i < cands.size(); ++i) {
-            std::cout << "  " << i + 1 << ". " << cands[i].text << "  [" << cands[i].logProb << "]\n";
+        for (size_t i = 0; i < cands.size() && static_cast<int>(i) < n * 3; ++i) {
+            std::cout << "  " << i + 1 << ". " << cands[i] << "\n";
         }
     };
     if (inputs.empty()) {

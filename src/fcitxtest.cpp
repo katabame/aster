@@ -19,6 +19,7 @@
 #include <memory>
 #include <vector>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace fcitx;
@@ -230,24 +231,20 @@ void setup(TestRunner &t) {
         all->candidateFromAll(emojiIndex).select(ic);
         return true;
     });
-    // 12. Learning: えもじ → choose 絵文字 (not the first candidate) ...
+    // 12. Learning: choose the second candidate of えもじ (whatever the model
+    //     ranks there) ...
+    auto learned = std::make_shared<std::string>();
     t.steps.push_back(step([=] {
         typeString(f, u, "emoji");
         key(f, u, "space");
     }));
     t.steps.push_back([=, ic = t.ic] {
         const auto *all = ic->inputPanel().candidateList()->toBulk();
-        FCITX_ASSERT(all);
-        FCITX_ASSERT(all->candidateFromAll(0).text().toString() != "絵文字")
-            << "絵文字 is already first; the learning test would prove nothing";
-        for (int i = 0; i < all->totalSize(); ++i) {
-            if (all->candidateFromAll(i).text().toString() == "絵文字") {
-                expect("絵文字");
-                all->candidateFromAll(i).select(ic);
-                return true;
-            }
-        }
-        FCITX_ASSERT(false) << "絵文字 not among the candidates of えもじ";
+        FCITX_ASSERT(all && all->totalSize() >= 2);
+        *learned = all->candidateFromAll(1).text().toString();
+        FCITX_INFO() << "learning: えもじ → " << *learned;
+        expect(learned->c_str());
+        all->candidateFromAll(1).select(ic);
         return true;
     });
     // ... the next time it comes first,
@@ -257,8 +254,8 @@ void setup(TestRunner &t) {
     }));
     t.steps.push_back([=, ic = t.ic] {
         const auto *all = ic->inputPanel().candidateList()->toBulk();
-        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == "絵文字");
-        expect("絵文字");
+        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == *learned);
+        expect(learned->c_str());
         key(f, u, "Return");
         return true;
     });
@@ -267,13 +264,30 @@ void setup(TestRunner &t) {
     t.steps.push_back([ic = t.ic] { return ic->inputPanel().candidateList() != nullptr; });
     t.steps.push_back([=, ic = t.ic] {
         const auto *all = ic->inputPanel().candidateList()->toBulk();
-        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == "絵文字");
-        expect("絵文字");
+        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == *learned);
+        expect(learned->c_str());
         key(f, u, "Tab");
         key(f, u, "Return");
         return true;
     });
-    // 13. Keys pass through when nothing is being composed.
+    // 13. Dictionary words join the candidates (おうと → 嘔吐).
+    t.steps.push_back(step([=] {
+        typeString(f, u, "outo");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        for (int i = 0; i < all->totalSize(); ++i) {
+            if (all->candidateFromAll(i).text().toString() == "嘔吐") {
+                expect("嘔吐");
+                all->candidateFromAll(i).select(ic);
+                return true;
+            }
+        }
+        FCITX_ASSERT(false) << "嘔吐 (from the dictionary) not among the candidates";
+        return true;
+    });
+    // 14. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -292,6 +306,12 @@ int main() {
             setenv("ASTER_MODEL", model.c_str(), 1);
         }
     }
+    // A tiny word dictionary: the model alone does not produce 嘔吐 for おうと.
+    {
+        std::ofstream dict(tmp / "dictionary.tsv");
+        dict << "おうと\t嘔吐\t4872\n";
+    }
+    setenv("ASTER_DICTIONARY", (tmp / "dictionary.tsv").c_str(), 1);
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
 

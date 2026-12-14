@@ -116,22 +116,23 @@ void AsterEngine::setConfig(const fcitx::RawConfig &config) {
     worker_->setOptions(makeOptions());
 }
 
-std::string AsterEngine::resolveModelPath() const {
+std::string AsterEngine::resolveDataFile(const std::string &configured, const char *env,
+                                         const std::string &fileName) const {
     namespace fs = std::filesystem;
-    if (!config_.modelPath->empty()) {
-        return *config_.modelPath;
+    if (!configured.empty()) {
+        return configured;
     }
-    if (const char *env = std::getenv("ASTER_MODEL"); env && *env) {
-        return env;
+    if (const char *value = std::getenv(env); value && *value) {
+        return value;
     }
     std::vector<std::string> candidates;
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-        candidates.push_back(std::string(xdg) + "/aster/" + kModelFileName);
+        candidates.push_back(std::string(xdg) + "/aster/" + fileName);
     } else if (const char *home = std::getenv("HOME")) {
-        candidates.push_back(std::string(home) + "/.local/share/aster/" + kModelFileName);
+        candidates.push_back(std::string(home) + "/.local/share/aster/" + fileName);
     }
-    candidates.push_back(std::string("/usr/local/share/aster/") + kModelFileName);
-    candidates.push_back(std::string("/usr/share/aster/") + kModelFileName);
+    candidates.push_back("/usr/local/share/aster/" + fileName);
+    candidates.push_back("/usr/share/aster/" + fileName);
     for (const auto &path : candidates) {
         std::error_code ec;
         if (fs::exists(path, ec)) {
@@ -141,9 +142,15 @@ std::string AsterEngine::resolveModelPath() const {
     return {};
 }
 
+std::string AsterEngine::resolveModelPath() const {
+    return resolveDataFile(*config_.modelPath, "ASTER_MODEL", kModelFileName);
+}
+
 ZenzOptions AsterEngine::makeOptions() const {
     ZenzOptions options;
     options.modelPath = resolveModelPath();
+    options.dictionaryPath =
+        resolveDataFile(*config_.dictionaryPath, "ASTER_DICTIONARY", "dictionary.tsv");
     options.threads = *config_.threads;
     if (options.threads <= 0) {
         const unsigned hw = std::thread::hardware_concurrency();

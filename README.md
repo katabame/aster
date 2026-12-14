@@ -14,7 +14,7 @@ Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は 
 - 左文脈の利用（アプリの surrounding text、なければ直前の確定履歴）と、プロファイル指定（zenz-v3 条件タグ）
 - 変換はバックグラウンドで実行（変換中も入力を受け付け、先打ちしたキーは結果到着後に処理）
 - 変換範囲の伸縮（Shift+←/→）。後続の読みも含めて変換してから区切るため、文脈を考慮した部分変換になります
-- 辞書不要（モデルのみ）
+- 単語辞書（Mozc のオープンソース辞書）の語も候補に加え、zenz で文脈上の確率を評価して並べる（モデルが知らない語の補完。例: おうと → 嘔吐）
 
 ## パッケージからインストール
 
@@ -26,7 +26,7 @@ Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は 
 | Ubuntu 26.04 | `fcitx5-aster_*_ubuntu26.04_amd64.deb` | `sudo apt install ./fcitx5-aster_*.deb` |
 | Arch Linux | `fcitx5-aster-*-x86_64.pkg.tar.zst` | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
 
-インストール後に `aster-download-model` でモデルを取得し、`fcitx5 -rd` で Fcitx5 を再起動して、`fcitx5-configtool` で「Aster」を追加します。
+インストール後に `aster-download-model` でモデルと辞書を取得し、`fcitx5 -rd` で Fcitx5 を再起動して、`fcitx5-configtool` で「Aster」を追加します。
 
 Ubuntu と Arch のパッケージは llama.cpp（b9840）を静的に組み込んでおり、AVX2 対応の CPU（Intel Haswell / AMD Excavator 以降）が必要です。Fedora のパッケージはシステムの llama-cpp を使います。
 
@@ -45,7 +45,7 @@ cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build -j
 ctest --test-dir build          # 単体テスト + Fcitx5 結合テスト（モデル必須）
 sudo cmake --install build
-./scripts/download-model.sh     # ~/.local/share/aster/zenz-v3.1-small.gguf
+./scripts/download-model.sh     # ~/.local/share/aster/ にモデルと辞書を取得
 fcitx5 -rd                      # Fcitx5 を再起動
 ```
 
@@ -89,6 +89,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で設定します。
 
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
+- `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
@@ -113,4 +114,4 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。リポジトリには同梱していません。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。どちらもリポジトリとパッケージには同梱せず、`aster-download-model` で取得します。

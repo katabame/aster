@@ -1,0 +1,41 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace aster {
+
+// Read-only word dictionary: a TSV file of "reading<TAB>word<TAB>cost" lines,
+// sorted bytewise by reading and then by cost (lower is more common). The file
+// is memory-mapped and searched in place.
+class Dictionary {
+public:
+    struct Entry {
+        std::string word;
+        int cost = 0;
+    };
+
+    Dictionary() = default;
+    ~Dictionary();
+    Dictionary(const Dictionary &) = delete;
+    Dictionary &operator=(const Dictionary &) = delete;
+
+    bool load(const std::string &path);
+    bool loaded() const { return data_ != nullptr; }
+
+    // Words whose reading is exactly `reading` (hiragana), most common first.
+    std::vector<Entry> lookup(std::string_view reading, size_t limit) const;
+
+private:
+    void unload();
+    // Start of the line containing offset `pos`.
+    size_t lineStart(size_t pos) const;
+    std::string_view readingAt(size_t lineBegin) const;
+
+    const char *data_ = nullptr;
+    size_t size_ = 0;
+};
+
+} // namespace aster

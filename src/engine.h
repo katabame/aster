@@ -28,6 +28,8 @@ FCITX_CONFIGURATION(
     AsterConfig,
     fcitx::Option<std::string> modelPath{
         this, "ModelPath", "Zenz model (.gguf) path (empty: auto-detect)", ""};
+    fcitx::Option<std::string> dictionaryPath{
+        this, "DictionaryPath", "Word dictionary path (empty: auto-detect)", ""};
     fcitx::Option<std::string> profile{
         this, "Profile", "Profile passed to zenz-v3 (e.g. name/occupation)", ""};
     fcitx::Option<bool> useContext{this, "UseContext",
@@ -117,6 +119,8 @@ private:
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     std::string leftContext(fcitx::InputContext *ic, AsterState *s) const;
     std::string resolveModelPath() const;
+    std::string resolveDataFile(const std::string &configured, const char *env,
+                                const std::string &fileName) const;
     ZenzOptions makeOptions() const;
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());

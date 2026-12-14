@@ -4,6 +4,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 
 namespace aster {
@@ -65,6 +66,15 @@ bool ConversionWorker::ensureModel() {
     }
     loadedGeneration_ = generation;
     zenz_.reset();
+    dictionary_.reset();
+    if (!options.dictionaryPath.empty()) {
+        auto dictionary = std::make_unique<Dictionary>();
+        if (dictionary->load(options.dictionaryPath)) {
+            dictionary_ = std::move(dictionary);
+        } else {
+            onError_("failed to open dictionary: " + options.dictionaryPath);
+        }
+    }
     if (options.modelPath.empty()) {
         onError_("zenz model not found. Run download-model.sh or set ModelPath.");
         return false;
@@ -120,7 +130,7 @@ void ConversionWorker::run() {
         if (result.modelAvailable && !cancelled()) {
             result.candidates = request->kind == RequestKind::Prediction
                                     ? predict(*zenz_, *request, cancelled)
-                                    : convert(*zenz_, *request, cancelled);
+                                    : convert(*zenz_, dictionary_.get(), *request, cancelled);
         }
         if (!cancelled()) {
             onResult_(std::move(result));
@@ -128,7 +138,43 @@ void ConversionWorker::run() {
     }
 }
 
-std::vector<std::string> ConversionWorker::convert(Zenz &zenz, const ConversionRequest &request,
+std::vector<std::string> ConversionWorker::convertWithDictionary(
+    Zenz &zenz, const Dictionary *dictionary, const std::string &reading,
+    const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
+    constexpr size_t kMaxDictionaryWords = 16;
+    std::vector<ZenzCandidate> ranked = zenz.convert(reading, condition, numCandidates, cancelled);
+    if (dictionary && !(cancelled && cancelled())) {
+        // The small model does not know every word (e.g. おうと → 嘔吐), so
+        // dictionary words of the reading join the race, scored by zenz.
+        std::vector<std::string> words;
+        for (auto &entry : dictionary->lookup(reading, kMaxDictionaryWords)) {
+            const bool known = std::any_of(ranked.begin(), ranked.end(), [&](const auto &c) {
+                return c.text == entry.word;
+            });
+            if (!known && std::find(words.begin(), words.end(), entry.word) == words.end()) {
+                words.push_back(std::move(entry.word));
+            }
+        }
+        const auto scores = zenz.score(reading, condition, words, cancelled);
+        for (size_t i = 0; i < words.size(); ++i) {
+            if (std::isfinite(scores[i])) {
+                ranked.push_back({words[i], scores[i]});
+            }
+        }
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](const ZenzCandidate &a, const ZenzCandidate &b) {
+                             return a.logProb > b.logProb;
+                         });
+    }
+    std::vector<std::string> out;
+    for (auto &c : ranked) {
+        out.push_back(std::move(c.text));
+    }
+    return out;
+}
+
+std::vector<std::string> ConversionWorker::convert(Zenz &zenz, const Dictionary *dictionary,
+                                                   const ConversionRequest &request,
                                                    const std::function<bool()> &cancelled) {
     std::vector<std::string> candidates;
     auto add = [&candidates](const std::string &text) {
@@ -157,9 +203,9 @@ std::vector<std::string> ConversionWorker::convert(Zenz &zenz, const ConversionR
             }
         }
     }
-    for (const auto &cand :
-         zenz.convert(toU8(reading), request.condition, request.numCandidates, cancelled)) {
-        add(cand.text);
+    for (const auto &text : convertWithDictionary(zenz, dictionary, toU8(reading), request.condition,
+                                                  request.numCandidates, cancelled)) {
+        add(text);
     }
     return candidates;
 }

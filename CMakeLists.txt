@@ -60,6 +60,7 @@ add_library(aster-core STATIC
   src/composer.cpp
   src/worker.cpp
   src/history.cpp
+  src/dictionary.cpp
 )
 target_include_directories(aster-core PUBLIC src)
 find_package(Threads REQUIRED)

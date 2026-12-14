@@ -510,4 +510,105 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
     return toU8(katakanaToHiragana(predicted));
 }
 
+std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &condition,
+                               const std::vector<std::string> &candidates,
+                               const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    const float none = -std::numeric_limits<float>::infinity();
+    std::vector<float> scores(candidates.size(), none);
+    if (!ctx_ || candidates.empty()) {
+        return scores;
+    }
+    std::vector<int> prompt = tokenize(buildPrompt(reading, condition), true);
+    const llama_token bos = llama_vocab_bos(vocab_);
+    if (bos != LLAMA_TOKEN_NULL && (prompt.empty() || prompt.front() != bos)) {
+        prompt.insert(prompt.begin(), bos);
+    }
+    const int promptLength = static_cast<int>(prompt.size());
+    const llama_token eos = llama_vocab_eos(vocab_);
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+
+    auto *mem = llama_get_memory(ctx_);
+    llama_memory_clear(mem, true);
+    {
+        std::vector<int> pos(prompt.size()), seq(prompt.size(), 0);
+        std::vector<bool> logits(prompt.size(), false);
+        for (size_t i = 0; i < prompt.size(); ++i) {
+            pos[i] = static_cast<int>(i);
+        }
+        logits.back() = true;
+        if (!decodeBatch(prompt, pos, seq, logits)) {
+            llama_memory_clear(mem, true);
+            return scores;
+        }
+    }
+    auto logSoftmax = [nVocab](const float *logits, int token) {
+        float maxLogit = logits[0];
+        for (int t = 1; t < nVocab; ++t) {
+            maxLogit = std::max(maxLogit, logits[t]);
+        }
+        double sum = 0.0;
+        for (int t = 0; t < nVocab; ++t) {
+            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+        }
+        return logits[token] - maxLogit - static_cast<float>(std::log(sum));
+    };
+    // Logits after the prompt, shared by every candidate's first token.
+    std::vector<float> promptLogits(llama_get_logits_ith(ctx_, promptLength - 1),
+                                    llama_get_logits_ith(ctx_, promptLength - 1) + nVocab);
+
+    // Evaluate candidates in groups, one KV sequence each (copied from the
+    // prompt in sequence 0).
+    const int group = std::max(1, nSeq_ - 1);
+    for (size_t start = 0; start < candidates.size(); start += group) {
+        if (cancelled && cancelled()) {
+            break;
+        }
+        const size_t end = std::min(candidates.size(), start + group);
+        std::vector<int> toks, pos, seq;
+        std::vector<bool> wantLogits;
+        std::vector<std::vector<int>> candTokens(end - start);
+        std::vector<int> firstIndex(end - start, -1);
+        for (size_t c = start; c < end; ++c) {
+            const int s = 1 + static_cast<int>(c - start);
+            llama_memory_seq_rm(mem, s, -1, -1);
+            llama_memory_seq_cp(mem, 0, s, -1, -1);
+            candTokens[c - start] = tokenize(candidates[c], false);
+            const auto &ct = candTokens[c - start];
+            if (ct.empty() || promptLength + static_cast<int>(ct.size()) >= options_.nCtx) {
+                continue;
+            }
+            firstIndex[c - start] = static_cast<int>(toks.size());
+            for (size_t i = 0; i < ct.size(); ++i) {
+                toks.push_back(ct[i]);
+                pos.push_back(promptLength + static_cast<int>(i));
+                seq.push_back(s);
+                wantLogits.push_back(true);
+            }
+        }
+        if (toks.empty() || !decodeBatch(toks, pos, seq, wantLogits)) {
+            continue;
+        }
+        for (size_t c = start; c < end; ++c) {
+            const auto &ct = candTokens[c - start];
+            const int first = firstIndex[c - start];
+            if (first < 0) {
+                continue;
+            }
+            // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(</s> | prompt t0..tn)
+            float lp = logSoftmax(promptLogits.data(), ct[0]);
+            for (size_t i = 1; i < ct.size(); ++i) {
+                lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1), ct[i]);
+            }
+            lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1), eos);
+            scores[c] = lp;
+        }
+        for (size_t c = start; c < end; ++c) {
+            llama_memory_seq_rm(mem, 1 + static_cast<int>(c - start), -1, -1);
+        }
+    }
+    llama_memory_clear(mem, true);
+    return scores;
+}
+
 } // namespace aster

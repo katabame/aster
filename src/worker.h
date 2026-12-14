@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dictionary.h"
 #include "zenz.h"
 
 #include <atomic>
@@ -60,8 +61,16 @@ public:
     void cancel();
 
     // Synchronous helper used by the worker (exposed for tests).
-    static std::vector<std::string> convert(Zenz &zenz, const ConversionRequest &request,
+    // `dictionary` may be null.
+    static std::vector<std::string> convert(Zenz &zenz, const Dictionary *dictionary,
+                                            const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {});
+    // Model results for `reading` merged with dictionary words of exactly that
+    // reading, all ranked by their zenz probability.
+    static std::vector<std::string> convertWithDictionary(
+        Zenz &zenz, const Dictionary *dictionary, const std::string &reading,
+        const ZenzCondition &condition, int numCandidates,
+        const std::function<bool()> &cancelled = {});
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {});
 
@@ -83,6 +92,7 @@ private:
 
     // Worker thread state.
     std::unique_ptr<Zenz> zenz_;
+    std::unique_ptr<Dictionary> dictionary_;
     uint64_t loadedGeneration_ = ~uint64_t{0};
     bool loadFailed_ = false;
 
