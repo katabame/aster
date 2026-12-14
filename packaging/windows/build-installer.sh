@@ -66,6 +66,7 @@ if [ -z "$iscc" ]; then
     iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
 fi
 echo "Packing..."
-"$iscc" /Q "/DAppVersion=$version" "/DSourceDir=$(cygpath -w "$stage")" \
-    "/DOutputDir=$(cygpath -w "$outdir")" "$(cygpath -w "$src/packaging/windows/aster.iss")"
+# "-" options: Git Bash rewrites arguments starting with "/" into paths.
+"$iscc" -Q "-DAppVersion=$version" "-DSourceDir=$(cygpath -w "$stage")" \
+    "-DOutputDir=$(cygpath -w "$outdir")" "$(cygpath -w "$src/packaging/windows/aster.iss")"
 ls -la "$outdir"

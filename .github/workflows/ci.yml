@@ -140,6 +140,14 @@ jobs:
           $dll = "$PWD\build\Release\aster.dll"
           $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "regsvr32 failed: $($p.ExitCode)"; exit 1 }
+          # The runner has only English: add Japanese with Aster as its keyboard.
+          $languages = Get-WinUserLanguageList
+          $languages.Add("ja-JP")
+          $ja = $languages[$languages.Count - 1]
+          $ja.InputMethodTips.Clear()
+          $ja.InputMethodTips.Add("0411:{6D5B09FA-2CFD-44E6-8561-8D5D699634C1}{10E2A7F2-2564-4E81-9EB0-30CC383D7ABC}")
+          Set-WinUserLanguageList $languages -Force
+          Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
           .\build\Release\aster-tip-test.exe
           $code = $LASTEXITCODE
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait

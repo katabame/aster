@@ -109,7 +109,18 @@ int main() {
     if (HMODULE input = LoadLibraryExW(L"input.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         if (auto install = reinterpret_cast<InstallLayoutOrTipFn>(
                 GetProcAddress(input, "InstallLayoutOrTip"))) {
-            install(tipSpec().c_str(), 0);
+            const BOOL ok = install(tipSpec().c_str(), 0);
+            std::cout << "InstallLayoutOrTip: " << (ok ? "ok" : "failed") << "\n";
+        }
+    }
+    {
+        ITfInputProcessorProfiles *legacy = nullptr;
+        if (SUCCEEDED(CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                       __uuidof(ITfInputProcessorProfiles),
+                                       reinterpret_cast<void **>(&legacy)))) {
+            const HRESULT enabled = legacy->EnableLanguageProfile(kClsid, kLangId, kProfile, TRUE);
+            std::printf("EnableLanguageProfile: 0x%08lx\n", static_cast<unsigned long>(enabled));
+            legacy->Release();
         }
     }
 
@@ -136,9 +147,16 @@ int main() {
         std::cerr << "no TSF profile manager\n";
         return 2;
     }
-    hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangId, kClsid, kProfile,
-                                   nullptr,
-                                   TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+    for (const DWORD flags : {DWORD{TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE},
+                              DWORD{TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE}, DWORD{0}}) {
+        hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangId, kClsid, kProfile,
+                                       nullptr, flags);
+        std::printf("ActivateProfile(flags 0x%08lx): 0x%08lx\n", static_cast<unsigned long>(flags),
+                    static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr)) {
+            break;
+        }
+    }
     if (FAILED(hr)) {
         std::fprintf(stderr, "ActivateProfile failed: 0x%08lx (is aster.dll registered?)\n",
                      static_cast<unsigned long>(hr));
