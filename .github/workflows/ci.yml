@@ -41,6 +41,8 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
+          # The workspace belongs to the runner user, not root in the container.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git init --object-format=sha256 -b main .
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
