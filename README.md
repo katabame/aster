@@ -16,13 +16,29 @@ Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は 
 - 変換範囲の伸縮（Shift+←/→）。後続の読みも含めて変換してから区切るため、文脈を考慮した部分変換になります
 - 辞書不要（モデルのみ）
 
-## 必要なもの
+## パッケージからインストール
+
+[Releases](https://github.com/katabame/aster/releases) から環境に合うパッケージを入れます（x86_64）。
+
+| ディストリビューション | ファイル | インストール |
+|---|---|---|
+| Fedora 45 | `fcitx5-aster-*.fc45.x86_64.rpm` | `sudo dnf install ./fcitx5-aster-*.rpm` |
+| Ubuntu 26.04 | `fcitx5-aster_*_ubuntu26.04_amd64.deb` | `sudo apt install ./fcitx5-aster_*.deb` |
+| Arch Linux | `fcitx5-aster-*-x86_64.pkg.tar.zst` | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
+
+インストール後に `aster-download-model` でモデルを取得し、`fcitx5 -rd` で Fcitx5 を再起動して、`fcitx5-configtool` で「Aster」を追加します。
+
+Ubuntu と Arch のパッケージは llama.cpp（b9840）を静的に組み込んでおり、AVX2 対応の CPU（Intel Haswell / AMD Excavator 以降）が必要です。Fedora のパッケージはシステムの llama-cpp を使います。
+
+## ソースからビルド
+
+### 必要なもの
 
 ```sh
 sudo dnf install cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
 ```
 
-## ビルドとインストール
+### ビルドとインストール
 
 ```sh
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
@@ -36,6 +52,17 @@ fcitx5 -rd                      # Fcitx5 を再起動
 アイコンが出ない場合は `sudo gtk-update-icon-cache -f /usr/share/icons/hicolor` を実行してください。
 
 その後 `fcitx5-configtool` で入力メソッド「Aster」を追加します。
+
+`-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。
+
+## リリース
+
+GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージをビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
+
+```sh
+podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
+  sh packaging/build-package.sh fedora 0.1.0 dist   # ubuntu:26.04 / archlinux:latest も同様
+```
 
 ## キー操作
 
