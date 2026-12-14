@@ -21,10 +21,17 @@ chmod 755 "$work"
 mkdir -p "$out"
 tarball="aster-${version}.tar.gz"
 
+# Source tarball of HEAD. The checkout may belong to another user than the
+# container's root, which git refuses without safe.directory.
+make_tarball() {
+    git config --global --add safe.directory "$src"
+    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$1/$tarball" HEAD
+}
+
 build_fedora() {
     dnf install -y --setopt=install_weak_deps=False \
         git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
-    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/$tarball" HEAD
+    make_tarball "$work"
     mkdir -p "$work/rpmbuild/SOURCES"
     cp "$work/$tarball" "$work/rpmbuild/SOURCES/"
     rpmbuild -bb \
@@ -41,7 +48,7 @@ build_ubuntu() {
         git ca-certificates cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
         libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
         libllama-dev
-    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/$tarball" HEAD
+    make_tarball "$work"
     tar -xzf "$work/$tarball" -C "$work"
     cmake -S "$work/aster-${version}" -B "$work/build" \
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}"
@@ -59,7 +66,7 @@ build_arch() {
     pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl
     id builder >/dev/null 2>&1 || useradd -m builder
     mkdir -p "$work/pkg"
-    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/pkg/$tarball" HEAD
+    make_tarball "$work/pkg"
     sed "s/^pkgver=.*/pkgver=${version}/" "$src/packaging/arch/PKGBUILD" > "$work/pkg/PKGBUILD"
     chown -R builder "$work/pkg"
     (cd "$work/pkg" && su builder -c "MAKEFLAGS=-j$(nproc) makepkg --noconfirm")
