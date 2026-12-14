@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace aster {
+
+// Conditions given to zenz-v3 along with the reading.
+struct ZenzCondition {
+    std::string profile;     // U+EE03 (v3)
+    std::string topic;       // U+EE04
+    std::string style;       // U+EE05
+    std::string preference;  // U+EE06
+    std::string leftContext; // U+EE02
+
+    bool operator==(const ZenzCondition &) const = default;
+};
+
+enum class RequestKind {
+    Conversion, // convert kana[0, length)
+    Prediction, // suggestions while typing: kana as typed plus predicted continuation
+};
+
+struct ConversionRequest {
+    uint64_t id = 0;
+    RequestKind kind = RequestKind::Conversion;
+    std::u32string kana;     // whole reading being composed
+    size_t length = 0;       // number of leading characters to convert
+    ZenzCondition condition;
+    int numCandidates = 6;
+    bool useHistory = true;  // consult the learned history (false in password fields)
+
+    bool operator==(const ConversionRequest &) const = default;
+};
+
+struct ConversionResult {
+    uint64_t id = 0;
+    RequestKind kind = RequestKind::Conversion;
+    std::u32string kana; // the request's reading
+    size_t length = 0;   // the request's length
+    bool modelAvailable = false;
+    std::vector<std::string> candidates; // model candidates for kana[0, length)
+    // Learned texts: for a conversion, those chosen before for kana[0, length),
+    // most recent first; for a prediction, those whose reading starts with kana.
+    std::vector<std::string> learned;
+
+    bool operator==(const ConversionResult &) const = default;
+};
+
+// Where conversions run: in-process (LocalBackend) or in another process (the
+// Windows conversion server). Results are delivered to the input session by
+// the platform glue, on the thread the session lives on.
+class Backend {
+public:
+    virtual ~Backend() = default;
+    // Starts a request; it supersedes the previous one, which may then never
+    // produce a result.
+    virtual void submit(ConversionRequest request) = 0;
+    // Drops any queued or running request.
+    virtual void cancel() = 0;
+    // Loads the model in the background if it is not loaded yet.
+    virtual void preload() = 0;
+    // Learns that `text` was committed for `reading`.
+    virtual void record(const std::string &reading, const std::string &text) = 0;
+};
+
+} // namespace aster

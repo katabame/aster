@@ -1,0 +1,688 @@
+#include "session.h"
+
+#include "kana.h"
+#include "utf8.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+
+namespace aster {
+
+namespace {
+
+constexpr size_t kHistoryLength = 40;
+
+// Request ids are unique within the process: sessions share the backend.
+uint64_t nextRequestId() {
+    static std::atomic<uint64_t> next{1};
+    return next++;
+}
+
+bool hasModifier(const Key &key) { return key.ctrl || key.alt; }
+
+// Printable ASCII typed without Ctrl/Alt (Shift allowed).
+char printableAscii(const Key &key) {
+    if (hasModifier(key) || key.sym != Key::Sym::Char) {
+        return 0;
+    }
+    return key.ch;
+}
+
+bool isCtrl(const Key &key, char letter) {
+    return key.ctrl && !key.alt && key.sym == Key::Sym::Char && key.ch == letter;
+}
+
+} // namespace
+
+std::string SessionView::preeditText() const {
+    std::string text;
+    for (const auto &segment : preedit) {
+        text += segment.text;
+    }
+    return text;
+}
+
+bool SessionView::operator==(const SessionView &other) const {
+    auto sameSegments = std::equal(
+        preedit.begin(), preedit.end(), other.preedit.begin(), other.preedit.end(),
+        [](const Segment &a, const Segment &b) {
+            return a.text == b.text && a.highlighted == b.highlighted;
+        });
+    auto sameCandidates = std::equal(
+        candidates.begin(), candidates.end(), other.candidates.begin(), other.candidates.end(),
+        [](const Candidate &a, const Candidate &b) {
+            return a.text == b.text && a.comment == b.comment;
+        });
+    return sameSegments && sameCandidates && cursor == other.cursor && aux == other.aux &&
+           conversion == other.conversion && selected == other.selected &&
+           pageSize == other.pageSize;
+}
+
+Session::Session(Backend &backend, SessionHost &host, const SessionConfig &config)
+    : backend_(backend), host_(host), config_(config) {}
+
+Session::~Session() {
+    if (pendingId_ != 0 || predictionId_ != 0) {
+        backend_.cancel();
+    }
+}
+
+bool Session::wantsKey(const Key &key) const {
+    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty()) {
+        return true; // everything goes to the input method while composing
+    }
+    if (hasModifier(key)) {
+        return false;
+    }
+    if (key.sym == Key::Sym::Space) {
+        return !key.shift && config_.fullWidthSpace;
+    }
+    return key.sym == Key::Sym::Char;
+}
+
+bool Session::processKey(const Key &key) {
+    if (pendingId_ != 0) {
+        // A conversion is running in the background.
+        if (key.sym == Key::Sym::Escape) {
+            cancelPending();
+            queuedKeys_.clear();
+            updateUI();
+        } else {
+            // Replay the key once the result arrives, so typing ahead behaves
+            // exactly as if the conversion had been instantaneous.
+            queuedKeys_.push_back(key);
+        }
+        return true;
+    }
+    return dispatchKey(key);
+}
+
+bool Session::dispatchKey(const Key &key) {
+    if (mode_ == Mode::Conversion) {
+        return handleConversionKey(key);
+    }
+    return handleInputKey(key);
+}
+
+void Session::replayQueuedKeys() {
+    while (!queuedKeys_.empty() && pendingId_ == 0) {
+        const Key key = queuedKeys_.front();
+        queuedKeys_.pop_front();
+        if (!dispatchKey(key)) {
+            // Not for us (e.g. Return after everything was committed).
+            host_.forwardKey(key);
+        }
+    }
+}
+
+void Session::reset() {
+    commitAll();
+    queuedKeys_.clear();
+}
+
+void Session::abandon() {
+    clear();
+    queuedKeys_.clear();
+    updateUI();
+}
+
+void Session::cancelPending() {
+    if (pendingId_ == 0) {
+        return;
+    }
+    backend_.cancel();
+    if (pendingId_ == predictionId_) {
+        predictionId_ = 0;
+        requestedKana_.clear();
+    }
+    pendingId_ = 0;
+    mode_ = Mode::Input;
+    candidates_.clear();
+}
+
+bool Session::onResult(ConversionResult &result) {
+    if (result.kind == RequestKind::Prediction) {
+        if (predictionId_ != result.id) {
+            return false;
+        }
+        predictionId_ = 0;
+        // Texts learned for readings starting with this one come first.
+        std::vector<std::string> suggestions;
+        const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 0));
+        for (auto *list : {&result.learned, &result.candidates}) {
+            for (auto &cand : *list) {
+                if (suggestions.size() < limit &&
+                    std::find(suggestions.begin(), suggestions.end(), cand) == suggestions.end()) {
+                    suggestions.push_back(std::move(cand));
+                }
+            }
+        }
+        suggestions_ = std::move(suggestions);
+        suggestionKana_ = std::move(result.kana);
+        if (pendingId_ == result.id) {
+            // Tab was pressed before the predictions arrived.
+            pendingId_ = 0;
+            selectSuggestions();
+            replayQueuedKeys();
+        } else {
+            updateUI();
+        }
+        return true;
+    }
+    if (pendingId_ != result.id) {
+        return false;
+    }
+    pendingId_ = 0;
+    // Model candidates first, then emoji, then the kana variants already listed.
+    std::vector<std::string> merged = std::move(result.candidates);
+    if (config_.enableEmoji) {
+        std::vector<std::string> keys = merged;
+        keys.insert(keys.end(), candidates_.begin(), candidates_.end());
+        for (auto &emoji : host_.lookupEmoji(keys)) {
+            if (std::find(merged.begin(), merged.end(), emoji) == merged.end()) {
+                emojiCandidates_.insert(emoji);
+                merged.push_back(std::move(emoji));
+            }
+        }
+    }
+    for (auto &variant : candidates_) {
+        if (std::find(merged.begin(), merged.end(), variant) == merged.end()) {
+            merged.push_back(std::move(variant));
+        }
+    }
+    if (!result.learned.empty()) {
+        // Candidates chosen before for this reading come first.
+        std::vector<std::string> ranked = result.learned;
+        for (auto &cand : merged) {
+            if (std::find(ranked.begin(), ranked.end(), cand) == ranked.end()) {
+                ranked.push_back(std::move(cand));
+            }
+        }
+        merged = std::move(ranked);
+    }
+    candidates_ = std::move(merged);
+    selected_ = 0;
+    updateUI();
+    replayQueuedKeys();
+    return true;
+}
+
+bool Session::canLearn() const { return config_.enableLearning && !host_.sensitive(); }
+
+void Session::learn(size_t length, const std::string &text) {
+    if (!canLearn() || pendingId_ != 0) {
+        return;
+    }
+    backend_.record(toU8(composer_.kana().substr(0, length)), text);
+}
+
+void Session::clearPrediction() {
+    if (predictionId_ != 0 && pendingId_ != predictionId_) {
+        backend_.cancel();
+    }
+    predictionId_ = 0;
+    requestedKana_.clear();
+    suggestions_.clear();
+    suggestionKana_.clear();
+}
+
+ZenzCondition Session::condition() {
+    ZenzCondition condition;
+    condition.profile = config_.profile;
+    if (config_.useContext) {
+        condition.leftContext = leftContext();
+    }
+    return condition;
+}
+
+void Session::requestPrediction() {
+    const std::u32string &kana = composer_.fixedKana();
+    if (!config_.enablePrediction || mode_ != Mode::Input || pendingId_ != 0 ||
+        kana.size() < 2) {
+        if (mode_ == Mode::Input && pendingId_ == 0) {
+            clearPrediction();
+        }
+        return;
+    }
+    if (kana == requestedKana_) {
+        return;
+    }
+    // Keep showing the previous suggestions while typing forward; drop them
+    // once they no longer fit what is being typed.
+    if (kana.compare(0, suggestionKana_.size(), suggestionKana_) != 0) {
+        suggestions_.clear();
+        suggestionKana_.clear();
+    }
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kind = RequestKind::Prediction;
+    request.kana = kana;
+    request.length = kana.size();
+    request.numCandidates = config_.numPredictions;
+    request.condition = condition();
+    request.useHistory = canLearn();
+    predictionId_ = request.id;
+    requestedKana_ = kana;
+    backend_.submit(std::move(request));
+}
+
+void Session::selectSuggestions() {
+    // Choosing a suggestion replaces the whole composition.
+    composer_.flush();
+    const std::u32string kana = composer_.kana();
+    std::vector<std::string> candidates = std::move(suggestions_);
+    const std::string hiragana = toU8(kana);
+    if (std::find(candidates.begin(), candidates.end(), hiragana) == candidates.end()) {
+        candidates.push_back(hiragana);
+    }
+    clearPrediction();
+    mode_ = Mode::Conversion;
+    candidates_ = std::move(candidates);
+    emojiCandidates_.clear();
+    selected_ = 0;
+    convLength_ = kana.size();
+    updateUI();
+}
+
+void Session::insertChar(char ch) {
+    // Shift+letter (an upper-case letter) starts an English word: letters are
+    // kept as typed until Space ends it.
+    if (std::isupper(static_cast<unsigned char>(ch))) {
+        composer_.setAlphaMode(true);
+    }
+    composer_.insert(ch);
+    updateUI();
+}
+
+bool Session::handleInputKey(const Key &key) {
+    auto &c = composer_;
+    using S = Key::Sym;
+
+    if (c.empty()) {
+        if (hasModifier(key)) {
+            return false;
+        }
+        if (key.sym == S::Space && !key.shift && config_.fullWidthSpace) {
+            commitText("　");
+            updateUI();
+            return true;
+        }
+        if (char ch = printableAscii(key)) {
+            insertChar(ch);
+            return true;
+        }
+        return false;
+    }
+
+    if (char ch = printableAscii(key)) {
+        insertChar(ch);
+        return true;
+    }
+    if (c.alphaMode() && key.sym == S::Space && !hasModifier(key)) {
+        if (key.shift) {
+            c.insertLiteral(U" "); // Shift+Space: a space inside English text
+        } else {
+            c.setAlphaMode(false); // Space ends the English word
+        }
+        updateUI();
+        return true;
+    }
+    if (hasModifier(key)) {
+        // Emacs-like shortcuts that are common in IMEs.
+        if (key.ctrl && !key.alt && key.sym == S::Char) {
+            switch (key.ch) {
+            case 'h': c.backspace(); break;
+            case 'a': c.moveHome(); break;
+            case 'e': c.moveEnd(); break;
+            case 'b': c.moveLeft(); break;
+            case 'f': c.moveRight(); break;
+            case 'm': commitAll(); return true;
+            default: return true;
+            }
+            if (c.empty()) {
+                clear();
+            }
+            updateUI();
+        }
+        return true;
+    }
+
+    switch (key.sym) {
+    case S::BackSpace: c.backspace(); break;
+    case S::Delete: c.del(); break;
+    case S::Left: c.moveLeft(); break;
+    case S::Right: c.moveRight(); break;
+    case S::Home: c.moveHome(); break;
+    case S::End: c.moveEnd(); break;
+    case S::Escape: clear(); break;
+    case S::Return: commitAll(); return true;
+    case S::Tab:
+    case S::Down:
+        if (config_.enablePrediction) {
+            if (!suggestions_.empty() && suggestionKana_ == c.fixedKana()) {
+                selectSuggestions();
+                return true;
+            }
+            if (predictionId_ != 0 && requestedKana_ == c.fixedKana()) {
+                // Wait for the running prediction; keys typed meanwhile are queued.
+                pendingId_ = predictionId_;
+                updateUI();
+                return true;
+            }
+        }
+        c.flush();
+        startConversion(c.kana().size());
+        return true;
+    case S::Space:
+    case S::Henkan:
+        c.flush();
+        startConversion(c.kana().size());
+        return true;
+    case S::F6: selectVariant(0); return true;
+    case S::F7: selectVariant(1); return true;
+    case S::F8: selectVariant(2); return true;
+    case S::F9: selectVariant(3); return true;
+    default: return true; // swallow other keys while composing
+    }
+    if (c.empty()) {
+        clear();
+    }
+    updateUI();
+    return true;
+}
+
+bool Session::handleConversionKey(const Key &key) {
+    using S = Key::Sym;
+    const int total = static_cast<int>(candidates_.size());
+    const int pageSize = std::max(config_.pageSize, 1);
+    const size_t kanaLength = composer_.kana().size();
+
+    if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
+        const int digit = ch - '1';
+        const int index = (selected_ / pageSize) * pageSize + digit;
+        if (index < total && digit < pageSize) {
+            selectCandidate(index);
+            return true;
+        }
+    }
+
+    if (key.shift && !hasModifier(key) && (key.sym == S::Left || key.sym == S::Right)) {
+        size_t length = convLength_;
+        if (key.sym == S::Left && length > 1) {
+            --length;
+        } else if (key.sym == S::Right && length < kanaLength) {
+            ++length;
+        }
+        if (length != convLength_) {
+            startConversion(length);
+        }
+        return true;
+    }
+
+    switch (key.sym) {
+    case S::Space:
+    case S::Henkan:
+    case S::Down:
+    case S::Tab:
+        if (total > 0) {
+            if (key.shift && key.sym != S::Down) {
+                selected_ = (selected_ + total - 1) % total;
+            } else {
+                selected_ = (selected_ + 1) % total;
+            }
+        }
+        updateUI();
+        return true;
+    case S::Up:
+        if (total > 0) {
+            selected_ = (selected_ + total - 1) % total;
+        }
+        updateUI();
+        return true;
+    case S::PageDown:
+        if (total > 0) {
+            selected_ = std::min(total - 1, (selected_ / pageSize + 1) * pageSize);
+        }
+        updateUI();
+        return true;
+    case S::PageUp:
+        if (total > 0) {
+            selected_ = std::max(0, (selected_ / pageSize - 1) * pageSize);
+        }
+        updateUI();
+        return true;
+    case S::Return:
+        commitSelected(true);
+        return true;
+    case S::Escape:
+    case S::BackSpace:
+        mode_ = Mode::Input;
+        candidates_.clear();
+        updateUI();
+        return true;
+    case S::Left:
+    case S::Right:
+        mode_ = Mode::Input;
+        candidates_.clear();
+        if (key.sym == S::Left) {
+            composer_.moveEnd();
+            composer_.moveLeft();
+        }
+        updateUI();
+        return true;
+    case S::F6: selectVariant(0); return true;
+    case S::F7: selectVariant(1); return true;
+    case S::F8: selectVariant(2); return true;
+    case S::F9: selectVariant(3); return true;
+    default:
+        break;
+    }
+
+    if (char ch = printableAscii(key)) {
+        // Typing during conversion: commit everything, then start new input.
+        commitAll();
+        insertChar(ch);
+        return true;
+    }
+    if (isCtrl(key, 'm')) {
+        commitSelected(true);
+    }
+    return true;
+}
+
+void Session::startConversion(size_t length, bool useModel) {
+    const std::u32string kana = composer_.kana();
+    if (kana.empty()) {
+        clear();
+        updateUI();
+        return;
+    }
+    length = std::clamp<size_t>(length, 1, kana.size());
+    composer_.setAlphaMode(false);
+    clearPrediction();
+    const std::u32string reading = kana.substr(0, length);
+
+    std::vector<std::string> candidates;
+    auto add = [&candidates](const std::string &text) {
+        if (!text.empty() &&
+            std::find(candidates.begin(), candidates.end(), text) == candidates.end()) {
+            candidates.push_back(text);
+        }
+    };
+    add(toU8(reading));
+    add(toU8(hiraganaToKatakana(reading)));
+    add(toU8(toHalfWidth(reading)));
+    add(toU8(toFullWidthAscii(reading)));
+
+    mode_ = Mode::Conversion;
+    candidates_ = std::move(candidates);
+    emojiCandidates_.clear();
+    selected_ = 0;
+    convLength_ = length;
+
+    if (useModel) {
+        ConversionRequest request;
+        request.id = nextRequestId();
+        request.kana = kana;
+        request.length = length;
+        request.numCandidates = config_.numCandidates;
+        request.condition = condition();
+        request.useHistory = canLearn();
+        pendingId_ = request.id;
+        backend_.submit(std::move(request));
+    }
+    updateUI();
+}
+
+void Session::selectVariant(int variant) {
+    if (mode_ != Mode::Conversion) {
+        composer_.flush();
+        startConversion(composer_.kana().size(), false);
+    }
+    const std::u32string reading = composer_.kana().substr(0, convLength_);
+    std::string target;
+    switch (variant) {
+    case 0: target = toU8(reading); break;
+    case 1: target = toU8(hiraganaToKatakana(reading)); break;
+    case 2: target = toU8(toHalfWidth(reading)); break;
+    default: target = toU8(toFullWidthAscii(reading)); break;
+    }
+    auto it = std::find(candidates_.begin(), candidates_.end(), target);
+    if (it == candidates_.end()) {
+        candidates_.push_back(target);
+        it = candidates_.end() - 1;
+    }
+    selected_ = static_cast<int>(it - candidates_.begin());
+    updateUI();
+}
+
+void Session::selectCandidate(int index) {
+    if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
+        index < static_cast<int>(suggestions_.size())) {
+        const std::string text = suggestions_[index];
+        clear();
+        commitText(text);
+        updateUI();
+        return;
+    }
+    if (mode_ != Mode::Conversion || pendingId_ != 0 || index < 0 ||
+        index >= static_cast<int>(candidates_.size())) {
+        return;
+    }
+    selected_ = index;
+    commitSelected(true);
+}
+
+void Session::commitSelected(bool continueRest) {
+    if (mode_ != Mode::Conversion || candidates_.empty()) {
+        commitAll();
+        return;
+    }
+    const std::string text = candidates_[selected_];
+    const size_t length = convLength_;
+    learn(length, text);
+    commitText(text);
+    composer_.eraseFront(length);
+    candidates_.clear();
+    mode_ = Mode::Input;
+    if (!composer_.empty() && continueRest) {
+        // Convert the remaining reading right away.
+        startConversion(composer_.kana().size());
+        return;
+    }
+    if (composer_.empty()) {
+        clear();
+    }
+    updateUI();
+}
+
+void Session::commitAll() {
+    std::string text;
+    if (mode_ == Mode::Conversion && !candidates_.empty()) {
+        learn(convLength_, candidates_[selected_]);
+        text = candidates_[selected_] + toU8(composer_.kana().substr(convLength_));
+    } else {
+        text = toU8(composer_.kana());
+    }
+    clear();
+    if (!text.empty()) {
+        commitText(text);
+    }
+    updateUI();
+}
+
+void Session::commitText(const std::string &text) {
+    host_.commit(text);
+    history_ += toU32(text);
+    if (history_.size() > kHistoryLength) {
+        history_.erase(0, history_.size() - kHistoryLength);
+    }
+}
+
+void Session::clear() {
+    cancelPending();
+    clearPrediction();
+    emojiCandidates_.clear();
+    composer_.clear();
+    candidates_.clear();
+    selected_ = 0;
+    convLength_ = 0;
+    mode_ = Mode::Input;
+}
+
+std::string Session::leftContext() {
+    if (auto text = host_.surroundingText()) {
+        const auto u32 = toU32(*text);
+        return toU8(u32.substr(u32.size() > kHistoryLength ? u32.size() - kHistoryLength : 0));
+    }
+    return toU8(history_);
+}
+
+void Session::updateUI() {
+    // Every change of the composition passes through here: keep the
+    // predictions in step with it.
+    requestPrediction();
+
+    SessionView view;
+    view.pageSize = std::max(config_.pageSize, 1);
+    if (mode_ == Mode::Conversion && !candidates_.empty()) {
+        const std::string &cand = candidates_[selected_];
+        view.preedit.push_back({cand, true});
+        if (const std::string rest = toU8(composer_.kana().substr(convLength_)); !rest.empty()) {
+            view.preedit.push_back({rest, false});
+        }
+        view.cursor = cand.size();
+        if (pendingId_ != 0) {
+            view.aux = "変換中…";
+        } else {
+            view.conversion = true;
+            view.selected = selected_;
+            for (const auto &c : candidates_) {
+                view.candidates.push_back({c, emojiCandidates_.count(c) ? "絵文字" : ""});
+            }
+            view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
+                       std::to_string(selected_ + 1) + "/" +
+                       std::to_string(candidates_.size()) + "]";
+        }
+    } else if (!composer_.empty()) {
+        view.aux = composer_.alphaMode() ? "英単語" : "";
+        if (pendingId_ != 0) {
+            // Tab was pressed and the predictions are still being computed.
+            view.aux = "変換中…";
+        } else if (!suggestions_.empty()) {
+            view.pageSize = std::max(config_.numPredictions, 1);
+            for (const auto &s : suggestions_) {
+                view.candidates.push_back({s, ""});
+            }
+            view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
+        }
+        const auto text = composer_.displayText();
+        view.preedit.push_back({toU8(text), false});
+        view.cursor =
+            toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
+    }
+    host_.update(view);
+}
+
+} // namespace aster

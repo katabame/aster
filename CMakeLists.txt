@@ -51,20 +51,27 @@ else()
   set(ASTER_LLAMA_TARGET PkgConfig::LLAMA)
 endif()
 
-# Converter core (no Fcitx dependency) -------------------------------------
-add_library(aster-core STATIC
+# Input logic (no model, no Fcitx): romaji, composition, the input session --
+add_library(aster-input STATIC
   src/utf8.cpp
   src/romaji.cpp
   src/kana.cpp
-  src/zenz.cpp
   src/composer.cpp
-  src/worker.cpp
   src/history.cpp
-  src/dictionary.cpp
+  src/session.cpp
 )
-target_include_directories(aster-core PUBLIC src)
+target_include_directories(aster-input PUBLIC src)
+
+# Converter core: zenz on llama.cpp ------------------------------------------
+add_library(aster-core STATIC
+  src/zenz.cpp
+  src/worker.cpp
+  src/dictionary.cpp
+  src/localbackend.cpp
+)
 find_package(Threads REQUIRED)
-target_link_libraries(aster-core PUBLIC ${ASTER_LLAMA_TARGET} Threads::Threads)
+target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
+target_compile_options(aster-input PRIVATE -Wall -Wextra)
 target_compile_options(aster-core PRIVATE -Wall -Wextra)
 
 # Command line tool for testing conversion ---------------------------------

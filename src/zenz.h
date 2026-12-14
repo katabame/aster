@@ -1,5 +1,7 @@
 #pragma once
 
+#include "request.h"
+
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,14 +21,8 @@ struct ZenzOptions {
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
     bool gpu = false;    // offload layers to the GPU if llama.cpp supports it
-};
 
-struct ZenzCondition {
-    std::string profile;     // U+EE03 (v3)
-    std::string topic;       // U+EE04
-    std::string style;       // U+EE05
-    std::string preference;  // U+EE06
-    std::string leftContext; // U+EE02
+    bool operator==(const ZenzOptions &) const = default;
 };
 
 struct ZenzCandidate {

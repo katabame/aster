@@ -126,6 +126,7 @@ void ConversionWorker::run() {
         result.id = id;
         result.kind = request->kind;
         result.kana = request->kana;
+        result.length = request->length;
         result.modelAvailable = ensureModel();
         if (result.modelAvailable && !cancelled()) {
             result.candidates = request->kind == RequestKind::Prediction

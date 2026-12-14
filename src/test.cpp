@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "history.h"
 #include "kana.h"
+#include "session.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -25,7 +26,192 @@ static std::string romaji(const std::string &in) {
     return aster::toU8(c.kana());
 }
 
+namespace {
+
+// Records what a Session asks of the backend and the platform.
+struct FakeBackend : aster::Backend {
+    std::vector<aster::ConversionRequest> submitted;
+    std::vector<std::pair<std::string, std::string>> recorded;
+    int cancels = 0;
+    void submit(aster::ConversionRequest request) override { submitted.push_back(request); }
+    void cancel() override { ++cancels; }
+    void preload() override {}
+    void record(const std::string &reading, const std::string &text) override {
+        recorded.emplace_back(reading, text);
+    }
+};
+
+struct FakeHost : aster::SessionHost {
+    std::string committed;
+    aster::SessionView view;
+    std::vector<aster::Key> forwarded;
+    bool isSensitive = false;
+    void commit(const std::string &text) override { committed += text; }
+    void update(const aster::SessionView &v) override { view = v; }
+    void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
+    bool sensitive() const override { return isSensitive; }
+};
+
+void typeKeys(aster::Session &session, const std::string &text) {
+    for (char ch : text) {
+        session.processKey(aster::Key::character(ch));
+    }
+}
+
+aster::ConversionResult resultFor(const aster::ConversionRequest &request,
+                                  std::vector<std::string> candidates,
+                                  std::vector<std::string> learned = {}) {
+    aster::ConversionResult result;
+    result.id = request.id;
+    result.kind = request.kind;
+    result.kana = request.kana;
+    result.length = request.length;
+    result.modelAvailable = true;
+    result.candidates = std::move(candidates);
+    result.learned = std::move(learned);
+    return result;
+}
+
+std::string candidateTexts(const aster::SessionView &view) {
+    std::string out;
+    for (const auto &c : view.candidates) out += c.text + ",";
+    return out;
+}
+
+void sessionTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "nihongo");
+        expect("session-preedit", host.view.preeditText(), "にほんご");
+        session.processKey(Key::special(S::Space));
+        expect("session-request", std::to_string(backend.submitted.size()), "1");
+        expect("session-request-kana", aster::toU8(backend.submitted[0].kana), "にほんご");
+        expect("session-pending", host.view.aux, "変換中…");
+        // Return typed before the result arrives is queued.
+        expect("session-queued", session.processKey(Key::special(S::Return)) ? "y" : "n", "y");
+        expect("session-not-committed-yet", host.committed, "");
+        auto result = resultFor(backend.submitted[0], {"日本語", "二本語"});
+        expect("session-result-taken", session.onResult(result) ? "y" : "n", "y");
+        expect("session-commit", host.committed, "日本語");
+        expect("session-learned", backend.recorded.size() == 1 ? backend.recorded[0].first + "=" +
+                                                                     backend.recorded[0].second
+                                                               : "",
+               "にほんご=日本語");
+        expect("session-empty", host.view.preeditText(), "");
+    }
+
+    {
+        // Candidates: model results, then kana variants; learned texts first.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kisha");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted[0], {"記者", "汽車"}, {"汽車"});
+        session.onResult(result);
+        expect("session-candidates", candidateTexts(host.view),
+               "汽車,記者,きしゃ,キシャ,ｷｼｬ,");
+        expect("session-highlight", host.view.preedit.size() == 1 && host.view.preedit[0].highlighted
+                                        ? "y" : "n", "y");
+        session.processKey(Key::special(S::Space)); // next candidate
+        expect("session-next", host.view.preeditText(), "記者");
+        session.processKey(Key::character('3'));
+        expect("session-digit", host.committed, "きしゃ");
+        // A result for another session is not taken.
+        auto stale = resultFor(backend.submitted[0], {"x"});
+        expect("session-stale", session.onResult(stale) ? "y" : "n", "n");
+    }
+
+    {
+        // Password fields: no history used or recorded.
+        FakeBackend backend;
+        FakeHost host;
+        host.isSensitive = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Space));
+        expect("session-sensitive-request", backend.submitted[0].useHistory ? "y" : "n", "n");
+        auto result = resultFor(backend.submitted[0], {"亜"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("session-sensitive-commit", host.committed, "亜");
+        expect("session-sensitive-record", std::to_string(backend.recorded.size()), "0");
+    }
+
+    {
+        // wantsKey agrees with processKey when nothing is being composed.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        std::vector<Key> keys = {Key::character('a'), Key::special(S::Space),
+                                 Key::special(S::Space, true), Key::special(S::Return),
+                                 Key::special(S::BackSpace), Key::special(S::Left),
+                                 Key::special(S::Other)};
+        Key ctrlC = Key::character('c');
+        ctrlC.ctrl = true;
+        keys.push_back(ctrlC);
+        for (const auto &key : keys) {
+            const bool wants = session.wantsKey(key);
+            const bool handled = session.processKey(key);
+            if (wants != handled) {
+                expect("session-wants-" + std::to_string(static_cast<int>(key.sym)),
+                       wants ? "wants" : "ignores", handled ? "wants" : "ignores");
+            }
+            session.reset();
+            host.committed.clear();
+        }
+        typeKeys(session, "a");
+        expect("session-wants-composing", session.wantsKey(ctrlC) ? "y" : "n", "y");
+    }
+
+    {
+        // Predictions: learned ones first, then the model's.
+        aster::SessionConfig predicting;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, predicting);
+        typeKeys(session, "arigato");
+        const auto &request = backend.submitted.back();
+        expect("prediction-kind", request.kind == aster::RequestKind::Prediction ? "y" : "n", "y");
+        expect("prediction-kana", aster::toU8(request.kana), "ありがと");
+        auto result = resultFor(request, {"ありがとう", "ありがとうございます"}, {"有難う"});
+        session.onResult(result);
+        expect("prediction-list", candidateTexts(host.view), "有難う,ありがとう,ありがとうございます,");
+        expect("prediction-unlabelled", host.view.conversion ? "y" : "n", "n");
+        session.processKey(Key::special(S::Tab));
+        expect("prediction-select", host.view.preeditText(), "有難う");
+        session.processKey(Key::special(S::Return));
+        expect("prediction-commit", host.committed, "有難う");
+    }
+
+    {
+        // A queued key that turns out not to be for the IME goes back to the app.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        session.processKey(Key::special(S::Return));
+        auto result = resultFor(backend.submitted[0], {"亜"});
+        session.onResult(result);
+        expect("forward-commit", host.committed, "亜");
+        expect("forward-key", host.forwarded.size() == 1 &&
+                                      host.forwarded[0].sym == S::Return ? "y" : "n", "y");
+    }
+}
+
+} // namespace
+
 int main() {
+    sessionTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");
     expect("n-end", romaji("hon"), "ほん");

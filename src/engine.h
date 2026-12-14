@@ -1,9 +1,7 @@
 #pragma once
 
-#include "composer.h"
-#include "history.h"
-#include "worker.h"
-#include "zenz.h"
+#include "localbackend.h"
+#include "session.h"
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
@@ -15,11 +13,8 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/instance.h>
 
-#include <cstdint>
-#include <deque>
 #include <memory>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace aster {
@@ -53,24 +48,29 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};);
 
-enum class Mode { Input, Conversion };
+class AsterEngine;
+
+// Connects a Session to one Fcitx input context.
+class FcitxHost : public SessionHost {
+public:
+    FcitxHost(AsterEngine *engine, fcitx::InputContext *ic) : engine_(engine), ic_(ic) {}
+
+    void commit(const std::string &text) override;
+    void update(const SessionView &view) override;
+    void forwardKey(const Key &key) override;
+    std::optional<std::string> surroundingText() override;
+    bool sensitive() const override;
+    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
+
+private:
+    AsterEngine *engine_;
+    fcitx::InputContext *ic_;
+};
 
 struct AsterState : public fcitx::InputContextProperty {
-    Composer composer;
-    Mode mode = Mode::Input;
-    std::vector<std::string> candidates;
-    std::unordered_set<std::string> emojiCandidates; // candidates that are emoji
-    int selected = 0;
-    size_t convLength = 0;  // number of kana characters being converted
-    std::u32string history; // recently committed text (fallback context)
-    uint64_t pendingId = 0; // id of the conversion running in the background
-    std::deque<fcitx::Key> queuedKeys; // keys typed while waiting for it
-
-    // Predictions shown while typing.
-    uint64_t predictionId = 0;        // running prediction request
-    std::u32string requestedKana;     // reading of the latest prediction request
-    std::vector<std::string> suggestions;
-    std::u32string suggestionKana;    // reading the suggestions were made for
+    AsterState(AsterEngine *engine, fcitx::InputContext *ic);
+    FcitxHost host;
+    Session session;
 };
 
 class AsterEngine : public fcitx::InputMethodEngineV2 {
@@ -89,50 +89,25 @@ public:
     void setConfig(const fcitx::RawConfig &config) override;
     void reloadConfig() override;
 
-    void selectCandidate(fcitx::InputContext *ic, int index);
+    AsterState *state(fcitx::InputContext *ic);
+    Backend &backend() { return *backend_; }
+    const SessionConfig &sessionConfig() const { return sessionConfig_; }
+    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
 
 private:
-    AsterState *state(fcitx::InputContext *ic);
-
-    bool dispatchKey(fcitx::InputContext *ic, AsterState *s, const fcitx::Key &key);
-    void replayQueuedKeys(fcitx::InputContext *ic, AsterState *s);
     void onResult(ConversionResult result);
-    void cancelPending(AsterState *s);
-    void requestPrediction(fcitx::InputContext *ic, AsterState *s);
-    void clearPrediction(AsterState *s);
-    void selectSuggestions(fcitx::InputContext *ic, AsterState *s);
-    void insertChar(fcitx::InputContext *ic, AsterState *s, const fcitx::Key &key, char ch);
-    bool handleInputKey(fcitx::InputContext *ic, AsterState *s, const fcitx::Key &key);
-    bool handleConversionKey(fcitx::InputContext *ic, AsterState *s, const fcitx::Key &key);
-
-    void startConversion(fcitx::InputContext *ic, AsterState *s, size_t length,
-                         bool useModel = true);
-    void selectVariant(fcitx::InputContext *ic, AsterState *s, int variant);
-    void commitSelected(fcitx::InputContext *ic, AsterState *s, bool continueRest);
-    void commitText(fcitx::InputContext *ic, AsterState *s, const std::string &text);
-    void commitAll(fcitx::InputContext *ic, AsterState *s);
-    void clear(AsterState *s);
-    void updateUI(fcitx::InputContext *ic, AsterState *s);
-
-    bool canLearn(fcitx::InputContext *ic) const;
-    void learn(fcitx::InputContext *ic, AsterState *s, size_t length, const std::string &text);
-    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
-    std::string leftContext(fcitx::InputContext *ic, AsterState *s) const;
-    std::string resolveModelPath() const;
+    void applyConfig();
     std::string resolveDataFile(const std::string &configured, const char *env,
                                 const std::string &fileName) const;
-    ZenzOptions makeOptions() const;
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
 
     fcitx::Instance *instance_;
     AsterConfig config_;
-    fcitx::FactoryFor<AsterState> factory_;
-    UserHistory history_;
-    std::string historyPath_;
+    SessionConfig sessionConfig_;
     fcitx::EventDispatcher dispatcher_;
-    std::unique_ptr<ConversionWorker> worker_;
-    uint64_t nextRequestId_ = 1;
+    std::unique_ptr<LocalBackend> backend_;
+    fcitx::FactoryFor<AsterState> factory_;
 };
 
 class AsterEngineFactory : public fcitx::AddonFactory {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dictionary.h"
+#include "request.h"
 #include "zenz.h"
 
 #include <atomic>
@@ -15,28 +16,6 @@
 #include <vector>
 
 namespace aster {
-
-enum class RequestKind {
-    Conversion, // convert kana[0, length)
-    Prediction, // suggestions while typing: kana as typed plus predicted continuation
-};
-
-struct ConversionRequest {
-    uint64_t id = 0;
-    RequestKind kind = RequestKind::Conversion;
-    std::u32string kana;     // whole reading being composed
-    size_t length = 0;       // number of leading characters to convert
-    ZenzCondition condition;
-    int numCandidates = 6;
-};
-
-struct ConversionResult {
-    uint64_t id = 0;
-    RequestKind kind = RequestKind::Conversion;
-    std::u32string kana; // the request's reading
-    bool modelAvailable = false;
-    std::vector<std::string> candidates; // model candidates for kana[0, length)
-};
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
 // submit() drops a queued request and stops the one being computed.
