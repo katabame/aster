@@ -1,0 +1,38 @@
+# Arch Linux has no llama.cpp package in its official repositories, so this
+# package builds a pinned llama.cpp release and links it statically.
+pkgname=fcitx5-aster
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
+arch=('x86_64')
+url="https://github.com/katabame/aster"
+license=('MIT')
+depends=('fcitx5' 'curl' 'gcc-libs' 'glibc')
+makedepends=('cmake' 'extra-cmake-modules')
+_llama=b9840
+source=("aster-${pkgver}.tar.gz"
+        "llama.cpp-${_llama}.tar.gz::https://github.com/ggml-org/llama.cpp/archive/refs/tags/${_llama}.tar.gz")
+sha256sums=('SKIP'
+            '6a786175a32873ec25ef66be623fca5d74636cf5128574e1caf6f1e13f43780d')
+
+build() {
+  cmake -S "aster-${pkgver}" -B build \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DASTER_VERSION="${pkgver}" \
+    -DASTER_BUNDLED_LLAMA=ON \
+    -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+    -DFETCHCONTENT_SOURCE_DIR_LLAMA="${srcdir}/llama.cpp-${_llama}"
+  cmake --build build
+}
+
+check() {
+  build/aster-test
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+  rm -rf "${pkgdir}/usr/share/doc/aster"
+  install -Dm644 "aster-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "aster-${pkgver}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

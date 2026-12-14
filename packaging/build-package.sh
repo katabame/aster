@@ -1,0 +1,76 @@
+#!/bin/sh
+# Builds a binary package of Aster inside a container of the target distro.
+#
+#   packaging/build-package.sh <fedora|ubuntu|arch> <version> <output-dir>
+#
+# Run it from a git checkout of Aster as root (it installs build
+# dependencies). The source tarball is made with `git archive HEAD`.
+set -eu
+
+distro=$1
+version=$2
+out=$(realpath -m "$3")
+
+case $version in
+*[!0-9A-Za-z.+~]* | "") echo "invalid version: $version" >&2; exit 2 ;;
+esac
+
+src=$(pwd)
+work=$(mktemp -d)
+chmod 755 "$work"
+mkdir -p "$out"
+tarball="aster-${version}.tar.gz"
+
+build_fedora() {
+    dnf install -y --setopt=install_weak_deps=False \
+        git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
+    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/$tarball" HEAD
+    mkdir -p "$work/rpmbuild/SOURCES"
+    cp "$work/$tarball" "$work/rpmbuild/SOURCES/"
+    rpmbuild -bb \
+        --define "_topdir $work/rpmbuild" \
+        --define "version_override ${version}" \
+        "$src/packaging/fedora/fcitx5-aster.spec"
+    cp "$work"/rpmbuild/RPMS/*/*.rpm "$out/"
+}
+
+build_ubuntu() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        git ca-certificates cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
+        libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
+        libllama-dev
+    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/$tarball" HEAD
+    tar -xzf "$work/$tarball" -C "$work"
+    cmake -S "$work/aster-${version}" -B "$work/build" \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}"
+    cmake --build "$work/build" -j"$(nproc)"
+    "$work/build/aster-test"
+    (cd "$work/build" && cpack -G DEB)
+    . /etc/os-release
+    for deb in "$work"/build/*.deb; do
+        name=$(basename "$deb" _amd64.deb)
+        cp "$deb" "$out/${name}_ubuntu${VERSION_ID}_amd64.deb"
+    done
+}
+
+build_arch() {
+    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl
+    id builder >/dev/null 2>&1 || useradd -m builder
+    mkdir -p "$work/pkg"
+    git -C "$src" archive --format=tar.gz --prefix="aster-${version}/" -o "$work/pkg/$tarball" HEAD
+    sed "s/^pkgver=.*/pkgver=${version}/" "$src/packaging/arch/PKGBUILD" > "$work/pkg/PKGBUILD"
+    chown -R builder "$work/pkg"
+    (cd "$work/pkg" && su builder -c "MAKEFLAGS=-j$(nproc) makepkg --noconfirm")
+    cp "$work"/pkg/*.pkg.tar.zst "$out/"
+}
+
+case $distro in
+fedora) build_fedora ;;
+ubuntu) build_ubuntu ;;
+arch) build_arch ;;
+*) echo "unknown distro: $distro" >&2; exit 2 ;;
+esac
+
+ls -l "$out"
