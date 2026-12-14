@@ -81,4 +81,77 @@ std::string toU8(char32_t c) {
     return out;
 }
 
+Utf8State checkUtf8(std::string_view s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len;
+        if (c < 0x80) {
+            len = 1;
+        } else if (c >= 0xC2 && c <= 0xDF) {
+            len = 2;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            len = 3;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            len = 4;
+        } else {
+            return Utf8State::Invalid;
+        }
+        for (size_t k = 1; k < len; ++k) {
+            if (i + k >= s.size()) {
+                return Utf8State::IncompleteTail;
+            }
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) {
+                return Utf8State::Invalid;
+            }
+        }
+        i += len;
+    }
+    return Utf8State::Valid;
+}
+
+bool incompleteTailRange(std::string_view s, char32_t *low, char32_t *high) {
+    // Find the lead byte of the last character.
+    size_t start = s.size();
+    while (start > 0 && s.size() - start < 4) {
+        --start;
+        if ((static_cast<unsigned char>(s[start]) & 0xC0) != 0x80) {
+            break;
+        }
+    }
+    if (start >= s.size()) {
+        return false;
+    }
+    const unsigned char lead = static_cast<unsigned char>(s[start]);
+    size_t len;
+    char32_t value;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        len = 2;
+        value = lead & 0x1F;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        len = 3;
+        value = lead & 0x0F;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        len = 4;
+        value = lead & 0x07;
+    } else {
+        return false;
+    }
+    const size_t have = s.size() - start;
+    if (have >= len) {
+        return false; // complete
+    }
+    for (size_t k = 1; k < have; ++k) {
+        value = (value << 6) | (static_cast<unsigned char>(s[start + k]) & 0x3F);
+    }
+    char32_t lo = value, hi = value;
+    for (size_t k = have; k < len; ++k) {
+        lo = (lo << 6) | 0x00;
+        hi = (hi << 6) | 0x3F;
+    }
+    *low = lo;
+    *high = hi;
+    return true;
+}
+
 } // namespace aster

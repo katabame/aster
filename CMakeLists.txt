@@ -23,6 +23,7 @@ add_library(aster-core STATIC
   src/zenz.cpp
   src/composer.cpp
   src/worker.cpp
+  src/history.cpp
 )
 target_include_directories(aster-core PUBLIC src)
 find_package(Threads REQUIRED)

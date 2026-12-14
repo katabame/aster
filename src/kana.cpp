@@ -144,6 +144,13 @@ bool isAscii(char32_t c) { return c > 0x20 && c < 0x7F; }
 
 } // namespace
 
+bool isEmoji(char32_t c) {
+    return (c >= 0x1F000 && c <= 0x1FFFF) || // pictographs, emoticons, flags, modifiers
+           (c >= 0x2700 && c <= 0x27BF) ||   // dingbats (✅ ❤ ...)
+           (c >= 0x2B00 && c <= 0x2BFF) ||   // ⭐ ⬆ ...
+           c == 0xFE0F || c == 0x200D || c == 0x20E3;
+}
+
 bool alignsWithReading(std::u32string_view output, std::u32string_view reading, bool complete) {
     const size_t n = reading.size();
     std::vector<char> positions(n + 1, 0), next(n + 1, 0);

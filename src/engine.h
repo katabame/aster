@@ -1,6 +1,7 @@
 #pragma once
 
 #include "composer.h"
+#include "history.h"
 #include "worker.h"
 #include "zenz.h"
 
@@ -43,6 +44,8 @@ FCITX_CONFIGURATION(
                                          "Show predictions while typing", true};
     fcitx::Option<int, fcitx::IntConstrain> numPredictions{
         this, "NumPredictions", "Number of predictions", 4, fcitx::IntConstrain(1, 9)};
+    fcitx::Option<bool> enableLearning{
+        this, "EnableLearning", "Learn chosen candidates (stored in ~/.local/share/aster)", true};
     fcitx::Option<bool> enableEmoji{this, "EnableEmoji",
                                     "Offer emoji for the reading in conversion", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
@@ -109,6 +112,8 @@ private:
     void clear(AsterState *s);
     void updateUI(fcitx::InputContext *ic, AsterState *s);
 
+    bool canLearn(fcitx::InputContext *ic) const;
+    void learn(fcitx::InputContext *ic, AsterState *s, size_t length, const std::string &text);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     std::string leftContext(fcitx::InputContext *ic, AsterState *s) const;
     std::string resolveModelPath() const;
@@ -119,6 +124,8 @@ private:
     fcitx::Instance *instance_;
     AsterConfig config_;
     fcitx::FactoryFor<AsterState> factory_;
+    UserHistory history_;
+    std::string historyPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<ConversionWorker> worker_;
     uint64_t nextRequestId_ = 1;

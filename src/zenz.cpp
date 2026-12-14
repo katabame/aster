@@ -300,7 +300,9 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             for (int t = 0; t < nVocab; ++t) {
                 ids[t] = t;
             }
-            const int k = std::min(beamWidth * 6, nVocab);
+            // Look further down the list than the beam width: the model may put
+            // most of its mass on outputs we reject (e.g. emoji for えもじ).
+            const int k = std::min(512, nVocab);
             std::partial_sort(ids.begin(), ids.begin() + k, ids.end(),
                               [logits](int a, int c) { return logits[a] > logits[c]; });
             int accepted = 0;
@@ -318,7 +320,20 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                     continue;
                 }
                 work.back() = token;
-                if (!alignsWithReading(toU32(detokenize(work)), readingKana, false)) {
+                const std::string partial = detokenize(work);
+                const auto state = checkUtf8(partial);
+                if (state == Utf8State::Invalid) {
+                    continue;
+                }
+                // A partial character that can only become an emoji (F0 9F ...).
+                if (char32_t lo, hi; state == Utf8State::IncompleteTail &&
+                                     incompleteTailRange(partial, &lo, &hi) && isEmoji(lo) &&
+                                     isEmoji(hi)) {
+                    continue;
+                }
+                const auto partial32 = toU32(partial);
+                if (std::any_of(partial32.begin(), partial32.end(), isEmoji) ||
+                    !alignsWithReading(partial32, readingKana, false)) {
                     continue;
                 }
                 expansions.push_back({b, token, lp});
@@ -347,7 +362,8 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                 const bool hasTag = std::any_of(u32.begin(), u32.end(), [](char32_t c) {
                     return c >= 0xEE00 && c <= 0xEEFF;
                 });
-                if (!text.empty() && !hasTag && alignsWithReading(u32, readingKana, true) &&
+                if (!text.empty() && !hasTag && checkUtf8(text) == Utf8State::Valid &&
+                    alignsWithReading(u32, readingKana, true) &&
                     seen.insert(text).second) {
                     if (restoreSpaces) {
                         // zenz sees spaces as U+3000; give back what was typed.

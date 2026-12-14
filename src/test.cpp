@@ -1,9 +1,11 @@
 // Minimal unit tests for the parts that do not need the model.
 #include "composer.h"
+#include "history.h"
 #include "kana.h"
 #include "utf8.h"
 #include "zenz.h"
 
+#include <filesystem>
 #include <iostream>
 
 static int failures = 0;
@@ -85,6 +87,44 @@ int main() {
     expect("align-english-kanji", align(U"林檎の", U"Appleの", true), "no");
     expect("align-english-prefix", align(U"App", U"Appleの", false), "yes");
     expect("align-space", align(U"New　York", U"New York", true), "yes");
+
+    auto utf8 = [](const std::string &s) {
+        switch (aster::checkUtf8(s)) {
+        case aster::Utf8State::Valid: return "valid";
+        case aster::Utf8State::IncompleteTail: return "incomplete";
+        default: return "invalid";
+        }
+    };
+    expect("utf8-valid", utf8("絵文字🐱"), "valid");
+    expect("utf8-tail", utf8(std::string("絵") + std::string("\xF0\x9F\x90")), "incomplete");
+    expect("utf8-invalid", utf8(std::string("\xF0\x9F") + "缶"), "invalid");
+    {
+        char32_t lo = 0, hi = 0;
+        const bool ok = aster::incompleteTailRange("\xF0\x9F", &lo, &hi);
+        expect("tail-range", ok && lo == 0x1F000 && hi == 0x1FFFF ? "ok" : "ng", "ok");
+        expect("tail-complete", aster::incompleteTailRange("猫", &lo, &hi) ? "yes" : "no", "no");
+    }
+    expect("emoji", aster::isEmoji(U'🐱') && !aster::isEmoji(U'絵') && !aster::isEmoji(U'★') ? "ok" : "ng", "ok");
+
+    {
+        aster::UserHistory h(3);
+        h.record("えもじ", "絵文字");
+        h.record("はし", "箸");
+        h.record("はし", "橋");
+        std::vector<std::string> cands = {"♥", "絵文字", "絵もじ"};
+        h.rerank("えもじ", cands);
+        expect("rerank", cands[0] + cands[1] + cands[2] + std::to_string(cands.size()), "絵文字♥絵もじ3");
+        expect("lookup-recent", h.lookup("はし").front(), "橋");
+        expect("predict", h.predict("えも", 5).empty() ? "" : h.predict("えも", 5).front(), "絵文字");
+        h.record("あ", "亜"); // evicts the oldest (えもじ)
+        expect("capacity", h.lookup("えもじ").empty() ? "evicted" : "kept", "evicted");
+        const std::string path = std::filesystem::temp_directory_path() / "aster-history-test.tsv";
+        h.save(path);
+        aster::UserHistory loaded;
+        loaded.load(path);
+        expect("load", loaded.lookup("はし").front() + loaded.lookup("あ").front(), "橋亜");
+        std::filesystem::remove(path);
+    }
 
     if (failures == 0) std::cout << "all tests passed\n";
     return failures == 0 ? 0 : 1;

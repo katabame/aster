@@ -87,6 +87,15 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             dispatcher_.schedule([error]() { FCITX_ERROR() << "aster: " << error; });
         });
     reloadConfig();
+
+    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+        historyPath_ = std::string(xdg) + "/aster/history.tsv";
+    } else if (const char *home = std::getenv("HOME")) {
+        historyPath_ = std::string(home) + "/.local/share/aster/history.tsv";
+    }
+    if (!historyPath_.empty()) {
+        history_.load(historyPath_);
+    }
 }
 
 AsterEngine::~AsterEngine() {
@@ -232,7 +241,17 @@ void AsterEngine::onResult(ConversionResult result) {
                 return true;
             }
             s->predictionId = 0;
-            s->suggestions = std::move(result.candidates);
+            std::vector<std::string> suggestions;
+            if (canLearn(ic)) {
+                suggestions = history_.predict(toU8(result.kana), *config_.numPredictions);
+            }
+            for (auto &cand : result.candidates) {
+                if (static_cast<int>(suggestions.size()) < *config_.numPredictions &&
+                    std::find(suggestions.begin(), suggestions.end(), cand) == suggestions.end()) {
+                    suggestions.push_back(std::move(cand));
+                }
+            }
+            s->suggestions = std::move(suggestions);
             s->suggestionKana = std::move(result.kana);
             if (s->pendingId == result.id) {
                 // Tab was pressed before the predictions arrived.
@@ -265,12 +284,33 @@ void AsterEngine::onResult(ConversionResult result) {
                 merged.push_back(std::move(variant));
             }
         }
+        if (canLearn(ic)) {
+            // Candidates chosen before for this reading come first.
+            history_.rerank(toU8(s->composer.kana().substr(0, s->convLength)), merged);
+        }
         s->candidates = std::move(merged);
         s->selected = 0;
         updateUI(ic, s);
         replayQueuedKeys(ic, s);
         return false;
     });
+}
+
+bool AsterEngine::canLearn(fcitx::InputContext *ic) const {
+    return *config_.enableLearning &&
+           !ic->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+}
+
+void AsterEngine::learn(fcitx::InputContext *ic, AsterState *s, size_t length,
+                        const std::string &text) {
+    if (!canLearn(ic) || s->pendingId != 0) {
+        return;
+    }
+    const std::string reading = toU8(s->composer.kana().substr(0, length));
+    history_.record(reading, text);
+    if (!historyPath_.empty() && !history_.save(historyPath_)) {
+        FCITX_WARN() << "aster: failed to save " << historyPath_;
+    }
 }
 
 std::vector<std::string> AsterEngine::lookupEmoji(const std::vector<std::string> &keys) {
@@ -662,6 +702,7 @@ void AsterEngine::commitSelected(fcitx::InputContext *ic, AsterState *s, bool co
     }
     const std::string text = s->candidates[s->selected];
     const size_t length = s->convLength;
+    learn(ic, s, length, text);
     commitText(ic, s, text);
     s->composer.eraseFront(length);
     s->candidates.clear();
@@ -680,6 +721,7 @@ void AsterEngine::commitSelected(fcitx::InputContext *ic, AsterState *s, bool co
 void AsterEngine::commitAll(fcitx::InputContext *ic, AsterState *s) {
     std::string text;
     if (s->mode == Mode::Conversion && !s->candidates.empty()) {
+        learn(ic, s, s->convLength, s->candidates[s->selected]);
         text = s->candidates[s->selected] + toU8(s->composer.kana().substr(s->convLength));
     } else {
         text = toU8(s->composer.kana());

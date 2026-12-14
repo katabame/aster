@@ -230,7 +230,50 @@ void setup(TestRunner &t) {
         all->candidateFromAll(emojiIndex).select(ic);
         return true;
     });
-    // 12. Keys pass through when nothing is being composed.
+    // 12. Learning: えもじ → choose 絵文字 (not the first candidate) ...
+    t.steps.push_back(step([=] {
+        typeString(f, u, "emoji");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all);
+        FCITX_ASSERT(all->candidateFromAll(0).text().toString() != "絵文字")
+            << "絵文字 is already first; the learning test would prove nothing";
+        for (int i = 0; i < all->totalSize(); ++i) {
+            if (all->candidateFromAll(i).text().toString() == "絵文字") {
+                expect("絵文字");
+                all->candidateFromAll(i).select(ic);
+                return true;
+            }
+        }
+        FCITX_ASSERT(false) << "絵文字 not among the candidates of えもじ";
+        return true;
+    });
+    // ... the next time it comes first,
+    t.steps.push_back(step([=] {
+        typeString(f, u, "emoji");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == "絵文字");
+        expect("絵文字");
+        key(f, u, "Return");
+        return true;
+    });
+    // ... and it is predicted from its beginning.
+    t.steps.push_back(step([=] { typeString(f, u, "emo"); }));
+    t.steps.push_back([ic = t.ic] { return ic->inputPanel().candidateList() != nullptr; });
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all->candidateFromAll(0).text().toString() == "絵文字");
+        expect("絵文字");
+        key(f, u, "Tab");
+        key(f, u, "Return");
+        return true;
+    });
+    // 13. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -241,6 +284,7 @@ void setup(TestRunner &t) {
 int main() {
     // Keep the user's real Fcitx configuration untouched.
     const auto tmp = std::filesystem::temp_directory_path() / "aster-fcitx-test";
+    std::filesystem::remove_all(tmp); // start without learned history
     std::filesystem::create_directories(tmp);
     if (!std::getenv("ASTER_MODEL")) {
         if (const char *home = std::getenv("HOME")) {

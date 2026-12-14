@@ -6,6 +6,7 @@ Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は 
 
 - ローマ字かな入力（促音・撥音・拗音・記号）
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
+- 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を引く）
 - Shift+英字で英単語入力（変換後も綴りをそのまま保持）
 - zenz-v3.1 によるニューラルかな漢字変換（ビームサーチで複数候補）
@@ -63,6 +64,7 @@ fcitx5 -rd                      # Fcitx5 を再起動
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
+- `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
 - `EnableEmoji`: 変換候補に絵文字を含めるか
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
