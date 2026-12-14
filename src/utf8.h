@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -22,5 +23,11 @@ Utf8State checkUtf8(std::string_view s);
 // that character can still become. Returns false when the string does not
 // end in an incomplete character.
 bool incompleteTailRange(std::string_view s, char32_t *low, char32_t *high);
+
+// A filesystem path from UTF-8 (on Windows, narrow paths are in the ANSI
+// code page, which cannot hold every file name).
+inline std::filesystem::path pathFromUtf8(const std::string &utf8) {
+    return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
 
 } // namespace aster

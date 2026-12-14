@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MODEL_URL: https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/main/ggml-model-Q5_K_M.gguf
+  MODEL_URL: https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/ddf6e44b2e05ab7ea9a3e31559c5e7948761365c/ggml-model-Q5_K_M.gguf
   MODEL_PATH: /tmp/aster-model/zenz-v3.1-small.gguf
 
 jobs:
@@ -84,3 +84,67 @@ jobs:
         env:
           ASTER_MODEL: ${{ env.MODEL_PATH }}
         run: ./build/aster-cli -r kyouhaiitenkidesune
+
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      WIN_MODEL_DIR: ${{ github.workspace }}/../aster-model
+    steps:
+      # actions/checkout cannot hold this SHA-256 repository (see above).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Cache zenz model
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.WIN_MODEL_DIR }}
+          key: zenz-v3.1-small-Q5_K_M-windows
+
+      - name: Download zenz model
+        run: |
+          mkdir -p "$WIN_MODEL_DIR"
+          model="$WIN_MODEL_DIR/zenz-v3.1-small.gguf"
+          [ -s "$model" ] || curl -fL --retry 3 -o "$model" "$MODEL_URL"
+          ls -l "$model"
+          echo "ASTER_MODEL=$(cygpath -w "$model")" >> "$GITHUB_ENV"
+
+      - name: Build (64-bit)
+        run: |
+          cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON
+          cmake --build build --config Release --parallel
+
+      - name: Build the text service (32-bit)
+        run: |
+          cmake -S . -B build32 -A Win32 -DASTER_TIP_ONLY=ON
+          cmake --build build32 --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # Registers the DLL with TSF and types into a RichEdit through it.
+      - name: Test the text service
+        shell: pwsh
+        run: |
+          $dll = "$PWD\build\Release\aster.dll"
+          $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "regsvr32 failed: $($p.ExitCode)"; exit 1 }
+          .\build\Release\aster-tip-test.exe
+          $code = $LASTEXITCODE
+          Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
+          exit $code
+
+      - name: Show logs
+        if: always()
+        run: cat "$LOCALAPPDATA"/Aster/*.log 2>/dev/null || true

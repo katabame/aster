@@ -36,6 +36,9 @@ private:
 
     const char *data_ = nullptr;
     size_t size_ = 0;
+#ifdef _WIN32
+    void *mapping_ = nullptr; // HANDLE of the file mapping
+#endif
 };
 
 } // namespace aster

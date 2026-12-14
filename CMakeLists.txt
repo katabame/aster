@@ -11,12 +11,42 @@ endif()
 
 include(GNUInstallDirs)
 
-option(ASTER_BUILD_FCITX "Build the Fcitx5 addon" ON)
+if(WIN32)
+  set(ASTER_FCITX_DEFAULT OFF)
+else()
+  set(ASTER_FCITX_DEFAULT ON)
+endif()
+option(ASTER_BUILD_FCITX "Build the Fcitx5 addon" ${ASTER_FCITX_DEFAULT})
+option(ASTER_BUILD_WINDOWS "Build the Windows text service and conversion server" ${WIN32})
+option(ASTER_TIP_ONLY
+  "Build only the Windows text service DLL, without llama.cpp (for the 32-bit DLL)" OFF)
+
+if(WIN32)
+  add_compile_definitions(UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+  if(MSVC)
+    add_compile_options(/utf-8 /EHsc /permissive-)
+    # The DLL is loaded into every application: no Visual C++ runtime DLLs.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  else()
+    add_link_options(-static -static-libgcc -static-libstdc++)
+  endif()
+endif()
+if(MSVC)
+  set(ASTER_WARNINGS /W3)
+elseif(WIN32)
+  # Win32 structures are routinely initialized as {sizeof(x)}, and
+  # GetProcAddress results are cast to function types.
+  set(ASTER_WARNINGS -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type)
+else()
+  set(ASTER_WARNINGS -Wall -Wextra)
+endif()
 
 option(ASTER_BUNDLED_LLAMA
   "Build llama.cpp from source and link it statically (for systems without a llama.cpp package)" OFF)
 
-if(ASTER_BUNDLED_LLAMA)
+if(ASTER_TIP_ONLY)
+  # No converter in this build.
+elseif(ASTER_BUNDLED_LLAMA)
   include(FetchContent)
   # Pinned llama.cpp release. Packagers can provide the extracted source with
   # -DFETCHCONTENT_SOURCE_DIR_LLAMA=<dir> to avoid network access.
@@ -38,6 +68,10 @@ if(ASTER_BUNDLED_LLAMA)
   # ggml would otherwise drop every SIMD extension when SOURCE_DATE_EPOCH is
   # set (as makepkg does), making conversion about 8 times slower.
   set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+  if(WIN32)
+    # OpenMP would need vcomp140.dll / libgomp next to the server.
+    set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+  endif()
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
       set(GGML_${ext} ON CACHE BOOL "" FORCE)
@@ -59,30 +93,89 @@ add_library(aster-input STATIC
   src/composer.cpp
   src/history.cpp
   src/session.cpp
+  src/dictionary.cpp
+  src/protocol.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 
-# Converter core: zenz on llama.cpp ------------------------------------------
-add_library(aster-core STATIC
-  src/zenz.cpp
-  src/worker.cpp
-  src/dictionary.cpp
-  src/localbackend.cpp
-)
+target_compile_options(aster-input PRIVATE ${ASTER_WARNINGS})
 find_package(Threads REQUIRED)
-target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
-target_compile_options(aster-input PRIVATE -Wall -Wextra)
-target_compile_options(aster-core PRIVATE -Wall -Wextra)
-
-# Command line tool for testing conversion ---------------------------------
-add_executable(aster-cli src/cli.cpp)
-target_link_libraries(aster-cli PRIVATE aster-core)
-
-# Unit tests -----------------------------------------------------------------
 enable_testing()
-add_executable(aster-test src/test.cpp)
-target_link_libraries(aster-test PRIVATE aster-core)
-add_test(NAME aster-test COMMAND aster-test)
+
+if(NOT ASTER_TIP_ONLY)
+  # Converter core: zenz on llama.cpp ----------------------------------------
+  add_library(aster-core STATIC
+    src/zenz.cpp
+    src/worker.cpp
+    src/localbackend.cpp
+  )
+  target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
+  target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})
+
+  # Command line tool for testing conversion -------------------------------
+  add_executable(aster-cli src/cli.cpp)
+  target_link_libraries(aster-cli PRIVATE aster-core)
+
+  # Unit tests ---------------------------------------------------------------
+  add_executable(aster-test src/test.cpp)
+  target_link_libraries(aster-test PRIVATE aster-core)
+  add_test(NAME aster-test COMMAND aster-test)
+endif()
+
+# Windows: TSF text service (DLL) and conversion server --------------------
+if(ASTER_BUILD_WINDOWS)
+  set(ASTER_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/windows/aster.ico")
+  function(aster_version_resource target type description name)
+    set(ASTER_RC_FILETYPE ${type})
+    set(ASTER_RC_DESCRIPTION ${description})
+    set(ASTER_RC_NAME ${name})
+    configure_file(windows/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc @ONLY)
+    target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc)
+    target_include_directories(${target} PRIVATE windows/tip)
+  endfunction()
+
+  add_library(aster-win STATIC
+    windows/common.cpp
+    windows/pipe.cpp
+    windows/pipebackend.cpp
+  )
+  target_include_directories(aster-win PUBLIC windows)
+  target_link_libraries(aster-win PUBLIC aster-input Threads::Threads
+    advapi32 ole32 oleaut32 shell32 user32)
+  target_compile_options(aster-win PRIVATE ${ASTER_WARNINGS})
+
+  add_library(aster-tip SHARED
+    windows/tip/dllmain.cpp
+    windows/tip/register.cpp
+    windows/tip/textservice.cpp
+    windows/tip/candidatewindow.cpp
+    windows/tip/displayattr.cpp
+    windows/tip/langbar.cpp
+    windows/tip/aster.def
+  )
+  aster_version_resource(aster-tip VFT_DLL "Aster Japanese input method" aster.dll)
+  target_link_libraries(aster-tip PRIVATE aster-win gdi32 imm32)
+  target_compile_options(aster-tip PRIVATE ${ASTER_WARNINGS})
+  set_target_properties(aster-tip PROPERTIES OUTPUT_NAME aster PREFIX "")
+
+  if(NOT ASTER_TIP_ONLY)
+    add_executable(aster-server WIN32 windows/server.cpp)
+    aster_version_resource(aster-server VFT_APP "Aster conversion server" aster-server.exe)
+    target_link_libraries(aster-server PRIVATE aster-core aster-win)
+    target_compile_options(aster-server PRIVATE ${ASTER_WARNINGS})
+
+    # Talks to a running aster-server through the pipe.
+    add_executable(aster-win-test windows/test.cpp)
+    target_link_libraries(aster-win-test PRIVATE aster-win)
+    add_test(NAME aster-win-test
+             COMMAND aster-win-test $<TARGET_FILE:aster-server>)
+
+    # Types into a window through the registered text service (needs
+    # regsvr32 aster.dll and an interactive desktop: run explicitly).
+    add_executable(aster-tip-test windows/tiptest.cpp)
+    target_link_libraries(aster-tip-test PRIVATE aster-win)
+  endif()
+endif()
 
 # Fcitx5 addon ---------------------------------------------------------------
 if(ASTER_BUILD_FCITX)
@@ -91,7 +184,7 @@ if(ASTER_BUILD_FCITX)
 
   add_library(aster MODULE src/engine.cpp)
   target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Emoji)
-  target_compile_options(aster PRIVATE -Wall -Wextra)
+  target_compile_options(aster PRIVATE ${ASTER_WARNINGS})
   set_target_properties(aster PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/addon-lib)
 
@@ -121,10 +214,12 @@ if(ASTER_BUILD_FCITX)
   endif()
 endif()
 
-install(TARGETS aster-cli DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(PROGRAMS scripts/download-model.sh
-        DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
-install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+if(NOT WIN32)
+  install(TARGETS aster-cli DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(PROGRAMS scripts/download-model.sh
+          DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
+  install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+endif()
 
 # Debian / Ubuntu package (cpack -G DEB) ------------------------------------
 set(CPACK_PACKAGE_NAME "fcitx5-aster")

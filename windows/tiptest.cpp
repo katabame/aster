@@ -1,0 +1,236 @@
+// aster-tip-test: types into a text box through the registered Aster text
+// service (TSF) and checks what gets committed.
+//
+// Needs: regsvr32 aster.dll (as administrator), aster-server.exe next to the
+// DLL, and the model (data\ next to the server, or $ASTER_MODEL). Runs a
+// private server and history so that it does not touch the user's.
+
+#include "common.h"
+
+#include <windows.h>
+#include "tsfcompat.h"
+#include <richedit.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+using namespace aster::win;
+
+namespace {
+
+int failures = 0;
+
+void pump(DWORD ms) {
+    const ULONGLONG end = GetTickCount64() + ms;
+    do {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+    } while (GetTickCount64() < end);
+}
+
+std::wstring text(HWND edit) {
+    const int n = GetWindowTextLengthW(edit);
+    std::wstring s(static_cast<size_t>(n) + 1, L'\0');
+    GetWindowTextW(edit, s.data(), n + 1);
+    s.resize(static_cast<size_t>(n));
+    return s;
+}
+
+class Typist {
+public:
+    explicit Typist(ITfKeystrokeMgr *keystrokes) : keystrokes_(keystrokes) {}
+
+    // Returns whether the input method took the key.
+    bool key(WPARAM vk) {
+        const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
+        BOOL eaten = FALSE;
+        keystrokes_->KeyDown(vk, 1 | (scan << 16), &eaten);
+        BOOL ignored = FALSE;
+        keystrokes_->KeyUp(vk, 1 | (scan << 16) | (1LL << 30) | (1LL << 31), &ignored);
+        pump(20);
+        return eaten != FALSE;
+    }
+    void type(const char *ascii) {
+        for (const char *p = ascii; *p; ++p) {
+            key(static_cast<WPARAM>(LOBYTE(VkKeyScanW(static_cast<wchar_t>(*p)))));
+        }
+    }
+
+private:
+    ITfKeystrokeMgr *keystrokes_;
+};
+
+bool waitForText(HWND edit, const std::wstring &want, DWORD ms) {
+    const ULONGLONG end = GetTickCount64() + ms;
+    while (GetTickCount64() < end) {
+        if (text(edit) == want) {
+            return true;
+        }
+        pump(50);
+    }
+    return text(edit) == want;
+}
+
+void check(const char *name, HWND edit, const std::wstring &want, DWORD ms = 30000) {
+    if (!waitForText(edit, want, ms)) {
+        std::cerr << "FAIL " << name << ": got '" << narrow(text(edit)) << "' want '"
+                  << narrow(want) << "'\n";
+        ++failures;
+    } else {
+        std::cout << "ok   " << name << ": " << narrow(want) << "\n";
+    }
+}
+
+void clear(HWND edit) {
+    SetWindowTextW(edit, L"");
+    pump(50);
+}
+
+using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
+
+} // namespace
+
+int main() {
+    SetEnvironmentVariableW(L"ASTER_INSTANCE",
+                            (L"tiptest" + std::to_wstring(GetCurrentProcessId())).c_str());
+    const auto history = std::filesystem::temp_directory_path() / "aster-tip-test-history.tsv";
+    std::filesystem::remove(history);
+    SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    // TSF only activates input methods that are in the user's list.
+    if (HMODULE input = LoadLibraryExW(L"input.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        if (auto install = reinterpret_cast<InstallLayoutOrTipFn>(
+                GetProcAddress(input, "InstallLayoutOrTip"))) {
+            install(tipSpec().c_str(), 0);
+        }
+    }
+
+    LoadLibraryW(L"msftedit.dll");
+    HWND window = CreateWindowExW(0, L"STATIC", L"aster-tip-test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                  100, 100, 600, 200, nullptr, nullptr, nullptr, nullptr);
+    HWND edit = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE, 10,
+                                10, 560, 120, window, nullptr, nullptr, nullptr);
+    if (!window || !edit) {
+        std::cerr << "cannot create the test window\n";
+        return 2;
+    }
+    // RichEdit talks to TSF directly when asked to.
+    SendMessageW(edit, EM_SETEDITSTYLE, SES_USECTF, SES_USECTF);
+    SetForegroundWindow(window);
+    SetFocus(edit);
+    pump(300);
+
+    ITfInputProcessorProfileMgr *profiles = nullptr;
+    HRESULT hr = CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                  __uuidof(ITfInputProcessorProfileMgr),
+                                  reinterpret_cast<void **>(&profiles));
+    if (FAILED(hr)) {
+        std::cerr << "no TSF profile manager\n";
+        return 2;
+    }
+    hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangId, kClsid, kProfile,
+                                   nullptr,
+                                   TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "ActivateProfile failed: 0x%08lx (is aster.dll registered?)\n",
+                     static_cast<unsigned long>(hr));
+        return 2;
+    }
+    pump(500);
+    TF_INPUTPROCESSORPROFILE active{};
+    const GUID keyboard = kCatTipKeyboard;
+    if (FAILED(profiles->GetActiveProfile(keyboard, &active)) ||
+        !IsEqualCLSID(active.clsid, kClsid)) {
+        std::cerr << "Aster is not the active input method\n";
+        return 2;
+    }
+    std::cout << "Aster is active\n";
+
+    ITfThreadMgr *threadMgr = nullptr;
+    ITfKeystrokeMgr *keystrokes = nullptr;
+    if (FAILED(CoCreateInstance(kClsidThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                __uuidof(ITfThreadMgr), reinterpret_cast<void **>(&threadMgr))) ||
+        FAILED(threadMgr->QueryInterface(__uuidof(ITfKeystrokeMgr),
+                                         reinterpret_cast<void **>(&keystrokes)))) {
+        std::cerr << "no TSF keystroke manager\n";
+        return 2;
+    }
+    Typist typist(keystrokes);
+
+    // Composition shows in the text box while typing.
+    typist.type("nihongo");
+    check("composition", edit, L"にほんご", 5000);
+    // Space converts (in the background); Return, typed before the result
+    // arrives, waits for it and commits.
+    typist.key(VK_SPACE);
+    typist.key(VK_RETURN);
+    check("convert", edit, L"日本語");
+
+    // A whole sentence.
+    clear(edit);
+    typist.type("kyouhaiitenkidesune");
+    typist.key(VK_SPACE);
+    typist.key(VK_RETURN);
+    check("sentence", edit, L"今日はいい天気ですね");
+
+    // Escape drops the composition.
+    clear(edit);
+    typist.type("aiu");
+    typist.key(VK_ESCAPE);
+    check("escape", edit, L"", 3000);
+
+    // F7: katakana.
+    clear(edit);
+    typist.type("asutaa");
+    typist.key(VK_F7);
+    typist.key(VK_RETURN);
+    check("katakana", edit, L"アスター", 5000);
+
+    // 半角/全角 turns the input method off: keys go to the application.
+    clear(edit);
+    const bool tookToggle = typist.key(VK_KANJI);
+    pump(200);
+    const bool tookLetter = typist.key('A');
+    if (!tookToggle || tookLetter) {
+        std::cerr << "FAIL toggle: the toggle key " << (tookToggle ? "was" : "was not")
+                  << " taken, a letter " << (tookLetter ? "was" : "was not")
+                  << " taken while off\n";
+        ++failures;
+    } else {
+        std::cout << "ok   toggle: off\n";
+    }
+    typist.key(VK_KANJI);
+    pump(200);
+    typist.type("a");
+    typist.key(VK_RETURN);
+    check("toggle back on", edit, L"あ", 5000);
+
+    keystrokes->Release();
+    threadMgr->Release();
+    profiles->Release();
+    DestroyWindow(window);
+    pump(100);
+    CoUninitialize();
+
+    // Stop the private server.
+    if (HANDLE event =
+            OpenEventW(EVENT_MODIFY_STATE, FALSE, serverShutdownEventName().c_str())) {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+    std::filesystem::remove(history);
+
+    if (failures == 0) {
+        std::cout << "all tests passed\n";
+        return 0;
+    }
+    return 1;
+}

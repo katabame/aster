@@ -1,15 +1,61 @@
 #include "dictionary.h"
 
+#include "utf8.h"
+
 #include <charconv>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace aster {
 
 Dictionary::~Dictionary() { unload(); }
 
+#ifdef _WIN32
+void Dictionary::unload() {
+    if (data_) {
+        UnmapViewOfFile(data_);
+        data_ = nullptr;
+        size_ = 0;
+    }
+    if (mapping_) {
+        CloseHandle(mapping_);
+        mapping_ = nullptr;
+    }
+}
+
+bool Dictionary::load(const std::string &path) {
+    unload();
+    HANDLE file = CreateFileW(pathFromUtf8(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
+        CloseHandle(file);
+        return false;
+    }
+    mapping_ = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (!mapping_) {
+        return false;
+    }
+    data_ = static_cast<const char *>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, 0));
+    if (!data_) {
+        unload();
+        return false;
+    }
+    size_ = static_cast<size_t>(size.QuadPart);
+    return true;
+}
+#else
 void Dictionary::unload() {
     if (data_) {
         munmap(const_cast<char *>(data_), size_);
@@ -38,6 +84,7 @@ bool Dictionary::load(const std::string &path) {
     size_ = static_cast<size_t>(st.st_size);
     return true;
 }
+#endif
 
 size_t Dictionary::lineStart(size_t pos) const {
     while (pos > 0 && data_[pos - 1] != '\n') {

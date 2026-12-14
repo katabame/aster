@@ -72,10 +72,63 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  windows:
+    name: Package (windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout cannot hold this SHA-256 repository (see above).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Determine version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ -n "$TAG" ]; then version="${TAG#v}"; else version="$INPUT"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Packaging version $version"
+
+      - name: Cache zenz model
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../aster-model
+          key: zenz-v3.1-small-Q5_K_M-windows
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build installer
+        env:
+          ASTER_MODEL_CACHE: ${{ github.workspace }}/../aster-model
+        run: bash packaging/windows/build-installer.sh "${{ steps.version.outputs.version }}" dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-windows
+          path: dist/*.exe
+          if-no-files-found: error
+
   publish:
     name: Attach packages to the release
     if: github.event_name == 'release'
-    needs: package
+    needs: [package, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

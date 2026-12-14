@@ -1,0 +1,937 @@
+#include "textservice.h"
+
+#include "common.h"
+#include "displayattr.h"
+#include "dll.h"
+#include "langbar.h"
+
+#include <inputscope.h>
+
+#include <algorithm>
+#include <functional>
+#include <new>
+
+namespace aster::win {
+
+namespace {
+
+constexpr UINT kResultMessage = WM_APP + 1;
+constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
+constexpr LONG kContextLength = 40;
+
+// Conversion mode reported to the system while the input method is on
+// (hiragana, full width, romaji input) and off.
+constexpr LONG kModeNative = 0x0001 | 0x0008 | 0x0010;
+constexpr LONG kModeAlphanumeric = 0x0000;
+
+// Japanese keyboard keys (not all are named in older headers).
+constexpr WPARAM kVkImeOn = 0x16;
+constexpr WPARAM kVkImeOff = 0x1A;
+constexpr WPARAM kVkOemAuto = 0xF3; // 半角/全角
+constexpr WPARAM kVkOemEnlw = 0xF4; // 半角/全角
+
+class EditSession final : public ITfEditSession {
+public:
+    explicit EditSession(std::function<HRESULT(TfEditCookie)> body) : body_(std::move(body)) {
+        dllAddRef();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override {
+        if (!ppv) {
+            return E_INVALIDARG;
+        }
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ITfEditSession))) {
+            *ppv = static_cast<ITfEditSession *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG n = --refs_;
+        if (n == 0) {
+            delete this;
+        }
+        return n;
+    }
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override { return body_(ec); }
+
+private:
+    ~EditSession() { dllRelease(); }
+    ULONG refs_ = 1;
+    std::function<HRESULT(TfEditCookie)> body_;
+};
+
+LONG utf16Length(const std::string &utf8) { return static_cast<LONG>(widen(utf8).size()); }
+
+bool keyDown(const BYTE *state, int vk) { return (state[vk] & 0x80) != 0; }
+
+} // namespace
+
+// The platform side of the session: queues edits for the next edit session.
+class TextService::Host final : public SessionHost {
+public:
+    explicit Host(TextService *service) : service_(service) {}
+
+    void commit(const std::string &text) override {
+        Op op;
+        op.commit = true;
+        op.text = text;
+        service_->ops_.push_back(std::move(op));
+    }
+    void update(const SessionView &view) override {
+        Op op;
+        op.view = view;
+        service_->ops_.push_back(std::move(op));
+    }
+    void forwardKey(const Key &key) override {
+        // The key comes back through the key sink, where nothing is being
+        // composed any more, and reaches the application.
+        INPUT inputs[2] = {};
+        for (auto &input : inputs) {
+            input.type = INPUT_KEYBOARD;
+            input.ki.wVk = static_cast<WORD>(key.native);
+            input.ki.wScan = static_cast<WORD>((key.nativeState >> 16) & 0xff);
+        }
+        inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, inputs, sizeof(INPUT));
+    }
+    std::optional<std::string> surroundingText() override { return service_->leftContext_; }
+    bool sensitive() const override { return service_->sensitive_; }
+    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override {
+        constexpr size_t kMaxEmoji = 10;
+        std::vector<std::string> found;
+        for (const auto &key : keys) {
+            for (auto &entry : service_->emoji_.lookup(key, kMaxEmoji)) {
+                if (found.size() >= kMaxEmoji) {
+                    return found;
+                }
+                if (std::find(found.begin(), found.end(), entry.word) == found.end()) {
+                    found.push_back(std::move(entry.word));
+                }
+            }
+        }
+        return found;
+    }
+
+private:
+    TextService *service_;
+};
+
+TextService::TextService() { dllAddRef(); }
+
+TextService::~TextService() { dllRelease(); }
+
+// IUnknown -----------------------------------------------------------------
+
+STDMETHODIMP TextService::QueryInterface(REFIID riid, void **ppv) {
+    if (!ppv) {
+        return E_INVALIDARG;
+    }
+    *ppv = nullptr;
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ITfTextInputProcessor)) ||
+        IsEqualIID(riid, __uuidof(ITfTextInputProcessorEx))) {
+        *ppv = static_cast<ITfTextInputProcessorEx *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfThreadMgrEventSink))) {
+        *ppv = static_cast<ITfThreadMgrEventSink *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfKeyEventSink))) {
+        *ppv = static_cast<ITfKeyEventSink *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfCompositionSink))) {
+        *ppv = static_cast<ITfCompositionSink *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfDisplayAttributeProvider))) {
+        *ppv = static_cast<ITfDisplayAttributeProvider *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfCompartmentEventSink))) {
+        *ppv = static_cast<ITfCompartmentEventSink *>(this);
+    } else {
+        return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+}
+
+STDMETHODIMP_(ULONG) TextService::AddRef() { return ++refs_; }
+
+STDMETHODIMP_(ULONG) TextService::Release() {
+    const ULONG n = --refs_;
+    if (n == 0) {
+        delete this;
+    }
+    return n;
+}
+
+// Activation ---------------------------------------------------------------
+
+STDMETHODIMP TextService::Activate(ITfThreadMgr *threadMgr, TfClientId clientId) {
+    return ActivateEx(threadMgr, clientId, 0);
+}
+
+STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientId, DWORD) {
+    threadMgr_ = ComPtr<ITfThreadMgr>(threadMgr);
+    clientId_ = clientId;
+
+    ComPtr<ITfSource> source;
+    if (SUCCEEDED(threadMgr_.as(source))) {
+        source->AdviseSink(__uuidof(ITfThreadMgrEventSink),
+                           static_cast<ITfThreadMgrEventSink *>(this), &threadMgrCookie_);
+    }
+    ComPtr<ITfKeystrokeMgr> keystrokes;
+    if (SUCCEEDED(threadMgr_.as(keystrokes))) {
+        keySinkAdvised_ = SUCCEEDED(keystrokes->AdviseKeyEventSink(
+            clientId_, static_cast<ITfKeyEventSink *>(this), TRUE));
+    }
+    if (auto openClose = compartment(kCompartmentOpenClose)) {
+        ComPtr<ITfSource> compartmentSource;
+        if (SUCCEEDED(openClose.as(compartmentSource))) {
+            compartmentSource->AdviseSink(__uuidof(ITfCompartmentEventSink),
+                                          static_cast<ITfCompartmentEventSink *>(this),
+                                          &compartmentCookie_);
+        }
+    }
+    ComPtr<ITfCategoryMgr> categories;
+    if (SUCCEEDED(CoCreateInstance(kClsidCategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                   __uuidof(ITfCategoryMgr), categories.putVoid()))) {
+        categories->RegisterGUID(kAttrInput, &inputAtom_);
+        categories->RegisterGUID(kAttrConverted, &convertedAtom_);
+    }
+
+    createMessageWindow();
+    candidateWindow_ = std::make_unique<CandidateWindow>([this](int i) { onCandidateClicked(i); });
+
+    loadConfig();
+    const std::wstring installDir = installDirectory(reinterpret_cast<const void *>(&dllAddRef));
+    const HWND window = messageWindow_;
+    backend_ = std::make_unique<PipeBackend>(
+        installDir + L"\\aster-server.exe", [window](ConversionResult result) {
+            auto *copy = new ConversionResult(std::move(result));
+            if (!window || !PostMessageW(window, kResultMessage, 0, reinterpret_cast<LPARAM>(copy))) {
+                delete copy;
+            }
+        });
+    emoji_.load(narrow(installDir + L"\\data\\emoji.tsv"));
+    host_ = std::make_unique<Host>(this);
+    session_ = std::make_unique<Session>(*backend_, *host_, config_);
+
+    modeButton_ = new (std::nothrow) InputModeButton([this] { toggleOpen(); });
+    ComPtr<ITfLangBarItemMgr> langBar;
+    if (modeButton_ && SUCCEEDED(threadMgr_.as(langBar))) {
+        langBar->AddItem(modeButton_);
+    }
+
+    ComPtr<ITfDocumentMgr> document;
+    if (SUCCEEDED(threadMgr_->GetFocus(document.put())) && document) {
+        document->GetTop(focusContext_.put());
+    }
+
+    setOpen(true); // start in hiragana mode
+    openChanged(readOpen());
+    backend_->preload();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::Deactivate() {
+    if (session_) {
+        session_->reset();
+        requestEdit();
+    }
+    session_.reset();
+    host_.reset();
+    backend_.reset(); // no more results are posted after this
+    destroyMessageWindow();
+    candidateWindow_.reset();
+
+    if (modeButton_) {
+        ComPtr<ITfLangBarItemMgr> langBar;
+        if (threadMgr_ && SUCCEEDED(threadMgr_.as(langBar))) {
+            langBar->RemoveItem(modeButton_);
+        }
+        modeButton_->detach();
+        modeButton_->Release();
+        modeButton_ = nullptr;
+    }
+    if (compartmentCookie_ != TF_INVALID_COOKIE) {
+        if (auto openClose = compartment(kCompartmentOpenClose)) {
+            ComPtr<ITfSource> source;
+            if (SUCCEEDED(openClose.as(source))) {
+                source->UnadviseSink(compartmentCookie_);
+            }
+        }
+        compartmentCookie_ = TF_INVALID_COOKIE;
+    }
+    if (keySinkAdvised_) {
+        ComPtr<ITfKeystrokeMgr> keystrokes;
+        if (SUCCEEDED(threadMgr_.as(keystrokes))) {
+            keystrokes->UnadviseKeyEventSink(clientId_);
+        }
+        keySinkAdvised_ = false;
+    }
+    if (threadMgrCookie_ != TF_INVALID_COOKIE) {
+        ComPtr<ITfSource> source;
+        if (SUCCEEDED(threadMgr_.as(source))) {
+            source->UnadviseSink(threadMgrCookie_);
+        }
+        threadMgrCookie_ = TF_INVALID_COOKIE;
+    }
+    composition_.reset();
+    compositionContext_.reset();
+    focusContext_.reset();
+    ops_.clear();
+    threadMgr_.reset();
+    clientId_ = TF_CLIENTID_NULL;
+    return S_OK;
+}
+
+void TextService::loadConfig() {
+    const Settings s = Settings::load();
+    config_.profile = s.get("Profile");
+    config_.useContext = s.getBool("UseContext", true);
+    config_.numCandidates = s.getInt("NumCandidates", 6, 1, 16);
+    config_.pageSize = s.getInt("PageSize", 9, 1, 9);
+    config_.enablePrediction = s.getBool("EnablePrediction", true);
+    config_.numPredictions = s.getInt("NumPredictions", 4, 1, 9);
+    config_.enableLearning = s.getBool("EnableLearning", true);
+    config_.enableEmoji = s.getBool("EnableEmoji", true);
+    config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
+}
+
+// Results from the server ----------------------------------------------------
+
+bool TextService::createMessageWindow() {
+    static ATOM atom = 0;
+    if (!atom) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = messageProc;
+        wc.hInstance = g_module;
+        wc.lpszClassName = kMessageClass;
+        atom = RegisterClassExW(&wc);
+        if (!atom && GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            atom = 1;
+        }
+    }
+    messageWindow_ = CreateWindowExW(0, kMessageClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
+                                     g_module, nullptr);
+    if (messageWindow_) {
+        SetWindowLongPtrW(messageWindow_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    }
+    return messageWindow_ != nullptr;
+}
+
+void TextService::destroyMessageWindow() {
+    if (!messageWindow_) {
+        return;
+    }
+    SetWindowLongPtrW(messageWindow_, GWLP_USERDATA, 0);
+    MSG msg;
+    while (PeekMessageW(&msg, messageWindow_, kResultMessage, kResultMessage, PM_REMOVE)) {
+        delete reinterpret_cast<ConversionResult *>(msg.lParam);
+    }
+    DestroyWindow(messageWindow_);
+    messageWindow_ = nullptr;
+}
+
+LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == kResultMessage) {
+        std::unique_ptr<ConversionResult> result(reinterpret_cast<ConversionResult *>(lParam));
+        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            self->onResult(*result);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void TextService::onResult(ConversionResult &result) {
+    if (session_ && session_->onResult(result)) {
+        requestEdit();
+    }
+}
+
+void TextService::onCandidateClicked(int index) {
+    if (session_) {
+        session_->selectCandidate(index);
+        requestEdit();
+    }
+}
+
+// Keys -----------------------------------------------------------------------
+
+TextService::Toggle TextService::toggleKey(WPARAM vk) const {
+    switch (vk) {
+    case VK_KANJI:
+    case kVkOemAuto:
+    case kVkOemEnlw:
+        return Toggle::Toggle; // 半角/全角 (Alt+` on US keyboards)
+    case kVkImeOn:
+        return Toggle::Open;
+    case kVkImeOff:
+        return Toggle::Close;
+    case VK_OEM_3:
+        // Alt+` toggles on US keyboards.
+        return (GetKeyState(VK_MENU) & 0x8000) ? Toggle::Toggle : Toggle::None;
+    default:
+        return Toggle::None;
+    }
+}
+
+std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
+    using S = Key::Sym;
+    BYTE state[256];
+    if (!GetKeyboardState(state)) {
+        return std::nullopt;
+    }
+    Key key;
+    key.native = vk;
+    key.nativeState = static_cast<uint64_t>(lParam);
+    key.shift = keyDown(state, VK_SHIFT);
+    key.ctrl = keyDown(state, VK_CONTROL);
+    key.alt = keyDown(state, VK_MENU) || keyDown(state, VK_LWIN) || keyDown(state, VK_RWIN);
+
+    switch (vk) {
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+    case VK_LWIN:
+    case VK_RWIN:
+    case VK_CAPITAL:
+    case VK_NUMLOCK:
+    case VK_SCROLL:
+        return std::nullopt; // modifiers alone are never for us
+    case VK_SPACE: key.sym = S::Space; return key;
+    case VK_RETURN: key.sym = S::Return; return key;
+    case VK_BACK: key.sym = S::BackSpace; return key;
+    case VK_DELETE: key.sym = S::Delete; return key;
+    case VK_LEFT: key.sym = S::Left; return key;
+    case VK_RIGHT: key.sym = S::Right; return key;
+    case VK_UP: key.sym = S::Up; return key;
+    case VK_DOWN: key.sym = S::Down; return key;
+    case VK_HOME: key.sym = S::Home; return key;
+    case VK_END: key.sym = S::End; return key;
+    case VK_PRIOR: key.sym = S::PageUp; return key;
+    case VK_NEXT: key.sym = S::PageDown; return key;
+    case VK_TAB: key.sym = S::Tab; return key;
+    case VK_ESCAPE: key.sym = S::Escape; return key;
+    case VK_CONVERT: key.sym = S::Henkan; return key;
+    case VK_F6: key.sym = S::F6; return key;
+    case VK_F7: key.sym = S::F7; return key;
+    case VK_F8: key.sym = S::F8; return key;
+    case VK_F9: key.sym = S::F9; return key;
+    default: break;
+    }
+    if (key.ctrl && !key.alt && vk >= 'A' && vk <= 'Z') {
+        key.sym = S::Char;
+        key.ch = static_cast<char>('a' + (vk - 'A'));
+        return key;
+    }
+    // The character the keyboard layout produces (JIS and US layouts differ
+    // in symbols), ignoring Ctrl and Alt.
+    for (int vkMod : {VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU}) {
+        state[vkMod] = 0;
+    }
+    wchar_t buf[8] = {};
+    const UINT scan = static_cast<UINT>((lParam >> 16) & 0xff);
+    // Flag 4: do not change the keyboard state (dead keys).
+    const int n = ToUnicodeEx(static_cast<UINT>(vk), scan, state, buf, 8, 4, GetKeyboardLayout(0));
+    if (n == 1 && buf[0] >= 0x21 && buf[0] <= 0x7e) {
+        key.sym = S::Char;
+        key.ch = static_cast<char>(buf[0]);
+    }
+    return key;
+}
+
+STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
+    if (!foreground && candidateWindow_) {
+        candidateWindow_->hide();
+    }
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnTestKeyDown(ITfContext *, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
+    if (!eaten) {
+        return E_INVALIDARG;
+    }
+    *eaten = FALSE;
+    if (!session_) {
+        return S_OK;
+    }
+    if (toggleKey(wParam) != Toggle::None) {
+        *eaten = TRUE;
+    } else if (open_) {
+        if (auto key = translateKey(wParam, lParam)) {
+            *eaten = session_->wantsKey(*key);
+        }
+    }
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                                    BOOL *eaten) {
+    if (!eaten) {
+        return E_INVALIDARG;
+    }
+    *eaten = FALSE;
+    if (!session_) {
+        return S_OK;
+    }
+    switch (toggleKey(wParam)) {
+    case Toggle::Toggle:
+        toggleOpen();
+        *eaten = TRUE;
+        return S_OK;
+    case Toggle::Open:
+        setOpen(true);
+        *eaten = TRUE;
+        return S_OK;
+    case Toggle::Close:
+        setOpen(false);
+        *eaten = TRUE;
+        return S_OK;
+    case Toggle::None:
+        break;
+    }
+    if (!open_) {
+        return S_OK;
+    }
+    const auto key = translateKey(wParam, lParam);
+    if (!key) {
+        return S_OK;
+    }
+    if (!composition_ && context) {
+        focusContext_ = ComPtr<ITfContext>(context);
+    }
+    *eaten = session_->processKey(*key) ? TRUE : FALSE;
+    requestEdit();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM, BOOL *eaten) {
+    if (!eaten) {
+        return E_INVALIDARG;
+    }
+    *eaten = toggleKey(wParam) != Toggle::None ? TRUE : FALSE;
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                                  BOOL *eaten) {
+    return OnTestKeyUp(context, wParam, lParam, eaten);
+}
+
+STDMETHODIMP TextService::OnPreservedKey(ITfContext *, REFGUID, BOOL *eaten) {
+    if (eaten) {
+        *eaten = FALSE;
+    }
+    return S_OK;
+}
+
+// On / off -------------------------------------------------------------------
+
+ComPtr<ITfCompartment> TextService::compartment(const GUID &guid) const {
+    ComPtr<ITfCompartment> result;
+    ComPtr<ITfCompartmentMgr> manager;
+    if (threadMgr_ && SUCCEEDED(threadMgr_.as(manager))) {
+        manager->GetCompartment(guid, result.put());
+    }
+    return result;
+}
+
+bool TextService::readOpen() const {
+    auto openClose = compartment(kCompartmentOpenClose);
+    if (!openClose) {
+        return open_;
+    }
+    VARIANT value;
+    VariantInit(&value);
+    const bool open = SUCCEEDED(openClose->GetValue(&value)) && value.vt == VT_I4 &&
+                      value.lVal != 0;
+    VariantClear(&value);
+    return open;
+}
+
+void TextService::setOpen(bool open) {
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_I4;
+    if (auto conversion = compartment(kCompartmentConversion)) {
+        value.lVal = open ? kModeNative : kModeAlphanumeric;
+        conversion->SetValue(clientId_, &value);
+    }
+    if (auto openClose = compartment(kCompartmentOpenClose)) {
+        value.lVal = open ? 1 : 0;
+        openClose->SetValue(clientId_, &value); // OnChange follows
+    } else {
+        openChanged(open);
+    }
+}
+
+void TextService::toggleOpen() {
+    // The system may already have toggled for the same key press (the
+    // 半角/全角 hotkey); do not undo it.
+    if (GetTickCount64() - lastOpenChange_ < 150) {
+        return;
+    }
+    setOpen(!open_);
+}
+
+void TextService::openChanged(bool open) {
+    lastOpenChange_ = GetTickCount64();
+    open_ = open;
+    if (!open && session_) {
+        session_->reset(); // commit what was being typed
+        requestEdit();
+    }
+    if (modeButton_) {
+        modeButton_->setOpen(open);
+    }
+}
+
+STDMETHODIMP TextService::OnChange(REFGUID guid) {
+    if (IsEqualGUID(guid, kCompartmentOpenClose)) {
+        const bool open = readOpen();
+        if (open != open_) {
+            openChanged(open);
+        } else {
+            lastOpenChange_ = GetTickCount64();
+        }
+    }
+    return S_OK;
+}
+
+// Focus and composition ------------------------------------------------------
+
+STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
+    if (session_ && session_->composing()) {
+        session_->reset(); // commit into the document losing focus
+        requestEdit();
+    }
+    focusContext_.reset();
+    if (focus) {
+        focus->GetTop(focusContext_.put());
+    }
+    leftContext_.reset();
+    sensitive_ = false;
+    if (candidateWindow_) {
+        candidateWindow_->hide();
+    }
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition *composition) {
+    // The application ended the composition (e.g. a click elsewhere); the
+    // text stays where it is.
+    if (composition_ && composition_.get() == composition) {
+        if (compositionContext_) {
+            ComPtr<ITfRange> range;
+            if (SUCCEEDED(composition_->GetRange(range.put()))) {
+                clearAttributes(ec, compositionContext_.get(), range.get());
+            }
+        }
+        composition_.reset();
+        compositionContext_.reset();
+    }
+    if (session_) {
+        session_->abandon();
+        ops_.clear(); // nothing left to show
+        shownView_ = SessionView();
+    }
+    if (candidateWindow_) {
+        candidateWindow_->hide();
+    }
+    return S_OK;
+}
+
+// Edits ----------------------------------------------------------------------
+
+void TextService::requestEdit() {
+    if (ops_.empty()) {
+        return;
+    }
+    ComPtr<ITfContext> context = composition_ ? compositionContext_ : focusContext_;
+    if (!context) {
+        ops_.clear();
+        if (candidateWindow_) {
+            candidateWindow_->hide();
+        }
+        return;
+    }
+    ComPtr<TextService> self(this);
+    auto *session = new (std::nothrow) EditSession(
+        [self, context](TfEditCookie ec) { return self->applyOps(ec, context.get()); });
+    if (!session) {
+        return;
+    }
+    HRESULT result = S_OK;
+    // Synchronous when possible (inside key handling), otherwise as soon as
+    // the document allows; queued edits are applied in order either way.
+    context->RequestEditSession(clientId_, session, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+                                &result);
+    session->Release();
+}
+
+HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
+    std::vector<Op> ops;
+    ops.swap(ops_);
+    if (ops.empty()) {
+        return S_OK;
+    }
+    for (const auto &op : ops) {
+        if (op.commit) {
+            commitText(ec, context, widen(op.text));
+        } else {
+            showComposition(ec, context, op.view);
+            shownView_ = op.view;
+        }
+    }
+    readSurroundings(ec, context);
+    updateCandidateWindow(ec, context);
+    return S_OK;
+}
+
+bool TextService::startComposition(TfEditCookie ec, ITfContext *context) {
+    ComPtr<ITfInsertAtSelection> insert;
+    ComPtr<ITfContextComposition> contextComposition;
+    ComPtr<ITfContext> ctx(context);
+    if (FAILED(ctx.as(insert)) || FAILED(ctx.as(contextComposition))) {
+        return false;
+    }
+    ComPtr<ITfRange> range;
+    if (FAILED(insert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, range.put())) ||
+        !range) {
+        return false;
+    }
+    ComPtr<ITfComposition> composition;
+    if (FAILED(contextComposition->StartComposition(
+            ec, range.get(), static_cast<ITfCompositionSink *>(this), composition.put())) ||
+        !composition) {
+        return false;
+    }
+    composition_ = composition;
+    compositionContext_ = ctx;
+    TF_SELECTION selection{};
+    selection.range = range.get();
+    selection.style.ase = TF_AE_NONE;
+    selection.style.fInterimChar = FALSE;
+    context->SetSelection(ec, 1, &selection);
+    return true;
+}
+
+void TextService::clearAttributes(TfEditCookie ec, ITfContext *context, ITfRange *range) {
+    ComPtr<ITfProperty> property;
+    if (SUCCEEDED(context->GetProperty(kPropAttribute, property.put()))) {
+        property->Clear(ec, range);
+    }
+}
+
+void TextService::endComposition(TfEditCookie ec, ITfContext *context) {
+    if (!composition_) {
+        return;
+    }
+    ComPtr<ITfRange> range;
+    if (SUCCEEDED(composition_->GetRange(range.put()))) {
+        clearAttributes(ec, context, range.get());
+    }
+    composition_->EndComposition(ec);
+    composition_.reset();
+    compositionContext_.reset();
+}
+
+void TextService::commitText(TfEditCookie ec, ITfContext *context, const std::wstring &text) {
+    if (!composition_ && !startComposition(ec, context)) {
+        return;
+    }
+    ComPtr<ITfRange> range;
+    if (FAILED(composition_->GetRange(range.put()))) {
+        return;
+    }
+    range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
+    clearAttributes(ec, context, range.get());
+    // Caret after the committed text.
+    ComPtr<ITfRange> caret;
+    if (SUCCEEDED(range->Clone(caret.put()))) {
+        caret->Collapse(ec, TF_ANCHOR_END);
+        TF_SELECTION selection{};
+        selection.range = caret.get();
+        selection.style.ase = TF_AE_NONE;
+        selection.style.fInterimChar = FALSE;
+        context->SetSelection(ec, 1, &selection);
+    }
+    endComposition(ec, context);
+}
+
+void TextService::showComposition(TfEditCookie ec, ITfContext *context, const SessionView &view) {
+    const std::string preedit = view.preeditText();
+    if (preedit.empty()) {
+        if (composition_) {
+            ComPtr<ITfRange> range;
+            if (SUCCEEDED(composition_->GetRange(range.put()))) {
+                range->SetText(ec, 0, L"", 0);
+            }
+            endComposition(ec, context);
+        }
+        return;
+    }
+    if (!composition_ && !startComposition(ec, context)) {
+        return;
+    }
+    ComPtr<ITfRange> range;
+    if (FAILED(composition_->GetRange(range.put()))) {
+        return;
+    }
+    const std::wstring text = widen(preedit);
+    range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size()));
+
+    // Underline: dotted while typing, thick on the segment being converted.
+    ComPtr<ITfProperty> property;
+    if (SUCCEEDED(context->GetProperty(kPropAttribute, property.put()))) {
+        LONG offset = 0;
+        for (const auto &segment : view.preedit) {
+            const LONG length = utf16Length(segment.text);
+            ComPtr<ITfRange> part;
+            if (length > 0 && SUCCEEDED(range->Clone(part.put()))) {
+                LONG moved = 0;
+                part->Collapse(ec, TF_ANCHOR_START);
+                part->ShiftEnd(ec, offset + length, &moved, nullptr);
+                part->ShiftStart(ec, offset, &moved, nullptr);
+                VARIANT value;
+                VariantInit(&value);
+                value.vt = VT_I4;
+                value.lVal = static_cast<LONG>(segment.highlighted ? convertedAtom_ : inputAtom_);
+                property->SetValue(ec, part.get(), &value);
+            }
+            offset += length;
+        }
+    }
+
+    ComPtr<ITfRange> caret;
+    if (SUCCEEDED(range->Clone(caret.put()))) {
+        LONG moved = 0;
+        caret->Collapse(ec, TF_ANCHOR_START);
+        caret->ShiftEnd(ec, utf16Length(preedit.substr(0, std::min(view.cursor, preedit.size()))),
+                        &moved, nullptr);
+        caret->Collapse(ec, TF_ANCHOR_END);
+        TF_SELECTION selection{};
+        selection.range = caret.get();
+        selection.style.ase = TF_AE_NONE;
+        selection.style.fInterimChar = FALSE;
+        context->SetSelection(ec, 1, &selection);
+    }
+}
+
+void TextService::updateCandidateWindow(TfEditCookie ec, ITfContext *context) {
+    if (!candidateWindow_) {
+        return;
+    }
+    if (shownView_.candidates.empty() && shownView_.aux.empty()) {
+        candidateWindow_->hide();
+        return;
+    }
+    RECT rect{};
+    bool found = false;
+    ComPtr<ITfRange> range;
+    if (composition_ && SUCCEEDED(composition_->GetRange(range.put()))) {
+        ComPtr<ITfContextView> view;
+        BOOL clipped = FALSE;
+        if (SUCCEEDED(context->GetActiveView(view.put())) &&
+            SUCCEEDED(view->GetTextExt(ec, range.get(), &rect, &clipped))) {
+            found = rect.bottom > rect.top || rect.right > rect.left;
+        }
+    }
+    if (!found) {
+        // The document has no layout yet: use the caret.
+        GUITHREADINFO info{sizeof(info)};
+        if (GetGUIThreadInfo(GetCurrentThreadId(), &info) && info.hwndCaret) {
+            rect = info.rcCaret;
+            MapWindowPoints(info.hwndCaret, nullptr, reinterpret_cast<POINT *>(&rect), 2);
+            found = true;
+        }
+    }
+    if (found) {
+        anchor_ = rect;
+    }
+    candidateWindow_->show(shownView_, anchor_);
+}
+
+void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
+    // Where the next text goes: the composition, or else the selection.
+    ComPtr<ITfRange> anchor;
+    if (composition_) {
+        composition_->GetRange(anchor.put());
+    } else {
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
+            fetched == 1) {
+            anchor.attach(selection.range);
+        }
+    }
+    if (!anchor) {
+        return;
+    }
+    // Text left of it: the context for zenz.
+    ComPtr<ITfRange> left;
+    if (SUCCEEDED(anchor->Clone(left.put()))) {
+        LONG moved = 0;
+        left->Collapse(ec, TF_ANCHOR_START);
+        if (SUCCEEDED(left->ShiftStart(ec, -kContextLength, &moved, nullptr))) {
+            wchar_t buffer[kContextLength + 1] = {};
+            ULONG length = 0;
+            if (SUCCEEDED(left->GetText(ec, 0, buffer, kContextLength, &length))) {
+                leftContext_ = narrow(std::wstring_view(buffer, length));
+            }
+        }
+    }
+    // Password fields: nothing is learned.
+    sensitive_ = false;
+    ComPtr<ITfReadOnlyProperty> property;
+    if (SUCCEEDED(context->GetAppProperty(kPropInputScope, property.put())) && property) {
+        VARIANT value;
+        VariantInit(&value);
+        if (SUCCEEDED(property->GetValue(ec, anchor.get(), &value)) && value.vt == VT_UNKNOWN &&
+            value.punkVal) {
+            ITfInputScope *scope = nullptr;
+            if (SUCCEEDED(value.punkVal->QueryInterface(__uuidof(ITfInputScope),
+                                                        reinterpret_cast<void **>(&scope)))) {
+                InputScope *scopes = nullptr;
+                UINT count = 0;
+                if (SUCCEEDED(scope->GetInputScopes(&scopes, &count))) {
+                    for (UINT i = 0; i < count; ++i) {
+                        if (scopes[i] == IS_PASSWORD) {
+                            sensitive_ = true;
+                        }
+                    }
+                    CoTaskMemFree(scopes);
+                }
+                scope->Release();
+            }
+        }
+        VariantClear(&value);
+    }
+}
+
+// Display attributes ---------------------------------------------------------
+
+STDMETHODIMP TextService::EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo **out) {
+    return createDisplayAttributeEnum(out);
+}
+
+STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo **out) {
+    if (!out) {
+        return E_INVALIDARG;
+    }
+    *out = nullptr;
+    if (IsEqualGUID(guid, kAttrInput)) {
+        return createDisplayAttributeInfo(AttrKind::Input, out);
+    }
+    if (IsEqualGUID(guid, kAttrConverted)) {
+        return createDisplayAttributeInfo(AttrKind::Converted, out);
+    }
+    return E_INVALIDARG;
+}
+
+} // namespace aster::win

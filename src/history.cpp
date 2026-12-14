@@ -1,5 +1,7 @@
 #include "history.h"
 
+#include "utf8.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -68,7 +70,7 @@ void UserHistory::rerank(const std::string &reading, std::vector<std::string> &c
 }
 
 bool UserHistory::load(const std::string &path) {
-    std::ifstream in(path);
+    std::ifstream in(pathFromUtf8(path), std::ios::binary);
     if (!in) {
         return false;
     }
@@ -91,10 +93,12 @@ bool UserHistory::load(const std::string &path) {
 bool UserHistory::save(const std::string &path) const {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    const std::string tmp = path + ".tmp";
+    const fs::path target = pathFromUtf8(path);
+    fs::create_directories(target.parent_path(), ec);
+    fs::path tmp = target;
+    tmp += ".tmp";
     {
-        std::ofstream out(tmp, std::ios::trunc);
+        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
         if (!out) {
             return false;
         }
@@ -105,7 +109,7 @@ bool UserHistory::save(const std::string &path) const {
             return false;
         }
     }
-    fs::rename(tmp, path, ec);
+    fs::rename(tmp, target, ec); // replaces the old file, also on Windows
     return !ec;
 }
 

@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "history.h"
 #include "kana.h"
+#include "protocol.h"
 #include "session.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -210,8 +211,82 @@ void sessionTests() {
 
 } // namespace
 
+void protocolTests() {
+    namespace pr = aster::protocol;
+    pr::Message submit;
+    submit.type = pr::Type::Submit;
+    submit.request.id = 0x123456789abcULL;
+    submit.request.kind = aster::RequestKind::Prediction;
+    submit.request.kana = U"にほんご";
+    submit.request.length = 3;
+    submit.request.condition.profile = "プロフィール";
+    submit.request.condition.leftContext = "前の文\t";
+    submit.request.numCandidates = 7;
+    submit.request.useHistory = false;
+
+    pr::Message result;
+    result.type = pr::Type::Result;
+    result.result.id = 42;
+    result.result.kana = U"きしゃ";
+    result.result.length = 3;
+    result.result.modelAvailable = true;
+    result.result.candidates = {"記者", "汽車", ""};
+    result.result.learned = {"貴社"};
+
+    pr::Message record;
+    record.type = pr::Type::Record;
+    record.reading = "えもじ";
+    record.text = "絵文字";
+
+    pr::Message cancel;
+    cancel.type = pr::Type::Cancel;
+
+    // Several frames in one stream, delivered a byte at a time.
+    const std::string stream = pr::encode(submit) + pr::encode(result) + pr::encode(record) +
+                               pr::encode(cancel);
+    pr::FrameReader reader;
+    std::vector<pr::Message> got;
+    for (char ch : stream) {
+        reader.append(&ch, 1);
+        std::string payload;
+        bool error = false;
+        while (reader.next(payload, error)) {
+            pr::Message m;
+            expect("protocol-decode", pr::decode(payload, m) ? "ok" : "ng", "ok");
+            got.push_back(m);
+        }
+        expect("protocol-stream", error ? "error" : "ok", "ok");
+    }
+    expect("protocol-count", std::to_string(got.size()), "4");
+    if (got.size() == 4) {
+        expect("protocol-submit", got[0].request == submit.request ? "same" : "differs", "same");
+        expect("protocol-result", got[1].result == result.result ? "same" : "differs", "same");
+        expect("protocol-record", got[2].reading + "/" + got[2].text, "えもじ/絵文字");
+        expect("protocol-cancel", got[3].type == pr::Type::Cancel ? "y" : "n", "y");
+    }
+
+    // Malformed input is rejected, not trusted.
+    pr::Message m;
+    const std::string frame = pr::encode(result);
+    const std::string payload = frame.substr(4);
+    expect("protocol-truncated", pr::decode(payload.substr(0, payload.size() - 1), m) ? "ok" : "ng",
+           "ng");
+    expect("protocol-trailing", pr::decode(payload + "x", m) ? "ok" : "ng", "ng");
+    expect("protocol-type", pr::decode(std::string("\x63", 1), m) ? "ok" : "ng", "ng");
+    std::string huge = "\x05" + std::string(8, '\0') + std::string(1, '\0') +
+                       std::string("\xff\xff\xff\x7f", 4);
+    expect("protocol-huge", pr::decode(huge, m) ? "ok" : "ng", "ng");
+    pr::FrameReader big;
+    big.append("\xff\xff\xff\xff", 4);
+    std::string out;
+    bool error = false;
+    big.next(out, error);
+    expect("protocol-frame-limit", error ? "error" : "ok", "error");
+}
+
 int main() {
     sessionTests();
+    protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");
     expect("n-end", romaji("hon"), "ほん");
@@ -306,7 +381,7 @@ int main() {
         expect("predict", h.predict("えも", 5).empty() ? "" : h.predict("えも", 5).front(), "絵文字");
         h.record("あ", "亜"); // evicts the oldest (えもじ)
         expect("capacity", h.lookup("えもじ").empty() ? "evicted" : "kept", "evicted");
-        const std::string path = std::filesystem::temp_directory_path() / "aster-history-test.tsv";
+        const std::string path = (std::filesystem::temp_directory_path() / "aster-history-test.tsv").string();
         h.save(path);
         aster::UserHistory loaded;
         loaded.load(path);
@@ -315,7 +390,7 @@ int main() {
     }
 
     {
-        const std::string path = std::filesystem::temp_directory_path() / "aster-dict-test.tsv";
+        const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();
         {
             std::ofstream out(path);
             out << "あ\t亜\t3000\n"

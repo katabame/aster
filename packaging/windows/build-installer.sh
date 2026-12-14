@@ -1,0 +1,71 @@
+#!/bin/bash
+# Builds the Windows installer. Runs on Windows (Git Bash) with Visual Studio,
+# CMake, Python and Inno Setup:
+#
+#   packaging/windows/build-installer.sh <version> <outdir>
+#
+# Builds the 64-bit text service, conversion server and tests, the 32-bit
+# text service (for 32-bit applications), runs the tests, then packs them
+# with the model and the dictionaries. $ASTER_MODEL_CACHE: a directory to keep
+# the downloaded model in.
+set -euo pipefail
+
+if [ $# -ne 2 ]; then
+    echo "usage: $0 <version> <outdir>" >&2
+    exit 2
+fi
+version=$1
+outdir=$2
+case $version in
+*[!0-9.]* | "" | .* | *.) echo "invalid version: $version" >&2; exit 2 ;;
+esac
+
+model_url=https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/ddf6e44b2e05ab7ea9a3e31559c5e7948761365c/ggml-model-Q5_K_M.gguf
+model_sha256=4de930c06bef8c263aa1aa40684af206db4ce1b96375b3b8ed0ea508e0b14f6c
+
+src=$(pwd)
+work=${ASTER_WORK:-$src/build-windows}
+cache=${ASTER_MODEL_CACHE:-$work}
+stage=$work/stage
+mkdir -p "$work" "$cache" "$outdir"
+
+model=$cache/zenz-v3.1-small.gguf
+if ! echo "$model_sha256  $model" | sha256sum -c --status 2>/dev/null; then
+    echo "Downloading the model..."
+    curl -fL --retry 3 -o "$model.part" "$model_url"
+    mv "$model.part" "$model"
+fi
+echo "$model_sha256  $model" | sha256sum -c
+
+echo "Building (64-bit)..."
+cmake -S "$src" -B "$work/x64" -A x64 -DASTER_BUNDLED_LLAMA=ON -DASTER_VERSION="$version"
+cmake --build "$work/x64" --config Release --parallel
+echo "Building the text service (32-bit)..."
+cmake -S "$src" -B "$work/x86" -A Win32 -DASTER_TIP_ONLY=ON -DASTER_VERSION="$version"
+cmake --build "$work/x86" --config Release --parallel
+
+echo "Testing..."
+ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$work/x64" -C Release --output-on-failure
+
+echo "Staging..."
+rm -rf "$stage"
+mkdir -p "$stage/x86" "$stage/data" "$stage/licenses"
+python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc"
+mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
+mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
+cp "$model" "$stage/data/zenz-v3.1-small.gguf"
+cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" "$stage/"
+cp "$work/x86/Release/aster.dll" "$stage/x86/"
+cp "$src/LICENSE" "$stage/licenses/Aster-LICENSE.txt"
+cp "$work/x64/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
+cp "$src/packaging/windows/MODEL-LICENSE.txt" "$stage/licenses/zenz-model-LICENSE.txt"
+cp "$src/README.md" "$src/windows/aster.ico" "$stage/"
+
+iscc=$(command -v iscc || true)
+if [ -z "$iscc" ]; then
+    iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+fi
+echo "Packing..."
+"$iscc" /Q "/DAppVersion=$version" "/DSourceDir=$(cygpath -w "$stage")" \
+    "/DOutputDir=$(cygpath -w "$outdir")" "$(cygpath -w "$src/packaging/windows/aster.iss")"
+ls -la "$outdir"

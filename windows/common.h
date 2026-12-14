@@ -1,0 +1,85 @@
+#pragma once
+
+// Shared by the text service DLL, the conversion server and their tests.
+
+#include <windows.h>
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace aster::win {
+
+// Aster's text service.
+inline constexpr GUID kClsid = {0x6d5b09fa, 0x2cfd, 0x44e6, {0x85, 0x61, 0x8d, 0x5d, 0x69, 0x96, 0x34, 0xc1}};
+inline constexpr GUID kProfile = {0x10e2a7f2, 0x2564, 0x4e81, {0x9e, 0xb0, 0x30, 0xcc, 0x38, 0x3d, 0x7a, 0xbc}};
+inline constexpr GUID kAttrInput = {0x3f080ea2, 0x4d49, 0x4a40, {0x98, 0xd1, 0x73, 0x41, 0x5f, 0xac, 0x98, 0xad}};
+inline constexpr GUID kAttrConverted = {0x5cc65173, 0xf059, 0x4a0d, {0x8c, 0x02, 0x56, 0xd8, 0x90, 0x64, 0xb5, 0xad}};
+inline constexpr LANGID kLangId = MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN); // 0x0411
+inline constexpr wchar_t kDisplayName[] = L"Aster";
+
+// System GUIDs (some are missing from MinGW's headers; values from the Windows SDK).
+inline constexpr GUID kClsidThreadMgr = {0x529a9e6b, 0x6587, 0x4f23, {0xab, 0x9e, 0x9c, 0x7d, 0x68, 0x3e, 0x3c, 0x50}};
+inline constexpr GUID kClsidInputProcessorProfiles = {0x33c53a50, 0xf456, 0x4884, {0xb0, 0x49, 0x85, 0xfd, 0x64, 0x3e, 0xcf, 0xed}};
+inline constexpr GUID kClsidCategoryMgr = {0xa4b544a1, 0x438d, 0x4b41, {0x93, 0x25, 0x86, 0x95, 0x23, 0xe2, 0xd6, 0xc7}};
+inline constexpr GUID kCatTipKeyboard = {0x34745c63, 0xb2f0, 0x4784, {0x8b, 0x67, 0x5e, 0x12, 0xc8, 0x70, 0x1a, 0x31}};
+inline constexpr GUID kCatDisplayAttributeProvider = {0x046b8c80, 0x1647, 0x40f7, {0x9b, 0x21, 0xb9, 0x3b, 0x81, 0xaa, 0xbc, 0x1b}};
+inline constexpr GUID kCatImmersiveSupport = {0x13a016df, 0x560b, 0x46cd, {0x94, 0x7a, 0x4c, 0x3a, 0xf1, 0xe0, 0xe3, 0x5d}};
+inline constexpr GUID kCatSystraySupport = {0x25504fb4, 0x7bab, 0x4bc1, {0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5}};
+inline constexpr GUID kCatInputModeCompartment = {0xccf05dd7, 0x4a87, 0x11d7, {0xa6, 0xe2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+inline constexpr GUID kLbiInputMode = {0x2c77a81e, 0x41cc, 0x4178, {0xa3, 0xa7, 0x5f, 0x8a, 0x98, 0x75, 0x68, 0xe6}};
+inline constexpr GUID kCompartmentOpenClose = {0x58273aad, 0x01bb, 0x4164, {0x95, 0xc6, 0x75, 0x5b, 0xa0, 0xb5, 0x16, 0x2d}};
+inline constexpr GUID kCompartmentConversion = {0xccf05dd8, 0x4a87, 0x11d7, {0xa6, 0xe2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+inline constexpr GUID kPropAttribute = {0x34b45670, 0x7526, 0x11d2, {0xa1, 0x47, 0x00, 0x10, 0x5a, 0x27, 0x99, 0xb5}};
+inline constexpr GUID kPropInputScope = {0x1713dd5a, 0x68e7, 0x4a5b, {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
+
+std::wstring guidString(const GUID &guid); // {XXXXXXXX-...}
+// The TIP as InstallLayoutOrTip names it: 0411:{CLSID}{PROFILE}
+std::wstring tipSpec();
+
+std::wstring widen(std::string_view utf8);
+std::string narrow(std::wstring_view utf16);
+
+// Directory of the module (DLL or EXE) containing `address`.
+std::wstring moduleDirectory(const void *address);
+// Where Aster is installed: the directory of the server. The 32-bit DLL lives
+// in its x86 subdirectory.
+std::wstring installDirectory(const void *moduleAddress);
+
+// %APPDATA%\Aster (settings, learned history) and %LOCALAPPDATA%\Aster (log).
+std::wstring roamingDirectory();
+std::wstring localDirectory();
+
+// The current user's SID as a string (S-1-5-21-...).
+std::wstring userSidString();
+// $ASTER_INSTANCE, appended to the names below: tests run a server of their
+// own next to the user's.
+std::wstring instanceSuffix();
+// The pipe of this user's conversion server in this logon session.
+std::wstring pipeName();
+// Named objects of the server (single-instance mutex, shutdown event).
+std::wstring serverMutexName();
+std::wstring serverShutdownEventName();
+
+// Whether this process runs in an AppContainer (UWP apps, sandboxed browsers):
+// it cannot start the server.
+bool inAppContainer();
+
+// Settings: %APPDATA%\Aster\config.ini, section [Aster], UTF-8 key=value.
+class Settings {
+public:
+    static Settings load();
+    std::string get(const std::string &key, const std::string &fallback = {}) const;
+    int getInt(const std::string &key, int fallback, int min, int max) const;
+    bool getBool(const std::string &key, bool fallback) const;
+    static Settings parse(std::string_view text); // exposed for tests
+
+private:
+    std::map<std::string, std::string> values_;
+};
+
+// Appends a line to %LOCALAPPDATA%\Aster\<name>.log (kept small).
+void log(const wchar_t *name, const std::string &message);
+
+} // namespace aster::win

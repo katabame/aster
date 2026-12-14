@@ -1,0 +1,203 @@
+// Tests of the Windows parts that need no TSF: the settings file, and the
+// conversion server through the pipe.
+//
+//   aster-win-test [path\to\aster-server.exe]
+//
+// With a server path, starts a private server (it needs the model: data\ next
+// to the server, or $ASTER_MODEL) and converts through it.
+
+#include "common.h"
+#include "pipebackend.h"
+#include "utf8.h"
+
+#include <windows.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <string>
+
+using namespace aster;
+using namespace aster::win;
+
+namespace {
+
+int failures = 0;
+
+void expect(const std::string &name, bool ok, const std::string &detail = {}) {
+    if (!ok) {
+        std::cerr << "FAIL " << name << (detail.empty() ? "" : ": " + detail) << "\n";
+        ++failures;
+    }
+}
+
+std::string join(const std::vector<std::string> &list) {
+    std::string out;
+    for (const auto &s : list) {
+        out += (out.empty() ? "" : ",") + s;
+    }
+    return out;
+}
+
+void settingsTests() {
+    const Settings s = Settings::parse("\xEF\xBB\xBF; comment\r\n"
+                                       "[Other]\r\nProfile=wrong\r\n"
+                                       "[Aster]\r\n"
+                                       "Profile = 東京の会社員 \r\n"
+                                       "NumCandidates=99\r\n"
+                                       "PageSize=abc\r\n"
+                                       "EnableEmoji=false\r\n"
+                                       "UseContext=On\r\n");
+    expect("settings-string", s.get("Profile") == "東京の会社員", s.get("Profile"));
+    expect("settings-clamp", s.getInt("NumCandidates", 6, 1, 16) == 16);
+    expect("settings-invalid", s.getInt("PageSize", 9, 1, 9) == 9);
+    expect("settings-missing", s.getInt("Threads", 0, 0, 64) == 0);
+    expect("settings-false", !s.getBool("EnableEmoji", true));
+    expect("settings-true", s.getBool("UseContext", false));
+    expect("settings-default", s.getBool("EnableLearning", true));
+}
+
+// Collects results from the backend's thread.
+class Results {
+public:
+    void push(ConversionResult result) {
+        std::lock_guard lock(mutex_);
+        results_.push_back(std::move(result));
+        cv_.notify_all();
+    }
+    bool waitFor(uint64_t id, ConversionResult &out, int seconds) {
+        std::unique_lock lock(mutex_);
+        const bool found = cv_.wait_for(lock, std::chrono::seconds(seconds), [&] {
+            return std::any_of(results_.begin(), results_.end(),
+                               [id](const ConversionResult &r) { return r.id == id; });
+        });
+        if (found) {
+            const auto it = std::find_if(results_.begin(), results_.end(),
+                                         [id](const ConversionResult &r) { return r.id == id; });
+            out = *it;
+            results_.erase(it);
+        }
+        return found;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<ConversionResult> results_;
+};
+
+ConversionRequest request(uint64_t id, const std::u32string &kana,
+                          RequestKind kind = RequestKind::Conversion) {
+    ConversionRequest r;
+    r.id = id;
+    r.kind = kind;
+    r.kana = kana;
+    r.length = kana.size();
+    r.numCandidates = 6;
+    return r;
+}
+
+void runServerCommand(const std::wstring &server, const wchar_t *argument) {
+    std::wstring commandLine = L"\"" + server + L"\" " + argument;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(server.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                       nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 30000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+void serverTests(const std::wstring &server) {
+    // A server of our own, with its own history.
+    SetEnvironmentVariableW(L"ASTER_INSTANCE", (L"test" + std::to_wstring(GetCurrentProcessId())).c_str());
+    const auto history = std::filesystem::temp_directory_path() / "aster-win-test-history.tsv";
+    std::filesystem::remove(history);
+    SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+
+    Results results;
+    {
+        // The backend starts the server itself.
+        PipeBackend backend(server, [&](ConversionResult r) { results.push(std::move(r)); });
+        expect("server-connect", backend.waitConnected(20000), "no server");
+        backend.preload();
+
+        ConversionResult result;
+        backend.submit(request(1, U"にほんご"));
+        expect("server-result", results.waitFor(1, result, 60), "no result");
+        expect("server-model", result.modelAvailable, "model not loaded (data\\ or ASTER_MODEL)");
+        expect("server-candidates",
+               std::find(result.candidates.begin(), result.candidates.end(), "日本語") !=
+                   result.candidates.end(),
+               join(result.candidates));
+        expect("server-kana", result.kana == U"にほんご");
+
+        // Learning goes through the server and comes back with the results.
+        backend.record("にほんご", "二本語");
+        backend.submit(request(2, U"にほんご"));
+        expect("server-learned-result", results.waitFor(2, result, 30));
+        expect("server-learned", !result.learned.empty() && result.learned[0] == "二本語",
+               join(result.learned));
+
+        // Predictions.
+        backend.submit(request(3, U"ありがと", RequestKind::Prediction));
+        expect("server-prediction-result", results.waitFor(3, result, 30));
+        expect("server-prediction", result.kind == RequestKind::Prediction &&
+                                        !result.candidates.empty(),
+               join(result.candidates));
+
+        // A newer request supersedes an older one; the newest is answered.
+        backend.submit(request(4, U"きしゃ"));
+        backend.submit(request(5, U"きしゃ"));
+        expect("server-superseded", results.waitFor(5, result, 30));
+
+        // The server goes away: the backend notices, starts it again and the
+        // next request is answered.
+        runServerCommand(server, L"--shutdown");
+        Sleep(500);
+        backend.submit(request(6, U"にほんご"));
+        expect("server-restart-result", results.waitFor(6, result, 60), "no result after restart");
+        expect("server-restart-model", result.modelAvailable);
+    }
+    std::wifstream check(history);
+    expect("server-history-saved", check.good(), "history file not written");
+    check.close();
+
+    // No server and none can be started: the request fails instead of hanging.
+    runServerCommand(server, L"--shutdown");
+    {
+        PipeBackend backend(L"", [&](ConversionResult r) { results.push(std::move(r)); });
+        ConversionResult result;
+        backend.submit(request(7, U"にほんご"));
+        expect("server-unavailable", results.waitFor(7, result, 10) && !result.modelAvailable,
+               "no failure result");
+    }
+    std::filesystem::remove(history);
+}
+
+} // namespace
+
+int main() {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    const std::wstring server = argc > 1 ? argv[1] : L"";
+    LocalFree(argv);
+
+    settingsTests();
+    if (!server.empty()) {
+        serverTests(server);
+    }
+    if (failures == 0) {
+        std::cout << "all tests passed\n";
+        return 0;
+    }
+    return 1;
+}

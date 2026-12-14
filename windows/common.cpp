@@ -1,0 +1,258 @@
+#include "common.h"
+
+#include <sddl.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cwctype>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <vector>
+
+namespace aster::win {
+
+std::wstring guidString(const GUID &guid) {
+    wchar_t buf[64] = {};
+    StringFromGUID2(guid, buf, 64);
+    return buf;
+}
+
+std::wstring tipSpec() {
+    wchar_t lang[8];
+    swprintf(lang, 8, L"%04x:", kLangId);
+    return lang + guidString(kClsid) + guidString(kProfile);
+}
+
+std::wstring widen(std::string_view utf8) {
+    if (utf8.empty()) {
+        return {};
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                                      nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+std::string narrow(std::wstring_view utf16) {
+    if (utf16.empty()) {
+        return {};
+    }
+    const int n = WideCharToMultiByte(CP_UTF8, 0, utf16.data(), static_cast<int>(utf16.size()),
+                                      nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, utf16.data(), static_cast<int>(utf16.size()), out.data(), n,
+                        nullptr, nullptr);
+    return out;
+}
+
+std::wstring moduleDirectory(const void *address) {
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       static_cast<LPCWSTR>(address), &module);
+    std::wstring path(MAX_PATH, L'\0');
+    while (true) {
+        const DWORD n = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+        if (n < path.size()) {
+            path.resize(n);
+            break;
+        }
+        path.resize(path.size() * 2);
+    }
+    return path.substr(0, path.find_last_of(L"\\/"));
+}
+
+std::wstring installDirectory(const void *moduleAddress) {
+    std::wstring dir = moduleDirectory(moduleAddress);
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos && _wcsicmp(dir.c_str() + slash + 1, L"x86") == 0) {
+        dir.resize(slash);
+    }
+    return dir;
+}
+
+static std::wstring knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR path = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &path))) {
+        out = path;
+    }
+    CoTaskMemFree(path);
+    return out;
+}
+
+std::wstring roamingDirectory() { return knownFolder(FOLDERID_RoamingAppData) + L"\\Aster"; }
+
+std::wstring localDirectory() { return knownFolder(FOLDERID_LocalAppData) + L"\\Aster"; }
+
+std::wstring userSidString() {
+    static const std::wstring sid = [] {
+        std::wstring out;
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            return out;
+        }
+        DWORD size = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+        std::vector<BYTE> buffer(size);
+        if (GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+            LPWSTR str = nullptr;
+            if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid,
+                                       &str)) {
+                out = str;
+                LocalFree(str);
+            }
+        }
+        CloseHandle(token);
+        return out;
+    }();
+    return sid;
+}
+
+std::wstring instanceSuffix() {
+    wchar_t value[64] = {};
+    const DWORD n = GetEnvironmentVariableW(L"ASTER_INSTANCE", value, 64);
+    if (n == 0 || n >= 64) {
+        return {};
+    }
+    std::wstring suffix = L".";
+    for (const wchar_t *p = value; *p; ++p) {
+        if (iswalnum(*p) || *p == L'-' || *p == L'_') {
+            suffix += *p;
+        }
+    }
+    return suffix;
+}
+
+static std::wstring sessionSuffix() {
+    DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    return userSidString() + L"." + std::to_wstring(session) + instanceSuffix();
+}
+
+std::wstring pipeName() { return L"\\\\.\\pipe\\aster-server." + sessionSuffix(); }
+
+std::wstring serverMutexName() {
+    return L"Local\\AsterServer." + userSidString() + instanceSuffix();
+}
+
+std::wstring serverShutdownEventName() {
+    return L"Local\\AsterServerShutdown." + userSidString() + instanceSuffix();
+}
+
+bool inAppContainer() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    DWORD isAppContainer = 0;
+    DWORD size = sizeof(isAppContainer);
+    const BOOL ok = GetTokenInformation(token, TokenIsAppContainer, &isAppContainer,
+                                        sizeof(isAppContainer), &size);
+    CloseHandle(token);
+    return ok && isAppContainer != 0;
+}
+
+static std::string trim(std::string_view s) {
+    const auto begin = s.find_first_not_of(" \t\r");
+    if (begin == std::string_view::npos) {
+        return {};
+    }
+    const auto end = s.find_last_not_of(" \t\r");
+    return std::string(s.substr(begin, end - begin + 1));
+}
+
+Settings Settings::parse(std::string_view text) {
+    Settings settings;
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") {
+        text.remove_prefix(3); // UTF-8 BOM (Notepad)
+    }
+    bool inSection = true; // keys before any section count too
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        const std::string line = trim(text.substr(0, newline));
+        text.remove_prefix(newline == std::string_view::npos ? text.size() : newline + 1);
+        if (line.empty() || line[0] == ';' || line[0] == '#') {
+            continue;
+        }
+        if (line.front() == '[') {
+            std::string name = trim(std::string_view(line).substr(1, line.find(']') - 1));
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            inSection = name == "aster";
+            continue;
+        }
+        const auto eq = line.find('=');
+        if (inSection && eq != std::string::npos) {
+            settings.values_[trim(std::string_view(line).substr(0, eq))] =
+                trim(std::string_view(line).substr(eq + 1));
+        }
+    }
+    return settings;
+}
+
+Settings Settings::load() {
+    std::ifstream in(std::filesystem::path(roamingDirectory() + L"\\config.ini"), std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return parse(text);
+}
+
+std::string Settings::get(const std::string &key, const std::string &fallback) const {
+    const auto it = values_.find(key);
+    return it == values_.end() || it->second.empty() ? fallback : it->second;
+}
+
+int Settings::getInt(const std::string &key, int fallback, int min, int max) const {
+    const std::string value = get(key);
+    if (value.empty()) {
+        return fallback;
+    }
+    char *end = nullptr;
+    const long n = std::strtol(value.c_str(), &end, 10);
+    if (!end || *end != '\0') {
+        return fallback;
+    }
+    return static_cast<int>(std::clamp<long>(n, min, max));
+}
+
+bool Settings::getBool(const std::string &key, bool fallback) const {
+    std::string value = get(key);
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (value == "true" || value == "1" || value == "yes" || value == "on") {
+        return true;
+    }
+    if (value == "false" || value == "0" || value == "no" || value == "off") {
+        return false;
+    }
+    return fallback;
+}
+
+void log(const wchar_t *name, const std::string &message) {
+    const std::wstring dir = localDirectory();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring path = dir + L"\\" + name + L".log";
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) &&
+        info.nFileSizeLow > 1024 * 1024) {
+        const std::wstring old = path + L".old";
+        MoveFileExW(path.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    std::ofstream out(std::filesystem::path(path), std::ios::app | std::ios::binary);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char stamp[64];
+    snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u %02u:%02u:%02u [%lu] ", t.wYear, t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId());
+    out << stamp << message << "\r\n";
+    OutputDebugStringW(widen("aster: " + message + "\n").c_str());
+}
+
+} // namespace aster::win

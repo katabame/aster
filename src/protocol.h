@@ -1,0 +1,48 @@
+#pragma once
+
+// Messages between the Windows text service (one per application) and the
+// conversion server. Each message is a frame: a 4-byte little-endian payload
+// length, then the payload (a type byte and the fields).
+
+#include "request.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace aster::protocol {
+
+enum class Type : uint8_t {
+    Submit = 1,  // client → server: ConversionRequest
+    Cancel = 2,  // client → server
+    Preload = 3, // client → server: load the model (and re-read the settings)
+    Record = 4,  // client → server: reading, text
+    Result = 5,  // server → client: ConversionResult
+};
+
+struct Message {
+    Type type = Type::Cancel;
+    ConversionRequest request; // Submit
+    ConversionResult result;   // Result
+    std::string reading;       // Record
+    std::string text;          // Record
+};
+
+constexpr uint32_t kMaxFrame = 1 << 20;
+
+std::string encode(const Message &message); // a whole frame
+bool decode(std::string_view payload, Message &message);
+
+// Splits a byte stream into frame payloads.
+class FrameReader {
+public:
+    void append(const char *data, size_t size) { buffer_.append(data, size); }
+    // Takes the next complete payload. Returns false if there is none yet;
+    // sets `error` if the stream is malformed.
+    bool next(std::string &payload, bool &error);
+
+private:
+    std::string buffer_;
+};
+
+} // namespace aster::protocol

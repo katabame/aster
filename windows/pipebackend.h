@@ -1,0 +1,61 @@
+#pragma once
+
+#include "pipe.h"
+#include "request.h"
+
+#include <windows.h>
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace aster::win {
+
+// Backend that sends requests to the conversion server. A background thread
+// keeps the connection (starting the server when it is not running) and
+// receives the results.
+class PipeBackend : public Backend {
+public:
+    // Called on the background thread (or, for a request that cannot be sent,
+    // on the caller's thread): hop to the UI thread before touching a session.
+    using ResultCallback = std::function<void(ConversionResult)>;
+
+    // `serverPath`: aster-server.exe, started when no server answers (unless
+    // empty, or this process is sandboxed).
+    PipeBackend(std::wstring serverPath, ResultCallback onResult);
+    ~PipeBackend() override;
+
+    void submit(ConversionRequest request) override;
+    void cancel() override;
+    void preload() override;
+    void record(const std::string &reading, const std::string &text) override;
+
+    bool connected() const;
+    // Waits until connected (for tests).
+    bool waitConnected(DWORD timeoutMs) const;
+
+private:
+    void run();
+    bool send(const protocol::Message &message); // with mutex_ held
+    void failOutstanding(std::unique_lock<std::mutex> &lock);
+
+    std::wstring serverPath_;
+    ResultCallback onResult_;
+    HANDLE stopEvent_;
+    HANDLE connectedEvent_;
+
+    mutable std::mutex mutex_;
+    std::shared_ptr<PipeConnection> connection_;
+    std::optional<ConversionRequest> outstanding_; // sent or waiting to be sent
+    bool outstandingSent_ = false;
+    ULONGLONG outstandingDeadline_ = 0;
+    bool preloadWanted_ = false;
+    ULONGLONG lastServerStart_ = 0;
+
+    std::thread thread_; // last
+};
+
+} // namespace aster::win

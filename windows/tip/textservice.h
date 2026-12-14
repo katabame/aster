@@ -1,0 +1,141 @@
+#pragma once
+
+#include "candidatewindow.h"
+#include "comptr.h"
+#include "dictionary.h"
+#include "pipebackend.h"
+#include "session.h"
+
+#include "tsfcompat.h"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace aster::win {
+
+class InputModeButton;
+
+// Aster's TSF text input processor. TSF creates one per UI thread that uses
+// it; it runs a Session and draws it into the focused document.
+class TextService final : public ITfTextInputProcessorEx,
+                          public ITfThreadMgrEventSink,
+                          public ITfKeyEventSink,
+                          public ITfCompositionSink,
+                          public ITfDisplayAttributeProvider,
+                          public ITfCompartmentEventSink {
+public:
+    TextService();
+
+    // IUnknown
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP_(ULONG) Release() override;
+
+    // ITfTextInputProcessor(Ex)
+    STDMETHODIMP Activate(ITfThreadMgr *threadMgr, TfClientId clientId) override;
+    STDMETHODIMP ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientId, DWORD flags) override;
+    STDMETHODIMP Deactivate() override;
+
+    // ITfThreadMgrEventSink
+    STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr *) override { return S_OK; }
+    STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr *) override { return S_OK; }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *previous) override;
+    STDMETHODIMP OnPushContext(ITfContext *) override { return S_OK; }
+    STDMETHODIMP OnPopContext(ITfContext *) override { return S_OK; }
+
+    // ITfKeyEventSink
+    STDMETHODIMP OnSetFocus(BOOL foreground) override;
+    STDMETHODIMP OnTestKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                               BOOL *eaten) override;
+    STDMETHODIMP OnTestKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                             BOOL *eaten) override;
+    STDMETHODIMP OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                           BOOL *eaten) override;
+    STDMETHODIMP OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                         BOOL *eaten) override;
+    STDMETHODIMP OnPreservedKey(ITfContext *context, REFGUID guid, BOOL *eaten) override;
+
+    // ITfCompositionSink
+    STDMETHODIMP OnCompositionTerminated(TfEditCookie ec, ITfComposition *composition) override;
+
+    // ITfDisplayAttributeProvider
+    STDMETHODIMP EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo **out) override;
+    STDMETHODIMP GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo **out) override;
+
+    // ITfCompartmentEventSink
+    STDMETHODIMP OnChange(REFGUID guid) override;
+
+private:
+    class Host;
+    struct Op {
+        bool commit = false;
+        std::string text;  // commit
+        SessionView view;  // update
+    };
+    enum class Toggle { None, Toggle, Open, Close };
+
+    ~TextService();
+
+    Toggle toggleKey(WPARAM vk) const;
+    std::optional<Key> translateKey(WPARAM vk, LPARAM lParam) const;
+    void loadConfig();
+
+    ComPtr<ITfCompartment> compartment(const GUID &guid) const;
+    bool readOpen() const;
+    void setOpen(bool open);
+    void toggleOpen();
+    void openChanged(bool open);
+
+    void onResult(ConversionResult &result);
+    void onCandidateClicked(int index);
+
+    // Applies the queued commits and composition updates in an edit session.
+    void requestEdit();
+    HRESULT applyOps(TfEditCookie ec, ITfContext *context);
+    bool startComposition(TfEditCookie ec, ITfContext *context);
+    void endComposition(TfEditCookie ec, ITfContext *context);
+    void clearAttributes(TfEditCookie ec, ITfContext *context, ITfRange *range);
+    void commitText(TfEditCookie ec, ITfContext *context, const std::wstring &text);
+    void showComposition(TfEditCookie ec, ITfContext *context, const SessionView &view);
+    void updateCandidateWindow(TfEditCookie ec, ITfContext *context);
+    void readSurroundings(TfEditCookie ec, ITfContext *context);
+
+    bool createMessageWindow();
+    void destroyMessageWindow();
+    static LRESULT CALLBACK messageProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+
+    ULONG refs_ = 1;
+    ComPtr<ITfThreadMgr> threadMgr_;
+    TfClientId clientId_ = TF_CLIENTID_NULL;
+    DWORD threadMgrCookie_ = TF_INVALID_COOKIE;
+    DWORD compartmentCookie_ = TF_INVALID_COOKIE;
+    bool keySinkAdvised_ = false;
+    TfGuidAtom inputAtom_ = TF_INVALID_GUIDATOM;
+    TfGuidAtom convertedAtom_ = TF_INVALID_GUIDATOM;
+
+    ComPtr<ITfComposition> composition_;
+    ComPtr<ITfContext> compositionContext_;
+    ComPtr<ITfContext> focusContext_;
+
+    HWND messageWindow_ = nullptr;
+    std::unique_ptr<CandidateWindow> candidateWindow_;
+    InputModeButton *modeButton_ = nullptr;
+    RECT anchor_{};
+
+    SessionConfig config_;
+    std::unique_ptr<PipeBackend> backend_;
+    std::unique_ptr<Host> host_;
+    std::unique_ptr<Session> session_;
+    Dictionary emoji_;
+
+    std::vector<Op> ops_;
+    SessionView shownView_;
+    std::optional<std::string> leftContext_;
+    bool sensitive_ = false;
+    bool open_ = false;
+    ULONGLONG lastOpenChange_ = 0;
+};
+
+} // namespace aster::win

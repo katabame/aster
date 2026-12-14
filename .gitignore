@@ -1,2 +1,4 @@
 build/
 *.gguf
+build-windows/
+build32/

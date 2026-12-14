@@ -1,0 +1,10 @@
+zenz-v3.1-small (data\zenz-v3.1-small.gguf)
+
+The conversion model used by Aster, distributed unmodified:
+
+  Model:   zenz-v3.1-small, GGUF Q5_K_M
+  Author:  Miwa-Keita
+  Source:  https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf
+           (revision ddf6e44b2e05ab7ea9a3e31559c5e7948761365c)
+  License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+           https://creativecommons.org/licenses/by-sa/4.0/
