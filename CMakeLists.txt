@@ -42,9 +42,10 @@ add_test(NAME aster-test COMMAND aster-test)
 # Fcitx5 addon ---------------------------------------------------------------
 if(ASTER_BUILD_FCITX)
   find_package(Fcitx5Core REQUIRED)
+  find_package(Fcitx5ModuleEmoji REQUIRED)
 
   add_library(aster MODULE src/engine.cpp)
-  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core)
+  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Emoji)
   target_compile_options(aster PRIVATE -Wall -Wextra)
   set_target_properties(aster PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/addon-lib)

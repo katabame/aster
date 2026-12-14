@@ -7,3 +7,6 @@ Library=aster
 Type=SharedLibrary
 OnDemand=True
 Configurable=True
+
+[Addon/OptionalDependencies]
+0=emoji

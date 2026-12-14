@@ -3,6 +3,7 @@
 #include <testfrontend_public.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/standardpaths.h>
 #include <fcitx-utils/testing.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontextmanager.h>
@@ -202,7 +203,34 @@ void setup(TestRunner &t) {
         key(f, u, "Tab");
         key(f, u, "Return");
     }));
-    // 11. Keys pass through when nothing is being composed.
+    // 11. Emoji are offered for the reading (ねこ → 猫 / ネコ → 🐱 ...).
+    t.steps.push_back(step([=] {
+        typeString(f, u, "neko");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *list = ic->inputPanel().candidateList().get();
+        FCITX_ASSERT(list);
+        const auto *all = list->toBulk();
+        FCITX_ASSERT(all);
+        int emojiIndex = -1;
+        for (int i = 0; i < all->totalSize(); ++i) {
+            const auto &word = all->candidateFromAll(i);
+            if (word.comment().toString() == "絵文字") {
+                emojiIndex = i;
+                if (word.text().toString() == "🐱") {
+                    break;
+                }
+            }
+        }
+        FCITX_ASSERT(emojiIndex >= 0) << "no emoji candidate for ねこ";
+        const std::string emoji = all->candidateFromAll(emojiIndex).text().toString();
+        FCITX_INFO() << "emoji candidate: " << emoji;
+        expect(emoji.c_str());
+        all->candidateFromAll(emojiIndex).select(ic);
+        return true;
+    });
+    // 12. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -223,10 +251,12 @@ int main() {
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
 
-    setupTestingEnvironment(ASTER_TEST_BINARY_DIR, {"addon-lib"}, {"test"});
+    // The system data directory provides the emoji dictionaries.
+    setupTestingEnvironmentPath(ASTER_TEST_BINARY_DIR, {"addon-lib"},
+                                {"test", StandardPaths::fcitxPath("pkgdatadir")});
     char arg0[] = "aster-fcitx-test";
     char arg1[] = "--disable=all";
-    char arg2[] = "--enable=testim,testfrontend,testui,aster";
+    char arg2[] = "--enable=testim,testfrontend,testui,emoji,aster";
     char *argv[] = {arg0, arg1, arg2};
     fcitx::Log::setLogRule("default=4");
     Instance instance(FCITX_ARRAY_SIZE(argv), argv);

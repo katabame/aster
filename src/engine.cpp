@@ -3,6 +3,7 @@
 #include "kana.h"
 #include "utf8.h"
 
+#include <emoji_public.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/textformatflags.h>
@@ -29,8 +30,13 @@ constexpr const char *kModelFileName = "zenz-v3.1-small.gguf";
 
 class AsterCandidateWord : public fcitx::CandidateWord {
 public:
-    AsterCandidateWord(AsterEngine *engine, const std::string &text, int index)
-        : fcitx::CandidateWord(fcitx::Text(text)), engine_(engine), index_(index) {}
+    AsterCandidateWord(AsterEngine *engine, const std::string &text, int index,
+                       const std::string &comment = {})
+        : fcitx::CandidateWord(fcitx::Text(text)), engine_(engine), index_(index) {
+        if (!comment.empty()) {
+            setComment(fcitx::Text(comment));
+        }
+    }
 
     void select(fcitx::InputContext *ic) const override {
         engine_->selectCandidate(ic, index_);
@@ -242,8 +248,18 @@ void AsterEngine::onResult(ConversionResult result) {
             return true;
         }
         s->pendingId = 0;
-        // Model candidates first, then the kana variants already listed.
+        // Model candidates first, then emoji, then the kana variants already listed.
         std::vector<std::string> merged = std::move(result.candidates);
+        if (*config_.enableEmoji) {
+            std::vector<std::string> keys = merged;
+            keys.insert(keys.end(), s->candidates.begin(), s->candidates.end());
+            for (auto &emoji : lookupEmoji(keys)) {
+                if (std::find(merged.begin(), merged.end(), emoji) == merged.end()) {
+                    s->emojiCandidates.insert(emoji);
+                    merged.push_back(std::move(emoji));
+                }
+            }
+        }
         for (auto &variant : s->candidates) {
             if (std::find(merged.begin(), merged.end(), variant) == merged.end()) {
                 merged.push_back(std::move(variant));
@@ -255,6 +271,28 @@ void AsterEngine::onResult(ConversionResult result) {
         replayQueuedKeys(ic, s);
         return false;
     });
+}
+
+std::vector<std::string> AsterEngine::lookupEmoji(const std::vector<std::string> &keys) {
+    constexpr size_t kMaxEmoji = 10;
+    std::vector<std::string> found;
+    auto *addon = emoji();
+    if (!addon) {
+        return found;
+    }
+    // CLDR keywords are a mix of kanji, hiragana and katakana (猫, すし, ネコ),
+    // so every conversion candidate of the reading serves as a key.
+    for (const auto &key : keys) {
+        for (const auto &e : addon->call<fcitx::IEmoji::query>("ja", key, false)) {
+            if (found.size() >= kMaxEmoji) {
+                return found;
+            }
+            if (std::find(found.begin(), found.end(), e) == found.end()) {
+                found.push_back(e);
+            }
+        }
+    }
+    return found;
 }
 
 void AsterEngine::clearPrediction(AsterState *s) {
@@ -312,6 +350,7 @@ void AsterEngine::selectSuggestions(fcitx::InputContext *ic, AsterState *s) {
     clearPrediction(s);
     s->mode = Mode::Conversion;
     s->candidates = std::move(candidates);
+    s->emojiCandidates.clear();
     s->selected = 0;
     s->convLength = kana.size();
     updateUI(ic, s);
@@ -556,6 +595,7 @@ void AsterEngine::startConversion(fcitx::InputContext *ic, AsterState *s, size_t
 
     s->mode = Mode::Conversion;
     s->candidates = std::move(candidates);
+    s->emojiCandidates.clear();
     s->selected = 0;
     s->convLength = length;
 
@@ -662,6 +702,7 @@ void AsterEngine::commitText(fcitx::InputContext *ic, AsterState *s, const std::
 void AsterEngine::clear(AsterState *s) {
     cancelPending(s);
     clearPrediction(s);
+    s->emojiCandidates.clear();
     s->composer.clear();
     s->candidates.clear();
     s->selected = 0;
@@ -709,7 +750,9 @@ void AsterEngine::updateUI(fcitx::InputContext *ic, AsterState *s) {
             list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
             list->setCursorPositionAfterPaging(fcitx::CursorPositionAfterPaging::DonotChange);
             for (int i = 0; i < static_cast<int>(s->candidates.size()); ++i) {
-                list->append<AsterCandidateWord>(this, s->candidates[i], i);
+                const auto &cand = s->candidates[i];
+                list->append<AsterCandidateWord>(
+                    this, cand, i, s->emojiCandidates.count(cand) ? "絵文字" : "");
             }
             list->setPage(s->selected / *config_.pageSize);
             list->setGlobalCursorIndex(s->selected);

@@ -18,6 +18,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace aster {
@@ -42,6 +43,8 @@ FCITX_CONFIGURATION(
                                          "Show predictions while typing", true};
     fcitx::Option<int, fcitx::IntConstrain> numPredictions{
         this, "NumPredictions", "Number of predictions", 4, fcitx::IntConstrain(1, 9)};
+    fcitx::Option<bool> enableEmoji{this, "EnableEmoji",
+                                    "Offer emoji for the reading in conversion", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};);
 
@@ -51,6 +54,7 @@ struct AsterState : public fcitx::InputContextProperty {
     Composer composer;
     Mode mode = Mode::Input;
     std::vector<std::string> candidates;
+    std::unordered_set<std::string> emojiCandidates; // candidates that are emoji
     int selected = 0;
     size_t convLength = 0;  // number of kana characters being converted
     std::u32string history; // recently committed text (fallback context)
@@ -105,9 +109,12 @@ private:
     void clear(AsterState *s);
     void updateUI(fcitx::InputContext *ic, AsterState *s);
 
+    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     std::string leftContext(fcitx::InputContext *ic, AsterState *s) const;
     std::string resolveModelPath() const;
     ZenzOptions makeOptions() const;
+
+    FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
 
     fcitx::Instance *instance_;
     AsterConfig config_;
