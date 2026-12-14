@@ -122,6 +122,10 @@ std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &
     return engine_->lookupEmoji(keys);
 }
 
+std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, size_t limit) {
+    return engine_->englishWords().complete(prefix, limit);
+}
+
 void FcitxHost::update(const SessionView &view) {
     auto &panel = ic_->inputPanel();
     panel.reset();
@@ -250,6 +254,17 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableLearning = *config_.enableLearning;
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
+    sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
+
+    // English words for completion (optional, like the dictionary).
+    const std::string englishPath = resolveDataFile("", "ASTER_ENGLISH", "english.txt");
+    if (englishPath != englishWordsPath_) {
+        englishWords_ = WordList();
+        if (!englishPath.empty() && !englishWords_.load(englishPath)) {
+            FCITX_WARN() << "aster: failed to load " << englishPath;
+        }
+        englishWordsPath_ = englishPath;
+    }
 
     ZenzOptions options;
     options.modelPath = resolveDataFile(*config_.modelPath, "ASTER_MODEL", kModelFileName);

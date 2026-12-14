@@ -115,6 +115,15 @@ public:
         }
         return found;
     }
+    std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
+        if (!service_->englishLoaded_) {
+            service_->englishLoaded_ = true;
+            if (!service_->englishWords_.load(service_->englishPath_)) {
+                log(L"tip", "no English words: " + service_->englishPath_);
+            }
+        }
+        return service_->englishWords_.complete(prefix, limit);
+    }
 
 private:
     TextService *service_;
@@ -210,6 +219,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
             }
         });
     emoji_.load(narrow(installDir + L"\\data\\emoji.tsv"));
+    englishPath_ = narrow(installDir + L"\\data\\english.txt");
     host_ = std::make_unique<Host>(this);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
@@ -293,6 +303,7 @@ void TextService::loadConfig() {
     config_.enableLearning = s.getBool("EnableLearning", true);
     config_.enableEmoji = s.getBool("EnableEmoji", true);
     config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
+    config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
 }
 
 // Results from the server ----------------------------------------------------

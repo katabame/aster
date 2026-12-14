@@ -33,6 +33,14 @@ void Composer::insertLiteral(std::u32string_view text) {
     cursor_ += text.size();
 }
 
+void Composer::replaceBeforeCursor(size_t n, std::u32string_view text) {
+    flush();
+    n = std::min(n, cursor_);
+    kana_.erase(cursor_ - n, n);
+    cursor_ -= n;
+    insertLiteral(text);
+}
+
 void Composer::flush() {
     if (pending_.empty()) {
         return;

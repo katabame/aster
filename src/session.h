@@ -73,6 +73,7 @@ struct SessionConfig {
     int numPredictions = 4;
     bool enableLearning = true;
     bool enableEmoji = true;
+    bool enableEnglishCompletion = true; // complete words in English word mode
     bool fullWidthSpace = true;
 };
 
@@ -118,6 +119,11 @@ public:
     virtual bool sensitive() const { return false; }
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
+    // English words starting with `prefix` (lower case, most frequent first).
+    virtual std::vector<std::string> completeEnglish(const std::string & /*prefix*/,
+                                                     size_t /*limit*/) {
+        return {};
+    }
 };
 
 // The input method's state machine for one input context: romaji composition,
@@ -157,6 +163,9 @@ private:
     void requestPrediction();
     void clearPrediction();
     void selectSuggestions();
+    void updateEnglishCompletion();
+    bool handleEnglishSelectKey(const Key &key);
+    void acceptEnglish(int index);
     void insertChar(char ch);
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
@@ -193,6 +202,11 @@ private:
     std::u32string requestedKana_; // reading of the latest prediction request
     std::vector<std::string> suggestions_;
     std::u32string suggestionKana_; // reading the suggestions were made for
+
+    // Completions of the English word left of the caret (English word mode).
+    std::vector<std::string> englishCompletions_;
+    size_t englishWordLength_ = 0; // characters of the word being completed
+    int englishSelected_ = -1;     // >= 0 while choosing a completion (Tab)
 };
 
 } // namespace aster

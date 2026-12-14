@@ -5,6 +5,7 @@
 #include "dictionary.h"
 #include "pipebackend.h"
 #include "session.h"
+#include "wordlist.h"
 
 #include "tsfcompat.h"
 
@@ -129,6 +130,11 @@ private:
     std::unique_ptr<Host> host_;
     std::unique_ptr<Session> session_;
     Dictionary emoji_;
+    // English words for completion, read on first use (most applications
+    // never need them).
+    WordList englishWords_;
+    std::string englishPath_;
+    bool englishLoaded_ = false;
 
     std::vector<Op> ops_;
     SessionView shownView_;

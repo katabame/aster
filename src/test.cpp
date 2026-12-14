@@ -5,6 +5,7 @@
 #include "kana.h"
 #include "protocol.h"
 #include "session.h"
+#include "wordlist.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -51,6 +52,10 @@ struct FakeHost : aster::SessionHost {
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
     bool sensitive() const override { return isSensitive; }
+    aster::WordList words;
+    std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
+        return words.complete(prefix, limit);
+    }
 };
 
 void typeKeys(aster::Session &session, const std::string &text) {
@@ -84,6 +89,84 @@ void sessionTests() {
     using S = aster::Key::Sym;
     aster::SessionConfig config;
     config.enablePrediction = false;
+
+    {
+        aster::WordList words;
+        words.assign("the\nhelp\nheld\nhello\nhelicopter\nhe\nTokyo\r\n");
+        auto joined = [](const std::vector<std::string> &v) {
+            std::string out;
+            for (const auto &w : v) out += w + ",";
+            return out;
+        };
+        expect("words-complete", joined(words.complete("hel", 3)), "help,held,hello,");
+        expect("words-case", joined(words.complete("TOK", 3)), "tokyo,");
+        expect("words-longer-only", joined(words.complete("help", 3)), "");
+        expect("words-none", joined(words.complete("x", 3)), "");
+    }
+
+    {
+        // English word mode completes the word left of the caret.
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("help\nheld\nhello\nworld\n");
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kore");
+        typeKeys(session, "H");
+        expect("english-one-letter", candidateTexts(host.view), "");
+        typeKeys(session, "el");
+        expect("english-completions", candidateTexts(host.view), "Help,Held,Hello,");
+        expect("english-unselected", host.view.conversion ? "y" : "n", "n");
+        session.processKey(Key::special(S::Tab));
+        expect("english-select", host.view.preeditText(), "これHelp");
+        expect("english-select-highlight",
+               host.view.preedit.size() == 2 && host.view.preedit[1].highlighted ? "y" : "n", "y");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(Key::special(S::Tab));
+        expect("english-select-next", host.view.preeditText(), "これHello");
+        session.processKey(Key::special(S::Return));
+        expect("english-accepted", host.view.preeditText(), "これHello");
+        expect("english-not-committed", host.committed, "");
+        // A complete word: no longer completions.
+        expect("english-after", candidateTexts(host.view), "");
+        session.processKey(Key::special(S::Return));
+        expect("english-commit", host.committed, "これHello");
+    }
+
+    {
+        // Escape goes back to the word as typed; typing takes the choice.
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("world\nwork\n");
+        aster::Session session(backend, host, config);
+        typeKeys(session, "WO");
+        expect("english-upper", candidateTexts(host.view), "WORLD,WORK,");
+        session.processKey(Key::special(S::Down));
+        session.processKey(Key::special(S::Escape));
+        expect("english-escape", host.view.preeditText(), "WO");
+        expect("english-escape-list", candidateTexts(host.view), "WORLD,WORK,");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(Key::character('!'));
+        expect("english-type-through", host.view.preeditText(), "WORLD!");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "Wo");
+        session.processKey(Key::character('2'));
+        expect("english-digit-types", host.view.preeditText(), "Wo2");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "Wo");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(Key::character('2'));
+        expect("english-digit-picks", host.view.preeditText(), "Work");
+        session.selectCandidate(0);
+        expect("english-click-none", host.view.preeditText(), "Work");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "Wo");
+        session.selectCandidate(0);
+        expect("english-click", host.view.preeditText(), "World");
+        // Without English word mode, letters are romaji: no completions.
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "wo");
+        expect("english-romaji", candidateTexts(host.view), "");
+    }
 
     {
         FakeBackend backend;

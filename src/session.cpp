@@ -285,6 +285,111 @@ void Session::selectSuggestions() {
     updateUI();
 }
 
+namespace {
+
+bool isWordChar(char32_t c) {
+    return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || c == U'\'';
+}
+
+} // namespace
+
+void Session::updateEnglishCompletion() {
+    if (englishSelected_ >= 0) {
+        return; // keep the list while choosing from it
+    }
+    englishCompletions_.clear();
+    englishWordLength_ = 0;
+    if (!config_.enableEnglishCompletion || mode_ != Mode::Input || pendingId_ != 0 ||
+        !composer_.alphaMode()) {
+        return;
+    }
+    // The word left of the caret, if the caret is at its end.
+    const std::u32string text = composer_.displayText();
+    const size_t cursor = std::min(composer_.displayCursor(), text.size());
+    if (cursor < text.size() && isWordChar(text[cursor])) {
+        return;
+    }
+    size_t begin = cursor;
+    while (begin > 0 && isWordChar(text[begin - 1])) {
+        --begin;
+    }
+    const std::u32string word = text.substr(begin, cursor - begin);
+    if (word.size() < 2) {
+        return;
+    }
+    const std::string typed = toU8(word);
+    // Typed letters stay as typed; the rest follows them (HEL → HELLO).
+    const bool allUpper = std::none_of(typed.begin(), typed.end(), [](char c) {
+        return c >= 'a' && c <= 'z';
+    });
+    const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 1));
+    for (const auto &completion : host_.completeEnglish(typed, limit)) {
+        if (completion.size() <= typed.size()) {
+            continue;
+        }
+        std::string rest = completion.substr(typed.size());
+        if (allUpper) {
+            for (char &c : rest) {
+                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            }
+        }
+        englishCompletions_.push_back(typed + rest);
+    }
+    if (!englishCompletions_.empty()) {
+        englishWordLength_ = word.size();
+    }
+}
+
+void Session::acceptEnglish(int index) {
+    if (index >= 0 && index < static_cast<int>(englishCompletions_.size())) {
+        composer_.replaceBeforeCursor(englishWordLength_, toU32(englishCompletions_[index]));
+    }
+    englishSelected_ = -1;
+    updateUI();
+}
+
+bool Session::handleEnglishSelectKey(const Key &key) {
+    using S = Key::Sym;
+    const int total = static_cast<int>(englishCompletions_.size());
+    if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
+        if (ch - '1' < total) {
+            acceptEnglish(ch - '1');
+            return true;
+        }
+    }
+    if (!hasModifier(key)) {
+        switch (key.sym) {
+        case S::Tab:
+        case S::Down:
+        case S::Space:
+            if (key.shift && key.sym == S::Tab) {
+                englishSelected_ = (englishSelected_ + total - 1) % total;
+            } else {
+                englishSelected_ = (englishSelected_ + 1) % total;
+            }
+            updateUI();
+            return true;
+        case S::Up:
+            englishSelected_ = (englishSelected_ + total - 1) % total;
+            updateUI();
+            return true;
+        case S::Return:
+            acceptEnglish(englishSelected_);
+            return true;
+        case S::Escape:
+        case S::BackSpace:
+            englishSelected_ = -1; // back to the word as typed
+            updateUI();
+            return true;
+        default:
+            break;
+        }
+    }
+    // Anything else takes the completion and then does what it does.
+    acceptEnglish(englishSelected_);
+    return dispatchKey(key);
+}
+
 void Session::insertChar(char ch) {
     // Shift+letter (an upper-case letter) starts an English word: letters are
     // kept as typed until Space ends it.
@@ -298,6 +403,10 @@ void Session::insertChar(char ch) {
 bool Session::handleInputKey(const Key &key) {
     auto &c = composer_;
     using S = Key::Sym;
+
+    if (englishSelected_ >= 0) {
+        return handleEnglishSelectKey(key);
+    }
 
     if (c.empty()) {
         if (hasModifier(key)) {
@@ -359,6 +468,11 @@ bool Session::handleInputKey(const Key &key) {
     case S::Return: commitAll(); return true;
     case S::Tab:
     case S::Down:
+        if (!englishCompletions_.empty()) {
+            englishSelected_ = 0;
+            updateUI();
+            return true;
+        }
         if (config_.enablePrediction) {
             if (!suggestions_.empty() && suggestionKana_ == c.fixedKana()) {
                 selectSuggestions();
@@ -559,6 +673,11 @@ void Session::selectVariant(int variant) {
 
 void Session::selectCandidate(int index) {
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
+        index < static_cast<int>(englishCompletions_.size())) {
+        acceptEnglish(index);
+        return;
+    }
+    if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         clear();
@@ -623,6 +742,9 @@ void Session::commitText(const std::string &text) {
 void Session::clear() {
     cancelPending();
     clearPrediction();
+    englishCompletions_.clear();
+    englishWordLength_ = 0;
+    englishSelected_ = -1;
     emojiCandidates_.clear();
     composer_.clear();
     candidates_.clear();
@@ -642,7 +764,12 @@ std::string Session::leftContext() {
 void Session::updateUI() {
     // Every change of the composition passes through here: keep the
     // predictions in step with it.
-    requestPrediction();
+    updateEnglishCompletion();
+    if (englishCompletions_.empty()) {
+        requestPrediction();
+    } else if (mode_ == Mode::Input && pendingId_ == 0) {
+        clearPrediction(); // the English completions take their place
+    }
 
     SessionView view;
     view.pageSize = std::max(config_.pageSize, 1);
@@ -664,6 +791,34 @@ void Session::updateUI() {
             view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
                        std::to_string(selected_ + 1) + "/" +
                        std::to_string(candidates_.size()) + "]";
+        }
+    } else if (!composer_.empty() && !englishCompletions_.empty()) {
+        const auto text = composer_.displayText();
+        const size_t cursor = std::min(composer_.displayCursor(), text.size());
+        const size_t begin = cursor - englishWordLength_;
+        if (englishSelected_ >= 0) {
+            // The chosen completion in place of the word.
+            const std::string &chosen = englishCompletions_[englishSelected_];
+            if (begin > 0) {
+                view.preedit.push_back({toU8(text.substr(0, begin)), false});
+            }
+            view.preedit.push_back({chosen, true});
+            view.cursor = view.preeditText().size();
+            if (cursor < text.size()) {
+                view.preedit.push_back({toU8(text.substr(cursor)), false});
+            }
+            view.conversion = true;
+            view.selected = englishSelected_;
+            view.aux = "英単語  [" + std::to_string(englishSelected_ + 1) + "/" +
+                       std::to_string(englishCompletions_.size()) + "]";
+        } else {
+            view.preedit.push_back({toU8(text), false});
+            view.cursor = toU8(text.substr(0, cursor)).size();
+            view.aux = "英単語  Tab で補完";
+        }
+        view.pageSize = std::max(config_.numPredictions, 1);
+        for (const auto &c : englishCompletions_) {
+            view.candidates.push_back({c, ""});
         }
     } else if (!composer_.empty()) {
         view.aux = composer_.alphaMode() ? "英単語" : "";

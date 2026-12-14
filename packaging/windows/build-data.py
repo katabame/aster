@@ -8,14 +8,17 @@ Writes to <outdir>:
                        reading<TAB>word<TAB>cost, sorted bytewise by reading and
                        then by cost; the same file aster-download-model builds
   emoji.tsv            emoji by reading, from Mozc's emoji data (same format)
-  dictionary-LICENSE.txt, mozc-LICENSE.txt
+  english.txt          frequent English words for completion, most frequent
+                       first; the same file aster-download-model builds
+  dictionary-LICENSE.txt, mozc-LICENSE.txt, english-LICENSE.txt
 
-The Mozc files are downloaded from a pinned revision unless --mozc names a
+The source files are downloaded from pinned revisions unless --mozc names a
 directory that already holds them.
 """
 
 import argparse
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -26,15 +29,20 @@ FILES["README.txt"] = "src/data/dictionary_oss/README.txt"
 FILES["emoji_data.tsv"] = "src/data/emoji/emoji_data.tsv"
 FILES["LICENSE"] = "LICENSE"
 
+WORDFREQ_REV = "798ea9062d6e5aed1fa87deeeda1cd99d5b37903"
+WORDFREQ = f"https://raw.githubusercontent.com/IlyaSemenov/wikipedia-word-frequency/{WORDFREQ_REV}"
+WORDFREQ_FILES = {"enwiki.txt": "results/enwiki-2023-04-13.txt", "wordfreq-LICENSE": "LICENSE"}
+
 
 def fetch(src: pathlib.Path) -> None:
     src.mkdir(parents=True, exist_ok=True)
-    for name, path in FILES.items():
-        target = src / name
-        if not target.exists():
-            print(f"downloading {path}", file=sys.stderr)
-            with urllib.request.urlopen(f"{BASE}/{path}") as response:
-                target.write_bytes(response.read())
+    for base, files in ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES)):
+        for name, path in files.items():
+            target = src / name
+            if not target.exists():
+                print(f"downloading {path}", file=sys.stderr)
+                with urllib.request.urlopen(f"{base}/{path}") as response:
+                    target.write_bytes(response.read())
 
 
 def write_sorted(entries, path: pathlib.Path) -> int:
@@ -85,6 +93,36 @@ def build_emoji(src: pathlib.Path, out: pathlib.Path) -> int:
     return write_sorted(entries, out / "emoji.tsv")
 
 
+ENGLISH_WORD = re.compile(
+    r"[a-z]{3,}|[a-z]+(n't|'re|'ve|'ll|'d|'m)|(it|that|he|she|let|what|there|here|who|where)'s"
+)
+ENGLISH_WORDS = 50000
+
+
+def build_english(src: pathlib.Path, out: pathlib.Path) -> int:
+    # Plain words of three letters or more and contractions (don't, I'm),
+    # without possessives (band's), most frequent first.
+    words = []
+    with open(src / "enwiki.txt", "rb") as f:
+        for line in f:
+            fields = line.split()
+            if fields and ENGLISH_WORD.fullmatch(fields[0].decode("utf-8", "replace")):
+                words.append(fields[0])
+                if len(words) == ENGLISH_WORDS:
+                    break
+    (out / "english.txt").write_bytes(b"".join(w + b"\n" for w in words))
+    notice = (
+        "english.txt lists the most frequent words of English Wikipedia (April 2023),\n"
+        "from wikipedia-word-frequency by Ilya Semenov,\n"
+        f"https://github.com/IlyaSemenov/wikipedia-word-frequency (revision {WORDFREQ_REV}),\n"
+        "under the following license.\n\n"
+    )
+    (out / "english-LICENSE.txt").write_bytes(
+        notice.encode() + (src / "wordfreq-LICENSE").read_bytes()
+    )
+    return len(words)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("outdir", type=pathlib.Path)
@@ -96,9 +134,14 @@ def main() -> None:
     fetch(src)
     words = build_dictionary(src, out)
     emoji = build_emoji(src, out)
+    english = build_english(src, out)
     (out / "dictionary-LICENSE.txt").write_bytes((src / "README.txt").read_bytes())
     (out / "mozc-LICENSE.txt").write_bytes((src / "LICENSE").read_bytes())
-    print(f"dictionary.tsv: {words} entries, emoji.tsv: {emoji} entries", file=sys.stderr)
+    print(
+        f"dictionary.tsv: {words} entries, emoji.tsv: {emoji} entries, "
+        f"english.txt: {english} words",
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":

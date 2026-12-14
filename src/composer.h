@@ -11,6 +11,8 @@ public:
     void insert(char c);
     // Inserts text verbatim (no romaji conversion).
     void insertLiteral(std::u32string_view text);
+    // Replaces the `n` characters left of the caret with `text`.
+    void replaceBeforeCursor(size_t n, std::u32string_view text);
 
     void backspace();
     void del();

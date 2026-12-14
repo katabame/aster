@@ -2,6 +2,7 @@
 
 #include "localbackend.h"
 #include "session.h"
+#include "wordlist.h"
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
@@ -45,6 +46,8 @@ FCITX_CONFIGURATION(
         this, "EnableLearning", "Learn chosen candidates (stored in ~/.local/share/aster)", true};
     fcitx::Option<bool> enableEmoji{this, "EnableEmoji",
                                     "Offer emoji for the reading in conversion", true};
+    fcitx::Option<bool> enableEnglishCompletion{
+        this, "EnableEnglishCompletion", "Complete English words (Shift+letter word mode)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};);
 
@@ -61,6 +64,7 @@ public:
     std::optional<std::string> surroundingText() override;
     bool sensitive() const override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
+    std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
 
 private:
     AsterEngine *engine_;
@@ -93,6 +97,7 @@ public:
     Backend &backend() { return *backend_; }
     const SessionConfig &sessionConfig() const { return sessionConfig_; }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
+    const WordList &englishWords() const { return englishWords_; }
 
 private:
     void onResult(ConversionResult result);
@@ -105,6 +110,8 @@ private:
     fcitx::Instance *instance_;
     AsterConfig config_;
     SessionConfig sessionConfig_;
+    WordList englishWords_;
+    std::string englishWordsPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;
