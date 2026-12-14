@@ -80,4 +80,6 @@ fcitx5 -rd                      # Fcitx5 を再起動
 
 ## ライセンス
 
+Aster のソースコードは [MIT License](LICENSE) です。
+
 zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。リポジトリには同梱していません。
