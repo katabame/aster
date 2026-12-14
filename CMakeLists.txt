@@ -33,8 +33,16 @@ if(ASTER_BUNDLED_LLAMA)
   set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
   set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
   set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
-  # Portable binaries: do not tune for the build machine's CPU.
+  # Portable binaries: do not tune for the build machine's CPU, but target
+  # x86-64 CPUs with AVX2 (Intel Haswell / AMD Excavator and newer) explicitly.
+  # ggml would otherwise drop every SIMD extension when SOURCE_DATE_EPOCH is
+  # set (as makepkg does), making conversion about 8 times slower.
   set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
+      set(GGML_${ext} ON CACHE BOOL "" FORCE)
+    endforeach()
+  endif()
   FetchContent_MakeAvailable(llama)
   set(ASTER_LLAMA_TARGET llama)
 else()
