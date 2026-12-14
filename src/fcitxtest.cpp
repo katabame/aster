@@ -1,0 +1,241 @@
+// Integration test: loads the aster addon into an in-process Fcitx5 instance
+// with the test frontend and feeds key events.
+#include <testfrontend_public.h>
+#include <fcitx-utils/eventdispatcher.h>
+#include <fcitx-utils/log.h>
+#include <fcitx-utils/testing.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/inputcontextmanager.h>
+#include <fcitx/inputmethodgroup.h>
+#include <fcitx/inputmethodmanager.h>
+#include <fcitx/instance.h>
+
+#include <fcitx-utils/event.h>
+#include <fcitx/inputpanel.h>
+
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <vector>
+#include <filesystem>
+#include <string>
+
+using namespace fcitx;
+
+namespace {
+
+void typeString(AddonInstance *frontend, ICUUID uuid, const std::string &keys) {
+    for (char c : keys) {
+        std::string name(1, c);
+        if (c == '-') name = "minus";
+        else if (c == ',') name = "comma";
+        else if (c == '.') name = "period";
+        FCITX_ASSERT(frontend->call<ITestFrontend::sendKeyEvent>(uuid, Key(name), false));
+    }
+}
+
+void key(AddonInstance *frontend, ICUUID uuid, const char *name) {
+    FCITX_ASSERT(frontend->call<ITestFrontend::sendKeyEvent>(uuid, Key(name), false))
+        << "key not handled: " << name;
+}
+
+struct TestRunner {
+    Instance *instance;
+    EventDispatcher *dispatcher;
+    AddonInstance *frontend = nullptr;
+    ICUUID uuid{};
+    InputContext *ic = nullptr;
+    // A step returns false to be run again later (used to wait for something).
+    std::vector<std::function<bool()>> steps;
+    size_t next = 0;
+    std::unique_ptr<EventSourceTime> timer;
+
+    bool busy() const { return ic->inputPanel().auxUp().toString() == "変換中…"; }
+
+    // Runs the next step once the engine is idle (no background conversion).
+    void poll() {
+        timer = instance->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 5000, 0,
+            [this](EventSourceTime *, uint64_t) {
+                if (busy()) {
+                    poll();
+                    return true;
+                }
+                if (next == steps.size()) {
+                    FCITX_INFO() << "aster fcitx integration test passed";
+                    dispatcher->schedule([this]() {
+                        dispatcher->detach();
+                        instance->exit();
+                    });
+                    return true;
+                }
+                if (steps[next]()) {
+                    ++next;
+                }
+                poll();
+                return true;
+            });
+    }
+};
+
+void setup(TestRunner &t) {
+    auto *instance = t.instance;
+    auto *aster = instance->addonManager().addon("aster", true);
+    FCITX_ASSERT(aster) << "failed to load aster addon";
+
+    auto group = instance->inputMethodManager().currentGroup();
+    group.inputMethodList().clear();
+    group.inputMethodList().push_back(InputMethodGroupItem("testim"));
+    group.inputMethodList().push_back(InputMethodGroupItem("aster"));
+    group.setDefaultInputMethod("");
+    instance->inputMethodManager().setGroup(group);
+
+    t.frontend = instance->addonManager().addon("testfrontend");
+    t.uuid = t.frontend->call<ITestFrontend::createInputContext>("testapp");
+    t.ic = instance->inputContextManager().findByUUID(t.uuid);
+    FCITX_ASSERT(t.ic);
+    t.ic->focusIn();
+    instance->setCurrentInputMethod(t.ic, "aster", false);
+    FCITX_ASSERT(instance->inputMethod(t.ic) == "aster");
+
+    auto step = [](std::function<void()> body) -> std::function<bool()> {
+        return [body] {
+            body();
+            return true;
+        };
+    };
+    auto *f = t.frontend;
+    auto u = t.uuid;
+    auto expect = [f](const char *text) {
+        f->call<ITestFrontend::pushCommitExpectation>(text);
+    };
+
+    // 1. Plain hiragana commit with Return.
+    t.steps.push_back(step([=] {
+        expect("にほんご");
+        typeString(f, u, "nihongo");
+        key(f, u, "Return");
+    }));
+    // 2. Zenzai conversion; Return is typed ahead while the conversion runs
+    //    in the background and is replayed when the result arrives.
+    t.steps.push_back(step([=] {
+        expect("日本語入力方式");
+        typeString(f, u, "nihongonyuuryokuhoushiki");
+        key(f, u, "space");
+        key(f, u, "Return");
+    }));
+    // 3. F7 → katakana (no model involved).
+    t.steps.push_back(step([=] {
+        expect("アスター");
+        typeString(f, u, "asuta-");
+        key(f, u, "F7");
+        key(f, u, "Return");
+    }));
+    // 4. Shrinking the conversion target with Shift+Left, then the rest is
+    //    converted automatically after the first commit. All keys typed ahead.
+    t.steps.push_back(step([=] {
+        expect("橋を");
+        expect("渡る");
+        typeString(f, u, "hashiwowataru");
+        key(f, u, "space");
+        key(f, u, "Shift+Left");
+        key(f, u, "Shift+Left");
+        key(f, u, "Shift+Left");
+        key(f, u, "Return");
+        key(f, u, "Return");
+    }));
+    // 5. Escape during a background conversion cancels it; BackSpace edits.
+    t.steps.push_back(step([=] {
+        typeString(f, u, "aiu");
+        key(f, u, "space");
+        key(f, u, "Escape");
+        key(f, u, "BackSpace");
+        expect("あい");
+        key(f, u, "Return");
+    }));
+    // 6. Number key selects a candidate (2nd candidate of "あいす").
+    t.steps.push_back(step([=] {
+        typeString(f, u, "aisu");
+        key(f, u, "space");
+    }));
+    t.steps.push_back(step([=] {
+        expect("あいす");
+        key(f, u, "2");
+    }));
+    // 7. Shift+letter starts an English word; Space ends it, and the English
+    //    word survives conversion.
+    t.steps.push_back(step([=] {
+        expect("Linuxのカーネル");
+        key(f, u, "Shift+L");
+        typeString(f, u, "inux");
+        key(f, u, "space"); // leaves English word mode
+        typeString(f, u, "noka-neru");
+        key(f, u, "space"); // converts
+        key(f, u, "Return");
+    }));
+    // 8. Shift+Space inserts a space inside English text; Space ends it.
+    t.steps.push_back(step([=] {
+        expect("New Yorkに");
+        key(f, u, "Shift+N");
+        typeString(f, u, "ew");
+        key(f, u, "Shift+space");
+        key(f, u, "Shift+Y");
+        typeString(f, u, "ork");
+        key(f, u, "space");
+        typeString(f, u, "ni");
+        key(f, u, "Return");
+    }));
+    // 9. Predictions: wait until they are shown while typing, then Tab
+    //    selects them.
+    t.steps.push_back(step([=] { typeString(f, u, "arigato"); }));
+    t.steps.push_back([ic = t.ic] { return ic->inputPanel().candidateList() != nullptr; });
+    t.steps.push_back(step([=] {
+        expect("ありがとうございます");
+        key(f, u, "Tab");
+        key(f, u, "Return");
+    }));
+    // 10. Tab before the predictions arrive waits for them; Return is queued.
+    t.steps.push_back(step([=] {
+        expect("お疲れ様でした");
+        typeString(f, u, "otsukaresama");
+        key(f, u, "Tab");
+        key(f, u, "Return");
+    }));
+    // 11. Keys pass through when nothing is being composed.
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
+    }));
+}
+
+} // namespace
+
+int main() {
+    // Keep the user's real Fcitx configuration untouched.
+    const auto tmp = std::filesystem::temp_directory_path() / "aster-fcitx-test";
+    std::filesystem::create_directories(tmp);
+    if (!std::getenv("ASTER_MODEL")) {
+        if (const char *home = std::getenv("HOME")) {
+            const std::string model = std::string(home) + "/.local/share/aster/zenz-v3.1-small.gguf";
+            setenv("ASTER_MODEL", model.c_str(), 1);
+        }
+    }
+    setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
+    setenv("XDG_DATA_HOME", tmp.c_str(), 1);
+
+    setupTestingEnvironment(ASTER_TEST_BINARY_DIR, {"addon-lib"}, {"test"});
+    char arg0[] = "aster-fcitx-test";
+    char arg1[] = "--disable=all";
+    char arg2[] = "--enable=testim,testfrontend,testui,aster";
+    char *argv[] = {arg0, arg1, arg2};
+    fcitx::Log::setLogRule("default=4");
+    Instance instance(FCITX_ARRAY_SIZE(argv), argv);
+    instance.addonManager().registerDefaultLoader(nullptr);
+    EventDispatcher dispatcher;
+    dispatcher.attach(&instance.eventLoop());
+    TestRunner runner{&instance, &dispatcher};
+    dispatcher.schedule([&runner]() {
+        setup(runner);
+        runner.poll();
+    });
+    return instance.exec();
+}

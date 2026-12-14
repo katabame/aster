@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Aster</title>
+  <defs>
+    <linearGradient id="petalOuter" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#6a3fc4"/>
+      <stop offset="1" stop-color="#a47ff0"/>
+    </linearGradient>
+    <linearGradient id="petalInner" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#8d63e0"/>
+      <stop offset="1" stop-color="#d2bfff"/>
+    </linearGradient>
+    <radialGradient id="disc" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffe680"/>
+      <stop offset="0.6" stop-color="#f6c234"/>
+      <stop offset="1" stop-color="#d98e12"/>
+    </radialGradient>
+    <path id="petal" d="M0,-6 C2.6,-12 2.9,-22 0,-29 C-2.9,-22 -2.6,-12 0,-6 Z"/>
+    <path id="petalShort" d="M0,-6 C2.3,-11 2.5,-18 0,-23.5 C-2.5,-18 -2.3,-11 0,-6 Z"/>
+  </defs>
+  <g transform="translate(32 32)">
+    <g fill="url(#petalOuter)" stroke="#4b2a94" stroke-width="0.5" stroke-linejoin="round">
+      <use href="#petal" transform="rotate(0.0)"/>
+      <use href="#petal" transform="rotate(20.0)"/>
+      <use href="#petal" transform="rotate(40.0)"/>
+      <use href="#petal" transform="rotate(60.0)"/>
+      <use href="#petal" transform="rotate(80.0)"/>
+      <use href="#petal" transform="rotate(100.0)"/>
+      <use href="#petal" transform="rotate(120.0)"/>
+      <use href="#petal" transform="rotate(140.0)"/>
+      <use href="#petal" transform="rotate(160.0)"/>
+      <use href="#petal" transform="rotate(180.0)"/>
+      <use href="#petal" transform="rotate(200.0)"/>
+      <use href="#petal" transform="rotate(220.0)"/>
+      <use href="#petal" transform="rotate(240.0)"/>
+      <use href="#petal" transform="rotate(260.0)"/>
+      <use href="#petal" transform="rotate(280.0)"/>
+      <use href="#petal" transform="rotate(300.0)"/>
+      <use href="#petal" transform="rotate(320.0)"/>
+      <use href="#petal" transform="rotate(340.0)"/>
+    </g>
+    <g fill="url(#petalInner)" stroke="#6a3fc4" stroke-width="0.4" stroke-linejoin="round">
+      <use href="#petalShort" transform="rotate(10.0)"/>
+      <use href="#petalShort" transform="rotate(30.0)"/>
+      <use href="#petalShort" transform="rotate(50.0)"/>
+      <use href="#petalShort" transform="rotate(70.0)"/>
+      <use href="#petalShort" transform="rotate(90.0)"/>
+      <use href="#petalShort" transform="rotate(110.0)"/>
+      <use href="#petalShort" transform="rotate(130.0)"/>
+      <use href="#petalShort" transform="rotate(150.0)"/>
+      <use href="#petalShort" transform="rotate(170.0)"/>
+      <use href="#petalShort" transform="rotate(190.0)"/>
+      <use href="#petalShort" transform="rotate(210.0)"/>
+      <use href="#petalShort" transform="rotate(230.0)"/>
+      <use href="#petalShort" transform="rotate(250.0)"/>
+      <use href="#petalShort" transform="rotate(270.0)"/>
+      <use href="#petalShort" transform="rotate(290.0)"/>
+      <use href="#petalShort" transform="rotate(310.0)"/>
+      <use href="#petalShort" transform="rotate(330.0)"/>
+      <use href="#petalShort" transform="rotate(350.0)"/>
+    </g>
+    <circle r="8.2" fill="url(#disc)" stroke="#b8730c" stroke-width="0.8"/>
+    <g fill="#c97f0a" opacity="0.8"><circle cx="2.60" cy="0.00" r="0.75"/><circle cx="1.30" cy="2.25" r="0.75"/><circle cx="-1.30" cy="2.25" r="0.75"/><circle cx="-2.60" cy="0.00" r="0.75"/><circle cx="-1.30" cy="-2.25" r="0.75"/><circle cx="1.30" cy="-2.25" r="0.75"/><circle cx="5.12" cy="1.37" r="0.75"/><circle cx="3.75" cy="3.75" r="0.75"/><circle cx="1.37" cy="5.12" r="0.75"/><circle cx="-1.37" cy="5.12" r="0.75"/><circle cx="-3.75" cy="3.75" r="0.75"/><circle cx="-5.12" cy="1.37" r="0.75"/><circle cx="-5.12" cy="-1.37" r="0.75"/><circle cx="-3.75" cy="-3.75" r="0.75"/><circle cx="-1.37" cy="-5.12" r="0.75"/><circle cx="1.37" cy="-5.12" r="0.75"/><circle cx="3.75" cy="-3.75" r="0.75"/><circle cx="5.12" cy="-1.37" r="0.75"/><circle r="0.8"/></g>
+  </g>
+</svg>

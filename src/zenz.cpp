@@ -1,0 +1,497 @@
+#include "zenz.h"
+
+#include "kana.h"
+#include "utf8.h"
+
+#include <llama.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <unordered_set>
+
+namespace aster {
+
+namespace {
+
+constexpr char32_t kInputTag = 0xEE00;
+constexpr char32_t kOutputTag = 0xEE01;
+constexpr char32_t kContextTag = 0xEE02;
+constexpr char32_t kProfileTag = 0xEE03;
+constexpr char32_t kTopicTag = 0xEE04;
+constexpr char32_t kStyleTag = 0xEE05;
+constexpr char32_t kPreferenceTag = 0xEE06;
+
+constexpr size_t kMaxConditionLength = 25;
+constexpr size_t kMaxLeftContextLength = 40;
+
+std::u32string suffix(std::u32string_view s, size_t n) {
+    if (s.size() <= n) {
+        return std::u32string(s);
+    }
+    return std::u32string(s.substr(s.size() - n));
+}
+
+std::u32string preprocess(std::u32string_view s) {
+    std::u32string out;
+    out.reserve(s.size());
+    for (char32_t c : s) {
+        if (c == U' ') {
+            out.push_back(U'　');
+        } else if (c == U'\n' || c == U'\r') {
+            continue;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+void silentLog(ggml_log_level level, const char *text, void *) {
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        std::fputs(text, stderr);
+    }
+}
+
+struct Beam {
+    std::vector<int> tokens; // generated tokens
+    float logProb = 0.0f;
+    int seq = 0;             // KV cache sequence holding prompt + tokens[0..n-1)
+    int logitsIndex = -1;    // index in the last batch whose logits belong to this beam
+};
+
+} // namespace
+
+Zenz::Zenz() = default;
+
+Zenz::~Zenz() {
+    if (ctx_) {
+        llama_free(ctx_);
+    }
+    if (model_) {
+        llama_model_free(model_);
+    }
+}
+
+bool Zenz::load(const ZenzOptions &options, std::string *error) {
+    std::lock_guard lock(mutex_);
+    static const bool backendReady = [] {
+        llama_log_set(silentLog, nullptr);
+        llama_backend_init();
+        return true;
+    }();
+    (void)backendReady;
+
+    if (ctx_) {
+        llama_free(ctx_);
+        ctx_ = nullptr;
+    }
+    if (model_) {
+        llama_model_free(model_);
+        model_ = nullptr;
+    }
+    options_ = options;
+
+    auto mparams = llama_model_default_params();
+    mparams.n_gpu_layers = options.gpu ? 999 : 0;
+    // zenz declares a custom pre-tokenizer ("gpt2-small-japanese-char") that
+    // only azooKey's llama.cpp fork knows. Its BPE merges never cross
+    // character boundaries, so the stock GPT-2 pre-tokenizer yields the same
+    // tokens. Override it so that upstream llama.cpp can load the model.
+    llama_model_kv_override overrides[2] = {};
+    overrides[0].tag = LLAMA_KV_OVERRIDE_TYPE_STR;
+    std::snprintf(overrides[0].key, sizeof(overrides[0].key), "tokenizer.ggml.pre");
+    std::snprintf(overrides[0].val_str, sizeof(overrides[0].val_str), "default");
+    overrides[1].key[0] = '\0'; // terminator
+    mparams.kv_overrides = overrides;
+    model_ = llama_model_load_from_file(options.modelPath.c_str(), mparams);
+    if (!model_) {
+        if (error) {
+            *error = "failed to load model: " + options.modelPath;
+        }
+        return false;
+    }
+    vocab_ = llama_model_get_vocab(model_);
+
+    nSeq_ = 2 * options.beamWidth + 1;
+    auto cparams = llama_context_default_params();
+    cparams.n_ctx = options.nCtx;
+    cparams.n_batch = options.nCtx;
+    cparams.n_ubatch = options.nCtx;
+    cparams.n_seq_max = nSeq_;
+    cparams.n_threads = options.threads;
+    cparams.n_threads_batch = options.threads;
+    cparams.kv_unified = true;
+    cparams.no_perf = true;
+    ctx_ = llama_init_from_model(model_, cparams);
+    if (!ctx_) {
+        if (error) {
+            *error = "failed to create llama context";
+        }
+        llama_model_free(model_);
+        model_ = nullptr;
+        return false;
+    }
+    return true;
+}
+
+std::string Zenz::buildPrompt(const std::string &reading,
+                              const ZenzCondition &condition,
+                              bool withOutputTag) {
+    std::u32string prompt;
+    auto addCondition = [&prompt](char32_t tag, const std::string &value) {
+        if (value.empty()) {
+            return;
+        }
+        prompt.push_back(tag);
+        prompt += suffix(preprocess(toU32(value)), kMaxConditionLength);
+    };
+    addCondition(kProfileTag, condition.profile);
+    addCondition(kTopicTag, condition.topic);
+    addCondition(kStyleTag, condition.style);
+    addCondition(kPreferenceTag, condition.preference);
+    if (!condition.leftContext.empty()) {
+        auto ctx = suffix(preprocess(toU32(condition.leftContext)), kMaxLeftContextLength);
+        if (!ctx.empty()) {
+            prompt.push_back(kContextTag);
+            prompt += ctx;
+        }
+    }
+    prompt.push_back(kInputTag);
+    prompt += normalizeForZenz(toU32(reading));
+    if (withOutputTag) {
+        prompt.push_back(kOutputTag);
+    }
+    return toU8(prompt);
+}
+
+std::vector<int> Zenz::tokenize(const std::string &text, bool addSpecial) const {
+    std::vector<llama_token> tokens(text.size() + 8);
+    int n = llama_tokenize(vocab_, text.data(), static_cast<int32_t>(text.size()),
+                           tokens.data(), static_cast<int32_t>(tokens.size()),
+                           addSpecial, false);
+    if (n < 0) {
+        tokens.resize(-n);
+        n = llama_tokenize(vocab_, text.data(), static_cast<int32_t>(text.size()),
+                           tokens.data(), static_cast<int32_t>(tokens.size()),
+                           addSpecial, false);
+    }
+    tokens.resize(std::max(n, 0));
+    return {tokens.begin(), tokens.end()};
+}
+
+std::string Zenz::detokenize(const std::vector<int> &tokens) const {
+    // Detokenize all at once so that multi-byte characters split across
+    // byte-level BPE tokens are reassembled correctly.
+    std::string out(tokens.size() * 16 + 16, '\0');
+    int n = llama_detokenize(vocab_, tokens.data(), static_cast<int32_t>(tokens.size()),
+                             out.data(), static_cast<int32_t>(out.size()), false, false);
+    if (n < 0) {
+        out.resize(-n);
+        n = llama_detokenize(vocab_, tokens.data(), static_cast<int32_t>(tokens.size()),
+                             out.data(), static_cast<int32_t>(out.size()), false, false);
+    }
+    out.resize(std::max(n, 0));
+    return out;
+}
+
+bool Zenz::decodeBatch(const std::vector<int> &tokens,
+                       const std::vector<int> &positions,
+                       const std::vector<int> &seqIds,
+                       const std::vector<bool> &wantLogits) {
+    llama_batch batch = llama_batch_init(static_cast<int32_t>(tokens.size()), 0, 1);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        batch.token[i] = tokens[i];
+        batch.pos[i] = positions[i];
+        batch.n_seq_id[i] = 1;
+        batch.seq_id[i][0] = seqIds[i];
+        batch.logits[i] = wantLogits[i];
+    }
+    batch.n_tokens = static_cast<int32_t>(tokens.size());
+    const int ret = llama_decode(ctx_, batch);
+    llama_batch_free(batch);
+    return ret == 0;
+}
+
+std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
+                                         const ZenzCondition &condition,
+                                         int maxCandidates,
+                                         const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    std::vector<ZenzCandidate> results;
+    if (!ctx_ || reading.empty() || maxCandidates <= 0) {
+        return results;
+    }
+
+    const std::string prompt = buildPrompt(reading, condition);
+    std::vector<int> promptTokens = tokenize(prompt, true);
+    const llama_token bos = llama_vocab_bos(vocab_);
+    if (bos != LLAMA_TOKEN_NULL && (promptTokens.empty() || promptTokens.front() != bos)) {
+        promptTokens.insert(promptTokens.begin(), bos);
+    }
+
+    const std::u32string readingKana = toU32(reading);
+    const int readingLength = static_cast<int>(readingKana.size());
+    const bool restoreSpaces = readingKana.find(U' ') != std::u32string::npos &&
+                               readingKana.find(U'　') == std::u32string::npos;
+    const int maxNewTokens = std::max(8, readingLength * 2 + 4);
+    const int beamWidth = std::max(options_.beamWidth, 1);
+    if (static_cast<int>(promptTokens.size()) + maxNewTokens >= options_.nCtx) {
+        return results;
+    }
+
+    auto *mem = llama_get_memory(ctx_);
+    llama_memory_clear(mem, true);
+
+    // Evaluate the prompt in sequence 0.
+    {
+        const size_t n = promptTokens.size();
+        std::vector<int> pos(n), seq(n, 0);
+        std::vector<bool> logits(n, false);
+        for (size_t i = 0; i < n; ++i) {
+            pos[i] = static_cast<int>(i);
+        }
+        logits[n - 1] = true;
+        if (!decodeBatch(promptTokens, pos, seq, logits)) {
+            return results;
+        }
+    }
+
+    const llama_token eos = llama_vocab_eos(vocab_);
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    const int promptLength = static_cast<int>(promptTokens.size());
+
+    std::vector<Beam> beams(1);
+    beams[0].seq = 0;
+    beams[0].logitsIndex = promptLength - 1;
+    int bank = 0; // alternates between sequence id ranges [1, B] and [B+1, 2B]
+
+    std::unordered_set<std::string> seen;
+
+    struct Expansion {
+        int parent;
+        int token;
+        float logProb;
+    };
+
+    for (int step = 0; step < maxNewTokens && !beams.empty(); ++step) {
+        if (cancelled && cancelled()) {
+            break;
+        }
+        std::vector<Expansion> expansions;
+        for (int b = 0; b < static_cast<int>(beams.size()); ++b) {
+            const float *logits = llama_get_logits_ith(ctx_, beams[b].logitsIndex);
+            if (!logits) {
+                continue;
+            }
+            float maxLogit = -std::numeric_limits<float>::infinity();
+            for (int t = 0; t < nVocab; ++t) {
+                maxLogit = std::max(maxLogit, logits[t]);
+            }
+            double sum = 0.0;
+            for (int t = 0; t < nVocab; ++t) {
+                sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+            }
+            const float logSum = maxLogit + static_cast<float>(std::log(sum));
+            // Take the most likely tokens whose text stays consistent with
+            // the reading (constrained decoding).
+            std::vector<int> ids(nVocab);
+            for (int t = 0; t < nVocab; ++t) {
+                ids[t] = t;
+            }
+            const int k = std::min(beamWidth * 6, nVocab);
+            std::partial_sort(ids.begin(), ids.begin() + k, ids.end(),
+                              [logits](int a, int c) { return logits[a] > logits[c]; });
+            int accepted = 0;
+            std::vector<int> work = beams[b].tokens;
+            work.push_back(0);
+            for (int i = 0; i < k && accepted <= beamWidth; ++i) {
+                const int token = ids[i];
+                const float lp = beams[b].logProb + logits[token] - logSum;
+                if (token == eos || llama_vocab_is_eog(vocab_, token)) {
+                    expansions.push_back({b, token, lp});
+                    ++accepted;
+                    continue;
+                }
+                if (llama_vocab_is_control(vocab_, token)) {
+                    continue;
+                }
+                work.back() = token;
+                if (!alignsWithReading(toU32(detokenize(work)), readingKana, false)) {
+                    continue;
+                }
+                expansions.push_back({b, token, lp});
+                ++accepted;
+            }
+        }
+        std::sort(expansions.begin(), expansions.end(),
+                  [](const Expansion &a, const Expansion &c) { return a.logProb > c.logProb; });
+
+        std::vector<Beam> next;
+        const int seqBase = 1 + bank * beamWidth;
+        for (const auto &e : expansions) {
+            if (static_cast<int>(next.size()) >= beamWidth) {
+                break;
+            }
+            // Once we have enough finished hypotheses, stop extending beams that
+            // can no longer beat the worst of them.
+            if (static_cast<int>(results.size()) >= maxCandidates &&
+                e.logProb < results.back().logProb) {
+                break;
+            }
+            const Beam &parent = beams[e.parent];
+            if (e.token == eos || llama_vocab_is_eog(vocab_, e.token)) {
+                std::string text = detokenize(parent.tokens);
+                const auto u32 = toU32(text);
+                const bool hasTag = std::any_of(u32.begin(), u32.end(), [](char32_t c) {
+                    return c >= 0xEE00 && c <= 0xEEFF;
+                });
+                if (!text.empty() && !hasTag && alignsWithReading(u32, readingKana, true) &&
+                    seen.insert(text).second) {
+                    if (restoreSpaces) {
+                        // zenz sees spaces as U+3000; give back what was typed.
+                        std::u32string fixed = u32;
+                        std::replace(fixed.begin(), fixed.end(), U'　', U' ');
+                        text = toU8(fixed);
+                    }
+                    results.push_back({text, e.logProb});
+                    std::sort(results.begin(), results.end(),
+                              [](const ZenzCandidate &a, const ZenzCandidate &c) {
+                                  return a.logProb > c.logProb;
+                              });
+                    if (static_cast<int>(results.size()) > maxCandidates) {
+                        results.pop_back();
+                    }
+                }
+                continue;
+            }
+            Beam child;
+            child.tokens = parent.tokens;
+            child.tokens.push_back(e.token);
+            child.logProb = e.logProb;
+            child.seq = seqBase + static_cast<int>(next.size());
+            // Record the parent's sequence for copying below.
+            child.logitsIndex = parent.seq;
+            next.push_back(std::move(child));
+        }
+        if (next.empty()) {
+            break;
+        }
+
+        // Copy the parents' KV cache into the new beams' sequences, then
+        // evaluate each new token.
+        for (auto &child : next) {
+            llama_memory_seq_rm(mem, child.seq, -1, -1);
+            llama_memory_seq_cp(mem, child.logitsIndex, child.seq, -1, -1);
+        }
+        // Drop the sequences of the previous bank.
+        const int oldBase = 1 + (1 - bank) * beamWidth;
+        for (int s = oldBase; s < oldBase + beamWidth; ++s) {
+            llama_memory_seq_rm(mem, s, -1, -1);
+        }
+
+        std::vector<int> toks, pos, seq;
+        std::vector<bool> logits;
+        for (auto &child : next) {
+            toks.push_back(child.tokens.back());
+            pos.push_back(promptLength + static_cast<int>(child.tokens.size()) - 1);
+            seq.push_back(child.seq);
+            logits.push_back(true);
+        }
+        if (!decodeBatch(toks, pos, seq, logits)) {
+            break;
+        }
+        for (size_t i = 0; i < next.size(); ++i) {
+            next[i].logitsIndex = static_cast<int>(i);
+        }
+        beams = std::move(next);
+        bank = 1 - bank;
+    }
+
+    llama_memory_clear(mem, true);
+    return results;
+}
+
+std::string Zenz::predictReading(const std::string &reading, const ZenzCondition &condition,
+                                 int maxChars, float minProbability,
+                                 const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    if (!ctx_ || reading.empty() || maxChars <= 0) {
+        return {};
+    }
+    std::vector<int> tokens = tokenize(buildPrompt(reading, condition, false), true);
+    const llama_token bos = llama_vocab_bos(vocab_);
+    if (bos != LLAMA_TOKEN_NULL && (tokens.empty() || tokens.front() != bos)) {
+        tokens.insert(tokens.begin(), bos);
+    }
+    if (static_cast<int>(tokens.size()) + maxChars >= options_.nCtx) {
+        return {};
+    }
+
+    auto *mem = llama_get_memory(ctx_);
+    llama_memory_clear(mem, true);
+    {
+        const size_t n = tokens.size();
+        std::vector<int> pos(n), seq(n, 0);
+        std::vector<bool> logits(n, false);
+        for (size_t i = 0; i < n; ++i) {
+            pos[i] = static_cast<int>(i);
+        }
+        logits[n - 1] = true;
+        if (!decodeBatch(tokens, pos, seq, logits)) {
+            llama_memory_clear(mem, true);
+            return {};
+        }
+    }
+
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    std::u32string predicted;
+    int logitsIndex = static_cast<int>(tokens.size()) - 1;
+    int position = static_cast<int>(tokens.size());
+    while (static_cast<int>(predicted.size()) < maxChars) {
+        if (cancelled && cancelled()) {
+            break;
+        }
+        const float *logits = llama_get_logits_ith(ctx_, logitsIndex);
+        if (!logits) {
+            break;
+        }
+        int best = 0;
+        float maxLogit = logits[0];
+        for (int t = 1; t < nVocab; ++t) {
+            if (logits[t] > maxLogit) {
+                maxLogit = logits[t];
+                best = t;
+            }
+        }
+        double sum = 0.0;
+        for (int t = 0; t < nVocab; ++t) {
+            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+        }
+        const double probability = 1.0 / sum;
+        if (probability < minProbability || llama_vocab_is_eog(vocab_, best) ||
+            llama_vocab_is_control(vocab_, best)) {
+            break;
+        }
+        const auto piece = toU32(detokenize({best}));
+        // Only katakana continues the reading; anything else (the output tag,
+        // punctuation, ...) ends the prediction.
+        const bool kana = !piece.empty() && std::all_of(piece.begin(), piece.end(), [](char32_t c) {
+            return (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
+        });
+        if (!kana) {
+            break;
+        }
+        predicted += piece;
+        if (!decodeBatch({best}, {position}, {0}, {true})) {
+            break;
+        }
+        logitsIndex = 0;
+        ++position;
+    }
+    llama_memory_clear(mem, true);
+    return toU8(katakanaToHiragana(predicted));
+}
+
+} // namespace aster

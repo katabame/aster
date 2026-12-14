@@ -1,0 +1,49 @@
+#pragma once
+
+#include <string>
+
+namespace aster {
+
+// Holds the text being composed: kana plus unresolved romaji at the caret.
+class Composer {
+public:
+    // Inserts a typed ASCII character.
+    void insert(char c);
+    // Inserts text verbatim (no romaji conversion).
+    void insertLiteral(std::u32string_view text);
+
+    void backspace();
+    void del();
+    void moveLeft();
+    void moveRight();
+    void moveHome();
+    void moveEnd();
+    void clear();
+
+    // English word mode: letters are inserted verbatim (no romaji).
+    bool alphaMode() const { return alphaMode_; }
+    void setAlphaMode(bool on);
+
+    bool empty() const { return kana_.empty() && pending_.empty(); }
+    // Resolves pending romaji (e.g. trailing "n") into kana.
+    void flush();
+
+    // Display text and caret position (in characters).
+    std::u32string displayText() const;
+    size_t displayCursor() const;
+
+    // Kana typed so far, without unresolved romaji.
+    const std::u32string &fixedKana() const { return kana_; }
+    // Kana (pending romaji resolved).
+    std::u32string kana() const;
+    // Removes the first `n` kana characters (after a partial commit).
+    void eraseFront(size_t n);
+
+private:
+    std::u32string kana_;
+    size_t cursor_ = 0;
+    std::string pending_;
+    bool alphaMode_ = false;
+};
+
+} // namespace aster

@@ -1,0 +1,83 @@
+# Aster
+
+Fcitx5 用の日本語入力メソッド（IME）です。かな漢字変換は [Zenzai](https://github.com/azooKey/AzooKeyKanaKanjiConverter/blob/main/Docs/zenzai.md)（zenz GPT-2 モデル）を llama.cpp で実行して行います。
+
+## 特徴
+
+- ローマ字かな入力（促音・撥音・拗音・記号）
+- 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
+- Shift+英字で英単語入力（変換後も綴りをそのまま保持）
+- zenz-v3.1 によるニューラルかな漢字変換（ビームサーチで複数候補）
+- 読みとの整合性で枝刈りする制約付きデコード（文脈の丸写しなど、読みと合わない出力を除外）
+- 左文脈の利用（アプリの surrounding text、なければ直前の確定履歴）と、プロファイル指定（zenz-v3 条件タグ）
+- 変換はバックグラウンドで実行（変換中も入力を受け付け、先打ちしたキーは結果到着後に処理）
+- 変換範囲の伸縮（Shift+←/→）。後続の読みも含めて変換してから区切るため、文脈を考慮した部分変換になります
+- 辞書不要（モデルのみ）
+
+## 必要なもの
+
+```sh
+sudo dnf install cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
+```
+
+## ビルドとインストール
+
+```sh
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j
+ctest --test-dir build          # 単体テスト + Fcitx5 結合テスト（モデル必須）
+sudo cmake --install build
+./scripts/download-model.sh     # ~/.local/share/aster/zenz-v3.1-small.gguf
+fcitx5 -rd                      # Fcitx5 を再起動
+```
+
+アイコンが出ない場合は `sudo gtk-update-icon-cache -f /usr/share/icons/hicolor` を実行してください。
+
+その後 `fcitx5-configtool` で入力メソッド「Aster」を追加します。
+
+## キー操作
+
+| 状態 | キー | 動作 |
+|---|---|---|
+| 入力中 | Space / 変換 | Zenzai で変換 |
+| 入力中 | Tab / ↓ | 予測候補を選ぶ（予測がまだ届いていなければ待つ） |
+| 入力中 | Shift+英字 | 英単語モード開始（以降の英字はローマ字変換しない） |
+| 英単語モード | Space | 英単語モードを抜ける（ローマ字入力に戻る） |
+| 英単語モード | Shift+Space | 空白を入れる（`New York` など） |
+| 入力中 | Enter | ひらがなのまま確定 |
+| 入力中 | ← → Home End BS Del | 編集（Ctrl+A/E/B/F/H も可） |
+| 入力中 | Esc | 入力を破棄 |
+| 入力中・変換中 | F6 / F7 / F8 / F9 | ひらがな / カタカナ / 半角カナ / 全角英数 |
+| 変換中 | Space / Tab / ↓, Shift+Tab / ↑ | 次 / 前の候補 |
+| 変換中 | 1–9 | 候補を選んで確定 |
+| 変換中 | Shift+← / Shift+→ | 変換範囲を縮める / 伸ばす |
+| 変換中 | Enter | 確定（残りの読みがあれば続けて変換） |
+| 変換中 | Esc / BS | 変換を取り消して入力に戻る |
+| 変換中 | 文字キー | 確定してから入力を続ける |
+
+## 設定
+
+`fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で設定します。
+
+- `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
+- `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
+- `UseContext`: 左文脈を使うか
+- `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
+- `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
+
+## CLI
+
+```sh
+./build/aster-cli -r kyouhaiitenkidesune
+./build/aster-cli -c "鉄道の歴史を調べた。" きしゃがはしる
+./build/aster-cli -P ありがと      # 読みの続きを予測してから変換
+```
+
+## 実装メモ
+
+- zenz の GGUF は独自の pre-tokenizer 名 `gpt2-small-japanese-char` を持ち、upstream の llama.cpp では読み込めません。BPE の merges が文字境界をまたがないため、読み込み時に `kv_overrides` で `default` に差し替えています（モデルファイルは変更しません）。
+- プロンプト形式: `[U+EE03 profile][U+EE02 左文脈]U+EE00<カタカナ読み>U+EE01<出力></s>`
+
+## ライセンス
+
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。リポジトリには同梱していません。
