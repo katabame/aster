@@ -661,6 +661,13 @@ int main() {
     expect("align-english", align(U"AppleのiPhone", U"Appleのiphone", true), "no");
     expect("align-english-ok", align(U"AppleのiPhoneを買う", U"AppleのiPhoneをかう", true), "yes");
     expect("align-english-kanji", align(U"林檎の", U"Appleの", true), "no");
+    expect("align-repeated-kanji", align(U"返還与与与与与与与与与", U"へんかん", true), "no");
+    expect("align-repeated-kanji-partial", align(U"返還与与与", U"へんかん", false), "no");
+    expect("align-kanji-one-kana-each", align(U"返還", U"へんかん", true), "yes");
+    expect("align-jukujikun", align(U"今日は", U"きょうは", true), "yes");
+    expect("align-jukujikun-short", align(U"雪崩", U"なだれ", true), "yes");
+    expect("align-digits", align(U"2000円", U"にせんえん", true), "yes");
+    expect("align-fullwidth-digits", align(U"２０００", U"にせん", true), "yes");
     expect("align-english-prefix", align(U"App", U"Appleの", false), "yes");
     expect("align-space", align(U"New　York", U"New York", true), "yes");
 

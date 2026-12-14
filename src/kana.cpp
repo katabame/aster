@@ -142,6 +142,12 @@ bool isLiteral(char32_t c) { return isKana(c) || isPunctuation(c) || c == U' '; 
 // Half-width ASCII except space: English words typed by the user.
 bool isAscii(char32_t c) { return c > 0x20 && c < 0x7F; }
 
+// Kanji (and 々): each reads at least one kana.
+bool isIdeograph(char32_t c) {
+    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) ||
+           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF) || c == U'々';
+}
+
 } // namespace
 
 bool isEmoji(char32_t c) {
@@ -179,6 +185,11 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
             // A single kanji may read up to 5 kana (e.g. 志 こころざし); longer runs
             // average at most 3 kana per character.
             const size_t maxConsume = runLength == 1 ? 5 : 3 * runLength;
+            // Every kanji reads at least one kana: a run of the same kanji
+            // repeated (返還与与与与 for へんかん) does not fit. Digits and
+            // symbols may read less (2000 is にせん).
+            const size_t minConsume = std::max<size_t>(
+                1, static_cast<size_t>(std::count_if(run.begin(), run.end(), isIdeograph)));
             const bool open = !complete && j == output.size();
             for (size_t p = 0; p < n; ++p) {
                 if (!positions[p]) {
@@ -200,7 +211,9 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
                     if (isPunctuation(r) || isAscii(r) || r == U' ') {
                         break;
                     }
-                    next[p + k] = 1;
+                    if (k >= minConsume) {
+                        next[p + k] = 1;
+                    }
                 }
             }
             i = j;
