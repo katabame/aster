@@ -182,10 +182,10 @@ void CandidateWindow::layout(SIZE &size) {
     for (const auto &row : rows_) {
         commentWidth = std::max<int>(commentWidth, textSize(dc, row.comment).cx);
     }
-    TEXTMETRICW small{};
-    GetTextMetricsW(dc, &small);
+    TEXTMETRICW smallMetrics{};
+    GetTextMetricsW(dc, &smallMetrics);
     const int auxWidth = textSize(dc, aux_).cx;
-    auxHeight_ = aux_.empty() ? 0 : small.tmHeight + MulDiv(6, scale, 96);
+    auxHeight_ = aux_.empty() ? 0 : smallMetrics.tmHeight + MulDiv(6, scale, 96);
     SelectObject(dc, old);
     ReleaseDC(hwnd_, dc);
 
