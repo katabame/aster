@@ -3,6 +3,8 @@
 #include "utf8.h"
 
 #include <emoji_public.h>
+#include <notifications_public.h>
+#include <fcitx-utils/misc.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/textformatflags.h>
@@ -214,9 +216,79 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
     } else if (const char *home = std::getenv("HOME")) {
         backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
     }
+    updateThread_ = std::thread([this] { updateLoop(); });
+}
+
+namespace {
+
+std::string updateStatePath() {
+    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+        return std::string(xdg) + "/aster/update-notified";
+    }
+    if (const char *home = std::getenv("HOME")) {
+        return std::string(home) + "/.local/share/aster/update-notified";
+    }
+    return {};
+}
+
+} // namespace
+
+void AsterEngine::updateLoop() {
+    int wait = update::kFirstCheckDelaySeconds;
+    for (;;) {
+        {
+            std::unique_lock lock(updateMutex_);
+            if (updateWake_.wait_for(lock, std::chrono::seconds(wait),
+                                     [this] { return updateStopping_; })) {
+                return;
+            }
+        }
+        wait = update::kCheckIntervalSeconds;
+        if (!checkForUpdates_) {
+            continue;
+        }
+        if (auto latest = updateFetcher_.fetchLatest()) {
+            dispatcher_.schedule([this, latest = *latest] { notifyUpdate(latest); });
+        }
+    }
+}
+
+void AsterEngine::notifyUpdate(const update::Release &release) {
+    const std::string statePath = updateStatePath();
+    if (!checkForUpdates_ || statePath.empty() ||
+        !update::shouldNotify(release, update::currentVersion(),
+                              update::readNotified(statePath))) {
+        return;
+    }
+    auto *addon = notifications();
+    if (!addon) {
+        return; // told next time, when there may be a way to tell
+    }
+    const std::string url = release.url;
+    addon->call<fcitx::INotifications::sendNotification>(
+        "Aster", 0, "fcitx-aster", "Aster " + release.version + " が公開されました",
+        std::string("お使いのバージョンは ") + update::currentVersion() + " です。",
+        std::vector<std::string>{"open", "リリースを開く"}, -1,
+        [url](const std::string &action) {
+            if (action == "open") {
+                fcitx::startProcess({"xdg-open", url});
+            }
+        },
+        nullptr);
+    update::writeNotified(statePath, release.version);
+    FCITX_INFO() << "aster: new release " << release.version << " (" << url << ")";
 }
 
 AsterEngine::~AsterEngine() {
+    {
+        std::lock_guard lock(updateMutex_);
+        updateStopping_ = true;
+    }
+    updateWake_.notify_all();
+    updateFetcher_.cancel();
+    if (updateThread_.joinable()) {
+        updateThread_.join();
+    }
     backend_.reset(); // joins the worker thread
     dispatcher_.detach();
 }
@@ -270,6 +342,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableLearning = *config_.enableLearning;
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
+    checkForUpdates_ = *config_.checkForUpdates;
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 
     sessionConfig_.showMeanings = *config_.showMeanings;

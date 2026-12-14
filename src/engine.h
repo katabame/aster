@@ -3,6 +3,7 @@
 #include "localbackend.h"
 #include "meanings.h"
 #include "shortcodes.h"
+#include "update.h"
 #include "session.h"
 #include "wordlist.h"
 
@@ -16,8 +17,12 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/instance.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace aster {
@@ -58,6 +63,8 @@ FCITX_CONFIGURATION(
         this, "EnableSingleKanji", "Offer single kanji and old forms (あい → 藍)", true};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
+    fcitx::Option<bool> checkForUpdates{
+        this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};);
 
@@ -122,7 +129,11 @@ private:
     std::string resolveDataFile(const std::string &configured, const char *env,
                                 const std::string &fileName) const;
 
+    void updateLoop();
+    void notifyUpdate(const update::Release &release);
+
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
+    FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
 
     fcitx::Instance *instance_;
     AsterConfig config_;
@@ -138,6 +149,14 @@ private:
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;
+
+    // Checking for new releases, on its own thread.
+    std::thread updateThread_;
+    std::mutex updateMutex_;
+    std::condition_variable updateWake_;
+    bool updateStopping_ = false;
+    std::atomic<bool> checkForUpdates_{true};
+    update::Fetcher updateFetcher_;
 };
 
 class AsterEngineFactory : public fcitx::AddonFactory {

@@ -133,6 +133,12 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # The update check over WinHTTP (informational: the GitHub API limits
+      # requests per IP, which runners share).
+      - name: Check for updates
+        continue-on-error: true
+        run: ./build/Release/aster-cli.exe --check-update
+
       # Registers the DLL with TSF and types into a RichEdit through it.
       - name: Test the text service
         shell: pwsh

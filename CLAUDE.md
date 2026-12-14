@@ -21,6 +21,7 @@ ctest --test-dir build --output-on-failure   # aster-test（単体）と aster-f
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
 - `src/shortcodes.*`: 絵文字コード（`:+1:`）。データ `data/emoji-shortcodes.tsv` は `scripts/build-shortcodes.py` で、Mozc の記号・顔文字・単漢字・異体字・誤読の `data/mozc-extras.tsv`（キー、文字列、順位、種類、注釈）は `scripts/build-mozc-extras.py` で作ってリポジトリに入れ、パッケージとインストーラに含めます。Session の補完（英単語・絵文字コード）は `completions_` にまとめています。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。`scripts/download-model.sh` と `packaging/windows/build-data.py` が同じファイルを作ります（`meanings.tsv` も同様。片方を変えたらもう片方も変え、出力が一致することを確かめる）。
+- `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
 - `windows/`: Windows 版。
   - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。

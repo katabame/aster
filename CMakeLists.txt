@@ -102,8 +102,14 @@ add_library(aster-input STATIC
   src/meanings.cpp
   src/shortcodes.cpp
   src/extras.cpp
+  src/update.cpp
 )
 target_include_directories(aster-input PUBLIC src)
+set_source_files_properties(src/update.cpp PROPERTIES
+  COMPILE_DEFINITIONS "ASTER_VERSION_STRING=\"${ASTER_VERSION}\"")
+if(WIN32)
+  target_link_libraries(aster-input PUBLIC winhttp)
+endif()
 
 target_compile_options(aster-input PRIVATE ${ASTER_WARNINGS})
 find_package(Threads REQUIRED)
@@ -188,9 +194,11 @@ endif()
 if(ASTER_BUILD_FCITX)
   find_package(Fcitx5Core REQUIRED)
   find_package(Fcitx5ModuleEmoji REQUIRED)
+  find_package(Fcitx5ModuleNotifications REQUIRED)
 
   add_library(aster MODULE src/engine.cpp)
-  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Emoji)
+  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Emoji
+                                      Fcitx5::Module::Notifications)
   target_compile_options(aster PRIVATE ${ASTER_WARNINGS})
   set_target_properties(aster PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/addon-lib)

@@ -2,6 +2,7 @@
 #include "composer.h"
 #include "dictionary.h"
 #include "worker.h"
+#include "update.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -46,10 +47,12 @@ std::string defaultDictionaryPath() {
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
                  "[-r] [-P] [reading...]\n"
+                 "       aster-cli --check-update\n"
                  "  -d  word dictionary (default: ~/.local/share/aster/dictionary.tsv)\n"
                  "  -D  do not use a dictionary\n"
                  "  -r  treat input as romaji\n"
                  "  -P  predict the continuation of the reading first\n"
+                 "  --check-update  show the latest release on GitHub\n"
                  "  readings are read from stdin when none are given\n";
 }
 
@@ -85,6 +88,20 @@ int main(int argc, char **argv) {
         else if (a == "-r") romaji = true;
         else if (a == "-P") predict = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
+        else if (a == "--check-update") {
+            aster::update::Fetcher fetcher;
+            const auto latest = fetcher.fetchLatest();
+            if (!latest) {
+                std::cerr << "could not get the latest release\n";
+                return 1;
+            }
+            const bool newer =
+                aster::update::compareVersions(latest->version, aster::update::currentVersion()) > 0;
+            std::cout << "this version: " << aster::update::currentVersion()
+                      << "\nlatest release: " << latest->version << " " << latest->url << "\n"
+                      << (newer ? "an update is available\n" : "up to date\n");
+            return 0;
+        }
         else inputs.push_back(a);
     }
     if (options.modelPath.empty()) {

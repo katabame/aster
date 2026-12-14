@@ -9,6 +9,7 @@
 #include "session.h"
 #include "shortcodes.h"
 #include "wordlist.h"
+#include "update.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -221,6 +222,35 @@ void sessionTests() {
         }
         std::error_code ec;
         std::filesystem::remove(path, ec);
+    }
+
+    {
+        namespace up = aster::update;
+        const char *json = R"({"url":"x","html_url":"https://github.com/katabame/aster/releases/tag/v0.2.0",
+            "author":{"html_url":"https://github.com/someone"},"tag_name" : "v0.2.0","name":"Aster 0.2.0"})";
+        const auto release = up::parseLatestRelease(json);
+        expect("update-parse", release ? release->version + " " + release->url : "",
+               "0.2.0 https://github.com/katabame/aster/releases/tag/v0.2.0");
+        expect("update-parse-bad-tag",
+               up::parseLatestRelease(R"({"tag_name":"v1/../x"})") ? "y" : "n", "n");
+        expect("update-parse-none", up::parseLatestRelease(R"({"message":"Not Found"})") ? "y" : "n",
+               "n");
+        expect("update-compare", std::to_string(up::compareVersions("0.10.0", "0.9.1")), "1");
+        expect("update-compare-equal", std::to_string(up::compareVersions("1.0", "1.0.0")), "0");
+        expect("update-compare-less", std::to_string(up::compareVersions("0.1.0", "0.2.0")), "-1");
+        up::Release r{"0.2.0", "u"};
+        expect("update-notify", up::shouldNotify(r, "0.1.0", "") ? "y" : "n", "y");
+        expect("update-notify-same", up::shouldNotify(r, "0.2.0", "") ? "y" : "n", "n");
+        expect("update-notify-told", up::shouldNotify(r, "0.1.0", "0.2.0") ? "y" : "n", "n");
+        expect("update-notify-newer", up::shouldNotify({"0.3.0", "u"}, "0.1.0", "0.2.0") ? "y" : "n",
+               "y");
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-update" / "notified";
+        up::writeNotified(path.string(), "0.2.0");
+        expect("update-notified-file", up::readNotified(path.string()), "0.2.0");
+        expect("update-notified-none",
+               up::readNotified((path.parent_path() / "missing").string()), "");
+        std::error_code ec;
+        std::filesystem::remove_all(path.parent_path(), ec);
     }
 
     {

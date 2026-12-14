@@ -135,10 +135,17 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnableSymbols`: 変換候補に記号と顔文字（ひだり → ←、にこにこ → (^^) など）を含めるか
 - `EnableSingleKanji`: 変換候補に単漢字と旧字体（あい → 藍、学校 → 學校）を含めるか
 - `EnableEmojiShortcodes`: `:+1:` のような絵文字コード入力を使うか
+- `CheckForUpdates`: 新しいリリースを確認して通知するか（既定で有効）。下の「更新の確認」を参照
 - `ShowMeanings`: 選択中の候補の意味を表示するか。データは `meanings.tsv`（`$ASTER_MEANINGS` でも指定可）
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
+
+## 更新の確認
+
+Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/katabame/aster/releases/latest`）に最新のリリースを問い合わせ、新しい版があれば 1 度だけ通知します（Linux は Fcitx5 の通知、Windows はタスクバーの通知。クリックでリリースのページを開きます）。最初の確認は起動の 1 分後です。送るのは通常の HTTPS リクエスト（User-Agent は `Aster/<バージョン>`）だけで、入力した内容などは送りません。自動でインストールはしません。
+
+止めるには設定の `CheckForUpdates` を無効にします（Windows は `%APPDATA%\Aster\config.ini` に `CheckForUpdates=false`）。`aster-cli --check-update` で手動で確認できます。
 
 ## CLI
 

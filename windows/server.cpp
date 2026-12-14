@@ -13,6 +13,8 @@
 #include "common.h"
 #include "localbackend.h"
 #include "pipe.h"
+#include "resource.h"
+#include "update.h"
 #include "utf8.h"
 
 #include <windows.h>
@@ -260,6 +262,148 @@ int shutdownServer() {
     return 0;
 }
 
+// Tells about new releases: checks GitHub once an hour and shows a
+// notification (a balloon of a tray icon; a toast on Windows 10 and 11).
+class UpdateChecker {
+public:
+    UpdateChecker() : stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+        thread_ = std::thread([this] { loop(); });
+    }
+    ~UpdateChecker() {
+        SetEvent(stop_);
+        fetcher_.cancel();
+        thread_.join();
+        CloseHandle(stop_);
+    }
+    UpdateChecker(const UpdateChecker &) = delete;
+    UpdateChecker &operator=(const UpdateChecker &) = delete;
+
+private:
+    static constexpr UINT kIconMessage = WM_APP + 1;
+    static constexpr DWORD kShowMs = 10 * 60 * 1000; // the icon stays this long at most
+
+    struct Shown {
+        std::wstring url;
+        bool done = false;
+    };
+
+    void loop() {
+        DWORD wait = update::kFirstCheckDelaySeconds * 1000;
+        while (WaitForSingleObject(stop_, wait) == WAIT_TIMEOUT) {
+            wait = update::kCheckIntervalSeconds * 1000;
+            if (!Settings::load().getBool("CheckForUpdates", true)) {
+                continue;
+            }
+            const auto latest = fetcher_.fetchLatest();
+            const std::string state = narrow(localDirectory() + L"\\update-notified.txt");
+            if (latest && update::shouldNotify(*latest, update::currentVersion(),
+                                               update::readNotified(state))) {
+                log(kLogName, "new release " + latest->version);
+                if (show(*latest)) {
+                    update::writeNotified(state, latest->version);
+                }
+            }
+        }
+    }
+
+    static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        auto *shown = reinterpret_cast<Shown *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (message == kIconMessage && shown) {
+            switch (LOWORD(lParam)) {
+            case NIN_BALLOONUSERCLICK:
+            case NIN_SELECT:
+            case NIN_KEYSELECT:
+                ShellExecuteW(nullptr, L"open", shown->url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                shown->done = true;
+                break;
+            case NIN_BALLOONTIMEOUT:
+                shown->done = true;
+                break;
+            default:
+                break;
+            }
+            return 0;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    // Shows the notification and waits until it is clicked, dismissed or the
+    // server stops. Returns false if it could not be shown.
+    bool show(const update::Release &release) {
+        const HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = windowProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = L"AsterUpdateNotification";
+        RegisterClassExW(&wc); // fails harmlessly when already registered
+        HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Aster", 0, 0, 0, 0, 0, nullptr,
+                                    nullptr, instance, nullptr);
+        if (!hwnd) {
+            return false;
+        }
+        Shown shown{widen(release.url)};
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&shown));
+
+        NOTIFYICONDATAW icon{};
+        icon.cbSize = sizeof(icon);
+        icon.hWnd = hwnd;
+        icon.uID = 1;
+        icon.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_INFO;
+        icon.uCallbackMessage = kIconMessage;
+        icon.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_ASTER), IMAGE_ICON,
+                                                   GetSystemMetrics(SM_CXSMICON),
+                                                   GetSystemMetrics(SM_CYSMICON), 0));
+        const HICON own = icon.hIcon;
+        if (!icon.hIcon) {
+            icon.hIcon = LoadIconW(nullptr, IDI_INFORMATION); // shared: not destroyed
+        }
+        lstrcpynW(icon.szTip, L"Aster", ARRAYSIZE(icon.szTip));
+        lstrcpynW(icon.szInfoTitle, widen("Aster " + release.version + " が公開されました").c_str(),
+                  ARRAYSIZE(icon.szInfoTitle));
+        lstrcpynW(icon.szInfo,
+                  widen(std::string("お使いのバージョンは ") + update::currentVersion() +
+                        " です。クリックするとリリースのページを開きます。")
+                      .c_str(),
+                  ARRAYSIZE(icon.szInfo));
+        icon.dwInfoFlags = NIIF_INFO;
+        const bool added = Shell_NotifyIconW(NIM_ADD, &icon);
+        if (added) {
+            icon.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &icon);
+            const ULONGLONG until = GetTickCount64() + kShowMs;
+            while (!shown.done) {
+                const ULONGLONG now = GetTickCount64();
+                if (now >= until) {
+                    break;
+                }
+                const DWORD r = MsgWaitForMultipleObjects(1, &stop_, FALSE,
+                                                          static_cast<DWORD>(until - now),
+                                                          QS_ALLINPUT);
+                if (r != WAIT_OBJECT_0 + 1) {
+                    break; // stopping, or the time is up
+                }
+                MSG msg;
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            Shell_NotifyIconW(NIM_DELETE, &icon);
+        } else {
+            log(kLogName, "could not show the update notification");
+        }
+        if (own) {
+            DestroyIcon(own);
+        }
+        DestroyWindow(hwnd);
+        return added;
+    }
+
+    HANDLE stop_;
+    update::Fetcher fetcher_;
+    std::thread thread_;
+};
+
 int runServer() {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, serverMutexName().c_str());
     if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -269,6 +413,7 @@ int runServer() {
     SetProcessPriorityBoost(GetCurrentProcess(), FALSE);
     log(kLogName, "started");
     {
+        UpdateChecker updates;
         Server server;
         server.run(shutdown);
     }
