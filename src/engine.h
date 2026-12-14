@@ -1,6 +1,7 @@
 #pragma once
 
 #include "localbackend.h"
+#include "meanings.h"
 #include "session.h"
 #include "wordlist.h"
 
@@ -48,6 +49,8 @@ FCITX_CONFIGURATION(
                                     "Offer emoji for the reading in conversion", true};
     fcitx::Option<bool> enableEnglishCompletion{
         this, "EnableEnglishCompletion", "Complete English words (Shift+letter word mode)", true};
+    fcitx::Option<bool> showMeanings{this, "ShowMeanings",
+                                     "Show the meaning of the selected candidate", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};);
 
@@ -65,6 +68,7 @@ public:
     bool sensitive() const override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
+    std::string describe(const std::string &text) override;
 
 private:
     AsterEngine *engine_;
@@ -98,6 +102,7 @@ public:
     const SessionConfig &sessionConfig() const { return sessionConfig_; }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     const WordList &englishWords() const { return englishWords_; }
+    const Meanings &meanings() const { return *meanings_; }
 
 private:
     void onResult(ConversionResult result);
@@ -112,6 +117,8 @@ private:
     SessionConfig sessionConfig_;
     WordList englishWords_;
     std::string englishWordsPath_;
+    std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable
+    std::string meaningsPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;

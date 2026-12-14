@@ -56,7 +56,7 @@ bool SessionView::operator==(const SessionView &other) const {
         });
     return sameSegments && sameCandidates && cursor == other.cursor && aux == other.aux &&
            conversion == other.conversion && selected == other.selected &&
-           pageSize == other.pageSize;
+           pageSize == other.pageSize && description == other.description;
 }
 
 Session::Session(Backend &backend, SessionHost &host, const SessionConfig &config)
@@ -785,6 +785,9 @@ void Session::updateUI() {
         } else {
             view.conversion = true;
             view.selected = selected_;
+            if (config_.showMeanings && !emojiCandidates_.count(cand)) {
+                view.description = host_.describe(cand);
+            }
             for (const auto &c : candidates_) {
                 view.candidates.push_back({c, emojiCandidates_.count(c) ? "絵文字" : ""});
             }
@@ -809,6 +812,9 @@ void Session::updateUI() {
             }
             view.conversion = true;
             view.selected = englishSelected_;
+            if (config_.showMeanings) {
+                view.description = host_.describe(chosen);
+            }
             view.aux = "英単語  [" + std::to_string(englishSelected_ + 1) + "/" +
                        std::to_string(englishCompletions_.size()) + "]";
         } else {

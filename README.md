@@ -14,6 +14,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - 左文脈の利用（アプリの surrounding text、なければ直前の確定履歴）と、プロファイル指定（zenz-v3 条件タグ）
 - 変換はバックグラウンドで実行（変換中も入力を受け付け、先打ちしたキーは結果到着後に処理）
 - 変換範囲の伸縮（Shift+←/→）。後続の読みも含めて変換してから区切るため、文脈を考慮した部分変換になります
+- 選択中の候補の意味を日本語で表示（例: 嘔吐 → 口から胃の内容を放出する、beautiful → 《形》美しい,きれいな。英単語は EJDict-hand、日本語は日本語 WordNet から）
 - 単語辞書（Mozc のオープンソース辞書）の語も候補に加え、zenz で文脈上の確率を評価して並べる（モデルが知らない語の補完。例: おうと → 嘔吐）
 
 ## パッケージからインストール
@@ -122,6 +123,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
 - `EnableEmoji`: 変換候補に絵文字を含めるか
+- `ShowMeanings`: 選択中の候補の意味を表示するか。データは `meanings.tsv`（`$ASTER_MEANINGS` でも指定可）
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
@@ -144,4 +146,4 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リストを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）を使います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことや、語によっては最初に出る意味が一般的でないことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。

@@ -74,6 +74,7 @@ struct SessionConfig {
     bool enableLearning = true;
     bool enableEmoji = true;
     bool enableEnglishCompletion = true; // complete words in English word mode
+    bool showMeanings = true;            // meaning of the selected candidate
     bool fullWidthSpace = true;
 };
 
@@ -97,6 +98,8 @@ struct SessionView {
     bool conversion = false;
     int selected = -1;
     int pageSize = 9;
+    // The meaning of the selected candidate, in Japanese (empty: none).
+    std::string description;
 
     std::string preeditText() const;
     bool operator==(const SessionView &) const;
@@ -119,6 +122,8 @@ public:
     virtual bool sensitive() const { return false; }
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
+    // The meaning of a word in Japanese, in one line (empty: unknown).
+    virtual std::string describe(const std::string & /*text*/) { return {}; }
     // English words starting with `prefix` (lower case, most frequent first).
     virtual std::vector<std::string> completeEnglish(const std::string & /*prefix*/,
                                                      size_t /*limit*/) {

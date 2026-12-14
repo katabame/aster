@@ -99,6 +99,7 @@ add_library(aster-input STATIC
   src/dictionary.cpp
   src/protocol.cpp
   src/wordlist.cpp
+  src/meanings.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 

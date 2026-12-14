@@ -122,6 +122,10 @@ std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &
     return engine_->lookupEmoji(keys);
 }
 
+std::string FcitxHost::describe(const std::string &text) {
+    return engine_->meanings().describe(text);
+}
+
 std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, size_t limit) {
     return engine_->englishWords().complete(prefix, limit);
 }
@@ -161,6 +165,9 @@ void FcitxHost::update(const SessionView &view) {
     }
     if (!view.aux.empty()) {
         panel.setAuxUp(fcitx::Text(view.aux));
+    }
+    if (!view.description.empty()) {
+        panel.setAuxDown(fcitx::Text(view.description));
     }
 
     if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
@@ -256,7 +263,17 @@ void AsterEngine::applyConfig() {
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 
-    // English words for completion (optional, like the dictionary).
+    sessionConfig_.showMeanings = *config_.showMeanings;
+
+    // Meanings and English words (optional, like the dictionary).
+    const std::string meaningsPath = resolveDataFile("", "ASTER_MEANINGS", "meanings.tsv");
+    if (meaningsPath != meaningsPath_) {
+        meanings_ = std::make_unique<Meanings>();
+        if (!meaningsPath.empty() && !meanings_->load(meaningsPath)) {
+            FCITX_WARN() << "aster: failed to load " << meaningsPath;
+        }
+        meaningsPath_ = meaningsPath;
+    }
     const std::string englishPath = resolveDataFile("", "ASTER_ENGLISH", "english.txt");
     if (englishPath != englishWordsPath_) {
         englishWords_ = WordList();

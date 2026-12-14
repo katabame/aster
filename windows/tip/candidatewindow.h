@@ -50,10 +50,12 @@ private:
     HFONT smallFont_ = nullptr;
     UINT fontDpi_ = 0;
     std::wstring aux_;
+    std::wstring description_; // meaning of the selected candidate
     std::vector<Row> rows_;
     int padding_ = 4;
     int rowHeight_ = 20;
     int auxHeight_ = 0;
+    int descriptionHeight_ = 0;
     int labelWidth_ = 0;
     int textWidth_ = 0;
 };

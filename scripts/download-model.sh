@@ -6,6 +6,9 @@
 #                         dictionary (IPAdic based; see dictionary-LICENSE.txt)
 #   english.txt           frequent English words for completion, from English
 #                         Wikipedia word counts (see english-LICENSE.txt)
+#   meanings.tsv          meanings in Japanese, from EJDict-hand (English) and
+#                         Japanese WordNet (see ejdict-LICENSE.txt and
+#                         wordnet-LICENSE.txt)
 #
 # Usage: aster-download-model [--no-dictionary]  (model only)
 set -eu
@@ -14,7 +17,7 @@ with_dictionary=1
 for arg in "$@"; do
     case $arg in
     --no-dictionary) with_dictionary=0 ;;
-    -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -73,3 +76,72 @@ mv "$work/english.txt" "$dest/english.txt"
     cat "$work/wordfreq-LICENSE"
 } > "$dest/english-LICENSE.txt"
 echo "saved: $dest/english.txt ($(wc -l < "$dest/english.txt") words)"
+
+# Meanings in Japanese: word<TAB>meaning<TAB>sense number, sorted like the
+# dictionary. English words (lower case) come from EJDict-hand, Japanese words
+# from Japanese WordNet (the first sentence of each definition), two senses a
+# word. packaging/windows/build-data.py builds the same file.
+ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
+ejdict="https://raw.githubusercontent.com/kujirahand/EJDict/$ejdict_rev"
+wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
+wordnet="https://github.com/bond-lab/wnja"
+echo "Downloading EJDict-hand and Japanese WordNet..."
+for c in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
+    curl -fsSL -o "$work/ejdict-$c.txt" "$ejdict/src/$c.txt"
+done
+curl -fsSL -o "$work/ejdict-LICENSE" "$ejdict/LICENSE"
+curl -fsSL -o "$work/wnjpn-ok.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-ok.tab.gz"
+curl -fsSL -o "$work/wnjpn-def.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-def.tab.gz"
+curl -fsSL -o "$work/wordnet-LICENSE" "$wordnet/raw/$wordnet_rev/LICENSE"
+gzip -dc "$work/wnjpn-ok.tab.gz" > "$work/wnjpn-ok.tab"
+gzip -dc "$work/wnjpn-def.tab.gz" > "$work/wnjpn-def.tab"
+echo "Building the meanings..."
+trim='function trim(s) { gsub(/^[ \t\v\f\r\n]+|[ \t\v\f\r\n]+$/, "", s); return s }'
+{
+    # EJDict-hand: "headword[,variant...]<TAB>sense / sense / ...".
+    LC_ALL=C awk -F '\t' "$trim"'
+        { sub(/\r$/, "") }
+        NF == 2 {
+            text = $2
+            gsub(/『|』/, "", text)
+            n = split(text, parts, " / ")
+            m = 0
+            for (i = 1; i <= n; i++) {
+                sense = trim(parts[i])
+                if (sense != "") senses[m++] = sense
+            }
+            k = split($1, words, ",")
+            for (j = 1; j <= k; j++) {
+                word = tolower(trim(words[j]))
+                if (word == "") continue
+                for (i = 0; i < m && i < 2; i++) print word "\t" senses[i] "\t" i
+            }
+        }
+    ' "$work"/ejdict-?.txt
+    # Japanese WordNet; English words (all ASCII) are left to EJDict.
+    LC_ALL=C awk -F '\t' "$trim"'
+        { sub(/\r$/, "") }
+        FNR == NR {
+            if (NF == 4 && $2 == "0" && trim($4) != "") def[$1] = trim($4)
+            next
+        }
+        NF >= 2 && ($1 in def) && $2 !~ /^[ -~]*$/ && count[$2] < 2 {
+            print $2 "\t" def[$1] "\t" count[$2]++
+        }
+    ' "$work/wnjpn-def.tab" "$work/wnjpn-ok.tab"
+} | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n |
+    LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2]++' > "$work/meanings.tsv"
+mv "$work/meanings.tsv" "$dest/meanings.tsv"
+{
+    echo "meanings.tsv: English words from EJDict-hand by kujirahand,"
+    echo "https://github.com/kujirahand/EJDict (revision $ejdict_rev)."
+    echo
+    cat "$work/ejdict-LICENSE"
+} > "$dest/ejdict-LICENSE.txt"
+{
+    echo "meanings.tsv: Japanese words from Japanese WordNet 1.1,"
+    echo "https://github.com/bond-lab/wnja."
+    echo
+    cat "$work/wordnet-LICENSE"
+} > "$dest/wordnet-LICENSE.txt"
+echo "saved: $dest/meanings.tsv ($(wc -l < "$dest/meanings.tsv") entries)"

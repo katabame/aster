@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "history.h"
 #include "kana.h"
+#include "meanings.h"
 #include "protocol.h"
 #include "session.h"
 #include "wordlist.h"
@@ -10,6 +11,7 @@
 #include "zenz.h"
 
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <iostream>
 
@@ -52,6 +54,11 @@ struct FakeHost : aster::SessionHost {
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
     bool sensitive() const override { return isSensitive; }
+    std::map<std::string, std::string> meanings;
+    std::string describe(const std::string &text) override {
+        auto it = meanings.find(text);
+        return it == meanings.end() ? "" : it->second;
+    }
     aster::WordList words;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
         return words.complete(prefix, limit);
@@ -91,6 +98,26 @@ void sessionTests() {
     config.enablePrediction = false;
 
     {
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-meanings.tsv";
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << "beautiful\t《形》美しい\t0\nbeautiful\t《形》みごとな\t1\n"
+                   "記者\t新聞や雑誌の記者\t0\n長い\tあいうえおかきくけこさしすせそ\t0\n";
+        }
+        {
+            aster::Meanings meanings; // unmapped before the file is removed
+            expect("meanings-load", meanings.load(path.string()) ? "y" : "n", "y");
+            expect("meanings-english", meanings.describe("Beautiful"),
+                   "《形》美しい / 《形》みごとな");
+            expect("meanings-japanese", meanings.describe("記者"), "新聞や雑誌の記者");
+            expect("meanings-unknown", meanings.describe("汽車"), "");
+            expect("meanings-truncate", meanings.describe("長い", 10), "あいうえおかきくけ…");
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+
+    {
         aster::WordList words;
         words.assign("the\nhelp\nheld\nhello\nhelicopter\nhe\nTokyo\r\n");
         auto joined = [](const std::vector<std::string> &v) {
@@ -109,6 +136,7 @@ void sessionTests() {
         FakeBackend backend;
         FakeHost host;
         host.words.assign("help\nheld\nhello\nworld\n");
+        host.meanings["Held"] = "holdの過去形";
         aster::Session session(backend, host, config);
         typeKeys(session, "kore");
         typeKeys(session, "H");
@@ -121,6 +149,7 @@ void sessionTests() {
         expect("english-select-highlight",
                host.view.preedit.size() == 2 && host.view.preedit[1].highlighted ? "y" : "n", "y");
         session.processKey(Key::special(S::Tab));
+        expect("english-meaning", host.view.description, "holdの過去形");
         session.processKey(Key::special(S::Tab));
         expect("english-select-next", host.view.preeditText(), "これHello");
         session.processKey(Key::special(S::Return));
@@ -195,6 +224,8 @@ void sessionTests() {
         // Candidates: model results, then kana variants; learned texts first.
         FakeBackend backend;
         FakeHost host;
+        host.meanings["記者"] = "新聞や雑誌の記者";
+        host.meanings["汽車"] = "機関車で引かれる列車";
         aster::Session session(backend, host, config);
         typeKeys(session, "kisha");
         session.processKey(Key::special(S::Space));
@@ -202,10 +233,15 @@ void sessionTests() {
         session.onResult(result);
         expect("session-candidates", candidateTexts(host.view),
                "汽車,記者,きしゃ,キシャ,ｷｼｬ,");
+        expect("session-meaning", host.view.description, "機関車で引かれる列車");
         expect("session-highlight", host.view.preedit.size() == 1 && host.view.preedit[0].highlighted
                                         ? "y" : "n", "y");
         session.processKey(Key::special(S::Space)); // next candidate
         expect("session-next", host.view.preeditText(), "記者");
+        expect("session-meaning-next", host.view.description, "新聞や雑誌の記者");
+        session.processKey(Key::special(S::Space));
+        expect("session-meaning-none", host.view.description, "");
+        session.processKey(Key::special(S::Up));
         session.processKey(Key::character('3'));
         expect("session-digit", host.committed, "きしゃ");
         // A result for another session is not taken.

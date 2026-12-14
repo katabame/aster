@@ -54,7 +54,9 @@ mkdir -p "$stage/x86" "$stage/data" "$stage/licenses"
 python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc"
 mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
 mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
-mv "$stage/data/english-LICENSE.txt" "$stage/licenses/english-LICENSE.txt"
+for license in english ejdict wordnet; do
+    mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
+done
 cp "$model" "$stage/data/zenz-v3.1-small.gguf"
 cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" "$stage/"
 cp "$work/x86/Release/aster.dll" "$stage/x86/"

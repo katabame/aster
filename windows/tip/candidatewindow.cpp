@@ -115,6 +115,7 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
         return;
     }
     aux_ = widen(view.aux);
+    description_ = widen(view.description);
     rows_.clear();
     const int pageSize = std::max(view.pageSize, 1);
     const int total = static_cast<int>(view.candidates.size());
@@ -186,6 +187,11 @@ void CandidateWindow::layout(SIZE &size) {
     GetTextMetricsW(dc, &smallMetrics);
     const int auxWidth = textSize(dc, aux_).cx;
     auxHeight_ = aux_.empty() ? 0 : smallMetrics.tmHeight + MulDiv(6, scale, 96);
+    // The meaning below the candidates, cut off with "..." past a width.
+    const int descriptionWidth =
+        std::min<int>(textSize(dc, description_).cx, MulDiv(420, scale, 96));
+    descriptionHeight_ =
+        description_.empty() ? 0 : smallMetrics.tmHeight + MulDiv(8, scale, 96);
     SelectObject(dc, old);
     ReleaseDC(hwnd_, dc);
 
@@ -193,9 +199,11 @@ void CandidateWindow::layout(SIZE &size) {
         labelWidth_ += gap / 2;
     }
     int width = labelWidth_ + textWidth_ + (commentWidth > 0 ? gap + commentWidth : 0);
-    width = std::max({width, auxWidth, MulDiv(rows_.empty() ? 60 : 140, scale, 96)});
+    width = std::max(
+        {width, auxWidth, descriptionWidth, MulDiv(rows_.empty() ? 60 : 140, scale, 96)});
     size.cx = width + 2 * padding_ + 2;
-    size.cy = auxHeight_ + static_cast<int>(rows_.size()) * rowHeight_ + 2 * padding_ + 2;
+    size.cy = auxHeight_ + static_cast<int>(rows_.size()) * rowHeight_ + descriptionHeight_ +
+              2 * padding_ + 2;
 }
 
 void CandidateWindow::paint(HDC dc) {
@@ -245,6 +253,20 @@ void CandidateWindow::paint(HDC dc) {
         }
         SelectObject(dc, old);
         y += rowHeight_;
+    }
+    if (!description_.empty()) {
+        HBRUSH border = CreateSolidBrush(kBorder);
+        RECT rule{left, y + MulDiv(2, static_cast<int>(fontDpi_), 96), client.right - padding_ - 1,
+                  y + MulDiv(2, static_cast<int>(fontDpi_), 96) + 1};
+        FillRect(dc, &rule, border);
+        DeleteObject(border);
+        HGDIOBJ old = SelectObject(dc, smallFont_);
+        SetTextColor(dc, kText);
+        RECT rc{left, y + MulDiv(3, static_cast<int>(fontDpi_), 96), client.right - padding_,
+                y + descriptionHeight_};
+        DrawTextW(dc, description_.c_str(), -1, &rc,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
     }
 }
 

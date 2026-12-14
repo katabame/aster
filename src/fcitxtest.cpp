@@ -280,14 +280,31 @@ void setup(TestRunner &t) {
         for (int i = 0; i < all->totalSize(); ++i) {
             if (all->candidateFromAll(i).text().toString() == "嘔吐") {
                 expect("嘔吐");
-                all->candidateFromAll(i).select(ic);
+                for (int k = 0; k < i; ++k) {
+                    key(f, u, "Down");
+                }
+                // The meaning of the selected candidate is shown below.
+                const auto meaning = ic->inputPanel().auxDown().toString();
+                FCITX_ASSERT(meaning == "口から胃の内容を放出する") << "meaning: " << meaning;
+                key(f, u, "Return");
                 return true;
             }
         }
         FCITX_ASSERT(false) << "嘔吐 (from the dictionary) not among the candidates";
         return true;
     });
-    // 14. Keys pass through when nothing is being composed.
+    // 14. English words are completed, with their meaning.
+    t.steps.push_back(step([=, ic = t.ic] {
+        expect("Help");
+        key(f, u, "Shift+H");
+        typeString(f, u, "el");
+        key(f, u, "Tab");
+        const auto meaning = ic->inputPanel().auxDown().toString();
+        FCITX_ASSERT(meaning == "《他》手伝う") << "meaning: " << meaning;
+        key(f, u, "Return"); // takes the completion
+        key(f, u, "Return"); // commits
+    }));
+    // 15. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -312,6 +329,14 @@ int main() {
         dict << "おうと\t嘔吐\t4872\n";
     }
     setenv("ASTER_DICTIONARY", (tmp / "dictionary.tsv").c_str(), 1);
+    // English words and meanings, found in $XDG_DATA_HOME/aster.
+    std::filesystem::create_directories(tmp / "aster");
+    {
+        std::ofstream words(tmp / "aster" / "english.txt");
+        words << "help\nhello\n";
+        std::ofstream meanings(tmp / "aster" / "meanings.tsv");
+        meanings << "help\t《他》手伝う\t0\n嘔吐\t口から胃の内容を放出する\t0\n";
+    }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
 

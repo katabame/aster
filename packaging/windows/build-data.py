@@ -10,13 +10,19 @@ Writes to <outdir>:
   emoji.tsv            emoji by reading, from Mozc's emoji data (same format)
   english.txt          frequent English words for completion, most frequent
                        first; the same file aster-download-model builds
-  dictionary-LICENSE.txt, mozc-LICENSE.txt, english-LICENSE.txt
+  meanings.tsv         meanings in Japanese: word<TAB>meaning<TAB>sense number,
+                       sorted like dictionary.tsv; English words (lower case)
+                       from EJDict-hand, Japanese words from Japanese WordNet;
+                       the same file aster-download-model builds
+  dictionary-LICENSE.txt, mozc-LICENSE.txt, english-LICENSE.txt,
+  ejdict-LICENSE.txt, wordnet-LICENSE.txt
 
 The source files are downloaded from pinned revisions unless --mozc names a
 directory that already holds them.
 """
 
 import argparse
+import gzip
 import pathlib
 import re
 import sys
@@ -33,10 +39,29 @@ WORDFREQ_REV = "798ea9062d6e5aed1fa87deeeda1cd99d5b37903"
 WORDFREQ = f"https://raw.githubusercontent.com/IlyaSemenov/wikipedia-word-frequency/{WORDFREQ_REV}"
 WORDFREQ_FILES = {"enwiki.txt": "results/enwiki-2023-04-13.txt", "wordfreq-LICENSE": "LICENSE"}
 
+EJDICT_REV = "bea8345bd7c1d094bb60f71972d2ed145c96f29f"
+EJDICT = f"https://raw.githubusercontent.com/kujirahand/EJDict/{EJDICT_REV}"
+EJDICT_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+EJDICT_FILES = {f"ejdict-{c}.txt": f"src/{c}.txt" for c in EJDICT_LETTERS}
+EJDICT_FILES["ejdict-LICENSE"] = "LICENSE"
+
+WORDNET_REV = "2b83ca74e2d4c38599056e147741a8dfbe7804fc"
+WORDNET = "https://github.com/bond-lab/wnja"
+WORDNET_FILES = {
+    "wnjpn-ok.tab.gz": "releases/download/v1.1/wnjpn-ok.tab.gz",
+    "wnjpn-def.tab.gz": "releases/download/v1.1/wnjpn-def.tab.gz",
+    "wordnet-LICENSE": f"raw/{WORDNET_REV}/LICENSE",
+}
+
+# Senses kept per word.
+MEANING_SENSES = 2
+
 
 def fetch(src: pathlib.Path) -> None:
     src.mkdir(parents=True, exist_ok=True)
-    for base, files in ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES)):
+    sources = ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES), (EJDICT, EJDICT_FILES),
+               (WORDNET, WORDNET_FILES))
+    for base, files in sources:
         for name, path in files.items():
             target = src / name
             if not target.exists():
@@ -123,6 +148,46 @@ def build_english(src: pathlib.Path, out: pathlib.Path) -> int:
     return len(words)
 
 
+def build_meanings(src: pathlib.Path, out: pathlib.Path) -> int:
+    entries = []
+    # EJDict-hand: "headword[,variant...]<TAB>sense / sense / ...". Emphasis
+    # marks 『』 are dropped; headwords are matched in lower case.
+    for c in EJDICT_LETTERS:
+        with open(src / f"ejdict-{c}.txt", "rb") as f:
+            for line in f:
+                fields = line.rstrip(b"\r\n").split(b"\t")
+                if len(fields) != 2:
+                    continue
+                senses = fields[1].replace("『".encode(), b"").replace("』".encode(), b"")
+                senses = [s.strip() for s in senses.split(b" / ") if s.strip()]
+                for word in fields[0].split(b","):
+                    word = word.strip().lower()
+                    if word:
+                        for i, sense in enumerate(senses[:MEANING_SENSES]):
+                            entries.append((word, sense, i))
+    # Japanese WordNet: the first sentence of the Japanese definition of each
+    # synset of the word, in the order the word's synsets are listed.
+    # (download-model.sh builds the same file with awk: keep them in step.)
+    definitions = {}
+    with gzip.open(src / "wnjpn-def.tab.gz", "rb") as f:
+        for line in f:
+            fields = line.rstrip(b"\r\n").split(b"\t")
+            if len(fields) == 4 and fields[1] == b"0" and fields[3].strip():
+                definitions[fields[0]] = fields[3].strip()
+    senses = {}
+    with gzip.open(src / "wnjpn-ok.tab.gz", "rb") as f:
+        for line in f:
+            fields = line.rstrip(b"\r\n").split(b"\t")
+            # English words (all ASCII) are left to EJDict.
+            if (len(fields) >= 2 and fields[0] in definitions
+                    and not re.fullmatch(rb"[ -~]*", fields[1])):
+                n = senses.get(fields[1], 0)
+                if n < MEANING_SENSES:
+                    entries.append((fields[1], definitions[fields[0]], n))
+                    senses[fields[1]] = n + 1
+    return write_sorted(entries, out / "meanings.tsv")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("outdir", type=pathlib.Path)
@@ -135,11 +200,21 @@ def main() -> None:
     words = build_dictionary(src, out)
     emoji = build_emoji(src, out)
     english = build_english(src, out)
+    meanings = build_meanings(src, out)
+    (out / "ejdict-LICENSE.txt").write_bytes(
+        b"meanings.tsv: English words from EJDict-hand by kujirahand,\n"
+        + f"https://github.com/kujirahand/EJDict (revision {EJDICT_REV}).\n\n".encode()
+        + (src / "ejdict-LICENSE").read_bytes()
+    )
+    (out / "wordnet-LICENSE.txt").write_bytes(
+        b"meanings.tsv: Japanese words from Japanese WordNet 1.1,\n"
+        b"https://github.com/bond-lab/wnja.\n\n" + (src / "wordnet-LICENSE").read_bytes()
+    )
     (out / "dictionary-LICENSE.txt").write_bytes((src / "README.txt").read_bytes())
     (out / "mozc-LICENSE.txt").write_bytes((src / "LICENSE").read_bytes())
     print(
         f"dictionary.tsv: {words} entries, emoji.tsv: {emoji} entries, "
-        f"english.txt: {english} words",
+        f"english.txt: {english} words, meanings.tsv: {meanings} entries",
         file=sys.stderr,
     )
 

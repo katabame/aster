@@ -3,6 +3,7 @@
 #include "candidatewindow.h"
 #include "comptr.h"
 #include "dictionary.h"
+#include "meanings.h"
 #include "pipebackend.h"
 #include "session.h"
 #include "wordlist.h"
@@ -135,6 +136,9 @@ private:
     WordList englishWords_;
     std::string englishPath_;
     bool englishLoaded_ = false;
+    Meanings meanings_; // mapped on first use
+    std::string meaningsPath_;
+    bool meaningsLoaded_ = false;
 
     std::vector<Op> ops_;
     SessionView shownView_;
