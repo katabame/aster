@@ -139,6 +139,24 @@ int main() {
     SetFocus(edit);
     pump(300);
 
+    // TSF on this thread (a console program does not get it by itself).
+    ITfThreadMgr *threadMgr = nullptr;
+    ITfKeystrokeMgr *keystrokes = nullptr;
+    TfClientId clientId = 0;
+    if (FAILED(CoCreateInstance(kClsidThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                __uuidof(ITfThreadMgr), reinterpret_cast<void **>(&threadMgr))) ||
+        FAILED(threadMgr->Activate(&clientId)) ||
+        FAILED(threadMgr->QueryInterface(__uuidof(ITfKeystrokeMgr),
+                                         reinterpret_cast<void **>(&keystrokes)))) {
+        std::cerr << "no TSF thread manager\n";
+        return 2;
+    }
+    // The Japanese keyboard layout for this thread.
+    if (HKL layout = LoadKeyboardLayoutW(L"00000411", KLF_ACTIVATE)) {
+        ActivateKeyboardLayout(layout, 0);
+    }
+    pump(200);
+
     ITfInputProcessorProfileMgr *profiles = nullptr;
     HRESULT hr = CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
                                   __uuidof(ITfInputProcessorProfileMgr),
@@ -158,6 +176,19 @@ int main() {
         }
     }
     if (FAILED(hr)) {
+        // The older interface.
+        ITfInputProcessorProfiles *legacy = nullptr;
+        if (SUCCEEDED(CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                       __uuidof(ITfInputProcessorProfiles),
+                                       reinterpret_cast<void **>(&legacy)))) {
+            const HRESULT language = legacy->ChangeCurrentLanguage(kLangId);
+            hr = legacy->ActivateLanguageProfile(kClsid, kLangId, kProfile);
+            std::printf("ChangeCurrentLanguage: 0x%08lx, ActivateLanguageProfile: 0x%08lx\n",
+                        static_cast<unsigned long>(language), static_cast<unsigned long>(hr));
+            legacy->Release();
+        }
+    }
+    if (FAILED(hr)) {
         std::fprintf(stderr, "ActivateProfile failed: 0x%08lx (is aster.dll registered?)\n",
                      static_cast<unsigned long>(hr));
         return 2;
@@ -172,15 +203,6 @@ int main() {
     }
     std::cout << "Aster is active\n";
 
-    ITfThreadMgr *threadMgr = nullptr;
-    ITfKeystrokeMgr *keystrokes = nullptr;
-    if (FAILED(CoCreateInstance(kClsidThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
-                                __uuidof(ITfThreadMgr), reinterpret_cast<void **>(&threadMgr))) ||
-        FAILED(threadMgr->QueryInterface(__uuidof(ITfKeystrokeMgr),
-                                         reinterpret_cast<void **>(&keystrokes)))) {
-        std::cerr << "no TSF keystroke manager\n";
-        return 2;
-    }
     Typist typist(keystrokes);
 
     // Composition shows in the text box while typing.
@@ -232,6 +254,7 @@ int main() {
     check("toggle back on", edit, L"あ", 5000);
 
     keystrokes->Release();
+    threadMgr->Deactivate();
     threadMgr->Release();
     profiles->Release();
     DestroyWindow(window);

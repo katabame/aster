@@ -28,6 +28,7 @@ work=${ASTER_WORK:-$src/build-windows}
 cache=${ASTER_MODEL_CACHE:-$work}
 stage=$work/stage
 mkdir -p "$work" "$cache" "$outdir"
+outdir=$(cd "$outdir" && pwd) # ISCC resolves relative paths against the script
 
 model=$cache/zenz-v3.1-small.gguf
 if ! echo "$model_sha256  $model" | sha256sum -c --status 2>/dev/null; then
