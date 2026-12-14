@@ -391,6 +391,7 @@ void AsterEngine::applyConfig() {
     options.modelPath = resolveDataFile(*config_.modelPath, "ASTER_MODEL", kModelFileName);
     options.dictionaryPath =
         resolveDataFile(*config_.dictionaryPath, "ASTER_DICTIONARY", "dictionary.tsv");
+    options.extrasPath = extrasPath;
     options.threads = *config_.threads;
     if (options.threads <= 0) {
         const unsigned hw = std::thread::hardware_concurrency();

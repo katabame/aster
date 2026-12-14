@@ -2,6 +2,7 @@
 #include "composer.h"
 #include "dictionary.h"
 #include "worker.h"
+#include "kanjireadings.h"
 #include "update.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -44,14 +45,33 @@ std::string defaultDictionaryPath() {
     return {};
 }
 
+std::string defaultExtrasPath() {
+    if (const char *env = std::getenv("ASTER_EXTRAS")) {
+        return env;
+    }
+    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
+    for (const std::string &p : {home + "/.local/share/aster/mozc-extras.tsv",
+                                 std::string("/usr/local/share/aster/mozc-extras.tsv"),
+                                 std::string("/usr/share/aster/mozc-extras.tsv"),
+                                 std::string(ASTER_SOURCE_DIR "/data/mozc-extras.tsv")}) {
+        if (std::filesystem::exists(p)) {
+            return p;
+        }
+    }
+    return {};
+}
+
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
-                 "[-r] [-P] [reading...]\n"
+                 "[-r] [-P] [-l N] [reading...]\n"
                  "       aster-cli --check-update\n"
                  "  -d  word dictionary (default: ~/.local/share/aster/dictionary.tsv)\n"
                  "  -D  do not use a dictionary\n"
+                 "  -x  kanji readings (default: mozc-extras.tsv of the data directories)\n"
+                 "  -X  do not check results against kanji readings\n"
                  "  -r  treat input as romaji\n"
                  "  -P  predict the continuation of the reading first\n"
+                 "  -l  convert only the first N kana (a segment of the reading)\n"
                  "  --check-update  show the latest release on GitHub\n"
                  "  readings are read from stdin when none are given\n";
 }
@@ -65,8 +85,10 @@ int main(int argc, char **argv) {
     aster::ZenzCondition cond;
     int n = 5;
     std::string dictionaryPath = defaultDictionaryPath();
+    std::string extrasPath = defaultExtrasPath();
     bool romaji = false;
     bool predict = false;
+    size_t segment = 0;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -80,6 +102,8 @@ int main(int argc, char **argv) {
         if (a == "-m") options.modelPath = next();
         else if (a == "-d") dictionaryPath = next();
         else if (a == "-D") dictionaryPath.clear();
+        else if (a == "-x") extrasPath = next();
+        else if (a == "-X") extrasPath.clear();
         else if (a == "-n") n = std::atoi(next().c_str());
         else if (a == "-c") cond.leftContext = next();
         else if (a == "-p") cond.profile = next();
@@ -87,6 +111,7 @@ int main(int argc, char **argv) {
         else if (a == "-t") options.threads = std::atoi(next().c_str());
         else if (a == "-r") romaji = true;
         else if (a == "-P") predict = true;
+        else if (a == "-l") segment = std::stoul(next());
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;
@@ -119,6 +144,11 @@ int main(int argc, char **argv) {
         std::cerr << "failed to open dictionary: " << dictionaryPath << "\n";
         return 1;
     }
+    aster::KanjiReadings readings;
+    if (!extrasPath.empty() && !readings.load(extrasPath)) {
+        std::cerr << "failed to open " << extrasPath << "\n";
+        return 1;
+    }
     auto run = [&](const std::string &input) {
         std::string reading = input;
         if (romaji) {
@@ -135,8 +165,19 @@ int main(int argc, char **argv) {
             reading += extension;
             t0 = std::chrono::steady_clock::now();
         }
-        const auto cands = aster::ConversionWorker::convertWithDictionary(
-            zenz, dictionary.loaded() ? &dictionary : nullptr, reading, cond, n);
+        const auto *dict = dictionary.loaded() ? &dictionary : nullptr;
+        const auto *kanji = readings.empty() ? nullptr : &readings;
+        std::vector<std::string> cands;
+        if (segment > 0) {
+            aster::ConversionRequest request;
+            request.kana = aster::toU32(reading);
+            request.length = segment;
+            request.condition = cond;
+            request.numCandidates = n;
+            cands = aster::ConversionWorker::convert(zenz, dict, kanji, request);
+        } else {
+            cands = aster::ConversionWorker::convertWithDictionary(zenz, dict, kanji, reading, cond, n);
+        }
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();
         std::cout << reading << "  (" << ms << " ms)\n";

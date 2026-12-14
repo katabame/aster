@@ -103,6 +103,7 @@ add_library(aster-input STATIC
   src/shortcodes.cpp
   src/extras.cpp
   src/update.cpp
+  src/kanjireadings.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
@@ -128,6 +129,7 @@ if(NOT ASTER_TIP_ONLY)
   # Command line tool for testing conversion -------------------------------
   add_executable(aster-cli src/cli.cpp)
   target_link_libraries(aster-cli PRIVATE aster-core)
+  target_compile_definitions(aster-cli PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
   # Unit tests ---------------------------------------------------------------
   add_executable(aster-test src/test.cpp)

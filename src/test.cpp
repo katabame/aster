@@ -4,6 +4,7 @@
 #include "history.h"
 #include "extras.h"
 #include "kana.h"
+#include "kanjireadings.h"
 #include "meanings.h"
 #include "protocol.h"
 #include "session.h"
@@ -219,6 +220,46 @@ void sessionTests() {
                                        ? extra.text + "/" + extra.comment : "", "←/矢印 左");
             expect("extras-parse-unknown", aster::Extras::parse(entries[1], extra) ? "y" : "n",
                    "n");
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+
+    {
+        // Per-kanji readings (mozc-extras.tsv's "kanji" entries).
+        aster::KanjiReadings kr;
+        kr.assign("へん\t返\t1\tkanji\t単漢字\nかん\t還\t1\tkanji\t単漢字\n"
+                  "か\t可\t1\tkanji\t単漢字\nにん\t認\t1\tkanji\t単漢字\n"
+                  "にち\t日\t1\tkanji\t単漢字\nき\t記\t1\tkanji\t単漢字\n"
+                  "ひと\t人\t1\tkanji\t単漢字\nかい\t会\t1\tkanji\t単漢字\n"
+                  "しゃ\t社\t1\tkanji\t単漢字\nいま\t今\t1\tkanji\t単漢字\n"
+                  "ひ\t日\t2\tkanji\t単漢字\nたい\t体\t1\tkanji\t単漢字\n"
+                  "わた\t渡\t1\tkanji\t単漢字\nはし\t橋\t1\tsymbol\tx\n");
+        auto explains = [&kr](std::u32string_view text, std::u32string_view reading,
+                              const aster::Dictionary *dictionary = nullptr) {
+            return kr.explains(text, reading, dictionary) ? "yes" : "no";
+        };
+        expect("kanji-explains", explains(U"返還", U"へんかん"), "yes");
+        expect("kanji-extra-kanji", explains(U"返還可", U"へんかん"), "no");
+        expect("kanji-extra-kanji-2", explains(U"返還認可", U"へんかん"), "no");
+        expect("kanji-okurigana", explains(U"渡る", U"わたる"), "yes");
+        expect("kanji-sokuon", explains(U"日記", U"にっき"), "yes");
+        expect("kanji-rendaku", explains(U"人々", U"ひとびと"), "yes");
+        expect("kanji-rendaku-2", explains(U"会社", U"かいしゃ"), "yes");
+        expect("kanji-unknown-kanji", explains(U"橋を", U"はしを"), "yes"); // 橋: no kanji entry
+        expect("kanji-digits", explains(U"2000円", U"にせんえん"), "yes");
+        expect("kanji-katakana", explains(U"アイス", U"あいす"), "yes");
+        expect("kanji-jukujikun-no-dictionary", explains(U"今日", U"きょう"), "no");
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-jukujikun.tsv";
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << "きょう\t今日\t3000\n";
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path.string());
+            expect("kanji-jukujikun", explains(U"今日は", U"きょうは", &dictionary), "yes");
+            expect("kanji-jukujikun-wrong", explains(U"今日は", U"きのうは", &dictionary), "no");
         }
         std::error_code ec;
         std::filesystem::remove(path, ec);

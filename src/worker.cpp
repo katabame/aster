@@ -67,6 +67,15 @@ bool ConversionWorker::ensureModel() {
     loadedGeneration_ = generation;
     zenz_.reset();
     dictionary_.reset();
+    readings_.reset();
+    if (!options.extrasPath.empty()) {
+        auto readings = std::make_unique<KanjiReadings>();
+        if (readings->load(options.extrasPath)) {
+            readings_ = std::move(readings);
+        } else {
+            onError_("failed to open " + options.extrasPath);
+        }
+    }
     if (!options.dictionaryPath.empty()) {
         auto dictionary = std::make_unique<Dictionary>();
         if (dictionary->load(options.dictionaryPath)) {
@@ -131,7 +140,8 @@ void ConversionWorker::run() {
         if (result.modelAvailable && !cancelled()) {
             result.candidates = request->kind == RequestKind::Prediction
                                     ? predict(*zenz_, *request, cancelled)
-                                    : convert(*zenz_, dictionary_.get(), *request, cancelled);
+                                    : convert(*zenz_, dictionary_.get(), readings_.get(), *request,
+                                              cancelled);
         }
         if (!cancelled()) {
             onResult_(std::move(result));
@@ -140,8 +150,9 @@ void ConversionWorker::run() {
 }
 
 std::vector<std::string> ConversionWorker::convertWithDictionary(
-    Zenz &zenz, const Dictionary *dictionary, const std::string &reading,
-    const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
+    Zenz &zenz, const Dictionary *dictionary, const KanjiReadings *readings,
+    const std::string &reading, const ZenzCondition &condition, int numCandidates,
+    const std::function<bool()> &cancelled) {
     constexpr size_t kMaxDictionaryWords = 16;
     std::vector<ZenzCandidate> ranked = zenz.convert(reading, condition, numCandidates, cancelled);
     if (dictionary && !(cancelled && cancelled())) {
@@ -162,6 +173,19 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
                 ranked.push_back({words[i], scores[i]});
             }
         }
+    }
+    if (readings && !readings->empty()) {
+        // The model sometimes writes more than the reading says (返還可 for
+        // へんかん): such results go down, unless the model is very sure.
+        constexpr float kUnexplainedPenalty = 4.0f;
+        const std::u32string reading32 = toU32(reading);
+        for (auto &c : ranked) {
+            if (!readings->explains(toU32(c.text), reading32, dictionary)) {
+                c.logProb -= kUnexplainedPenalty;
+            }
+        }
+    }
+    {
         std::stable_sort(ranked.begin(), ranked.end(),
                          [](const ZenzCandidate &a, const ZenzCandidate &b) {
                              return a.logProb > b.logProb;
@@ -175,6 +199,7 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
 }
 
 std::vector<std::string> ConversionWorker::convert(Zenz &zenz, const Dictionary *dictionary,
+                                                   const KanjiReadings *readings,
                                                    const ConversionRequest &request,
                                                    const std::function<bool()> &cancelled) {
     std::vector<std::string> candidates;
@@ -197,15 +222,21 @@ std::vector<std::string> ConversionWorker::convert(Zenz &zenz, const Dictionary 
             for (size_t k = 1; k < text.size(); ++k) {
                 const std::u32string_view head(text.data(), k);
                 const std::u32string_view tail(text.data() + k, text.size() - k);
+                // Cut only where both sides read as their kana (返還|認可 is
+                // not a cut of へんかん|にんか... as 返還認可|...).
                 if (alignsWithReading(head, reading, true) &&
-                    alignsWithReading(tail, rest, true)) {
+                    alignsWithReading(tail, rest, true) &&
+                    (!readings || readings->empty() ||
+                     (readings->explains(head, reading, dictionary) &&
+                      readings->explains(tail, rest, dictionary)))) {
                     add(toU8(head));
                 }
             }
         }
     }
-    for (const auto &text : convertWithDictionary(zenz, dictionary, toU8(reading), request.condition,
-                                                  request.numCandidates, cancelled)) {
+    for (const auto &text : convertWithDictionary(zenz, dictionary, readings, toU8(reading),
+                                                  request.condition, request.numCandidates,
+                                                  cancelled)) {
         add(text);
     }
     return candidates;

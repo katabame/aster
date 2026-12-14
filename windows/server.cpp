@@ -123,6 +123,7 @@ private:
         options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", kModelFileName);
         options.dictionaryPath =
             findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
+        options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");
         options.threads = settings.getInt("Threads", 0, 0, 64);
         if (options.threads <= 0) {
             const unsigned hw = std::thread::hardware_concurrency();

@@ -17,6 +17,7 @@ namespace aster {
 struct ZenzOptions {
     std::string modelPath;
     std::string dictionaryPath; // optional word dictionary (used by the worker)
+    std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
     int threads = 4;
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
