@@ -4,6 +4,8 @@
 #   zenz-v3.1-small.gguf  conversion model (CC-BY-SA-4.0, by Miwa-Keita)
 #   dictionary.tsv        word dictionary built from the Mozc open-source
 #                         dictionary (IPAdic based; see dictionary-LICENSE.txt)
+#   mozc-connection.txt   Mozc's costs of connecting parts of speech, and
+#   mozc-pos.txt          the parts of speech (same license as the dictionary)
 #   english.txt           frequent English words for completion, from English
 #                         Wikipedia word counts (see english-LICENSE.txt)
 #   meanings.tsv          meanings in Japanese, from EJDict-hand (English) and
@@ -43,23 +45,46 @@ for i in 0 1 2 3 4 5 6 7 8 9; do
     curl -fsSL -o "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
 done
 curl -fsSL -o "$work/README.txt" "$base/README.txt"
+curl -fsSL -o "$work/connection.txt" "$base/connection_single_column.txt"
+curl -fsSL -o "$work/id.def" "$base/id.def"
 manual="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_manual"
 curl -fsSL -o "$work/manual-words.tsv" "$manual/words.tsv"
 curl -fsSL -o "$work/manual-places.tsv" "$manual/places.tsv"
 
-# Mozc lines are "reading<TAB>left id<TAB>right id<TAB>cost<TAB>word". Keep
-# reading, word and the lowest cost of each pair, sorted bytewise by reading
-# and then by cost, as Aster's dictionary lookup expects.
+# Mozc lines are "reading<TAB>left id<TAB>right id<TAB>cost<TAB>word". Write
+# "reading<TAB>word<TAB>cost<TAB>left id<TAB>right id", sorted bytewise by
+# reading and then by cost, as Aster's dictionary lookup expects, keeping the
+# lowest cost of each word and part of speech.
 echo "Building the dictionary..."
-# Words Mozc adds by hand ("reading<TAB>word<TAB>POS") get cost 7000.
+# Words Mozc adds by hand ("reading<TAB>word<TAB>POS") get cost 7000 and the
+# part of speech their POS names.
 {
-    LC_ALL=C awk -F '\t' 'NF >= 5 { print $1 "\t" $5 "\t" $4 }' "$work"/dictionary0*.txt
-    LC_ALL=C awk -F '\t' '!/^#/ && NF >= 2 && $1 != "" && $2 != "" { print $1 "\t" $2 "\t" 7000 }' \
-        "$work/manual-words.tsv" "$work/manual-places.tsv"
+    LC_ALL=C awk -F '\t' 'NF >= 5 { print $1 "\t" $5 "\t" $4 "\t" $2 "\t" $3 }' "$work"/dictionary0*.txt
+    LC_ALL=C awk -F '\t' '
+        FNR == NR {
+            split($0, f, " ")
+            id[substr($0, length(f[1]) + 2)] = f[1]
+            next
+        }
+        !/^#/ && NF >= 2 && $1 != "" && $2 != "" {
+            pos = "名詞,一般,*,*,*,*,*"
+            if ($3 == "固有名詞") pos = "名詞,固有名詞,一般,*,*,*,*"
+            else if ($3 == "名詞サ変") pos = "名詞,サ変接続,*,*,*,*,*"
+            else if ($3 == "名詞形動") pos = "名詞,形容動詞語幹,*,*,*,*,*"
+            else if ($3 == "人名") pos = "名詞,固有名詞,人名,一般,*,*,*"
+            else if ($3 == "姓") pos = "名詞,固有名詞,人名,姓,*,*,*"
+            else if ($3 == "名") pos = "名詞,固有名詞,人名,名,*,*,*"
+            else if ($3 == "組織") pos = "名詞,固有名詞,組織,*,*,*,*"
+            else if ($3 == "地名") pos = "名詞,固有名詞,地域,一般,*,*,*"
+            else if ($3 == "副詞") pos = "副詞,一般,*,*,*,*,*"
+            print $1 "\t" $2 "\t" 7000 "\t" id[pos] "\t" id[pos]
+        }' "$work/id.def" "$work/manual-words.tsv" "$work/manual-places.tsv"
 } |
     LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n |
-    LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2]++' > "$work/dictionary.tsv"
+    LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2 "\t" $4 "\t" $5]++' > "$work/dictionary.tsv"
 mv "$work/dictionary.tsv" "$dest/dictionary.tsv"
+mv "$work/connection.txt" "$dest/mozc-connection.txt"
+mv "$work/id.def" "$dest/mozc-pos.txt"
 cp "$work/README.txt" "$dest/dictionary-LICENSE.txt"
 echo "saved: $dest/dictionary.tsv ($(wc -l < "$dest/dictionary.tsv") entries)"
 

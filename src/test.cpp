@@ -5,6 +5,8 @@
 #include "extras.h"
 #include "kana.h"
 #include "kanjireadings.h"
+#include "lattice.h"
+#include "worker.h"
 #include "meanings.h"
 #include "protocol.h"
 #include "session.h"
@@ -14,8 +16,10 @@
 #include "utf8.h"
 #include "zenz.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
+#include <tuple>
 #include <fstream>
 #include <iostream>
 
@@ -129,6 +133,110 @@ void sessionTests() {
         }
         std::error_code ec;
         std::filesystem::remove(path, ec);
+    }
+
+    {
+        // Mozc-style lattice conversion, with a tiny dictionary and costs.
+        const char *pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n2 助詞,格助詞,一般,*,*,*,*\n"
+                          "3 記号,一般,*,*,*,*,*\n4 名詞,数,*,*,*,*,*\n";
+        // 5x5, row = right id of the word before, column = left id of the next.
+        const int costs[5][5] = {{1000, 0, 1000, 1000, 0},
+                                 {0, 3000, 0, 1000, 3000},
+                                 {0, 0, 2000, 1000, 0},
+                                 {0, 0, 0, 0, 0},
+                                 {0, 1000, 0, 1000, 1000}};
+        std::string connectionText = "5\n";
+        for (const auto &row : costs) {
+            for (int c : row) {
+                connectionText += std::to_string(c) + "\n";
+            }
+        }
+        aster::Connection connection;
+        expect("connection-load", connection.assign(connectionText, pos) ? "y" : "n", "y");
+        expect("connection-order", std::to_string(connection.cost(1, 4)) + " " +
+                                       std::to_string(connection.cost(4, 1)),
+               "3000 1000");
+        expect("connection-pos", std::to_string(connection.posId("名詞,数,*,*,*,*,*")), "4");
+        expect("connection-pos-missing", std::to_string(connection.posId("動詞")), "-1");
+
+        struct Row {
+            std::string reading, word;
+            int cost, lid, rid;
+        };
+        std::vector<Row> rows = {{"くるま", "車", 3000, 1, 1}, {"くる", "来る", 3500, 1, 1},
+                                 {"で", "で", 100, 2, 2},      {"まで", "まで", 200, 2, 2},
+                                 {"まつ", "待つ", 3000, 1, 1}, {"まつ", "松", 3200, 1, 1},
+                                 {"えん", "円", 2000, 1, 1}};
+        std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+            return std::tie(a.reading, a.cost) < std::tie(b.reading, b.cost);
+        });
+        const auto dir = std::filesystem::temp_directory_path();
+        const auto withPos = dir / "aster-test-lattice.tsv";
+        const auto withoutPos = dir / "aster-test-lattice-old.tsv";
+        {
+            std::ofstream out(withPos, std::ios::binary), old(withoutPos, std::ios::binary);
+            for (const auto &r : rows) {
+                out << r.reading << '\t' << r.word << '\t' << r.cost << '\t' << r.lid << '\t'
+                    << r.rid << '\n';
+                old << r.reading << '\t' << r.word << '\t' << r.cost << '\n';
+            }
+        }
+        {
+            aster::Dictionary dictionary, oldDictionary;
+            dictionary.load(withPos.string());
+            oldDictionary.load(withoutPos.string());
+            const aster::LatticeConverter lattice(dictionary, connection);
+            expect("lattice-available", lattice.available() ? "y" : "n", "y");
+            expect("lattice-old-dictionary",
+                   aster::LatticeConverter(oldDictionary, connection).available() ? "y" : "n", "n");
+            auto show = [](const std::vector<aster::LatticePath> &paths) {
+                std::string out;
+                for (const auto &p : paths) {
+                    out += out.empty() ? "" : " / ";
+                    for (size_t i = 0; i < p.words.size(); ++i) {
+                        out += (i ? "|" : "") + p.words[i].text;
+                    }
+                    out += " " + std::to_string(p.cost);
+                }
+                return out;
+            };
+            // 車|で|待つ: 3000 + 100 + 3000, connections 0.
+            expect("lattice-nbest", show(lattice.convert(U"くるまでまつ", 3)),
+                   "車|で|待つ 6100 / 車|で|松 6300 / 来る|まで|待つ 6700");
+            // No word spans the boundary after くる.
+            expect("lattice-boundary", show(lattice.convert(U"くるまでまつ", 1, 2)),
+                   "来る|まで|待つ 6700");
+            // Kana no word covers pass through; a number (1000) is 名詞,数, which 円
+            // follows at 1000.
+            const auto unknown = lattice.convert(U"くるまぬ", 1);
+            expect("lattice-unknown", unknown.empty() ? "" : unknown[0].text(), "車ぬ");
+            const auto number = lattice.convert(U"2000えん", 1);
+            expect("lattice-number",
+                   number.empty() ? "" : show(number), "2000|円 4000");
+            expect("lattice-katakana", show(lattice.convert(U"クルマ", 1)), "車 3000");
+            // Without the model the worker converts with the lattice alone,
+            // a segment cut at its boundary.
+            aster::ConversionRequest request;
+            request.kana = U"くるまでまつ";
+            request.length = request.kana.size();
+            const aster::ConversionData data{&dictionary, nullptr, &lattice};
+            auto join = [](const std::vector<std::string> &v) {
+                std::string out;
+                for (const auto &s : v) {
+                    out += (out.empty() ? "" : " ") + s;
+                }
+                return out;
+            };
+            expect("worker-lattice-only",
+                   join(aster::ConversionWorker::convert(nullptr, data, request)),
+                   "車で待つ 車で松 来るまで待つ 来るまで松");
+            request.length = 2;
+            expect("worker-lattice-only-segment",
+                   join(aster::ConversionWorker::convert(nullptr, data, request)), "来る");
+        }
+        std::error_code ec;
+        std::filesystem::remove(withPos, ec);
+        std::filesystem::remove(withoutPos, ec);
     }
 
     {

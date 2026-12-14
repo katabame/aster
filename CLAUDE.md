@@ -18,6 +18,7 @@ ctest --test-dir build --output-on-failure   # aster-test（単体）と aster-f
 - `src/session.*`: 入力の状態遷移（キー処理、変換、予測、学習）。プラットフォームに依存しません。プラットフォーム側は `SessionHost`、変換は `Backend`（`src/request.h`）を通して呼びます。
 - `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
 - `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。`src/dictionary.*`: Mozc 辞書の TSV（読み→語→コストの順にバイト順でソート済み）をメモリマップして二分探索します。
+- `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
 - `src/shortcodes.*`: 絵文字コード（`:+1:`）。データ `data/emoji-shortcodes.tsv` は `scripts/build-shortcodes.py` で、Mozc の記号・顔文字・単漢字・異体字・誤読の `data/mozc-extras.tsv`（キー、文字列、順位、種類、注釈）は `scripts/build-mozc-extras.py` で作ってリポジトリに入れ、パッケージとインストーラに含めます。Session の補完（英単語・絵文字コード）は `completions_` にまとめています。

@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "worker.h"
 #include "kanjireadings.h"
+#include "lattice.h"
 #include "update.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -72,6 +73,8 @@ void usage() {
                  "  -r  treat input as romaji\n"
                  "  -P  predict the continuation of the reading first\n"
                  "  -l  convert only the first N kana (a segment of the reading)\n"
+                 "  -M  show only the Mozc-style lattice conversion (no model)\n"
+                 "  -L  do not use the lattice\n"
                  "  --check-update  show the latest release on GitHub\n"
                  "  readings are read from stdin when none are given\n";
 }
@@ -89,6 +92,8 @@ int main(int argc, char **argv) {
     bool romaji = false;
     bool predict = false;
     size_t segment = 0;
+    bool latticeOnly = false;
+    bool noLattice = false;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -112,6 +117,8 @@ int main(int argc, char **argv) {
         else if (a == "-r") romaji = true;
         else if (a == "-P") predict = true;
         else if (a == "-l") segment = std::stoul(next());
+        else if (a == "-M") latticeOnly = true;
+        else if (a == "-L") noLattice = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;
@@ -129,6 +136,50 @@ int main(int argc, char **argv) {
         }
         else inputs.push_back(a);
     }
+    aster::Dictionary dictionary;
+    if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {
+        std::cerr << "failed to open dictionary: " << dictionaryPath << "\n";
+        return 1;
+    }
+    // Mozc's connection costs and parts of speech, next to the dictionary.
+    aster::Connection connection;
+    if (!dictionaryPath.empty()) {
+        const auto dir = std::filesystem::path(dictionaryPath).parent_path();
+        connection.load((dir / "mozc-connection.txt").string(), (dir / "mozc-pos.txt").string());
+    }
+    const aster::LatticeConverter lattice(dictionary, connection);
+    if (latticeOnly) {
+        if (!lattice.available()) {
+            std::cerr << "no lattice: the dictionary needs parts of speech and "
+                         "mozc-connection.txt, mozc-pos.txt (run aster-download-model)\n";
+            return 1;
+        }
+        auto show = [&](const std::string &input) {
+            std::string reading = input;
+            if (romaji) {
+                aster::Composer c;
+                for (char ch : input) c.insert(ch);
+                reading = aster::toU8(c.kana());
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto paths = lattice.convert(aster::toU32(reading), n, segment);
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - t0).count();
+            std::cout << reading << "  (" << us / 1000.0 << " ms)\n";
+            for (size_t i = 0; i < paths.size(); ++i) {
+                std::cout << "  " << i + 1 << ". ";
+                for (size_t w = 0; w < paths[i].words.size(); ++w) {
+                    std::cout << (w ? "|" : "") << paths[i].words[w].text;
+                }
+                std::cout << "  (" << paths[i].cost << ")\n";
+            }
+        };
+        if (inputs.empty()) {
+            for (std::string line; std::getline(std::cin, line);) show(line);
+        }
+        for (const auto &input : inputs) show(input);
+        return 0;
+    }
     if (options.modelPath.empty()) {
         std::cerr << "model not found; pass -m or set ASTER_MODEL\n";
         return 1;
@@ -137,11 +188,6 @@ int main(int argc, char **argv) {
     std::string error;
     if (!zenz.load(options, &error)) {
         std::cerr << error << "\n";
-        return 1;
-    }
-    aster::Dictionary dictionary;
-    if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {
-        std::cerr << "failed to open dictionary: " << dictionaryPath << "\n";
         return 1;
     }
     aster::KanjiReadings readings;
@@ -165,8 +211,9 @@ int main(int argc, char **argv) {
             reading += extension;
             t0 = std::chrono::steady_clock::now();
         }
-        const auto *dict = dictionary.loaded() ? &dictionary : nullptr;
-        const auto *kanji = readings.empty() ? nullptr : &readings;
+        const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
+                                         readings.empty() ? nullptr : &readings,
+                                         lattice.available() && !noLattice ? &lattice : nullptr};
         std::vector<std::string> cands;
         if (segment > 0) {
             aster::ConversionRequest request;
@@ -174,9 +221,9 @@ int main(int argc, char **argv) {
             request.length = segment;
             request.condition = cond;
             request.numCandidates = n;
-            cands = aster::ConversionWorker::convert(zenz, dict, kanji, request);
+            cands = aster::ConversionWorker::convert(&zenz, data, request);
         } else {
-            cands = aster::ConversionWorker::convertWithDictionary(zenz, dict, kanji, reading, cond, n);
+            cands = aster::ConversionWorker::convertWithDictionary(zenz, data, reading, cond, n);
         }
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();

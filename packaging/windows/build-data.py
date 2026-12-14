@@ -6,8 +6,11 @@
 Writes to <outdir>:
   dictionary.tsv       words of the Mozc open-source dictionary (IPAdic based)
                        and the words Mozc adds by hand:
-                       reading<TAB>word<TAB>cost, sorted bytewise by reading and
-                       then by cost; the same file aster-download-model builds
+                       reading<TAB>word<TAB>cost<TAB>left id<TAB>right id,
+                       sorted bytewise by reading and then by cost; the same
+                       file aster-download-model builds
+  mozc-connection.txt  Mozc's connection costs and parts of speech (verbatim)
+  mozc-pos.txt
   emoji.tsv            emoji by reading, from Mozc's emoji data (same format)
   english.txt          frequent English words for completion, most frequent
                        first; the same file aster-download-model builds
@@ -33,10 +36,25 @@ MOZC_REV = "777d74052f210f307ebab08d7ae052cdba36da19"
 BASE = f"https://raw.githubusercontent.com/google/mozc/{MOZC_REV}"
 FILES = {f"dictionary0{i}.txt": f"src/data/dictionary_oss/dictionary0{i}.txt" for i in range(10)}
 FILES["README.txt"] = "src/data/dictionary_oss/README.txt"
+FILES["connection.txt"] = "src/data/dictionary_oss/connection_single_column.txt"
+FILES["id.def"] = "src/data/dictionary_oss/id.def"
 FILES["manual-words.tsv"] = "src/data/dictionary_manual/words.tsv"
 FILES["manual-places.tsv"] = "src/data/dictionary_manual/places.tsv"
 # Cost of the manually added words (Mozc's own costs are about 5000-9000).
 MANUAL_COST = 7000
+# Parts of speech of the manually added words, by their POS names.
+MANUAL_POS = {
+    "固有名詞": "名詞,固有名詞,一般,*,*,*,*",
+    "名詞サ変": "名詞,サ変接続,*,*,*,*,*",
+    "名詞形動": "名詞,形容動詞語幹,*,*,*,*,*",
+    "人名": "名詞,固有名詞,人名,一般,*,*,*",
+    "姓": "名詞,固有名詞,人名,姓,*,*,*",
+    "名": "名詞,固有名詞,人名,名,*,*,*",
+    "組織": "名詞,固有名詞,組織,*,*,*,*",
+    "地名": "名詞,固有名詞,地域,一般,*,*,*",
+    "副詞": "副詞,一般,*,*,*,*,*",
+}
+MANUAL_POS_DEFAULT = "名詞,一般,*,*,*,*,*"
 FILES["emoji_data.tsv"] = "src/data/emoji/emoji_data.tsv"
 FILES["LICENSE"] = "LICENSE"
 
@@ -93,21 +111,48 @@ def write_sorted(entries, path: pathlib.Path) -> int:
 
 
 def build_dictionary(src: pathlib.Path, out: pathlib.Path) -> int:
+    """reading<TAB>word<TAB>cost<TAB>left id<TAB>right id, sorted like
+    `LC_ALL=C sort -t TAB -k1,1 -k3,3n` (ties broken by the whole line),
+    keeping the cheapest entry of each word and part of speech."""
+    pos_ids = {}
+    with open(src / "id.def", "rb") as f:
+        for line in f:
+            number, _, name = line.rstrip(b"\n").partition(b" ")
+            pos_ids[name] = number
     entries = []
     for i in range(10):
         with open(src / f"dictionary0{i}.txt", "rb") as f:
             for line in f:
                 fields = line.rstrip(b"\n").split(b"\t")
                 if len(fields) >= 5:
-                    entries.append((fields[0], fields[4], int(fields[3])))
+                    entries.append((fields[0], fields[4], int(fields[3]), fields[1], fields[2]))
     # Words Mozc adds to its dictionary by hand ("reading<TAB>word<TAB>POS").
     for name in ("manual-words.tsv", "manual-places.tsv"):
         with open(src / name, "rb") as f:
             for line in f:
                 fields = line.rstrip(b"\n").split(b"\t")
                 if len(fields) >= 2 and not line.startswith(b"#") and fields[0] and fields[1]:
-                    entries.append((fields[0], fields[1], MANUAL_COST))
-    return write_sorted(entries, out / "dictionary.tsv")
+                    pos = MANUAL_POS.get(fields[2].decode() if len(fields) > 2 else "",
+                                         MANUAL_POS_DEFAULT)
+                    pos_id = pos_ids[pos.encode()]
+                    entries.append((fields[0], fields[1], MANUAL_COST, pos_id, pos_id))
+    lines = []
+    for reading, word, cost, lid, rid in entries:
+        line = b"\t".join((reading, word, str(cost).encode(), lid, rid))
+        lines.append((reading, cost, line, (reading, word, lid, rid)))
+    lines.sort(key=lambda e: (e[0], e[1], e[2]))
+    seen = set()
+    count = 0
+    with open(out / "dictionary.tsv", "wb") as f:
+        for _, _, line, key in lines:
+            if key in seen:
+                continue
+            seen.add(key)
+            f.write(line + b"\n")
+            count += 1
+    (out / "mozc-connection.txt").write_bytes((src / "connection.txt").read_bytes())
+    (out / "mozc-pos.txt").write_bytes((src / "id.def").read_bytes())
+    return count
 
 
 def is_hiragana(text: str) -> bool:

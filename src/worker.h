@@ -2,6 +2,7 @@
 
 #include "dictionary.h"
 #include "kanjireadings.h"
+#include "lattice.h"
 #include "request.h"
 #include "zenz.h"
 
@@ -17,6 +18,13 @@
 #include <vector>
 
 namespace aster {
+
+// What conversion uses besides the model; each may be null.
+struct ConversionData {
+    const Dictionary *dictionary = nullptr;
+    const KanjiReadings *readings = nullptr;
+    const LatticeConverter *lattice = nullptr;
+};
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
 // submit() drops a queued request and stops the one being computed.
@@ -40,18 +48,18 @@ public:
     // Drops any queued or running request.
     void cancel();
 
-    // Synchronous helper used by the worker (exposed for tests).
-    // `dictionary` may be null.
-    static std::vector<std::string> convert(Zenz &zenz, const Dictionary *dictionary,
-                                            const KanjiReadings *readings,
+    // Synchronous helper used by the worker (exposed for tests). Without a
+    // model (`zenz` null) the lattice converts alone.
+    static std::vector<std::string> convert(Zenz *zenz, const ConversionData &data,
                                             const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {});
-    // Model results for `reading` merged with dictionary words of exactly that
-    // reading, all ranked by their zenz probability. Results that cannot be
-    // read as the reading kanji by kanji (`readings`, may be null) rank lower.
+    // Model results for `reading` merged with the lattice's conversions and
+    // the dictionary words of exactly that reading, all ranked by their zenz
+    // probability. Results that cannot be read as the reading kanji by kanji
+    // rank lower.
     static std::vector<std::string> convertWithDictionary(
-        Zenz &zenz, const Dictionary *dictionary, const KanjiReadings *readings,
-        const std::string &reading, const ZenzCondition &condition, int numCandidates,
+        Zenz &zenz, const ConversionData &data, const std::string &reading,
+        const ZenzCondition &condition, int numCandidates,
         const std::function<bool()> &cancelled = {});
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {});
@@ -76,6 +84,8 @@ private:
     std::unique_ptr<Zenz> zenz_;
     std::unique_ptr<Dictionary> dictionary_;
     std::unique_ptr<KanjiReadings> readings_;
+    std::unique_ptr<Connection> connection_;
+    std::unique_ptr<LatticeConverter> lattice_;
     uint64_t loadedGeneration_ = ~uint64_t{0};
     bool loadFailed_ = false;
 

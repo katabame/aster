@@ -23,6 +23,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - 変換範囲の伸縮（Shift+←/→）。後続の読みも含めて変換してから区切るため、文脈を考慮した部分変換になります
 - 選択中の候補の意味を日本語で表示（例: 嘔吐 → 口から胃の内容を放出する、beautiful → 《形》美しい,きれいな。英単語は EJDict-hand、日本語は日本語 WordNet から）
 - 単語辞書（Mozc のオープンソース辞書）の語も候補に加え、zenz で文脈上の確率を評価して並べる（モデルが知らない語の補完。例: おうと → 嘔吐）
+- Mozc と同じ方式の変換（辞書の語で読みを覆うラティスを作り、単語と品詞の接続のコストが最小の経路を取る）を zenz と組み合わせる。Mozc のコストで zenz の候補の順位を調整し（例: しゅくだいをわすれた → 宿代を… より 宿題を…）、zenz が Mozc の最良の結果を出さなかったときはそれを候補に加えます。部分変換では、区切りをまたぐ語のない Mozc の経路も候補にします。モデルがないときは Mozc 方式だけで変換します
 
 ## パッケージからインストール
 
@@ -127,7 +128,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Windows では `%APPDATA%\Aster\config.ini` で設定します。
 
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
-- `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます
+- `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます。Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます（0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください）
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
@@ -153,6 +154,8 @@ Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/kat
 ./build/aster-cli -r kyouhaiitenkidesune
 ./build/aster-cli -c "鉄道の歴史を調べた。" きしゃがはしる
 ./build/aster-cli -P ありがと      # 読みの続きを予測してから変換
+./build/aster-cli -l 4 へんかんかのうなもじ   # 先頭の 4 文字だけを変換（部分変換）
+./build/aster-cli -M きょうはいいてんきですね # Mozc 方式の変換だけ（区切りとコストを表示）
 ```
 
 ## 実装メモ
@@ -165,4 +168,4 @@ Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/kat
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）を使います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことや、語によっては最初に出る意味が一般的でないことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）を使います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことや、語によっては最初に出る意味が一般的でないことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。

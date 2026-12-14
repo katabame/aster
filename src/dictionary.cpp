@@ -101,6 +101,17 @@ std::string_view Dictionary::readingAt(size_t begin) const {
     return {data_ + begin, end - begin};
 }
 
+size_t Dictionary::columns() const {
+    if (!data_ || size_ == 0) {
+        return 0;
+    }
+    size_t n = 1;
+    for (size_t i = 0; i < size_ && data_[i] != '\n'; ++i) {
+        n += data_[i] == '\t';
+    }
+    return n;
+}
+
 std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size_t limit) const {
     std::vector<Entry> out;
     if (!data_ || reading.empty()) {

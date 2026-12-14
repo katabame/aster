@@ -27,6 +27,10 @@ public:
     bool load(const std::string &path);
     bool loaded() const { return data_ != nullptr; }
 
+    // Number of columns of the first line (5 for a dictionary with parts of
+    // speech), 0 if empty.
+    size_t columns() const;
+
     // Words whose reading is exactly `reading` (hiragana), most common first.
     std::vector<Entry> lookup(std::string_view reading, size_t limit) const;
 

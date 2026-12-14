@@ -1,0 +1,81 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace aster {
+
+class Dictionary;
+
+// Mozc's costs of a word of one part of speech following another
+// (mozc-connection.txt: the matrix size, then one cost a line, row by row of
+// the left word's right id), and the parts of speech themselves
+// (mozc-pos.txt: "<id> <name>" lines).
+class Connection {
+public:
+    bool load(const std::string &connectionPath, const std::string &posPath);
+    // Loads from memory (for tests).
+    bool assign(std::string_view connection, std::string_view pos);
+    bool loaded() const { return size_ > 0; }
+
+    // Cost of a word with left id `lid` after one with right id `rid`.
+    int cost(int rid, int lid) const;
+    // Id of a part of speech by its name (e.g. "名詞,一般,*,*,*,*,*"), or -1.
+    int posId(std::string_view name) const;
+
+private:
+    int size_ = 0;
+    std::vector<int16_t> costs_;
+    std::unordered_map<std::string, int> pos_;
+};
+
+// A word in a conversion: its text, the kana [begin, end) of the reading it
+// stands for, and its part of speech.
+struct LatticeWord {
+    std::string text;
+    size_t begin = 0;
+    size_t end = 0;
+    int lid = 0;
+    int rid = 0;
+    int cost = 0;
+};
+
+struct LatticePath {
+    std::vector<LatticeWord> words;
+    int cost = 0;
+    std::string text() const;
+};
+
+// Conversion the way Mozc does it: every way of covering the reading with
+// dictionary words forms a lattice, and the paths with the lowest word and
+// connection costs win. Needs a dictionary with parts of speech (the fourth
+// and fifth columns of dictionary.tsv).
+class LatticeConverter {
+public:
+    LatticeConverter(const Dictionary &dictionary, const Connection &connection);
+
+    // Whether the dictionary has parts of speech (an older dictionary.tsv
+    // does not).
+    bool available() const { return available_; }
+
+    // Up to `maxPaths` conversions of `reading` with different texts, best
+    // first. With a `boundary` (0 < boundary < reading size) no word spans
+    // it, so that each path splits there into two segments.
+    std::vector<LatticePath> convert(std::u32string_view reading, size_t maxPaths,
+                                     size_t boundary = 0) const;
+
+private:
+    const Dictionary &dictionary_;
+    const Connection &connection_;
+    bool available_ = false;
+    int nounId_ = -1;       // unknown kana and words typed in ASCII
+    int numberId_ = -1;     // numbers typed
+    int symbolId_ = -1;     // other characters
+    int periodId_ = -1;     // 。
+    int commaId_ = -1;      // 、
+};
+
+} // namespace aster
