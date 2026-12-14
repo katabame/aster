@@ -2,6 +2,7 @@
 #include "composer.h"
 #include "dictionary.h"
 #include "history.h"
+#include "extras.h"
 #include "kana.h"
 #include "meanings.h"
 #include "protocol.h"
@@ -60,12 +61,10 @@ struct FakeHost : aster::SessionHost {
         auto it = meanings.find(text);
         return it == meanings.end() ? "" : it->second;
     }
-    std::map<std::string, std::vector<std::pair<std::string, std::string>>> symbols;
-    std::vector<std::pair<std::string, std::string>> lookupSymbols(
-        const std::string &reading) override {
-        auto it = symbols.find(reading);
-        return it == symbols.end() ? std::vector<std::pair<std::string, std::string>>{}
-                                   : it->second;
+    std::map<std::string, std::vector<aster::Extra>> extras;
+    std::vector<aster::Extra> lookupExtras(const std::string &key) override {
+        auto it = extras.find(key);
+        return it == extras.end() ? std::vector<aster::Extra>{} : it->second;
     }
     aster::Shortcodes shortcodes;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
@@ -145,22 +144,57 @@ void sessionTests() {
     }
 
     {
-        // Symbols for the reading follow the model's candidates.
+        // Symbols and emoticons follow the model's candidates; single kanji
+        // come last.
+        using K = aster::Extra::Kind;
         FakeBackend backend;
         FakeHost host;
-        host.symbols["ひだり"] = {{"←", "矢印 左"}, {"◁", "左向三角"}, {"左", "漢字"}};
+        host.extras["ひだり"] = {{K::Symbol, "←", "矢印 左"},
+                                 {K::Symbol, "◁", "左向三角"},
+                                 {K::Emoticon, "(^^)", "顔文字"},
+                                 {K::Kanji, "左", "単漢字"},
+                                 {K::Kanji, "佐", "単漢字"}};
         host.meanings["左"] = "北を向いたとき西の方";
         aster::Session session(backend, host, config);
         typeKeys(session, "hidari");
         session.processKey(Key::special(S::Space));
         auto result = resultFor(backend.submitted[0], {"左"});
         session.onResult(result);
-        expect("symbols-candidates", candidateTexts(host.view), "左,←,◁,ひだり,ヒダリ,ﾋﾀﾞﾘ,");
-        expect("symbols-comment", host.view.candidates[1].comment, "矢印 左");
+        expect("extras-candidates", candidateTexts(host.view),
+               "左,←,◁,(^^),ひだり,ヒダリ,ﾋﾀﾞﾘ,佐,");
+        expect("extras-comment", host.view.candidates[1].comment, "矢印 左");
+        expect("extras-kanji-comment", host.view.candidates[7].comment, "単漢字");
+        expect("extras-model-no-comment", host.view.candidates[0].comment, "");
         session.processKey(Key::special(S::Space));
-        expect("symbols-no-meaning", host.view.description, "");
+        expect("extras-no-meaning", host.view.description, "");
         session.processKey(Key::special(S::Return));
-        expect("symbols-commit", host.committed, "←");
+        expect("extras-commit", host.committed, "←");
+    }
+
+    {
+        // A misread reading offers the right word after the first candidate;
+        // the old form of the first candidate is offered.
+        using K = aster::Extra::Kind;
+        FakeBackend backend;
+        FakeHost host;
+        host.extras["ふいんき"] = {{K::Correction, "雰囲気", "ふんいき"}};
+        host.extras["学"] = {{K::Variant, "斈", "俗字"}, {K::Variant, "學", "旧字体"}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "fuinki");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted[0], {"不陰気", "府院気"});
+        session.onResult(result);
+        expect("correction-position", candidateTexts(host.view),
+               "不陰気,雰囲気,府院気,ふいんき,フインキ,ﾌｲﾝｷ,");
+        expect("correction-comment", host.view.candidates[1].comment, "もしかして: ふんいき");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "gakkou");
+        session.processKey(Key::special(S::Space));
+        result = resultFor(backend.submitted[1], {"学校"});
+        session.onResult(result);
+        expect("old-form", candidateTexts(host.view), "学校,がっこう,ガッコウ,ｶﾞｯｺｳ,學校,");
+        expect("old-form-comment", host.view.candidates[4].comment, "旧字体");
     }
 
     {
@@ -168,7 +202,7 @@ void sessionTests() {
         const auto path = std::filesystem::temp_directory_path() / "aster-test-symbols.tsv";
         {
             std::ofstream out(path, std::ios::binary);
-            out << "ひだり\t←\t3\t矢印 左\nひだり\t◁\t10002\n";
+            out << "ひだり\t←\t3\tsymbol\t矢印 左\nひだり\t◁\t10002\n";
         }
         {
             aster::Dictionary dictionary;
@@ -177,7 +211,13 @@ void sessionTests() {
             expect("dictionary-extra", entries.size() == 2 ? entries[0].word + entries[0].extra +
                                                                  "|" + entries[1].word +
                                                                  entries[1].extra
-                                                           : "", "←矢印 左|◁");
+                                                           : "", "←symbol\t矢印 左|◁");
+            aster::Extra extra;
+            expect("extras-parse", aster::Extras::parse(entries[0], extra) &&
+                                           extra.kind == aster::Extra::Kind::Symbol
+                                       ? extra.text + "/" + extra.comment : "", "←/矢印 左");
+            expect("extras-parse-unknown", aster::Extras::parse(entries[1], extra) ? "y" : "n",
+                   "n");
         }
         std::error_code ec;
         std::filesystem::remove(path, ec);

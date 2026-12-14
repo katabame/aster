@@ -53,7 +53,9 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> enableEmojiShortcodes{
         this, "EnableEmojiShortcodes", "Emoji shortcodes such as :+1: (Slack/Discord style)", true};
     fcitx::Option<bool> enableSymbols{this, "EnableSymbols",
-                                      "Offer symbols for the reading (ひだり → ←)", true};
+                                      "Offer symbols and emoticons (ひだり → ←)", true};
+    fcitx::Option<bool> enableSingleKanji{
+        this, "EnableSingleKanji", "Offer single kanji and old forms (あい → 藍)", true};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
@@ -74,8 +76,7 @@ public:
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::string describe(const std::string &text) override;
-    std::vector<std::pair<std::string, std::string>>
-    lookupSymbols(const std::string &reading) override;
+    std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
 
@@ -113,7 +114,7 @@ public:
     const WordList &englishWords() const { return englishWords_; }
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
-    const Dictionary &symbols() const { return *symbols_; }
+    const Extras &extras() const { return *extras_; }
 
 private:
     void onResult(ConversionResult result);
@@ -131,8 +132,8 @@ private:
     std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable
     std::string meaningsPath_;
     Shortcodes shortcodes_;
-    std::unique_ptr<Dictionary> symbols_ = std::make_unique<Dictionary>(); // not movable
-    std::string symbolsPath_;
+    std::unique_ptr<Extras> extras_ = std::make_unique<Extras>(); // not movable
+    std::string extrasPath_;
     std::string shortcodesPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<LocalBackend> backend_;

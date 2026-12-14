@@ -3,6 +3,7 @@
 #include "candidatewindow.h"
 #include "comptr.h"
 #include "dictionary.h"
+#include "extras.h"
 #include "meanings.h"
 #include "shortcodes.h"
 #include "pipebackend.h"
@@ -140,9 +141,9 @@ private:
     Meanings meanings_; // mapped on first use
     std::string meaningsPath_;
     bool meaningsLoaded_ = false;
-    Dictionary symbols_; // mapped on first use
-    std::string symbolsPath_;
-    bool symbolsLoaded_ = false;
+    Extras extras_; // mapped on first use
+    std::string extrasPath_;
+    bool extrasLoaded_ = false;
     Shortcodes shortcodes_; // read on first use
     std::string shortcodesPath_;
     bool shortcodesLoaded_ = false;

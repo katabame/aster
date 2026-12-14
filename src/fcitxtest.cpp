@@ -365,8 +365,8 @@ int main() {
         meanings << "help\t《他》手伝う\t0\n嘔吐\t口から胃の内容を放出する\t0\n";
         std::ofstream shortcodes(tmp / "aster" / "emoji-shortcodes.tsv");
         shortcodes << "+1\t👍\nthumbsup\t👍\n";
-        std::ofstream symbols(tmp / "aster" / "symbols.tsv");
-        symbols << "ひだり\t←\t1\t矢印 左\n";
+        std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");
+        extras << "ひだり\t←\t1\tsymbol\t矢印 左\n";
     }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);

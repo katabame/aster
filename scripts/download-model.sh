@@ -43,12 +43,20 @@ for i in 0 1 2 3 4 5 6 7 8 9; do
     curl -fsSL -o "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
 done
 curl -fsSL -o "$work/README.txt" "$base/README.txt"
+manual="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_manual"
+curl -fsSL -o "$work/manual-words.tsv" "$manual/words.tsv"
+curl -fsSL -o "$work/manual-places.tsv" "$manual/places.tsv"
 
 # Mozc lines are "reading<TAB>left id<TAB>right id<TAB>cost<TAB>word". Keep
 # reading, word and the lowest cost of each pair, sorted bytewise by reading
 # and then by cost, as Aster's dictionary lookup expects.
 echo "Building the dictionary..."
-LC_ALL=C awk -F '\t' 'NF >= 5 { print $1 "\t" $5 "\t" $4 }' "$work"/dictionary0*.txt |
+# Words Mozc adds by hand ("reading<TAB>word<TAB>POS") get cost 7000.
+{
+    LC_ALL=C awk -F '\t' 'NF >= 5 { print $1 "\t" $5 "\t" $4 }' "$work"/dictionary0*.txt
+    LC_ALL=C awk -F '\t' '!/^#/ && NF >= 2 && $1 != "" && $2 != "" { print $1 "\t" $2 "\t" 7000 }' \
+        "$work/manual-words.tsv" "$work/manual-places.tsv"
+} |
     LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n |
     LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2]++' > "$work/dictionary.tsv"
 mv "$work/dictionary.tsv" "$dest/dictionary.tsv"

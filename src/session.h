@@ -1,6 +1,7 @@
 #pragma once
 
 #include "composer.h"
+#include "extras.h"
 #include "request.h"
 
 #include <cstdint>
@@ -78,7 +79,8 @@ struct SessionConfig {
     bool enableEnglishCompletion = true; // complete words in English word mode
     bool enableEmojiShortcodes = true;   // :+1: → 👍
     bool showMeanings = true;            // meaning of the selected candidate
-    bool enableSymbols = true;           // symbols for the reading (ひだり → ←)
+    bool enableSymbols = true;           // symbols and emoticons (ひだり → ←)
+    bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
     bool fullWidthSpace = true;
 };
 
@@ -126,11 +128,9 @@ public:
     virtual bool sensitive() const { return false; }
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
-    // Symbols for a reading (ひだり → ←): symbol and its description.
-    virtual std::vector<std::pair<std::string, std::string>>
-    lookupSymbols(const std::string & /*reading*/) {
-        return {};
-    }
+    // Corrections, symbols, emoticons and single kanji for a reading, or the
+    // variants of a kanji (Mozc's data), best first.
+    virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
     // The meaning of a word in Japanese, in one line (empty: unknown).
     virtual std::string describe(const std::string & /*text*/) { return {}; }
     // Emoji shortcodes starting with `prefix` (code without colons, emoji):
@@ -212,8 +212,9 @@ private:
     Composer composer_;
     Mode mode_ = Mode::Input;
     std::vector<std::string> candidates_;
-    std::unordered_set<std::string> emojiCandidates_; // candidates that are emoji
-    std::unordered_map<std::string, std::string> symbolComments_; // symbol → description
+    // Comments shown next to candidates (絵文字, 矢印 左, もしかして: ...).
+    std::unordered_map<std::string, std::string> candidateComments_;
+    std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted
     std::u32string history_; // recently committed text (fallback context)

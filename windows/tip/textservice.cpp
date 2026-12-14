@@ -115,20 +115,14 @@ public:
         }
         return found;
     }
-    std::vector<std::pair<std::string, std::string>> lookupSymbols(
-        const std::string &reading) override {
-        constexpr size_t kMaxSymbols = 8;
-        if (!service_->symbolsLoaded_) {
-            service_->symbolsLoaded_ = true;
-            if (!service_->symbols_.load(service_->symbolsPath_)) {
-                log(L"tip", "no symbols: " + service_->symbolsPath_);
+    std::vector<Extra> lookupExtras(const std::string &key) override {
+        if (!service_->extrasLoaded_) {
+            service_->extrasLoaded_ = true;
+            if (!service_->extras_.load(service_->extrasPath_)) {
+                log(L"tip", "no Mozc extras: " + service_->extrasPath_);
             }
         }
-        std::vector<std::pair<std::string, std::string>> out;
-        for (auto &entry : service_->symbols_.lookup(reading, kMaxSymbols)) {
-            out.emplace_back(std::move(entry.word), std::move(entry.extra));
-        }
-        return out;
+        return service_->extras_.lookup(key);
     }
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override {
@@ -256,7 +250,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
     meaningsPath_ = narrow(installDir + L"\\data\\meanings.tsv");
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
-    symbolsPath_ = narrow(installDir + L"\\data\\symbols.tsv");
+    extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     host_ = std::make_unique<Host>(this);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
@@ -344,6 +338,7 @@ void TextService::loadConfig() {
     config_.showMeanings = s.getBool("ShowMeanings", true);
     config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
     config_.enableSymbols = s.getBool("EnableSymbols", true);
+    config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
 }
 
 // Results from the server ----------------------------------------------------

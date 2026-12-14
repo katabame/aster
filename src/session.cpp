@@ -174,31 +174,79 @@ bool Session::onResult(ConversionResult &result) {
         return false;
     }
     pendingId_ = 0;
-    // Model candidates first, then emoji, symbols, and the kana variants
-    // already listed.
+    // Model candidates first (a correction of a misread reading after the
+    // first), then emoji, symbols and emoticons, the kana variants already
+    // listed, the old form of the first candidate, and single kanji.
     std::vector<std::string> merged = std::move(result.candidates);
+    auto listed = [&merged](const std::string &text) {
+        return std::find(merged.begin(), merged.end(), text) != merged.end();
+    };
+    auto add = [&](std::string text, const std::string &comment, bool meaning) {
+        if (text.empty() || listed(text)) {
+            return;
+        }
+        if (!comment.empty()) {
+            candidateComments_[text] = comment;
+        }
+        if (!meaning) {
+            noMeaning_.insert(text);
+        }
+        merged.push_back(std::move(text));
+    };
+    const std::vector<Extra> extras = host_.lookupExtras(toU8(result.kana.substr(0, result.length)));
+    size_t at = std::min<size_t>(1, merged.size());
+    for (const auto &extra : extras) {
+        if (extra.kind == Extra::Kind::Correction) {
+            candidateComments_[extra.text] = "もしかして: " + extra.comment;
+            if (!listed(extra.text)) {
+                merged.insert(merged.begin() + static_cast<std::ptrdiff_t>(at++), extra.text);
+            }
+        }
+    }
     if (config_.enableEmoji) {
         std::vector<std::string> keys = merged;
         keys.insert(keys.end(), candidates_.begin(), candidates_.end());
         for (auto &emoji : host_.lookupEmoji(keys)) {
-            if (std::find(merged.begin(), merged.end(), emoji) == merged.end()) {
-                emojiCandidates_.insert(emoji);
-                merged.push_back(std::move(emoji));
-            }
+            add(std::move(emoji), "絵文字", false);
         }
     }
     if (config_.enableSymbols) {
-        const std::u32string reading = result.kana.substr(0, result.length);
-        for (auto &[symbol, description] : host_.lookupSymbols(toU8(reading))) {
-            if (std::find(merged.begin(), merged.end(), symbol) == merged.end()) {
-                symbolComments_[symbol] = std::move(description);
-                merged.push_back(std::move(symbol));
+        constexpr int kMaxEach = 16;
+        int symbols = 0, emoticons = 0;
+        for (const auto &extra : extras) {
+            if ((extra.kind == Extra::Kind::Symbol && symbols++ < kMaxEach) ||
+                (extra.kind == Extra::Kind::Emoticon && emoticons++ < kMaxEach)) {
+                add(extra.text, extra.comment, false);
             }
         }
     }
     for (auto &variant : candidates_) {
-        if (std::find(merged.begin(), merged.end(), variant) == merged.end()) {
-            merged.push_back(std::move(variant));
+        add(std::move(variant), "", true);
+    }
+    if (config_.enableSingleKanji) {
+        if (!merged.empty()) {
+            // 学校 → 學校
+            std::string old;
+            bool changed = false;
+            for (const char32_t c : toU32(merged[0])) {
+                std::string ch = toU8(std::u32string(1, c));
+                for (const auto &extra : host_.lookupExtras(ch)) {
+                    if (extra.kind == Extra::Kind::Variant && extra.comment == "旧字体") {
+                        ch = extra.text;
+                        changed = true;
+                        break;
+                    }
+                }
+                old += ch;
+            }
+            if (changed) {
+                add(old, "旧字体", true);
+            }
+        }
+        for (const auto &extra : extras) {
+            if (extra.kind == Extra::Kind::Kanji) {
+                add(extra.text, extra.comment, true);
+            }
         }
     }
     if (!result.learned.empty()) {
@@ -289,8 +337,8 @@ void Session::selectSuggestions() {
     clearPrediction();
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
-    emojiCandidates_.clear();
-    symbolComments_.clear();
+    candidateComments_.clear();
+    noMeaning_.clear();
     selected_ = 0;
     convLength_ = kana.size();
     updateUI();
@@ -732,8 +780,8 @@ void Session::startConversion(size_t length, bool useModel) {
 
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
-    emojiCandidates_.clear();
-    symbolComments_.clear();
+    candidateComments_.clear();
+    noMeaning_.clear();
     selected_ = 0;
     convLength_ = length;
 
@@ -849,8 +897,8 @@ void Session::clear() {
     completionSelected_ = -1;
     completionIsShortcode_ = false;
     shortcodeMode_ = false;
-    emojiCandidates_.clear();
-    symbolComments_.clear();
+    candidateComments_.clear();
+    noMeaning_.clear();
     composer_.clear();
     candidates_.clear();
     selected_ = 0;
@@ -890,18 +938,12 @@ void Session::updateUI() {
         } else {
             view.conversion = true;
             view.selected = selected_;
-            if (config_.showMeanings && !emojiCandidates_.count(cand) &&
-                !symbolComments_.count(cand)) {
+            if (config_.showMeanings && !noMeaning_.count(cand)) {
                 view.description = host_.describe(cand);
             }
             for (const auto &c : candidates_) {
-                std::string comment;
-                if (emojiCandidates_.count(c)) {
-                    comment = "絵文字";
-                } else if (auto it = symbolComments_.find(c); it != symbolComments_.end()) {
-                    comment = it->second;
-                }
-                view.candidates.push_back({c, comment});
+                const auto it = candidateComments_.find(c);
+                view.candidates.push_back({c, it == candidateComments_.end() ? "" : it->second});
             }
             view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
                        std::to_string(selected_ + 1) + "/" +

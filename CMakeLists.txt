@@ -101,6 +101,7 @@ add_library(aster-input STATIC
   src/wordlist.cpp
   src/meanings.cpp
   src/shortcodes.cpp
+  src/extras.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 
@@ -226,7 +227,7 @@ if(NOT WIN32)
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
-                data/symbols.tsv data/symbols-LICENSE.txt
+                data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()
 
