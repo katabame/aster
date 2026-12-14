@@ -7,6 +7,7 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -77,6 +78,7 @@ struct SessionConfig {
     bool enableEnglishCompletion = true; // complete words in English word mode
     bool enableEmojiShortcodes = true;   // :+1: → 👍
     bool showMeanings = true;            // meaning of the selected candidate
+    bool enableSymbols = true;           // symbols for the reading (ひだり → ←)
     bool fullWidthSpace = true;
 };
 
@@ -124,6 +126,11 @@ public:
     virtual bool sensitive() const { return false; }
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
+    // Symbols for a reading (ひだり → ←): symbol and its description.
+    virtual std::vector<std::pair<std::string, std::string>>
+    lookupSymbols(const std::string & /*reading*/) {
+        return {};
+    }
     // The meaning of a word in Japanese, in one line (empty: unknown).
     virtual std::string describe(const std::string & /*text*/) { return {}; }
     // Emoji shortcodes starting with `prefix` (code without colons, emoji):
@@ -206,6 +213,7 @@ private:
     Mode mode_ = Mode::Input;
     std::vector<std::string> candidates_;
     std::unordered_set<std::string> emojiCandidates_; // candidates that are emoji
+    std::unordered_map<std::string, std::string> symbolComments_; // symbol → description
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted
     std::u32string history_; // recently committed text (fallback context)

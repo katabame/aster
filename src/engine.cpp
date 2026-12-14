@@ -25,6 +25,7 @@ namespace {
 constexpr const char *kConfigFile = "conf/aster.conf";
 constexpr const char *kModelFileName = "zenz-v3.1-small.gguf";
 constexpr size_t kContextLength = 40;
+constexpr size_t kMaxSymbols = 8;
 
 class AsterCandidateWord : public fcitx::CandidateWord {
 public:
@@ -120,6 +121,15 @@ bool FcitxHost::sensitive() const {
 
 std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &keys) {
     return engine_->lookupEmoji(keys);
+}
+
+std::vector<std::pair<std::string, std::string>>
+FcitxHost::lookupSymbols(const std::string &reading) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto &entry : engine_->symbols().lookup(reading, kMaxSymbols)) {
+        out.emplace_back(std::move(entry.word), std::move(entry.extra));
+    }
+    return out;
 }
 
 std::vector<std::pair<std::string, std::string>>
@@ -270,6 +280,16 @@ void AsterEngine::applyConfig() {
 
     sessionConfig_.showMeanings = *config_.showMeanings;
     sessionConfig_.enableEmojiShortcodes = *config_.enableEmojiShortcodes;
+    sessionConfig_.enableSymbols = *config_.enableSymbols;
+
+    const std::string symbolsPath = resolveDataFile("", "ASTER_SYMBOLS", "symbols.tsv");
+    if (symbolsPath != symbolsPath_) {
+        symbols_ = std::make_unique<Dictionary>();
+        if (!symbolsPath.empty() && !symbols_->load(symbolsPath)) {
+            FCITX_WARN() << "aster: failed to load " << symbolsPath;
+        }
+        symbolsPath_ = symbolsPath;
+    }
 
     const std::string shortcodesPath =
         resolveDataFile("", "ASTER_SHORTCODES", "emoji-shortcodes.tsv");

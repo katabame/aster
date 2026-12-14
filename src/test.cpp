@@ -60,6 +60,13 @@ struct FakeHost : aster::SessionHost {
         auto it = meanings.find(text);
         return it == meanings.end() ? "" : it->second;
     }
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> symbols;
+    std::vector<std::pair<std::string, std::string>> lookupSymbols(
+        const std::string &reading) override {
+        auto it = symbols.find(reading);
+        return it == symbols.end() ? std::vector<std::pair<std::string, std::string>>{}
+                                   : it->second;
+    }
     aster::Shortcodes shortcodes;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override {
@@ -135,6 +142,45 @@ void sessionTests() {
         expect("words-case", joined(words.complete("TOK", 3)), "tokyo,");
         expect("words-longer-only", joined(words.complete("help", 3)), "");
         expect("words-none", joined(words.complete("x", 3)), "");
+    }
+
+    {
+        // Symbols for the reading follow the model's candidates.
+        FakeBackend backend;
+        FakeHost host;
+        host.symbols["ひだり"] = {{"←", "矢印 左"}, {"◁", "左向三角"}, {"左", "漢字"}};
+        host.meanings["左"] = "北を向いたとき西の方";
+        aster::Session session(backend, host, config);
+        typeKeys(session, "hidari");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted[0], {"左"});
+        session.onResult(result);
+        expect("symbols-candidates", candidateTexts(host.view), "左,←,◁,ひだり,ヒダリ,ﾋﾀﾞﾘ,");
+        expect("symbols-comment", host.view.candidates[1].comment, "矢印 左");
+        session.processKey(Key::special(S::Space));
+        expect("symbols-no-meaning", host.view.description, "");
+        session.processKey(Key::special(S::Return));
+        expect("symbols-commit", host.committed, "←");
+    }
+
+    {
+        // A fourth column of a dictionary file.
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-symbols.tsv";
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << "ひだり\t←\t3\t矢印 左\nひだり\t◁\t10002\n";
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path.string());
+            const auto entries = dictionary.lookup("ひだり", 5);
+            expect("dictionary-extra", entries.size() == 2 ? entries[0].word + entries[0].extra +
+                                                                 "|" + entries[1].word +
+                                                                 entries[1].extra
+                                                           : "", "←矢印 左|◁");
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
     }
 
     {

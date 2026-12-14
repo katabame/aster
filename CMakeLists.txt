@@ -226,6 +226,7 @@ if(NOT WIN32)
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
+                data/symbols.tsv data/symbols-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()
 

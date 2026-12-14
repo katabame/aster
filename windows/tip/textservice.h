@@ -140,6 +140,9 @@ private:
     Meanings meanings_; // mapped on first use
     std::string meaningsPath_;
     bool meaningsLoaded_ = false;
+    Dictionary symbols_; // mapped on first use
+    std::string symbolsPath_;
+    bool symbolsLoaded_ = false;
     Shortcodes shortcodes_; // read on first use
     std::string shortcodesPath_;
     bool shortcodesLoaded_ = false;

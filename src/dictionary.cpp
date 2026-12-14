@@ -142,6 +142,9 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
         if (t2 != std::string_view::npos) {
             const auto cost = line.substr(t2 + 1);
             std::from_chars(cost.data(), cost.data() + cost.size(), e.cost);
+            if (const size_t t3 = line.find('\t', t2 + 1); t3 != std::string_view::npos) {
+                e.extra = std::string(line.substr(t3 + 1));
+            }
         }
         if (!e.word.empty()) {
             out.push_back(std::move(e));

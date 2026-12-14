@@ -174,7 +174,8 @@ bool Session::onResult(ConversionResult &result) {
         return false;
     }
     pendingId_ = 0;
-    // Model candidates first, then emoji, then the kana variants already listed.
+    // Model candidates first, then emoji, symbols, and the kana variants
+    // already listed.
     std::vector<std::string> merged = std::move(result.candidates);
     if (config_.enableEmoji) {
         std::vector<std::string> keys = merged;
@@ -183,6 +184,15 @@ bool Session::onResult(ConversionResult &result) {
             if (std::find(merged.begin(), merged.end(), emoji) == merged.end()) {
                 emojiCandidates_.insert(emoji);
                 merged.push_back(std::move(emoji));
+            }
+        }
+    }
+    if (config_.enableSymbols) {
+        const std::u32string reading = result.kana.substr(0, result.length);
+        for (auto &[symbol, description] : host_.lookupSymbols(toU8(reading))) {
+            if (std::find(merged.begin(), merged.end(), symbol) == merged.end()) {
+                symbolComments_[symbol] = std::move(description);
+                merged.push_back(std::move(symbol));
             }
         }
     }
@@ -280,6 +290,7 @@ void Session::selectSuggestions() {
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
     emojiCandidates_.clear();
+    symbolComments_.clear();
     selected_ = 0;
     convLength_ = kana.size();
     updateUI();
@@ -722,6 +733,7 @@ void Session::startConversion(size_t length, bool useModel) {
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
     emojiCandidates_.clear();
+    symbolComments_.clear();
     selected_ = 0;
     convLength_ = length;
 
@@ -838,6 +850,7 @@ void Session::clear() {
     completionIsShortcode_ = false;
     shortcodeMode_ = false;
     emojiCandidates_.clear();
+    symbolComments_.clear();
     composer_.clear();
     candidates_.clear();
     selected_ = 0;
@@ -877,11 +890,18 @@ void Session::updateUI() {
         } else {
             view.conversion = true;
             view.selected = selected_;
-            if (config_.showMeanings && !emojiCandidates_.count(cand)) {
+            if (config_.showMeanings && !emojiCandidates_.count(cand) &&
+                !symbolComments_.count(cand)) {
                 view.description = host_.describe(cand);
             }
             for (const auto &c : candidates_) {
-                view.candidates.push_back({c, emojiCandidates_.count(c) ? "絵文字" : ""});
+                std::string comment;
+                if (emojiCandidates_.count(c)) {
+                    comment = "絵文字";
+                } else if (auto it = symbolComments_.find(c); it != symbolComments_.end()) {
+                    comment = it->second;
+                }
+                view.candidates.push_back({c, comment});
             }
             view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
                        std::to_string(selected_ + 1) + "/" +

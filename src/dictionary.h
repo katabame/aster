@@ -7,7 +7,8 @@
 
 namespace aster {
 
-// Read-only word dictionary: a TSV file of "reading<TAB>word<TAB>cost" lines,
+// Read-only word dictionary: a TSV file of "reading<TAB>word<TAB>cost" lines
+// (optionally with a fourth column),
 // sorted bytewise by reading and then by cost (lower is more common). The file
 // is memory-mapped and searched in place.
 class Dictionary {
@@ -15,6 +16,7 @@ public:
     struct Entry {
         std::string word;
         int cost = 0;
+        std::string extra; // an optional fourth column (e.g. a description)
     };
 
     Dictionary() = default;
