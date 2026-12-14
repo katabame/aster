@@ -229,7 +229,7 @@ int main() {
 
     // F7: katakana.
     clear(edit);
-    typist.type("asutaa");
+    typist.type("asuta-");
     typist.key(VK_F7);
     typist.key(VK_RETURN);
     check("katakana", edit, L"アスター", 5000);
