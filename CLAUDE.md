@@ -55,6 +55,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
 - CI（`ci.yml`）: Fedora 45 のコンテナと windows-latest。リリース（`release.yml`）: Fedora、Ubuntu、Arch のパッケージと、Windows のインストーラ。
+  - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。
+  - `.md` だけを変えた push では CI は動きません。`actions/cache` は `..` を含むパスを保存しないので、キャッシュは作業ディレクトリの `.cache/` に置きます。
 - モデル（`*.gguf`）と `build*/` はコミットしないでください。モデルは CC-BY-SA-4.0、辞書は Mozc（IPAdic）由来です。Windows のインストーラだけが両方を同梱します。
 - コミットメッセージは英語で書きます。ユーザーとのやり取りは日本語です。
 

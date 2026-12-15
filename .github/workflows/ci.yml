@@ -1,9 +1,12 @@
 name: CI
 
+# Changes to documents alone need no build.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -33,12 +36,16 @@ jobs:
       #
       # fcitx5 provides the testfrontend/testim/testui addons used by the
       # integration test; fcitx5-devel does not pull it in.
+      #
+      # Fedora's llama-cpp brings ROCm along (2 GiB to download, 6 GiB
+      # installed), so CI builds the bundled llama.cpp through ccache instead.
+      # The Fedora package (release.yml) still builds against llama-cpp-devel.
       - name: Install dependencies
         run: |
           printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
           dnf install -y --setopt=install_weak_deps=False \
-            git cmake gcc-c++ extra-cmake-modules \
-            fcitx5 fcitx5-devel llama-cpp-devel
+            git cmake gcc-c++ extra-cmake-modules ccache \
+            fcitx5 fcitx5-devel
 
       # actions/checkout initializes a SHA-1 repository before fetching, which
       # cannot hold this SHA-256 repository, so check out by hand.
@@ -69,11 +76,29 @@ jobs:
           fi
           ls -l "$MODEL_PATH"
 
+      # A new cache for every run, starting from the latest one.
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: /tmp/ccache
+          key: ccache-fedora${{ matrix.fedora }}-${{ github.sha }}
+          restore-keys: ccache-fedora${{ matrix.fedora }}-
+
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
+            -DASTER_BUNDLED_LLAMA=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
-        run: cmake --build build -j"$(nproc)"
+        env:
+          CCACHE_DIR: /tmp/ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_MAXSIZE: 500M
+        run: |
+          ccache --zero-stats
+          cmake --build build -j"$(nproc)"
+          ccache --show-stats
 
       - name: Test
         env:
@@ -97,8 +122,12 @@ jobs:
     defaults:
       run:
         shell: bash
+    # actions/cache refuses paths with "..": keep the caches in the workspace.
     env:
-      WIN_MODEL_DIR: ${{ github.workspace }}/../aster-model
+      WIN_MODEL_DIR: ${{ github.workspace }}/.cache/aster-model
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
     steps:
       # actions/checkout cannot hold this SHA-256 repository (see above).
       - name: Check out (SHA-256 repository)
@@ -126,30 +155,68 @@ jobs:
           ls -l "$model"
           echo "ASTER_MODEL=$(cygpath -w "$model")" >> "$GITHUB_ENV"
 
-      - name: Build (64-bit)
+      # ccache keeps the compiled objects (most of all llama.cpp) between runs.
+      # It needs a generator that takes a compiler launcher (Ninja), so the
+      # builds run in the Visual Studio developer shell.
+      - name: Install ccache
         run: |
-          cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON
-          cmake --build build --config Release --parallel
+          dir="$RUNNER_TEMP/ccache"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ccache.zip" \
+            https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
+          echo "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e  $RUNNER_TEMP/ccache.zip" | sha256sum -c
+          mkdir -p "$dir"
+          # Windows' own tar reads zip files (Git's does not; there is no unzip).
+          "$SYSTEMROOT/System32/tar.exe" -xf "$RUNNER_TEMP/ccache.zip" -C "$dir" --strip-components=1
+          "$dir/ccache.exe" --version | head -1
+          cygpath -w "$dir" >> "$GITHUB_PATH"
+
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: ccache-windows-
+
+      - name: Build (64-bit)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          ccache --zero-stats
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DASTER_BUNDLED_LLAMA=ON `
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ccache --show-stats
 
       - name: Build the text service (32-bit)
+        shell: pwsh
         run: |
-          cmake -S . -B build32 -A Win32 -DASTER_TIP_ONLY=ON
-          cmake --build build32 --config Release --parallel
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x86 -host_arch=x64'
+          cmake -S . -B build32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DASTER_TIP_ONLY=ON `
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build32
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build --output-on-failure
 
       # The update check over WinHTTP (informational: the GitHub API limits
       # requests per IP, which runners share).
       - name: Check for updates
         continue-on-error: true
-        run: ./build/Release/aster-cli.exe --check-update
+        run: ./build/aster-cli.exe --check-update
 
       # Registers the DLL with TSF and types into a RichEdit through it.
       - name: Test the text service
         shell: pwsh
         run: |
-          $dll = "$PWD\build\Release\aster.dll"
+          $dll = "$PWD\build\aster.dll"
           $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "regsvr32 failed: $($p.ExitCode)"; exit 1 }
           # The runner has only English: add Japanese with Aster as its keyboard.
@@ -160,14 +227,14 @@ jobs:
           $ja.InputMethodTips.Add("0411:{6D5B09FA-2CFD-44E6-8561-8D5D699634C1}{10E2A7F2-2564-4E81-9EB0-30CC383D7ABC}")
           Set-WinUserLanguageList $languages -Force
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
-          .\build\Release\aster-tip-test.exe
+          .\build\aster-tip-test.exe
           $code = $LASTEXITCODE
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 
       # Draws the candidate window with an emoji: is it in color?
       - name: Test the candidate window
-        run: ./build/Release/aster-candidate-test.exe candidate-window.bmp
+        run: ./build/aster-candidate-test.exe candidate-window.bmp
 
       - name: Upload the candidate window
         if: always()

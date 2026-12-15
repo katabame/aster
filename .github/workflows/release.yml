@@ -109,7 +109,7 @@ jobs:
       - name: Cache zenz model
         uses: actions/cache@v6
         with:
-          path: ${{ github.workspace }}/../aster-model
+          path: ${{ github.workspace }}/.cache/aster-model
           key: zenz-v3.1-small-Q5_K_M-windows
 
       - name: Install Inno Setup
@@ -121,7 +121,7 @@ jobs:
 
       - name: Build installer
         env:
-          ASTER_MODEL_CACHE: ${{ github.workspace }}/../aster-model
+          ASTER_MODEL_CACHE: ${{ github.workspace }}/.cache/aster-model
         run: bash packaging/windows/build-installer.sh "${{ steps.version.outputs.version }}" dist
 
       - name: Upload artifact
