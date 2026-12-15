@@ -12,6 +12,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ```
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
+- `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
 
@@ -19,7 +20,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - `src/session.*`: 入力の状態遷移（キー処理、変換、予測、学習）。プラットフォームに依存しません。プラットフォーム側は `SessionHost`、変換は `Backend`（`src/request.h`）を通して呼びます。
 - `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
-- `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
+- `src/composer.*`・`src/romaji.*`・`src/kana.*`: 入力中の文字列（かなと未確定のローマ字）、ローマ字 → かな、かなの変換と候補が読みに合うかの照合（`alignsWithReading`）。`src/extras.*`: `mozc-extras.tsv` の記号・顔文字・単漢字・異体字・誤読の候補。
+- `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。出力の終わりは EOS だけでなく EOG のトークンすべてで数えます（zenz-v3 はトークン 3 で終える。EOS だけだと辞書語のスコアが大きく下がる）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
 - `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。部分変換は読み全体を変換してから区切ります。
 - `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
