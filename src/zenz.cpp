@@ -200,6 +200,11 @@ bool Zenz::decodeBatch(const std::vector<int> &tokens,
                        const std::vector<int> &positions,
                        const std::vector<int> &seqIds,
                        const std::vector<bool> &wantLogits) {
+    // llama_decode aborts the process (GGML_ASSERT) on a batch larger than
+    // n_batch, which is n_ctx here.
+    if (tokens.empty() || static_cast<int>(tokens.size()) > options_.nCtx) {
+        return false;
+    }
     llama_batch batch = llama_batch_init(static_cast<int32_t>(tokens.size()), 0, 1);
     for (size_t i = 0; i < tokens.size(); ++i) {
         batch.token[i] = tokens[i];
@@ -525,6 +530,9 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
         prompt.insert(prompt.begin(), bos);
     }
     const int promptLength = static_cast<int>(prompt.size());
+    if (promptLength >= options_.nCtx) {
+        return scores;
+    }
     const llama_token eos = llama_vocab_eos(vocab_);
     const int nVocab = llama_vocab_n_tokens(vocab_);
 
@@ -558,26 +566,43 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                                     llama_get_logits_ith(ctx_, promptLength - 1) + nVocab);
 
     // Evaluate candidates in groups, one KV sequence each (copied from the
-    // prompt in sequence 0).
-    const int group = std::max(1, nSeq_ - 1);
-    for (size_t start = 0; start < candidates.size(); start += group) {
+    // prompt in sequence 0). A group's tokens share the KV cache with the
+    // prompt (the cache is unified), so they must fit in what it leaves.
+    const int maxGroup = std::max(1, nSeq_ - 1);
+    const int room = options_.nCtx - promptLength;
+    std::vector<std::vector<int>> allTokens(candidates.size());
+    for (size_t c = 0; c < candidates.size(); ++c) {
+        allTokens[c] = tokenize(candidates[c], false);
+    }
+    size_t start = 0;
+    while (start < candidates.size()) {
         if (cancelled && cancelled()) {
             break;
         }
-        const size_t end = std::min(candidates.size(), start + group);
+        // Candidates that do not fit alone get no score.
+        size_t end = start;
+        int used = 0;
+        while (end < candidates.size() && static_cast<int>(end - start) < maxGroup) {
+            const int size = static_cast<int>(allTokens[end].size());
+            if (size > 0 && size < room && used + size > room) {
+                break; // the next group
+            }
+            if (size > 0 && size < room) {
+                used += size;
+            }
+            ++end;
+        }
         std::vector<int> toks, pos, seq;
         std::vector<bool> wantLogits;
-        std::vector<std::vector<int>> candTokens(end - start);
         std::vector<int> firstIndex(end - start, -1);
         for (size_t c = start; c < end; ++c) {
+            const auto &ct = allTokens[c];
+            if (ct.empty() || static_cast<int>(ct.size()) >= room) {
+                continue;
+            }
             const int s = 1 + static_cast<int>(c - start);
             llama_memory_seq_rm(mem, s, -1, -1);
             llama_memory_seq_cp(mem, 0, s, -1, -1);
-            candTokens[c - start] = tokenize(candidates[c], false);
-            const auto &ct = candTokens[c - start];
-            if (ct.empty() || promptLength + static_cast<int>(ct.size()) >= options_.nCtx) {
-                continue;
-            }
             firstIndex[c - start] = static_cast<int>(toks.size());
             for (size_t i = 0; i < ct.size(); ++i) {
                 toks.push_back(ct[i]);
@@ -586,26 +611,28 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                 wantLogits.push_back(true);
             }
         }
-        if (toks.empty() || !decodeBatch(toks, pos, seq, wantLogits)) {
-            continue;
-        }
-        for (size_t c = start; c < end; ++c) {
-            const auto &ct = candTokens[c - start];
-            const int first = firstIndex[c - start];
-            if (first < 0) {
-                continue;
+        if (!toks.empty() && decodeBatch(toks, pos, seq, wantLogits)) {
+            for (size_t c = start; c < end; ++c) {
+                const auto &ct = allTokens[c];
+                const int first = firstIndex[c - start];
+                if (first < 0) {
+                    continue;
+                }
+                // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(</s> | prompt t0..tn)
+                float lp = logSoftmax(promptLogits.data(), ct[0]);
+                for (size_t i = 1; i < ct.size(); ++i) {
+                    lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1),
+                                     ct[i]);
+                }
+                lp += logSoftmax(
+                    llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1), eos);
+                scores[c] = lp;
             }
-            // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(</s> | prompt t0..tn)
-            float lp = logSoftmax(promptLogits.data(), ct[0]);
-            for (size_t i = 1; i < ct.size(); ++i) {
-                lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1), ct[i]);
-            }
-            lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1), eos);
-            scores[c] = lp;
         }
         for (size_t c = start; c < end; ++c) {
             llama_memory_seq_rm(mem, 1 + static_cast<int>(c - start), -1, -1);
         }
+        start = end;
     }
     llama_memory_clear(mem, true);
     return scores;

@@ -214,17 +214,13 @@ int main(int argc, char **argv) {
         const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
                                          readings.empty() ? nullptr : &readings,
                                          lattice.available() && !noLattice ? &lattice : nullptr};
-        std::vector<std::string> cands;
-        if (segment > 0) {
-            aster::ConversionRequest request;
-            request.kana = aster::toU32(reading);
-            request.length = segment;
-            request.condition = cond;
-            request.numCandidates = n;
-            cands = aster::ConversionWorker::convert(&zenz, data, request);
-        } else {
-            cands = aster::ConversionWorker::convertWithDictionary(zenz, data, reading, cond, n);
-        }
+        // As the IME converts (the whole reading, or its first `segment`).
+        aster::ConversionRequest request;
+        request.kana = aster::toU32(reading);
+        request.length = segment > 0 ? static_cast<size_t>(segment) : request.kana.size();
+        request.condition = cond;
+        request.numCandidates = n;
+        const std::vector<std::string> cands = aster::ConversionWorker::convert(&zenz, data, request);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();
         std::cout << reading << "  (" << ms << " ms)\n";

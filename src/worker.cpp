@@ -310,8 +310,8 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
     };
     const size_t length = std::min(request.length, request.kana.size());
     const std::u32string reading = request.kana.substr(0, length);
-    if (!zenz) {
-        // No model: the lattice alone, the segment cut at its boundary.
+    // The lattice alone, the segment cut at its boundary.
+    auto latticeOnly = [&] {
         if (data.lattice) {
             const size_t boundary = length < request.kana.size() ? length : 0;
             for (const auto &path : latticePaths(*data.lattice, request.kana, boundary)) {
@@ -324,6 +324,9 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 add(head);
             }
         }
+    };
+    if (!zenz) {
+        latticeOnly();
         return candidates;
     }
     if (length < request.kana.size()) {
@@ -396,6 +399,10 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
     for (const auto &text : convertWithDictionary(*zenz, data, toU8(reading), request.condition,
                                                   request.numCandidates, cancelled)) {
         add(text);
+    }
+    if (candidates.empty() && !(cancelled && cancelled())) {
+        // A reading too long for the model's context.
+        latticeOnly();
     }
     return candidates;
 }
