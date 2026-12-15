@@ -182,12 +182,37 @@ void Session::cancelPending() {
         predictionId_ = 0;
         requestedKana_.clear();
     }
+    if (pendingId_ == liveId_) {
+        liveId_ = 0;
+        liveRequestedKana_.clear();
+    }
     pendingId_ = 0;
     mode_ = Mode::Input;
     candidates_.clear();
 }
 
 bool Session::onResult(ConversionResult &result) {
+    if (liveId_ != 0 && result.id == liveId_) {
+        liveId_ = 0;
+        // The first candidate, as a conversion would list it (learned first).
+        if (!result.learned.empty()) {
+            liveText_ = result.learned.front();
+        } else if (!result.candidates.empty()) {
+            liveText_ = result.candidates.front();
+        } else {
+            liveText_.clear();
+        }
+        liveTextKana_ = std::move(result.kana);
+        if (pendingId_ == result.id) {
+            // Enter was pressed before the conversion arrived.
+            pendingId_ = 0;
+            updateUI();
+            replayQueuedKeys();
+        } else {
+            updateUI(); // and the predictions follow
+        }
+        return true;
+    }
     if (result.kind == RequestKind::Prediction) {
         if (predictionId_ != result.id) {
             return false;
@@ -340,7 +365,84 @@ ZenzCondition Session::condition() {
     return condition;
 }
 
+void Session::clearLive() {
+    liveId_ = 0; // a later request supersedes it
+    liveRequestedKana_.clear();
+    liveText_.clear();
+    liveTextKana_.clear();
+}
+
+bool Session::requestLive() {
+    if (!config_.liveConversion) {
+        return false;
+    }
+    const std::u32string &kana = composer_.fixedKana();
+    if (mode_ != Mode::Input || pendingId_ != 0 || kana.size() < 2 || shortcodeMode_ ||
+        !completions_.empty()) {
+        if (mode_ == Mode::Input && pendingId_ == 0 && kana.size() < 2) {
+            clearLive();
+        }
+        return false;
+    }
+    if (kana == liveTextKana_) {
+        return false; // up to date: the predictions may run
+    }
+    if (liveId_ != 0 && kana == liveRequestedKana_) {
+        return true;
+    }
+    // The backend runs the latest request only: the live conversion goes
+    // first and the predictions are asked for once it has arrived.
+    predictionId_ = 0;
+    requestedKana_.clear();
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kana = kana;
+    request.length = kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.useHistory = canLearn();
+    liveId_ = request.id;
+    liveRequestedKana_ = kana;
+    backend_.submit(std::move(request));
+    return true;
+}
+
+// What the live conversion shows for the composition: the latest conversion
+// and the kana typed since (empty: show the kana).
+std::string Session::liveConverted() const {
+    if (!config_.liveConversion || mode_ != Mode::Input || liveText_.empty() ||
+        shortcodeMode_ || !completions_.empty()) {
+        return {};
+    }
+    const std::u32string text = composer_.displayText();
+    if (composer_.displayCursor() < text.size() || text.size() < liveTextKana_.size() ||
+        text.compare(0, liveTextKana_.size(), liveTextKana_) != 0) {
+        return {}; // editing inside, or the conversion is for other kana
+    }
+    return liveText_ + toU8(text.substr(liveTextKana_.size()));
+}
+
+// Enter with live conversion: once the conversion of all that was typed is
+// there, it is committed; until then the key waits for it.
+bool Session::waitForLive(const Key &key) {
+    if (!config_.liveConversion) {
+        return false;
+    }
+    composer_.flush();
+    updateUI(); // asks for the conversion of the flushed kana
+    if (liveId_ == 0) {
+        return false;
+    }
+    pendingId_ = liveId_;
+    queuedKeys_.push_back(key);
+    updateUI();
+    return true;
+}
+
 void Session::requestPrediction() {
+    if (requestLive()) {
+        return;
+    }
     const std::u32string &kana = composer_.fixedKana();
     if (!config_.enablePrediction || mode_ != Mode::Input || pendingId_ != 0 ||
         kana.size() < 2) {
@@ -660,7 +762,11 @@ bool Session::handleInputKey(const Key &key) {
     case A::Home: c.moveHome(); break;
     case A::End: c.moveEnd(); break;
     case A::Cancel: clear(); break;
-    case A::Commit: commitAll(); return true;
+    case A::Commit:
+        if (!waitForLive(key)) {
+            commitAll();
+        }
+        return true;
     case A::Predict:
         if (!completions_.empty()) {
             completionSelected_ = 0;
@@ -800,6 +906,8 @@ void Session::startConversion(size_t length, bool useModel) {
     length = std::clamp<size_t>(length, 1, kana.size());
     composer_.setAlphaMode(false);
     clearPrediction();
+    liveId_ = 0; // superseded by this conversion
+    liveRequestedKana_.clear();
     const std::u32string reading = kana.substr(0, length);
 
     std::vector<std::string> candidates;
@@ -916,6 +1024,10 @@ void Session::commitAll() {
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         learn(convLength_, candidates_[selected_]);
         text = candidates_[selected_] + toU8(composer_.kana().substr(convLength_));
+    } else if (const std::string live = liveConverted(); !live.empty()) {
+        learn(liveTextKana_.size(), liveText_);
+        composer_.flush();
+        text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
     } else {
         text = toU8(composer_.kana());
     }
@@ -944,6 +1056,7 @@ void Session::clear() {
     shortcodeMode_ = false;
     typed_.clear();
     keyShiftTyped_.clear();
+    clearLive();
     candidateComments_.clear();
     noMeaning_.clear();
     composer_.clear();
@@ -1043,10 +1156,15 @@ void Session::updateUI() {
             }
             view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
         }
-        const auto text = composer_.displayText();
-        view.preedit.push_back({toU8(text), false});
-        view.cursor =
-            toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
+        if (const std::string live = liveConverted(); !live.empty()) {
+            view.preedit.push_back({live, false});
+            view.cursor = live.size();
+        } else {
+            const auto text = composer_.displayText();
+            view.preedit.push_back({toU8(text), false});
+            view.cursor =
+                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
+        }
     }
     host_.update(view);
 }

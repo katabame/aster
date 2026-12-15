@@ -394,6 +394,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.chordInput = *config_.chordInput;
+    sessionConfig_.liveConversion = *config_.liveConversion;
     applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");

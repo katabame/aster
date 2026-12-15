@@ -940,6 +940,113 @@ void chordTests() {
     }
 }
 
+void liveConversionTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.liveConversion = true;
+    auto kindOf = [](const aster::ConversionRequest &r) {
+        return r.kind == aster::RequestKind::Prediction ? "prediction" : "conversion";
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyouha");
+        expect("live-request", kindOf(backend.submitted.back()), "conversion");
+        expect("live-request-kana", aster::toU8(backend.submitted.back().kana), "きょうは");
+        expect("live-before-result", host.view.preeditText(), "きょうは");
+        auto result = resultFor(backend.submitted.back(), {"今日は", "京は"});
+        session.onResult(result);
+        expect("live-shown", host.view.preeditText(), "今日は");
+        // The predictions are asked for once the conversion is there.
+        expect("live-then-prediction", kindOf(backend.submitted.back()), "prediction");
+        // Typed since: kana after the conversion until the next one arrives.
+        typeKeys(session, "t");
+        expect("live-pending-romaji", host.view.preeditText(), "今日はt");
+        typeKeys(session, "e");
+        expect("live-typed-since", host.view.preeditText(), "今日はて");
+        // Enter waits for the conversion of all that was typed.
+        session.processKey(Key::special(S::Return));
+        expect("live-enter-waits", host.committed, "");
+        result = resultFor(backend.submitted.back(), {"今日は手"});
+        session.onResult(result);
+        expect("live-enter-commits", host.committed, "今日は手");
+        expect("live-enter-learns", backend.recorded.empty() ? std::string("none")
+                                                             : backend.recorded.back().first + "=" +
+                                                                   backend.recorded.back().second,
+               "きょうはて=今日は手");
+        expect("live-enter-cleared", host.view.preeditText(), "");
+    }
+    {
+        // Enter when the conversion is there: committed at once.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        auto result = resultFor(backend.submitted.back(), {"今日"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("live-enter-ready", host.committed, "今日");
+    }
+    {
+        // F6 makes it hiragana, which Enter then commits.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        auto result = resultFor(backend.submitted.back(), {"今日"});
+        session.onResult(result);
+        session.processKey(Key::special(S::F6));
+        session.processKey(Key::special(S::Return));
+        expect("live-hiragana", host.committed, "きょう");
+    }
+    {
+        // Editing inside the composition shows the kana.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        auto result = resultFor(backend.submitted.back(), {"今日"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Left));
+        expect("live-editing-inside", host.view.preeditText(), "きょう");
+        // One kana: not converted.
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "ha");
+        expect("live-one-kana", host.view.preeditText(), "は");
+        expect("live-one-kana-no-request", aster::toU8(backend.submitted.back().kana), "きょう");
+    }
+    {
+        // Space converts as before.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        auto result = resultFor(backend.submitted.back(), {"今日"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Space));
+        result = resultFor(backend.submitted.back(), {"今日", "京"});
+        session.onResult(result);
+        expect("live-space", candidateTexts(host.view).substr(0, 11), "今日,京,");
+    }
+    {
+        // Off: only predictions while typing.
+        aster::SessionConfig off;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, off);
+        typeKeys(session, "kyouha");
+        bool conversion = false;
+        for (const auto &r : backend.submitted) {
+            conversion = conversion || r.kind == aster::RequestKind::Conversion;
+        }
+        expect("live-off", conversion ? "conversion" : "none", "none");
+        session.processKey(Key::special(S::Return));
+        expect("live-off-commit", host.committed, "きょうは");
+    }
+}
+
 void protocolTests() {
     namespace pr = aster::protocol;
     pr::Message submit;
@@ -1016,6 +1123,7 @@ void protocolTests() {
 int main() {
     sessionTests();
     chordTests();
+    liveConversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

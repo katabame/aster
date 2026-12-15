@@ -34,6 +34,7 @@ struct SessionConfig {
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
+    bool liveConversion = false;         // show the conversion while typing
     bool fullWidthSpace = true;
     Keymap keymap;                       // which key does what while composing
 };
@@ -143,6 +144,10 @@ private:
     void replayQueuedKeys();
     void cancelPending();
     void requestPrediction();
+    bool requestLive();
+    void clearLive();
+    std::string liveConverted() const;
+    bool waitForLive(const Key &key);
     void clearPrediction();
     void selectSuggestions();
     void updateCompletions();
@@ -189,6 +194,11 @@ private:
     std::deque<Key> queuedKeys_; // keys typed while waiting for it
     Chord chord_;                // keys held down in chorded input
 
+    // Live conversion: the composition converted while typing.
+    uint64_t liveId_ = 0;               // running live conversion request
+    std::u32string liveRequestedKana_;  // its reading
+    std::string liveText_;              // the latest live conversion
+    std::u32string liveTextKana_;       // the reading it is for
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request

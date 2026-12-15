@@ -368,7 +368,22 @@ void setup(TestRunner &t) {
         config.setValueByPath("ChordInput", "False");
         aster->setConfig(config);
     }));
-    // 19. Keys pass through when nothing is being composed.
+    // 19. Live conversion: the composition shows converted, and Return
+    //     (typed before the conversion arrives) commits it.
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("LiveConversion", "True");
+        aster->setConfig(config);
+        expect("日本語入力");
+        typeString(f, u, "nihongonyuuryoku");
+        key(f, u, "Return");
+    }));
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("LiveConversion", "False");
+        aster->setConfig(config);
+    }));
+    // 20. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));

@@ -119,6 +119,8 @@ FCITX_CONFIGURATION(
         this, "EnableSingleKanji", "Offer single kanji and old forms (あい → 藍)", true};
     fcitx::Option<bool> correctKeyShift{
         this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
+    fcitx::Option<bool> liveConversion{
+        this, "LiveConversion", "Live conversion: show the conversion while typing", false};
     fcitx::Option<bool> chordInput{
         this, "ChordInput", "Chorded romaji: press the keys of a syllable together (K+O → こ)",
         false};

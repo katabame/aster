@@ -339,6 +339,7 @@ void TextService::loadConfig() {
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.chordInput = s.getBool("ChordInput", false);
+    config_.liveConversion = s.getBool("LiveConversion", false);
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;
