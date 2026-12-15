@@ -81,6 +81,7 @@ struct SessionConfig {
     bool showMeanings = true;            // meaning of the selected candidate
     bool enableSymbols = true;           // symbols and emoticons (ひだり → ←)
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
+    bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool fullWidthSpace = true;
 };
 
@@ -189,6 +190,9 @@ private:
     size_t shortcodeLength() const;
     void endShortcode();
     void insertChar(char ch);
+    // Replaces the composition with what it was meant to be when the keys
+    // were typed one key off to the side (before converting all of it).
+    void tryCorrectKeyShift();
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
 
@@ -217,6 +221,8 @@ private:
     std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted
+    std::string typed_;         // keys typed into the composition, as typed
+    std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it

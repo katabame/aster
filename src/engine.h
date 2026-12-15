@@ -61,6 +61,8 @@ FCITX_CONFIGURATION(
                                       "Offer symbols and emoticons (ひだり → ←)", true};
     fcitx::Option<bool> enableSingleKanji{
         this, "EnableSingleKanji", "Offer single kanji and old forms (あい → 藍)", true};
+    fcitx::Option<bool> correctKeyShift{
+        this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
     fcitx::Option<bool> checkForUpdates{

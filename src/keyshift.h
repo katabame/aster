@@ -1,0 +1,29 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace aster {
+
+// Typing with the hands one key off to the side: "kyouha" comes out as
+// "lupijs" (one key to the right), romaji that does not make kana.
+
+// The keys one to the left (direction -1: what was meant when the hands sat
+// one key too far right) or to the right (+1) of the letter keys of `typed`
+// (US or JIS layout). Other characters stay. nullopt when a key would fall
+// off its row (left of Q, A, Z: Tab, Caps Lock, Shift type no letter).
+std::optional<std::string> shiftKeys(std::string_view typed, int direction);
+
+// A reading made of kana only: no letters or symbols left over from romaji,
+// and no small kana first (ぅぴ…).
+bool isCleanReading(std::u32string_view reading);
+
+// The reading `typed` was meant to be when it was typed one key off: when
+// its own reading is not clean and exactly one direction gives a clean one.
+std::optional<std::u32string> correctKeyShift(std::string_view typed);
+
+// The reading of romaji typed key by key (as the composer makes it).
+std::u32string readingOf(std::string_view typed);
+
+} // namespace aster

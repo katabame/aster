@@ -349,6 +349,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmojiShortcodes = *config_.enableEmojiShortcodes;
     sessionConfig_.enableSymbols = *config_.enableSymbols;
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;
+    sessionConfig_.correctKeyShift = *config_.correctKeyShift;
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");
     if (extrasPath != extrasPath_) {

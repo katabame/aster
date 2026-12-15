@@ -105,6 +105,7 @@ add_library(aster-input STATIC
   src/update.cpp
   src/kanjireadings.cpp
   src/lattice.cpp
+  src/keyshift.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES

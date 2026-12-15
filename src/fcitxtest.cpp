@@ -285,7 +285,7 @@ void setup(TestRunner &t) {
                 }
                 // The meaning of the selected candidate is shown below.
                 const auto meaning = ic->inputPanel().auxDown().toString();
-                FCITX_ASSERT(meaning == "口から胃の内容を放出する") << "meaning: " << meaning;
+                FCITX_ASSERT(meaning == "食べた物を吐くこと") << "meaning: " << meaning;
                 key(f, u, "Return");
                 return true;
             }
@@ -363,6 +363,10 @@ int main() {
         words << "help\nhello\n";
         std::ofstream meanings(tmp / "aster" / "meanings.tsv");
         meanings << "help\t《他》手伝う\t0\n嘔吐\t口から胃の内容を放出する\t0\n";
+        // Preferred for Japanese words (and so the test does not see the
+        // installed one in /usr/share/aster).
+        std::ofstream japanese(tmp / "aster" / "wiktionary-meanings.tsv");
+        japanese << "嘔吐\t食べた物を吐くこと\t1\n";
         std::ofstream shortcodes(tmp / "aster" / "emoji-shortcodes.tsv");
         shortcodes << "+1\t👍\nthumbsup\t👍\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");

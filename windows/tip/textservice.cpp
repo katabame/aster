@@ -343,6 +343,7 @@ void TextService::loadConfig() {
     config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
     config_.enableSymbols = s.getBool("EnableSymbols", true);
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
+    config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
 }
 
 // Results from the server ----------------------------------------------------

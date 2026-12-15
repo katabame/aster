@@ -1,6 +1,7 @@
 #include "session.h"
 
 #include "kana.h"
+#include "keyshift.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -544,8 +545,30 @@ void Session::insertChar(char ch) {
     if (std::isupper(static_cast<unsigned char>(ch))) {
         composer_.setAlphaMode(true);
     }
+    if (composer_.empty()) {
+        typed_.clear();
+    }
+    typed_ += ch;
     composer_.insert(ch);
     updateUI();
+}
+
+void Session::tryCorrectKeyShift() {
+    keyShiftTyped_.clear();
+    if (!config_.correctKeyShift || typed_.empty() || composer_.alphaMode()) {
+        return;
+    }
+    // The keys typed must still make the whole composition (no editing since).
+    const std::u32string kana = composer_.kana();
+    if (readingOf(typed_) != kana) {
+        return;
+    }
+    if (auto corrected = correctKeyShift(typed_)) {
+        composer_.clear();
+        composer_.insertLiteral(*corrected);
+        keyShiftTyped_ = typed_;
+        typed_.clear();
+    }
 }
 
 bool Session::handleInputKey(const Key &key) {
@@ -635,11 +658,13 @@ bool Session::handleInputKey(const Key &key) {
             }
         }
         c.flush();
+        tryCorrectKeyShift();
         startConversion(c.kana().size());
         return true;
     case S::Space:
     case S::Henkan:
         c.flush();
+        tryCorrectKeyShift();
         startConversion(c.kana().size());
         return true;
     case S::F6: selectVariant(0); return true;
@@ -777,10 +802,18 @@ void Session::startConversion(size_t length, bool useModel) {
     add(toU8(hiraganaToKatakana(reading)));
     add(toU8(toHalfWidth(reading)));
     add(toU8(toFullWidthAscii(reading)));
+    // The keys as typed, when the reading was corrected for a key shift.
+    const bool whole = length == kana.size();
+    if (whole && !keyShiftTyped_.empty()) {
+        add(keyShiftTyped_);
+    }
 
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
     candidateComments_.clear();
+    if (whole && !keyShiftTyped_.empty()) {
+        candidateComments_[keyShiftTyped_] = "入力どおり";
+    }
     noMeaning_.clear();
     selected_ = 0;
     convLength_ = length;
@@ -850,6 +883,7 @@ void Session::commitSelected(bool continueRest) {
     }
     const std::string text = candidates_[selected_];
     const size_t length = convLength_;
+    keyShiftTyped_.clear();
     learn(length, text);
     commitText(text);
     composer_.eraseFront(length);
@@ -897,6 +931,8 @@ void Session::clear() {
     completionSelected_ = -1;
     completionIsShortcode_ = false;
     shortcodeMode_ = false;
+    typed_.clear();
+    keyShiftTyped_.clear();
     candidateComments_.clear();
     noMeaning_.clear();
     composer_.clear();
@@ -948,6 +984,9 @@ void Session::updateUI() {
             view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
                        std::to_string(selected_ + 1) + "/" +
                        std::to_string(candidates_.size()) + "]";
+            if (!keyShiftTyped_.empty()) {
+                view.aux += "  キーのずれを補正（入力: " + keyShiftTyped_ + "）";
+            }
         }
     } else if (!composer_.empty() && !completions_.empty()) {
         const auto text = composer_.displayText();

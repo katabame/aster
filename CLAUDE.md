@@ -25,6 +25,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。日本語の語は `data/wiktionary-meanings.tsv`（同じ形式。ウィクショナリー日本語版のダンプから `scripts/build-wiktionary.py` で作ってリポジトリに入れる。CC BY-SA 4.0）を優先します。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
 - `src/shortcodes.*`: 絵文字コード（`:+1:`）。データ `data/emoji-shortcodes.tsv` は `scripts/build-shortcodes.py` で、Mozc の記号・顔文字・単漢字・異体字・誤読の `data/mozc-extras.tsv`（キー、文字列、順位、種類、注釈）は `scripts/build-mozc-extras.py` で作ってリポジトリに入れ、パッケージとインストーラに含めます。Session の補完（英単語・絵文字コード）は `completions_` にまとめています。
+- `src/keyshift.*`: キーのずれの補正（手が 1 キー横にずれた入力 `lupijs` → きょうは）。Session が打ったキーを `typed_` に記録し、変換を始めるときに、入力どおりの読みがローマ字にならず、左右の一方だけが読みになるなら置き換えます。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。

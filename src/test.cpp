@@ -5,6 +5,7 @@
 #include "extras.h"
 #include "kana.h"
 #include "kanjireadings.h"
+#include "keyshift.h"
 #include "lattice.h"
 #include "worker.h"
 #include "meanings.h"
@@ -321,6 +322,57 @@ void sessionTests() {
         session.onResult(result);
         expect("old-form", candidateTexts(host.view), "学校,がっこう,ガッコウ,ｶﾞｯｺｳ,學校,");
         expect("old-form-comment", host.view.candidates[4].comment, "旧字体");
+    }
+
+    {
+        // Typing one key off to the side.
+        auto opt = [](const std::optional<std::string> &s) { return s ? *s : "(none)"; };
+        auto opt32 = [](const std::optional<std::u32string> &s) {
+            return s ? aster::toU8(*s) : "(none)";
+        };
+        expect("keyshift-left", opt(aster::shiftKeys("lupijs", -1)), "kyouha");
+        expect("keyshift-right", opt(aster::shiftKeys("jurrw", 1)), "kitte");
+        expect("keyshift-edge", opt(aster::shiftKeys("ask", -1)), "(none)"); // left of A
+        expect("keyshift-jis", opt(aster::shiftKeys("@;,-1", -1)), "plm-1");
+        expect("keyshift-clean", aster::isCleanReading(U"きょうは") ? "y" : "n", "y");
+        expect("keyshift-letters", aster::isCleanReading(U"ぅぴjs") ? "y" : "n", "n");
+        expect("keyshift-small-first", aster::isCleanReading(U"ぅぴ") ? "y" : "n", "n");
+        expect("keyshift-correct-right-hand",
+               opt32(aster::correctKeyShift("lupijsooyrmlofrdimr")), "きょうはいいてんきですね");
+        expect("keyshift-correct-left-hand", opt32(aster::correctKeyShift("jurrw")), "きって");
+        expect("keyshift-typed-right", opt32(aster::correctKeyShift("kyouha")), "(none)");
+        expect("keyshift-hopeless", opt32(aster::correctKeyShift("xqzqx")), "(none)");
+
+        // The session corrects the reading before converting.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "lupijs");
+        session.processKey(Key::special(S::Space));
+        expect("keyshift-request", aster::toU8(backend.submitted.back().kana), "きょうは");
+        auto result = resultFor(backend.submitted.back(), {"今日は", "強は"});
+        session.onResult(result);
+        expect("keyshift-candidates", candidateTexts(host.view),
+               "今日は,強は,きょうは,キョウハ,ｷｮｳﾊ,lupijs,");
+        expect("keyshift-typed-comment", host.view.candidates.back().comment, "入力どおり");
+        expect("keyshift-aux", host.view.aux, "きょうは  [1/6]  キーのずれを補正（入力: lupijs）");
+        session.processKey(Key::special(S::Return));
+        expect("keyshift-commit", host.committed, "今日は");
+
+        // Not after editing, and not when turned off.
+        typeKeys(session, "lupijsx");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::Space));
+        expect("keyshift-edited", aster::toU8(backend.submitted.back().kana), "ぅぴjs");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        aster::SessionConfig off = config;
+        off.correctKeyShift = false;
+        FakeBackend backend2;
+        aster::Session plain(backend2, host, off);
+        typeKeys(plain, "lupijs");
+        plain.processKey(Key::special(S::Space));
+        expect("keyshift-off", aster::toU8(backend2.submitted.back().kana), "ぅぴjs");
     }
 
     {
