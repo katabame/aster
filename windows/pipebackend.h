@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -32,6 +33,9 @@ public:
     void cancel() override;
     void preload() override;
     void record(const std::string &reading, const std::string &text) override;
+    void noteUsage(size_t characters, size_t conversions) override;
+    // Whether noteUsage tells the server (the Discord presence is on).
+    void setUsageEnabled(bool enabled) { usageEnabled_ = enabled; }
 
     bool connected() const;
     // Waits until connected (for tests).
@@ -54,6 +58,7 @@ private:
     ULONGLONG outstandingDeadline_ = 0;
     bool preloadWanted_ = false;
     ULONGLONG lastServerStart_ = 0;
+    std::atomic<bool> usageEnabled_{false};
 
     std::thread thread_; // last
 };

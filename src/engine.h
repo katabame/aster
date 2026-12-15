@@ -1,5 +1,6 @@
 #pragma once
 
+#include "discord.h"
 #include "keymap.h"
 #include "localbackend.h"
 #include "meanings.h"
@@ -126,6 +127,11 @@ FCITX_CONFIGURATION(
         false};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
+    fcitx::Option<bool> discordPresence{
+        this, "DiscordPresence",
+        "Show Aster on your Discord profile while typing (with today's counts; no text)", false};
+    fcitx::Option<std::string> discordClientId{
+        this, "DiscordClientId", "Discord application id (empty: Aster's own)", ""};
     fcitx::Option<bool> checkForUpdates{
         this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
@@ -212,6 +218,7 @@ private:
     std::string extrasPath_;
     std::string shortcodesPath_;
     fcitx::EventDispatcher dispatcher_;
+    std::unique_ptr<discord::Presence> presence_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;
 

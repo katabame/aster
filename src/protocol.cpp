@@ -132,6 +132,10 @@ std::string encode(const Message &message) {
         w.str(message.reading);
         w.str(message.text);
         break;
+    case Type::Usage:
+        w.u32(message.characters);
+        w.u32(message.conversions);
+        break;
     case Type::Cancel:
     case Type::Preload:
         break;
@@ -181,6 +185,11 @@ bool decode(std::string_view payload, Message &message) {
         message.type = Type::Record;
         message.reading = r.str();
         message.text = r.str();
+        break;
+    case static_cast<uint8_t>(Type::Usage):
+        message.type = Type::Usage;
+        message.characters = r.u32();
+        message.conversions = r.u32();
         break;
     case static_cast<uint8_t>(Type::Cancel):
         message.type = Type::Cancel;

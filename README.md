@@ -189,12 +189,22 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `CorrectKeyShift`: 手が 1 キー横にずれたまま打った入力を、変換するときに補正するか（例: lupijs → きょうは）
 - `LiveConversion`: ライブ変換を使うか（既定で無効。有効にすると入力のたびにモデルで変換するので、CPU をより多く使います）
 - `ChordInput`: 同時押し入力を使うか（既定で無効。有効にするとローマ字を 1 キーずつ打つ入力はできなくなり、キーのずれの補正も行いません）
+- `DiscordPresence`: Discord のプロフィールに Aster を使っていることを表示するか（既定で無効）。下の「Discord への表示」を参照
 - `CheckForUpdates`: 新しいリリースを確認して通知するか（既定で有効）。下の「更新の確認」を参照
 - `ShowMeanings`: 選択中の候補の意味を表示するか。データは `meanings.tsv`（`$ASTER_MEANINGS` でも指定可）
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
 - キーの割り当て: 上の「キーの割り当て」を参照
+
+## Discord への表示
+
+設定の `DiscordPresence` を有効にすると（Windows は `%APPDATA%\Aster\config.ini` に `DiscordPresence=true`）、Aster で入力している間、Discord のプロフィールに「日本語を入力中」と、その日に確定した文字数と変換の回数（例: 今日 1,234 文字・56 回変換）が表示されます。最後に入力してから 5 分たつと消えます。
+
+- 入力した文字や読みは送りません。送るのは文字数と変換の回数だけです。パスワード欄での入力は数えません。
+- 数はその日のもので、日付が変わると 0 に戻ります。Fcitx5 や `aster-server` を再起動したときも 0 に戻ります。
+- 同じパソコンで動いている Discord のデスクトップアプリとだけやり取りします（Linux は `$XDG_RUNTIME_DIR/discord-ipc-0` など、Windows は `\\.\pipe\discord-ipc-0`）。Flatpak と Snap の Discord にも対応しています。
+- 自分で作った Discord のアプリケーションを使う場合は、`DiscordClientId` にその Application ID を設定します。
 
 ## 更新の確認
 

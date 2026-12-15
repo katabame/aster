@@ -1,6 +1,7 @@
 // Minimal unit tests for the parts that do not need the model.
 #include "composer.h"
 #include "dictionary.h"
+#include "discord.h"
 #include "history.h"
 #include "extras.h"
 #include "kana.h"
@@ -21,6 +22,13 @@
 #include "zenz.h"
 
 #include <algorithm>
+#include <cstring>
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <map>
 #include <tuple>
@@ -54,6 +62,11 @@ struct FakeBackend : aster::Backend {
     void preload() override {}
     void record(const std::string &reading, const std::string &text) override {
         recorded.emplace_back(reading, text);
+    }
+    size_t characters = 0, conversions = 0;
+    void noteUsage(size_t c, size_t v) override {
+        characters += c;
+        conversions += v;
     }
 };
 
@@ -1047,6 +1060,130 @@ void liveConversionTests() {
     }
 }
 
+void discordTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    expect("discord-digits", aster::discord::groupDigits(1234567), "1,234,567");
+    expect("discord-digits-small", aster::discord::groupDigits(12), "12");
+    expect("discord-digits-zero", aster::discord::groupDigits(0), "0");
+    aster::discord::Activity activity{"0.7.0", 1234, 56, 1700000000};
+    expect("discord-command", aster::discord::setActivityCommand(activity, 42, 7),
+           "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":"
+           "\"日本語を入力中\",\"state\":\"今日 1,234 文字・56 回変換\",\"timestamps\":{"
+           "\"start\":1700000000},\"assets\":{\"large_image\":\"aster\",\"large_text\":"
+           "\"Aster 0.7.0\"}}},\"nonce\":\"7\"}");
+
+    {
+        // What the session counts: characters committed, and conversions.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kana");
+        session.processKey(Key::special(S::Return)); // かな: not a conversion
+        typeKeys(session, "kanji");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"漢字"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("usage-counts", std::to_string(backend.characters) + "/" +
+                                   std::to_string(backend.conversions),
+               "4/1");
+        // Nothing from a password field.
+        host.isSensitive = true;
+        typeKeys(session, "himitsu");
+        session.processKey(Key::special(S::Return));
+        expect("usage-sensitive", std::to_string(backend.characters), "4");
+    }
+
+#ifndef _WIN32
+    {
+        // A stand-in for the Discord app: the presence connects to its
+        // socket, shakes hands and sets the activity; idle, it goes away.
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("aster-discord-" + std::to_string(getpid()));
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const std::string path = (dir / "discord-ipc-0").string();
+        const int server = socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+        bind(server, reinterpret_cast<sockaddr *>(&addr), sizeof addr);
+        listen(server, 1);
+        const char *oldRuntime = std::getenv("XDG_RUNTIME_DIR");
+        const std::string savedRuntime = oldRuntime ? oldRuntime : "";
+        setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
+
+        auto readFrame = [](int fd, uint32_t &op) {
+            unsigned char header[8];
+            size_t got = 0;
+            while (got < 8) {
+                pollfd p{fd, POLLIN, 0};
+                if (poll(&p, 1, 5000) <= 0) return std::string("<timeout>");
+                const ssize_t n = recv(fd, header + got, 8 - got, 0);
+                if (n <= 0) return std::string("<closed>");
+                got += static_cast<size_t>(n);
+            }
+            op = header[0] | header[1] << 8 | header[2] << 16 | static_cast<uint32_t>(header[3]) << 24;
+            const uint32_t length = header[4] | header[5] << 8 | header[6] << 16 |
+                                    static_cast<uint32_t>(header[7]) << 24;
+            std::string body(length, '\0');
+            got = 0;
+            while (got < length) {
+                const ssize_t n = recv(fd, body.data() + got, length - got, 0);
+                if (n <= 0) return std::string("<closed>");
+                got += static_cast<size_t>(n);
+            }
+            return body;
+        };
+        auto writeFrame = [](int fd, uint32_t op, const std::string &body) {
+            std::string frame(8, '\0');
+            for (int i = 0; i < 4; ++i) {
+                frame[i] = static_cast<char>(op >> (8 * i));
+                frame[4 + i] = static_cast<char>(body.size() >> (8 * i));
+            }
+            frame += body;
+            send(fd, frame.data(), frame.size(), MSG_NOSIGNAL);
+        };
+
+        aster::discord::Presence presence("9.9.9");
+        presence.configure(true, "123456");
+        presence.note(10, 2); // typing starts: shown right away
+        pollfd p{server, POLLIN, 0};
+        const bool connected = poll(&p, 1, 5000) > 0;
+        expect("discord-connects", connected ? "y" : "n", "y");
+        if (connected) {
+            const int client = accept(server, nullptr, nullptr);
+            uint32_t op = 99;
+            const std::string hello = readFrame(client, op);
+            expect("discord-handshake", std::to_string(op) + " " + hello,
+                   "0 {\"v\":1,\"client_id\":\"123456\"}");
+            writeFrame(client, 1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+            const std::string set = readFrame(client, op);
+            expect("discord-activity", set.find("今日 10 文字・2 回変換") != std::string::npos &&
+                                           set.find("\"Aster 9.9.9\"") != std::string::npos
+                                       ? "y"
+                                       : set,
+                   "y");
+            writeFrame(client, 1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null}");
+            // Turned off: the connection closes, which takes the presence away.
+            presence.configure(false, "");
+            expect("discord-off-closes", readFrame(client, op), "<closed>");
+            close(client);
+        }
+        close(server);
+        if (savedRuntime.empty()) {
+            unsetenv("XDG_RUNTIME_DIR");
+        } else {
+            setenv("XDG_RUNTIME_DIR", savedRuntime.c_str(), 1);
+        }
+        fs::remove_all(dir);
+    }
+#endif
+}
+
 void protocolTests() {
     namespace pr = aster::protocol;
     pr::Message submit;
@@ -1101,6 +1238,25 @@ void protocolTests() {
         expect("protocol-cancel", got[3].type == pr::Type::Cancel ? "y" : "n", "y");
     }
 
+    pr::Message usage;
+    usage.type = pr::Type::Usage;
+    usage.characters = 1234;
+    usage.conversions = 5;
+    {
+        pr::FrameReader r;
+        const std::string frame = pr::encode(usage);
+        r.append(frame.data(), frame.size());
+        std::string payload;
+        bool error = false;
+        pr::Message u;
+        const bool ok = r.next(payload, error) && pr::decode(payload, u);
+        expect("protocol-usage", ok && u.type == pr::Type::Usage
+                                     ? std::to_string(u.characters) + "/" +
+                                           std::to_string(u.conversions)
+                                     : "ng",
+               "1234/5");
+    }
+
     // Malformed input is rejected, not trusted.
     pr::Message m;
     const std::string frame = pr::encode(result);
@@ -1124,6 +1280,7 @@ int main() {
     sessionTests();
     chordTests();
     liveConversionTests();
+    discordTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

@@ -17,6 +17,8 @@ public:
     // Called on the worker thread.
     using ResultCallback = std::function<void(ConversionResult)>;
     using ErrorCallback = std::function<void(const std::string &)>;
+    // Called on the caller's thread.
+    using UsageCallback = std::function<void(size_t characters, size_t conversions)>;
 
     LocalBackend(ResultCallback onResult, ErrorCallback onError);
     ~LocalBackend() override;
@@ -31,12 +33,16 @@ public:
     void cancel() override;
     void preload() override;
     void record(const std::string &reading, const std::string &text) override;
+    void noteUsage(size_t characters, size_t conversions) override;
+    // Where noteUsage goes (set before use).
+    void setUsageCallback(UsageCallback onUsage) { onUsage_ = std::move(onUsage); }
 
 private:
     void deliver(ConversionResult result); // worker thread
 
     ResultCallback onResult_;
     ErrorCallback onError_;
+    UsageCallback onUsage_;
 
     std::mutex mutex_; // guards everything below
     UserHistory history_;

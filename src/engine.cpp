@@ -214,6 +214,10 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         [this](const std::string &error) {
             dispatcher_.schedule([error]() { FCITX_ERROR() << "aster: " << error; });
         });
+    presence_ = std::make_unique<discord::Presence>(update::currentVersion());
+    backend_->setUsageCallback([this](size_t characters, size_t conversions) {
+        presence_->note(characters, conversions);
+    });
     instance_->inputContextManager().registerProperty("asterState", &factory_);
     reloadConfig();
 
@@ -296,6 +300,7 @@ AsterEngine::~AsterEngine() {
         updateThread_.join();
     }
     backend_.reset(); // joins the worker thread
+    presence_.reset();
     dispatcher_.detach();
 }
 
@@ -386,6 +391,9 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     checkForUpdates_ = *config_.checkForUpdates;
+    if (presence_) {
+        presence_->configure(*config_.discordPresence, *config_.discordClientId);
+    }
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 
     sessionConfig_.showMeanings = *config_.showMeanings;

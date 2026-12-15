@@ -134,6 +134,7 @@ private:
     std::vector<Hotkey> onKeys_;
     std::vector<Hotkey> offKeys_;
     std::unique_ptr<PipeBackend> backend_;
+    bool discordPresence_ = false; // tell the server what was committed
     std::unique_ptr<Host> host_;
     std::unique_ptr<Session> session_;
     Dictionary emoji_;

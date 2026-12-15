@@ -983,7 +983,7 @@ void Session::selectCandidate(int index) {
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         clear();
-        commitText(text);
+        commitText(text, true);
         updateUI();
         return;
     }
@@ -1004,7 +1004,7 @@ void Session::commitSelected(bool continueRest) {
     const size_t length = convLength_;
     keyShiftTyped_.clear();
     learn(length, text);
-    commitText(text);
+    commitText(text, true);
     composer_.eraseFront(length);
     candidates_.clear();
     mode_ = Mode::Input;
@@ -1021,6 +1021,7 @@ void Session::commitSelected(bool continueRest) {
 
 void Session::commitAll() {
     std::string text;
+    bool converted = true;
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         learn(convLength_, candidates_[selected_]);
         text = candidates_[selected_] + toU8(composer_.kana().substr(convLength_));
@@ -1030,16 +1031,20 @@ void Session::commitAll() {
         text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
     } else {
         text = toU8(composer_.kana());
+        converted = false;
     }
     clear();
     if (!text.empty()) {
-        commitText(text);
+        commitText(text, converted);
     }
     updateUI();
 }
 
-void Session::commitText(const std::string &text) {
+void Session::commitText(const std::string &text, bool converted) {
     host_.commit(text);
+    if (!host_.sensitive()) {
+        backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
+    }
     history_ += toU32(text);
     if (history_.size() > kHistoryLength) {
         history_.erase(0, history_.size() - kHistoryLength);

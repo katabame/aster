@@ -108,6 +108,18 @@ void PipeBackend::record(const std::string &reading, const std::string &text) {
     send(message);
 }
 
+void PipeBackend::noteUsage(size_t characters, size_t conversions) {
+    if (!usageEnabled_) {
+        return;
+    }
+    std::lock_guard lock(mutex_);
+    protocol::Message message;
+    message.type = protocol::Type::Usage;
+    message.characters = static_cast<uint32_t>(characters);
+    message.conversions = static_cast<uint32_t>(conversions);
+    send(message);
+}
+
 void PipeBackend::run() {
     const bool mayStartServer = !serverPath_.empty() && !inAppContainer();
     while (WaitForSingleObject(stopEvent_, 0) != WAIT_OBJECT_0) {

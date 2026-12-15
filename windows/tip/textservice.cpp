@@ -250,6 +250,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     host_ = std::make_unique<Host>(this);
+    backend_->setUsageEnabled(discordPresence_);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
     modeButton_ = new (std::nothrow) InputModeButton([this] { toggleOpen(); });
@@ -340,6 +341,7 @@ void TextService::loadConfig() {
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
+    discordPresence_ = s.getBool("DiscordPresence", false);
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;

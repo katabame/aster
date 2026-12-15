@@ -64,6 +64,9 @@ public:
     virtual void preload() = 0;
     // Learns that `text` was committed for `reading`.
     virtual void record(const std::string &reading, const std::string &text) = 0;
+    // Text was committed: how many characters, and whether it was a
+    // conversion (counted for the Discord presence; nothing else is kept).
+    virtual void noteUsage(size_t /*characters*/, size_t /*conversions*/) {}
 };
 
 } // namespace aster

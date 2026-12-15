@@ -7,6 +7,7 @@
 // to the server, or $ASTER_MODEL) and converts through it.
 
 #include "common.h"
+#include "discord.h"
 #include "pipebackend.h"
 #include "utf8.h"
 
@@ -217,6 +218,63 @@ void serverTests(const std::wstring &server) {
 
 } // namespace
 
+// A stand-in for the Discord app on its named pipe: the presence connects,
+// shakes hands and sets the activity; turned off, it closes the pipe.
+void discordTests() {
+    HANDLE pipe = CreateNamedPipeW(L"\\\\.\\pipe\\discord-ipc-0",
+                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096,
+                                   0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        std::cout << "skipped discord: the pipe is taken (Discord is running)\n";
+        return;
+    }
+    auto readFrame = [pipe](uint32_t &op) {
+        unsigned char header[8];
+        DWORD got = 0;
+        if (!ReadFile(pipe, header, 8, &got, nullptr) || got != 8) {
+            return std::string("<closed>");
+        }
+        op = header[0] | header[1] << 8 | header[2] << 16 | static_cast<uint32_t>(header[3]) << 24;
+        const uint32_t length =
+            header[4] | header[5] << 8 | header[6] << 16 | static_cast<uint32_t>(header[7]) << 24;
+        std::string body(length, '\0');
+        if (length > 0 && (!ReadFile(pipe, body.data(), length, &got, nullptr) || got != length)) {
+            return std::string("<closed>");
+        }
+        return body;
+    };
+    auto writeFrame = [pipe](uint32_t op, const std::string &body) {
+        std::string frame(8, '\0');
+        for (int i = 0; i < 4; ++i) {
+            frame[i] = static_cast<char>(op >> (8 * i));
+            frame[4 + i] = static_cast<char>(body.size() >> (8 * i));
+        }
+        frame += body;
+        DWORD written = 0;
+        WriteFile(pipe, frame.data(), static_cast<DWORD>(frame.size()), &written, nullptr);
+    };
+
+    aster::discord::Presence presence("9.9.9");
+    presence.configure(true, "123456");
+    presence.note(10, 2);
+    const bool connected = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
+    expect("discord-connects", connected);
+    if (connected) {
+        uint32_t op = 99;
+        const std::string hello = readFrame(op);
+        expect("discord-handshake", op == 0 && hello == "{\"v\":1,\"client_id\":\"123456\"}", hello);
+        writeFrame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+        const std::string set = readFrame(op);
+        expect("discord-activity",
+               op == 1 && set.find("今日 10 文字・2 回変換") != std::string::npos, set);
+        writeFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null}");
+        presence.configure(false, "");
+        expect("discord-off-closes", readFrame(op) == "<closed>");
+    }
+    CloseHandle(pipe);
+}
+
 int main() {
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -224,6 +282,7 @@ int main() {
     LocalFree(argv);
 
     settingsTests();
+    discordTests();
     if (!server.empty()) {
         serverTests(server);
     }

@@ -18,6 +18,9 @@ enum class Type : uint8_t {
     Preload = 3, // client → server: load the model (and re-read the settings)
     Record = 4,  // client → server: reading, text
     Result = 5,  // server → client: ConversionResult
+    Usage = 6,   // client → server: characters, conversions committed (for the
+                 // Discord presence; sent only when it is on, since servers
+                 // before 0.7.0 close the connection on an unknown message)
 };
 
 struct Message {
@@ -26,6 +29,8 @@ struct Message {
     ConversionResult result;   // Result
     std::string reading;       // Record
     std::string text;          // Record
+    uint32_t characters = 0;   // Usage
+    uint32_t conversions = 0;  // Usage
 };
 
 constexpr uint32_t kMaxFrame = 1 << 20;

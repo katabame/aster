@@ -11,6 +11,7 @@
 //   aster-server --disable   remove it from the current user's keyboards
 
 #include "common.h"
+#include "discord.h"
 #include "localbackend.h"
 #include "pipe.h"
 #include "resource.h"
@@ -131,6 +132,8 @@ private:
         }
         options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
         backend_.setOptions(options);
+        presence_.configure(settings.getBool("DiscordPresence", false),
+                            settings.get("DiscordClientId"));
         std::wstring history = roamingDirectory() + L"\\history.tsv";
         wchar_t historyOverride[MAX_PATH] = {};
         if (const DWORD n = GetEnvironmentVariableW(L"ASTER_HISTORY", historyOverride, MAX_PATH);
@@ -216,6 +219,9 @@ private:
             case protocol::Type::Record:
                 backend_.record(message.reading, message.text);
                 break;
+            case protocol::Type::Usage:
+                presence_.note(message.characters, message.conversions);
+                break;
             case protocol::Type::Result:
                 break; // not sent by clients
             }
@@ -271,6 +277,7 @@ private:
     std::mutex mutex_;
     std::vector<std::shared_ptr<Client>> clients_;
     std::map<uint64_t, Route> routes_;
+    discord::Presence presence_{update::currentVersion()};
     LocalBackend backend_; // last: its worker calls deliver()
 };
 

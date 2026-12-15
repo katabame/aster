@@ -165,7 +165,7 @@ private:
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
     void commitSelected(bool continueRest);
-    void commitText(const std::string &text);
+    void commitText(const std::string &text, bool converted = false);
     void commitAll();
     void clear();
     void updateUI();

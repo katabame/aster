@@ -120,6 +120,7 @@ add_library(aster-input STATIC
   src/chord.cpp
   src/keymap.cpp
   src/latin.cpp
+  src/discord.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
@@ -130,6 +131,7 @@ endif()
 
 target_compile_options(aster-input PRIVATE ${ASTER_WARNINGS})
 find_package(Threads REQUIRED)
+target_link_libraries(aster-input PUBLIC Threads::Threads) # the Discord presence
 enable_testing()
 
 if(NOT ASTER_TIP_ONLY)

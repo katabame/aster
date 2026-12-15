@@ -49,6 +49,12 @@ void LocalBackend::cancel() { worker_.cancel(); }
 
 void LocalBackend::preload() { worker_.preload(); }
 
+void LocalBackend::noteUsage(size_t characters, size_t conversions) {
+    if (onUsage_) {
+        onUsage_(characters, conversions);
+    }
+}
+
 void LocalBackend::record(const std::string &reading, const std::string &text) {
     std::string error;
     {
