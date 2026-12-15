@@ -1216,6 +1216,21 @@ void discordTests() {
                 expect("discord-always-idle",
                        set.find("\"details\":\"待機中\"") != std::string::npos ? "y" : set, "y");
                 writeFrame(client, 1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null}");
+                // Discord restarts: the presence comes back by itself.
+                close(client);
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                always.configure(true, "123456", true); // looks again now
+                const bool again = poll(&q, 1, 3000) > 0;
+                expect("discord-always-reconnects", again ? "y" : "n", "y");
+            }
+            if (const int client = poll(&q, 1, 0) > 0 ? accept(server, nullptr, nullptr) : -1;
+                client >= 0) {
+                uint32_t op = 99;
+                readFrame(client, op);
+                writeFrame(client, 1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+                expect("discord-always-again",
+                       readFrame(client, op).find("待機中") != std::string::npos ? "y" : "n", "y");
+                writeFrame(client, 1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null}");
                 always.configure(true, "123456", false); // back to while typing: goes away
                 expect("discord-always-off", readFrame(client, op), "<closed>");
                 close(client);
@@ -1230,6 +1245,157 @@ void discordTests() {
         fs::remove_all(dir);
     }
 #endif
+}
+
+// Cases found by reading through the session code.
+void sessionStateTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    {
+        // Live conversion, back to a reading converted already while a longer
+        // one was being converted: the predictions supersede that request,
+        // whose result never comes. Enter must not wait for it.
+        aster::SessionConfig config;
+        config.liveConversion = true;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kisha");
+        auto result = resultFor(backend.submitted.back(), {"記者"});
+        session.onResult(result);
+        typeKeys(session, "ga"); // converting きしゃが
+        session.processKey(Key::special(S::BackSpace));
+        expect("live-back-shown", host.view.preeditText(), "記者");
+        expect("live-back-prediction",
+               backend.submitted.back().kind == aster::RequestKind::Prediction ? "y" : "n", "y");
+        // Typed again: converted again.
+        typeKeys(session, "ga");
+        expect("live-back-again", aster::toU8(backend.submitted.back().kana), "きしゃが");
+        expect("live-back-again-kind",
+               backend.submitted.back().kind == aster::RequestKind::Conversion ? "y" : "n", "y");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::Return));
+        expect("live-back-enter", host.committed, "記者");
+        expect("live-back-busy", session.busy() ? "y" : "n", "n");
+    }
+    {
+        // A clicked prediction is learned, as one chosen with Tab is.
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "arigato");
+        auto result = resultFor(backend.submitted.back(), {"ありがとう"});
+        session.onResult(result);
+        session.selectCandidate(0);
+        expect("suggestion-click", host.committed, "ありがとう");
+        expect("suggestion-click-learned",
+               backend.recorded.empty()
+                   ? ""
+                   : backend.recorded[0].first + "/" + backend.recorded[0].second,
+               "ありがと/ありがとう");
+    }
+    {
+        // A live conversion still running is dropped with its session.
+        aster::SessionConfig config;
+        config.liveConversion = true;
+        FakeBackend backend;
+        FakeHost host;
+        {
+            aster::Session session(backend, host, config);
+            typeKeys(session, "kisha");
+        }
+        expect("live-destroyed-cancels", std::to_string(backend.cancels), "1");
+    }
+    {
+        // Enter while the first keys of a chord are down: ours, although
+        // nothing is being composed yet.
+        aster::SessionConfig config;
+        config.chordInput = true;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        session.processKey(Key::character('k'));
+        session.processKey(Key::character('o'));
+        expect("chord-pending-wants", session.wantsKey(Key::special(S::Return)) ? "y" : "n", "y");
+        session.processKey(Key::special(S::Return));
+        expect("chord-pending-enter", host.committed, "こ");
+        // Typed: the keys still held do not keep others from the application.
+        expect("chord-held-wants", session.wantsKey(Key::special(S::Return)) ? "y" : "n", "n");
+        // Focus moves away before they come up: forgotten.
+        expect("chord-pending-composing", session.composing() ? "y" : "n", "y");
+        session.reset();
+        expect("chord-reset-composing", session.composing() ? "y" : "n", "n");
+        session.processKey(Key::character('k'));
+        session.processKey(Key::character('a'));
+        session.releaseKey(Key::character('a'));
+        expect("chord-after-reset", host.view.preeditText(), "か");
+    }
+    {
+        // A hand on the keyboard: no search through every order.
+        const auto start = std::chrono::steady_clock::now();
+        expect("chord-many", aster::chordRomaji("qwrtpsdfg"), "qwrtpsdfg");
+        const auto took = std::chrono::steady_clock::now() - start;
+        expect("chord-many-fast", took < std::chrono::milliseconds(20) ? "y" : "n", "y");
+    }
+    {
+        // Shift going down (for Shift+Tab) does not take the completion.
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-shift-words.txt";
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << "hello\nhelp\n";
+        }
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        host.words.load(path.string());
+        aster::Session session(backend, host, config);
+        session.processKey(Key::character('H', true));
+        typeKeys(session, "el");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(Key::special(S::Other)); // Shift_L
+        session.processKey(Key::special(S::Tab, true));
+        expect("completion-shift-tab", host.view.preeditText(), "Help");
+        expect("completion-shift-choosing", host.view.conversion ? "y" : "n", "y");
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    {
+        // The keys of an earlier correction are not offered for a reading
+        // edited since.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "lupijs");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"今日は"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::F7));
+        expect("keyshift-stale", host.view.aux.find("lupijs") == std::string::npos &&
+                                         candidateTexts(host.view).find("lupijs") ==
+                                             std::string::npos
+                                     ? "y"
+                                     : host.view.aux + " " + candidateTexts(host.view),
+               "y");
+    }
+    {
+        // Converting ends a shortcode: going back, letters make kana and the
+        // status line says so.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, ":zz");
+        session.processKey(Key::special(S::F7));
+        session.processKey(Key::special(S::Escape));
+        expect("shortcode-after-conversion", host.view.aux, "");
+    }
 }
 
 void protocolTests() {
@@ -1329,6 +1495,7 @@ int main() {
     chordTests();
     liveConversionTests();
     discordTests();
+    sessionStateTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

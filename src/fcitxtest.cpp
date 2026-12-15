@@ -383,7 +383,17 @@ void setup(TestRunner &t) {
         config.setValueByPath("LiveConversion", "False");
         aster->setConfig(config);
     }));
-    // 20. Keys pass through when nothing is being composed.
+    // 20. The keypad types into the composition; with nothing composed it is
+    //     the application's.
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("KP_1"), false));
+        expect("か12");
+        typeString(f, u, "ka");
+        key(f, u, "KP_1");
+        key(f, u, "KP_2");
+        key(f, u, "Return");
+    }));
+    // 21. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));

@@ -88,8 +88,11 @@ public:
             input.type = INPUT_KEYBOARD;
             input.ki.wVk = static_cast<WORD>(key.native);
             input.ki.wScan = static_cast<WORD>((key.nativeState >> 16) & 0xff);
+            if ((key.nativeState >> 24) & 1) {
+                input.ki.dwFlags = KEYEVENTF_EXTENDEDKEY; // arrows, not the keypad's
+            }
         }
-        inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
         SendInput(2, inputs, sizeof(INPUT));
     }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
@@ -990,8 +993,17 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
                 UINT count = 0;
                 if (SUCCEEDED(scope->GetInputScopes(&scopes, &count))) {
                     for (UINT i = 0; i < count; ++i) {
-                        if (scopes[i] == IS_PASSWORD) {
+                        switch (static_cast<int>(scopes[i])) {
+                        case IS_PASSWORD:
+                        case 61: // IS_PRIVATE: not to be learned
+                        case 63: // IS_NUMERIC_PASSWORD
+                        case 64: // IS_NUMERIC_PIN
+                        case 65: // IS_ALPHANUMERIC_PIN
+                        case 66: // IS_ALPHANUMERIC_PIN_SET
                             sensitive_ = true;
+                            break;
+                        default:
+                            break;
                         }
                     }
                     CoTaskMemFree(scopes);

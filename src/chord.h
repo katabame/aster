@@ -27,6 +27,10 @@ public:
     std::string take();
     // Whether the key is held down as part of a chord (its release is ours).
     bool holds(char letter) const;
+    // Whether a chord is being pressed, not yet typed.
+    bool pending() const { return !chord_.empty(); }
+    // Whether any key is held down.
+    bool active() const { return !down_.empty(); }
     // Forgets the keys (focus moved away).
     void clear();
 

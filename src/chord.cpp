@@ -34,6 +34,11 @@ std::string chordRomaji(std::string_view keys) {
     for (char c : keys) {
         (isVowel(c) ? vowels : consonants) += c;
     }
+    // No syllable takes more than three consonants (xtsu); a hand on the
+    // keyboard would make millions of orders to try.
+    if (consonants.size() > 4) {
+        return std::string(keys);
+    }
     std::sort(consonants.begin(), consonants.end());
     do {
         std::string romaji = consonants + vowels;

@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -156,7 +157,9 @@ public:
         for (int i = 0; i < 10; ++i) {
             const std::wstring name = L"\\\\.\\pipe\\discord-ipc-" + std::to_wstring(i);
             pipe_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                OPEN_EXISTING, 0, nullptr);
+                                OPEN_EXISTING,
+                                // Whoever made the pipe cannot act as us.
+                                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
             if (pipe_ != INVALID_HANDLE_VALUE) {
                 return true;
             }
@@ -203,6 +206,21 @@ public:
         return pipe_ != INVALID_HANDLE_VALUE;
 #else
         return fd_ >= 0;
+#endif
+    }
+
+    // Whether Discord is still there (it may have quit since the last
+    // exchange, and nothing else would tell until the next one).
+    bool alive() const {
+#ifdef _WIN32
+        return isOpen() && PeekNamedPipe(pipe_, nullptr, 0, nullptr, nullptr, nullptr);
+#else
+        if (!isOpen()) {
+            return false;
+        }
+        char byte;
+        const ssize_t n = recv(fd_, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+        return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
 #endif
     }
 
@@ -392,7 +410,7 @@ void Presence::run() {
         rollDay();
         const bool typing = typed_ && std::chrono::steady_clock::now() - lastTyped_ <= kIdle;
         const bool active = enabled_ && !clientId_.empty() && (typing || always_);
-        if (!active || clientId_ != connectedId) {
+        if (!active || clientId_ != connectedId || !connection.alive()) {
             // Closing the connection takes the presence away.
             connection.close();
             connectedId.clear();

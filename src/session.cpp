@@ -60,13 +60,13 @@ Session::Session(Backend &backend, SessionHost &host, const SessionConfig &confi
     : backend_(backend), host_(host), config_(config) {}
 
 Session::~Session() {
-    if (pendingId_ != 0 || predictionId_ != 0) {
+    if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0) {
         backend_.cancel();
     }
 }
 
 bool Session::wantsKey(const Key &key) const {
-    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty()) {
+    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
     }
     if (hasModifier(key)) {
@@ -365,9 +365,16 @@ ZenzCondition Session::condition() {
     return condition;
 }
 
-void Session::clearLive() {
-    liveId_ = 0; // a later request supersedes it
+void Session::cancelLive() {
+    if (liveId_ != 0 && pendingId_ != liveId_) {
+        backend_.cancel();
+        liveId_ = 0;
+    }
     liveRequestedKana_.clear();
+}
+
+void Session::clearLive() {
+    cancelLive();
     liveText_.clear();
     liveTextKana_.clear();
 }
@@ -385,6 +392,10 @@ bool Session::requestLive() {
         return false;
     }
     if (kana == liveTextKana_) {
+        // Back to a reading converted already: a conversion of other kana is
+        // of no use, and once the predictions supersede it, would never
+        // arrive (Enter must not wait for it).
+        cancelLive();
         return false; // up to date: the predictions may run
     }
     if (liveId_ != 0 && kana == liveRequestedKana_) {
@@ -475,6 +486,7 @@ void Session::requestPrediction() {
 
 void Session::selectSuggestions() {
     // Choosing a suggestion replaces the whole composition.
+    keyShiftTyped_.clear(); // of a conversion before
     composer_.flush();
     const std::u32string kana = composer_.kana();
     std::vector<std::string> candidates = std::move(suggestions_);
@@ -612,6 +624,9 @@ void Session::acceptCompletion(int index) {
 }
 
 bool Session::handleCompletionSelectKey(const Key &key) {
+    if (key.sym == Key::Sym::Other) {
+        return true; // Shift going down for Shift+Tab, say
+    }
     const int total = static_cast<int>(completions_.size());
     if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
         if (ch - '1' < total) {
@@ -905,6 +920,7 @@ void Session::startConversion(size_t length, bool useModel) {
     }
     length = std::clamp<size_t>(length, 1, kana.size());
     composer_.setAlphaMode(false);
+    shortcodeMode_ = false;
     clearPrediction();
     liveId_ = 0; // superseded by this conversion
     liveRequestedKana_.clear();
@@ -953,6 +969,7 @@ void Session::startConversion(size_t length, bool useModel) {
 
 void Session::selectVariant(int variant) {
     if (mode_ != Mode::Conversion) {
+        keyShiftTyped_.clear(); // of a conversion before
         composer_.flush();
         startConversion(composer_.kana().size(), false);
     }
@@ -982,6 +999,7 @@ void Session::selectCandidate(int index) {
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
+        learn(composer_.kana().size(), text); // as when chosen with Tab
         clear();
         commitText(text, true);
         updateUI();

@@ -181,14 +181,19 @@ private:
                 const uint64_t serverId = nextId_++;
                 std::map<uint64_t, Route> dropped;
                 {
-                    std::lock_guard lock(mutex_);
-                    // Only the newest request is computed: older routes are dead.
-                    dropped.swap(routes_);
-                    routes_[serverId] = {client, request.id, request.kind, request.kana,
-                                         request.length};
+                    // The routes and the backend change together: between two
+                    // clients, the request that runs must be the one routed.
+                    std::lock_guard requests(requestMutex_);
+                    {
+                        std::lock_guard lock(mutex_);
+                        // Only the newest request is computed: older routes are dead.
+                        dropped.swap(routes_);
+                        routes_[serverId] = {client, request.id, request.kind, request.kana,
+                                             request.length};
+                    }
+                    request.id = serverId;
+                    backend_.submit(std::move(request));
                 }
-                request.id = serverId;
-                backend_.submit(std::move(request));
                 // A request of another application that will not be computed
                 // gets an empty result now, so that its session does not wait.
                 for (auto &[id, route] : dropped) {
@@ -199,6 +204,7 @@ private:
                 break;
             }
             case protocol::Type::Cancel: {
+                std::lock_guard requests(requestMutex_);
                 // Only the client's own request: another application's goes on.
                 bool own = false;
                 {
@@ -275,6 +281,7 @@ private:
     }
 
     std::atomic<uint64_t> nextId_{1};
+    std::mutex requestMutex_; // taken before mutex_
     std::mutex mutex_;
     std::vector<std::shared_ptr<Client>> clients_;
     std::map<uint64_t, Route> routes_;

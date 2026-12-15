@@ -95,6 +95,34 @@ Key toKey(const fcitx::Key &fkey) {
     return key;
 }
 
+// What a key of the keypad is on the main keyboard (None: not of the keypad).
+fcitx::KeySym keypadSym(fcitx::KeySym sym) {
+    if (sym >= FcitxKey_KP_0 && sym <= FcitxKey_KP_9) {
+        return static_cast<fcitx::KeySym>(FcitxKey_0 + (sym - FcitxKey_KP_0));
+    }
+    switch (sym) {
+    case FcitxKey_KP_Decimal: return FcitxKey_period;
+    case FcitxKey_KP_Separator: return FcitxKey_comma;
+    case FcitxKey_KP_Add: return FcitxKey_plus;
+    case FcitxKey_KP_Subtract: return FcitxKey_minus;
+    case FcitxKey_KP_Multiply: return FcitxKey_asterisk;
+    case FcitxKey_KP_Divide: return FcitxKey_slash;
+    case FcitxKey_KP_Equal: return FcitxKey_equal;
+    case FcitxKey_KP_Space: return FcitxKey_space;
+    case FcitxKey_KP_Tab: return FcitxKey_Tab;
+    case FcitxKey_KP_Left: return FcitxKey_Left;
+    case FcitxKey_KP_Right: return FcitxKey_Right;
+    case FcitxKey_KP_Up: return FcitxKey_Up;
+    case FcitxKey_KP_Down: return FcitxKey_Down;
+    case FcitxKey_KP_Home: return FcitxKey_Home;
+    case FcitxKey_KP_End: return FcitxKey_End;
+    case FcitxKey_KP_Page_Up: return FcitxKey_Page_Up;
+    case FcitxKey_KP_Page_Down: return FcitxKey_Page_Down;
+    case FcitxKey_KP_Delete: return FcitxKey_Delete;
+    default: return FcitxKey_None;
+    }
+}
+
 } // namespace
 
 // FcitxHost ----------------------------------------------------------------
@@ -491,6 +519,13 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     }
     if (keyEvent.rawKey().check(FcitxKey_KP_Enter)) {
         key = toKey(fcitx::Key(FcitxKey_Return));
+    }
+    if (key.sym == Key::Sym::Other && state(keyEvent.inputContext())->session.composing()) {
+        // The keypad types into the composition (with nothing composed, its
+        // keys are the application's).
+        if (const auto sym = keypadSym(keyEvent.key().sym()); sym != FcitxKey_None) {
+            key = toKey(fcitx::Key(sym, keyEvent.key().states()));
+        }
     }
     if (state(keyEvent.inputContext())->session.processKey(key)) {
         keyEvent.filterAndAccept();

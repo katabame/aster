@@ -131,7 +131,10 @@ public:
     // Delivers a backend result. Returns true if it was for this session.
     bool onResult(ConversionResult &result);
 
-    bool composing() const { return !composer_.empty() || mode_ == Mode::Conversion; }
+    // Whether there is input not committed yet (or keys of a chord are down).
+    bool composing() const {
+        return !composer_.empty() || mode_ == Mode::Conversion || chord_.active();
+    }
     bool busy() const { return pendingId_ != 0; }
 
 private:
@@ -145,6 +148,7 @@ private:
     void cancelPending();
     void requestPrediction();
     bool requestLive();
+    void cancelLive();
     void clearLive();
     std::string liveConverted() const;
     bool waitForLive(const Key &key);
