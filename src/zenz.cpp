@@ -533,8 +533,17 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     if (promptLength >= options_.nCtx) {
         return scores;
     }
-    const llama_token eos = llama_vocab_eos(vocab_);
     const int nVocab = llama_vocab_n_tokens(vocab_);
+    // The model ends its output with an end-of-generation token that is not
+    // always the EOS token (zenz-v3 writes token 3): the end counts with all
+    // of them, as in convert().
+    std::vector<llama_token> ends;
+    const llama_token eos = llama_vocab_eos(vocab_);
+    for (llama_token t = 0; t < nVocab; ++t) {
+        if (t == eos || llama_vocab_is_eog(vocab_, t)) {
+            ends.push_back(t);
+        }
+    }
 
     auto *mem = llama_get_memory(ctx_);
     llama_memory_clear(mem, true);
@@ -560,6 +569,22 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
             sum += std::exp(static_cast<double>(logits[t] - maxLogit));
         }
         return logits[token] - maxLogit - static_cast<float>(std::log(sum));
+    };
+    // log P(the output ends here)
+    auto logEnd = [nVocab, &ends](const float *logits) {
+        float maxLogit = logits[0];
+        for (int t = 1; t < nVocab; ++t) {
+            maxLogit = std::max(maxLogit, logits[t]);
+        }
+        double sum = 0.0;
+        for (int t = 0; t < nVocab; ++t) {
+            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+        }
+        double end = 0.0;
+        for (llama_token t : ends) {
+            end += std::exp(static_cast<double>(logits[t] - maxLogit));
+        }
+        return static_cast<float>(std::log(end / sum));
     };
     // Logits after the prompt, shared by every candidate's first token.
     std::vector<float> promptLogits(llama_get_logits_ith(ctx_, promptLength - 1),
@@ -618,14 +643,13 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                 if (first < 0) {
                     continue;
                 }
-                // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(</s> | prompt t0..tn)
+                // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(end | prompt t0..tn)
                 float lp = logSoftmax(promptLogits.data(), ct[0]);
                 for (size_t i = 1; i < ct.size(); ++i) {
                     lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1),
                                      ct[i]);
                 }
-                lp += logSoftmax(
-                    llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1), eos);
+                lp += logEnd(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1));
                 scores[c] = lp;
             }
         }

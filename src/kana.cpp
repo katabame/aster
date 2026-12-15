@@ -148,6 +148,90 @@ bool isIdeograph(char32_t c) {
            (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF) || c == U'々';
 }
 
+// Digits (half or full width) and the separators inside numbers (2,000 8.2).
+bool isNumberChar(char32_t c) {
+    return (c >= U'0' && c <= U'9') || (c >= U'０' && c <= U'９') || c == U'.' || c == U',';
+}
+
+// Kinds of runs that stand for kana: numbers, other ASCII, everything else.
+int runKind(char32_t c) { return isNumberChar(c) ? 0 : isAscii(c) ? 1 : 2; }
+
+// Whether `kana` is how a number reads: a sequence of the words numbers are
+// read with (はっ てん に for 8.2). With `open`, the last word may be
+// unfinished (the number is still being written).
+bool isNumberReading(std::u32string_view kana, bool open) {
+    static constexpr std::u32string_view kWords[] = {
+        U"いち", U"いっ", U"に", U"さん", U"し", U"よん", U"よ", U"ご", U"ろく",
+        U"ろっ", U"なな", U"しち", U"はち", U"はっ", U"きゅう", U"く", U"じゅう",
+        U"じゅっ", U"じっ", U"ひゃく", U"びゃく", U"ぴゃく", U"ひゃっ", U"ぴゃっ",
+        U"せん", U"ぜん", U"まん", U"おく", U"ちょう", U"けい", U"れい", U"ぜろ",
+        U"まる", U"てん",
+    };
+    std::u32string folded(kana);
+    for (char32_t &c : folded) {
+        c = foldKana(c);
+    }
+    const size_t n = folded.size();
+    std::vector<char> reach(n + 1, 0);
+    reach[0] = 1;
+    for (size_t p = 0; p < n; ++p) {
+        if (!reach[p]) {
+            continue;
+        }
+        const std::u32string_view rest = std::u32string_view(folded).substr(p);
+        for (const auto word : kWords) {
+            if (rest.substr(0, word.size()) == word) {
+                reach[p + word.size()] = 1;
+            } else if (open && word.substr(0, rest.size()) == rest) {
+                return true; // the start of a word
+            }
+        }
+    }
+    return reach[n] != 0;
+}
+
+// Whether a word written in Latin letters can start with the kana `first`:
+// the sound of its first letter, or the name of the letter (H is えいち).
+// The model copies words from the context (Linux for へんこう).
+bool latinCanStartWith(char32_t letter, char32_t first) {
+    static constexpr std::u32string_view kStarts[26] = {
+        U"あいうえお",           // a: apple, AI (えーあい)
+        U"ばびぶべぼ",           // b
+        U"かきくけこさしすせそち", // c: cloud, center, chat, C (しー)
+        U"だぢづでど",           // d
+        U"あいうえおゆ",         // e: Excel, eBay (いーべい), Europe
+        U"はひふへほえ",         // f: file (ふぁいる), F (えふ)
+        U"がぎぐげごじ",         // g: Google, Gmail (じーめーる)
+        U"はひふへほえあ",       // h: H (えいち), hour
+        U"あいうえお",           // i: iPhone (あいふぉん)
+        U"じ",                   // j: Java (じゃば), J (じぇー)
+        U"かきくけこな",         // k: K (けー), knife
+        U"らりるれろえ",         // l: Linux, L (える)
+        U"まみむめもえ",         // m: M (えむ)
+        U"なにぬねのえ",         // n: N (えぬ)
+        U"あいうえおわ",         // o: Office, one (わん)
+        U"ぱぴぷぺぽふさし",     // p: PHP (ぴー), photo, psycho
+        U"くきか",               // q: Q (きゅー)
+        U"らりるれろあ",         // r: Ruby, R (あーる)
+        U"さしすせそざじずぜぞえ", // s: S (えす)
+        U"たちつてとし",         // t: theme, think (しんく)
+        U"あうゆ",               // u: update (あっぷでーと), USB (ゆー)
+        U"ばびぶべぼゔ",         // v: V (ぶい)
+        U"わうだ",               // w: Windows (ういんどうず), W (だぶりゅー)
+        U"えざじず",             // x: Xcode (えっくす)
+        U"やゆよいわ",           // y: Y (わい)
+        U"ざじずぜぞ",           // z: Z (ぜっと)
+    };
+    char32_t lower = letter;
+    if (lower >= U'A' && lower <= U'Z') {
+        lower += U'a' - U'A';
+    }
+    if (lower < U'a' || lower > U'z') {
+        return true; // not a letter: no rule
+    }
+    return kStarts[lower - U'a'].find(foldKana(first)) != std::u32string_view::npos;
+}
+
 } // namespace
 
 bool isEmoji(char32_t c) {
@@ -174,10 +258,12 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
             }
             ++i;
         } else {
-            // A run of ASCII or of other characters (kanji, symbols, ...).
+            // A run of numbers, of other ASCII or of other characters
+            // (kanji, symbols, ...).
             const bool ascii = isAscii(c);
+            const int kind = runKind(c);
             size_t j = i;
-            while (j < output.size() && !isLiteral(output[j]) && isAscii(output[j]) == ascii) {
+            while (j < output.size() && !isLiteral(output[j]) && runKind(output[j]) == kind) {
                 ++j;
             }
             const size_t runLength = j - i;
@@ -187,10 +273,21 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
             const size_t maxConsume = runLength == 1 ? 5 : 3 * runLength;
             // Every kanji reads at least one kana: a run of the same kanji
             // repeated (返還与与与与 for へんかん) does not fit. Digits and
-            // symbols may read less (2000 is にせん).
+            // symbols may read less (2000 is にせん), but a number reads as a
+            // number (8.2 is not こう): the model copies numbers from the
+            // context (PHP8.2 for へんこう).
+            const bool number = kind == 0;
             const size_t minConsume = std::max<size_t>(
                 1, static_cast<size_t>(std::count_if(run.begin(), run.end(), isIdeograph)));
             const bool open = !complete && j == output.size();
+            // The first letter of a word in Latin letters (-React: R).
+            char32_t firstLetter = 0;
+            for (char32_t ch : run) {
+                if ((ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z')) {
+                    firstLetter = ch;
+                    break;
+                }
+            }
             for (size_t p = 0; p < n; ++p) {
                 if (!positions[p]) {
                     continue;
@@ -205,11 +302,17 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
                 }
                 // Otherwise the run stands for some kana (e.g. 橋 for はし, or
                 // ICE for あいす). It never swallows punctuation or ASCII the
-                // user typed.
+                // user typed. A word in Latin letters starts with its sound.
+                if (kind == 1 && p < n && !latinCanStartWith(firstLetter, reading[p])) {
+                    continue;
+                }
                 for (size_t k = 1; k <= maxConsume && p + k <= n; ++k) {
                     const char32_t r = reading[p + k - 1];
                     if (isPunctuation(r) || isAscii(r) || r == U' ') {
                         break;
+                    }
+                    if (number && !isNumberReading(reading.substr(p, k), open)) {
+                        continue;
                     }
                     if (k >= minConsume) {
                         next[p + k] = 1;

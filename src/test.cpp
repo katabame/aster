@@ -990,6 +990,21 @@ int main() {
     expect("align-fullwidth-digits", align(U"２０００", U"にせん", true), "yes");
     expect("align-english-prefix", align(U"App", U"Appleの", false), "yes");
     expect("align-space", align(U"New　York", U"New York", true), "yes");
+    // Numbers read as numbers; the model copies them from the context.
+    expect("align-copied-number", align(U"PHP8.2", U"へんこう", true), "no");
+    expect("align-copied-number-partial", align(U"PHP8", U"へんこう", false), "no");
+    expect("align-decimal", align(U"8.2", U"はってんに", true), "yes");
+    expect("align-number-open", align(U"バージョン2", U"ばーじょんにてんいち", false), "yes");
+    expect("align-number-unit", align(U"3.5倍", U"さんてんごばい", true), "yes");
+    expect("align-number-mixed", align(U"１2", U"じゅうに", true), "yes");
+    expect("align-number-word", align(U"５", U"ご", true), "yes");
+    expect("align-number-not-word", align(U"5", U"う", true), "no");
+    // A word in Latin letters starts with its sound or its letter's name.
+    expect("align-copied-word", align(U"Linux", U"へんこう", true), "no");
+    expect("align-copied-word-dash", align(U"-React", U"へんこう", true), "no");
+    expect("align-latin-sound", align(U"Linux", U"りなっくす", true), "yes");
+    expect("align-latin-letter-name", align(U"HTML", U"えいちてぃーえむえる", true), "yes");
+    expect("align-latin-prefix", align(U"Win", U"うぃんどうず", false), "yes");
 
     auto utf8 = [](const std::string &s) {
         switch (aster::checkUtf8(s)) {
