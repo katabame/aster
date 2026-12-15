@@ -338,6 +338,7 @@ void TextService::loadConfig() {
     config_.enableSymbols = s.getBool("EnableSymbols", true);
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
+    config_.chordInput = s.getBool("ChordInput", false);
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;
@@ -567,17 +568,45 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     return S_OK;
 }
 
+namespace {
+
+// The letter key that went up (chorded input types a chord on a release).
+Key releasedKey(WPARAM vk) {
+    if (vk >= 'A' && vk <= 'Z') {
+        return Key::character(static_cast<char>('a' + (vk - 'A')));
+    }
+    return {};
+}
+
+} // namespace
+
 STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM, BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
     }
-    *eaten = toggleKey(wParam) != Toggle::None ? TRUE : FALSE;
+    *eaten = toggleKey(wParam) != Toggle::None ||
+                     (session_ && open_ && session_->wantsRelease(releasedKey(wParam)))
+                 ? TRUE
+                 : FALSE;
     return S_OK;
 }
 
-STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam,
-                                  BOOL *eaten) {
-    return OnTestKeyUp(context, wParam, lParam, eaten);
+STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM, BOOL *eaten) {
+    if (!eaten) {
+        return E_INVALIDARG;
+    }
+    *eaten = toggleKey(wParam) != Toggle::None ? TRUE : FALSE;
+    if (*eaten || !session_ || !open_) {
+        return S_OK;
+    }
+    if (!composition_ && context) {
+        focusContext_ = ComPtr<ITfContext>(context);
+    }
+    if (session_->releaseKey(releasedKey(wParam))) {
+        *eaten = TRUE;
+        requestEdit();
+    }
+    return S_OK;
 }
 
 STDMETHODIMP TextService::OnPreservedKey(ITfContext *, REFGUID, BOOL *eaten) {

@@ -393,6 +393,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableSymbols = *config_.enableSymbols;
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
+    sessionConfig_.chordInput = *config_.chordInput;
     applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");
@@ -467,6 +468,10 @@ void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 
 void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &keyEvent) {
     if (keyEvent.isRelease()) {
+        // Chorded input types a chord when one of its keys goes up.
+        if (state(keyEvent.inputContext())->session.releaseKey(toKey(keyEvent.key()))) {
+            keyEvent.filterAndAccept();
+        }
         return;
     }
     Key key = toKey(keyEvent.key());

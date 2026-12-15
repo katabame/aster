@@ -350,7 +350,25 @@ void setup(TestRunner &t) {
         key(f, u, "Control+j");
         return true;
     });
-    // 18. Keys pass through when nothing is being composed.
+    // 18. Chorded input: K and O pressed together make こ when one comes up.
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("ChordInput", "True");
+        aster->setConfig(config);
+        expect("こ");
+        auto send = [f, u](const char *name, bool release) {
+            FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, Key(name), release))
+                << "key not handled: " << name << (release ? " (release)" : "");
+        };
+        send("k", false);
+        send("o", false);
+        send("o", true);
+        send("k", true);
+        key(f, u, "Return");
+        config.setValueByPath("ChordInput", "False");
+        aster->setConfig(config);
+    }));
+    // 19. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));

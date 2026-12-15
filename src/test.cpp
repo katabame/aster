@@ -6,6 +6,7 @@
 #include "kana.h"
 #include "kanjireadings.h"
 #include "keymap.h"
+#include "chord.h"
 #include "keyshift.h"
 #include "latin.h"
 #include "lattice.h"
@@ -845,6 +846,100 @@ void sessionTests() {
 
 } // namespace
 
+void chordTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    expect("chord-ko", aster::chordRomaji("ok"), "ko");
+    expect("chord-kyo", aster::chordRomaji("oyk"), "kyo");
+    expect("chord-sha", aster::chordRomaji("has"), "sha");
+    expect("chord-tsu", aster::chordRomaji("ust"), "tsu");
+    expect("chord-chi", aster::chordRomaji("ich"), "chi");
+    expect("chord-vowel", aster::chordRomaji("a"), "a");
+    expect("chord-n", aster::chordRomaji("n"), "nn");
+    expect("chord-small-tsu", aster::chordRomaji("utx"), "xtu");
+    expect("chord-consonant", aster::chordRomaji("k"), "k");
+    expect("chord-two-vowels", aster::chordRomaji("aki"), "kai");
+
+    aster::SessionConfig config;
+    config.chordInput = true;
+    auto press = [](aster::Session &session, char c) {
+        return session.processKey(Key::character(c));
+    };
+    auto release = [](aster::Session &session, char c) {
+        return session.releaseKey(Key::character(c));
+    };
+    {
+        // K and O together, then released: こ.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        press(session, 'o');
+        press(session, 'k');
+        expect("chord-session-held", host.view.preeditText(), "");
+        expect("chord-session-release", release(session, 'k') ? "y" : "n", "y");
+        expect("chord-session-ko", host.view.preeditText(), "こ");
+        // The other key goes up later: nothing more.
+        expect("chord-session-second-release", release(session, 'o') ? "y" : "n", "y");
+        expect("chord-session-once", host.view.preeditText(), "こ");
+        // Not held: not ours.
+        expect("chord-session-not-held", release(session, 'o') ? "y" : "n", "n");
+    }
+    {
+        // Rolling over: K+Y+O goes out when Y comes up; U while K and O are
+        // still down is the next chord.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        press(session, 'k');
+        press(session, 'y');
+        press(session, 'o');
+        press(session, 'o'); // the key repeats
+        release(session, 'y');
+        press(session, 'u');
+        release(session, 'k');
+        release(session, 'o');
+        release(session, 'u');
+        expect("chord-session-rollover", host.view.preeditText(), "きょう");
+        // Shift went down before the key came up: still the same key.
+        press(session, 'h');
+        press(session, 'a');
+        release(session, 'A');
+        release(session, 'H');
+        expect("chord-session-shift-release", host.view.preeditText(), "きょうは");
+        // Another key ends the chord first, then converts.
+        press(session, 'n');
+        session.processKey(Key::special(S::Space));
+        expect("chord-session-other-key", backend.submitted.empty()
+                                              ? std::string("none")
+                                              : aster::toU8(backend.submitted.back().kana),
+               "きょうはん");
+        release(session, 'n');
+        expect("chord-session-converting", host.view.preeditText(), "きょうはん");
+    }
+    {
+        // Upper case starts an English word, typed key by key as before.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        session.processKey(Key::character('A', true));
+        press(session, 'p');
+        press(session, 'p');
+        expect("chord-session-english", host.view.preeditText(), "App");
+        expect("chord-session-english-release", release(session, 'p') ? "y" : "n", "n");
+    }
+    {
+        // Off: keys go in as they are pressed; releases are not ours.
+        aster::SessionConfig off;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, off);
+        press(session, 'k');
+        press(session, 'o');
+        expect("chord-off", host.view.preeditText(), "こ");
+        expect("chord-off-release", release(session, 'k') ? "y" : "n", "n");
+    }
+}
+
 void protocolTests() {
     namespace pr = aster::protocol;
     pr::Message submit;
@@ -920,6 +1015,7 @@ void protocolTests() {
 
 int main() {
     sessionTests();
+    chordTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

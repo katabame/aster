@@ -78,7 +78,54 @@ bool Session::wantsKey(const Key &key) const {
     return key.sym == Key::Sym::Char;
 }
 
+bool Session::isChordKey(const Key &key) const {
+    // Letters that make romaji (not those of an English word or a shortcode).
+    return config_.chordInput && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
+           key.ch >= 'a' && key.ch <= 'z' && !composer_.alphaMode() && !shortcodeMode_;
+}
+
+namespace {
+
+// The letter of a released key (Shift may have gone down since it was pressed).
+char releasedLetter(const Key &key) {
+    if (key.sym != Key::Sym::Char || !std::isalpha(static_cast<unsigned char>(key.ch))) {
+        return 0;
+    }
+    return static_cast<char>(std::tolower(static_cast<unsigned char>(key.ch)));
+}
+
+} // namespace
+
+bool Session::wantsRelease(const Key &key) const {
+    const char letter = releasedLetter(key);
+    return letter != 0 && chord_.holds(letter);
+}
+
+bool Session::releaseKey(const Key &key) {
+    if (!wantsRelease(key)) {
+        return false;
+    }
+    typeChord(chord_.release(releasedLetter(key)));
+    return true;
+}
+
+void Session::typeChord(const std::string &romaji) {
+    for (char ch : romaji) {
+        feedKey(Key::character(ch));
+    }
+}
+
 bool Session::processKey(const Key &key) {
+    if (isChordKey(key)) {
+        chord_.press(key.ch);
+        return true;
+    }
+    // Another key ends the chord being pressed: the chord goes first.
+    typeChord(chord_.take());
+    return feedKey(key);
+}
+
+bool Session::feedKey(const Key &key) {
     if (pendingId_ != 0) {
         // A conversion is running in the background.
         if (key.sym == Key::Sym::Escape) {
@@ -114,11 +161,13 @@ void Session::replayQueuedKeys() {
 }
 
 void Session::reset() {
+    chord_.clear();
     commitAll();
     queuedKeys_.clear();
 }
 
 void Session::abandon() {
+    chord_.clear();
     clear();
     queuedKeys_.clear();
     updateUI();
@@ -543,7 +592,8 @@ void Session::insertChar(char ch) {
 
 void Session::tryCorrectKeyShift() {
     keyShiftTyped_.clear();
-    if (!config_.correctKeyShift || typed_.empty() || composer_.alphaMode()) {
+    if (!config_.correctKeyShift || config_.chordInput || typed_.empty() ||
+        composer_.alphaMode()) {
         return;
     }
     // The keys typed must still make the whole composition (no editing since).

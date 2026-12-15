@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chord.h"
 #include "composer.h"
 #include "extras.h"
 #include "key.h"
@@ -32,6 +33,7 @@ struct SessionConfig {
     bool enableSymbols = true;           // symbols and emoticons (ひだり → ←)
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
+    bool chordInput = false;             // romaji keys pressed together: K+O → こ
     bool fullWidthSpace = true;
     Keymap keymap;                       // which key does what while composing
 };
@@ -113,6 +115,11 @@ public:
     bool processKey(const Key &key);
     // Whether processKey would handle the key, without side effects.
     bool wantsKey(const Key &key) const;
+    // Handles a key release (chorded input types a chord when one of its keys
+    // goes up). Returns false when the release is not for the input method.
+    bool releaseKey(const Key &key);
+    // Whether releaseKey would handle the release, without side effects.
+    bool wantsRelease(const Key &key) const;
     // A candidate was clicked (index into the view's candidates).
     void selectCandidate(int index);
     // Commits what is being composed (e.g. focus moves away).
@@ -129,7 +136,10 @@ public:
 private:
     enum class Mode { Input, Conversion };
 
+    bool feedKey(const Key &key);
     bool dispatchKey(const Key &key);
+    bool isChordKey(const Key &key) const;
+    void typeChord(const std::string &romaji);
     void replayQueuedKeys();
     void cancelPending();
     void requestPrediction();
@@ -177,6 +187,7 @@ private:
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it
+    Chord chord_;                // keys held down in chorded input
 
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
