@@ -14,6 +14,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #endif
 
 namespace aster::discord {
@@ -81,6 +83,48 @@ std::string groupDigits(size_t n) {
     return out;
 }
 
+System systemFromOsRelease(std::string_view text) {
+    std::string_view id;
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        if (line.substr(0, 3) != "ID=") {
+            continue;
+        }
+        line.remove_prefix(3);
+        if (line.size() >= 2 && (line.front() == '"' || line.front() == '\'') &&
+            line.back() == line.front()) {
+            line = line.substr(1, line.size() - 2);
+        }
+        id = line;
+    }
+    if (id == "arch") {
+        return {"arch", "Arch"};
+    }
+    if (id == "fedora") {
+        return {"fedora", "Fedora"};
+    }
+    if (id == "ubuntu") {
+        return {"ubuntu", "Ubuntu"};
+    }
+    return {};
+}
+
+System currentSystem() {
+#ifdef _WIN32
+    return {"windows", "Windows"};
+#else
+    for (const char *path : {"/etc/os-release", "/usr/lib/os-release"}) {
+        if (std::ifstream file(path); file) {
+            return systemFromOsRelease(
+                std::string(std::istreambuf_iterator<char>(file), {}));
+        }
+    }
+    return {};
+#endif
+}
+
 std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t nonce) {
     const std::string state = "今日 " + groupDigits(activity.characters) + " 文字・" +
                               groupDigits(activity.conversions) + " 回変換";
@@ -92,8 +136,12 @@ std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t 
         json += ",\"timestamps\":{\"start\":" + std::to_string(activity.start) + "}";
     }
     json += ",\"assets\":{\"large_image\":\"aster\",\"large_text\":" +
-            jsonString("Aster " + activity.version) +
-            "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
+            jsonString("Aster " + activity.version);
+    if (!activity.system.image.empty()) {
+        json += ",\"small_image\":" + jsonString(activity.system.image) +
+                ",\"small_text\":" + jsonString(activity.system.name);
+    }
+    json += "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
             "}},\"nonce\":\"" + std::to_string(nonce) + "\"}";
     return json;
 }
@@ -279,7 +327,7 @@ private:
 };
 
 Presence::Presence(std::string version)
-    : version_(std::move(version)), day_(localDay()), thread_([this] { run(); }) {}
+    : version_(std::move(version)), system_(currentSystem()), day_(localDay()), thread_([this] { run(); }) {}
 
 Presence::~Presence() {
     {
@@ -355,7 +403,7 @@ void Presence::run() {
                 shownSince = static_cast<int64_t>(std::time(nullptr));
             }
             Activity activity{version_, characters_, conversions_,
-                              always_ ? shownSince : activeSince_, typing};
+                              always_ ? shownSince : activeSince_, typing, system_};
             const std::string clientId = clientId_;
             lock.unlock();
             if (!connection.isOpen() && connection.open()) {

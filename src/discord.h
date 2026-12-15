@@ -12,12 +12,26 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace aster::discord {
 
 // The application registered for Aster in the Discord developer portal.
 extern const char *const kDefaultClientId;
+
+// The operating system, shown as a little logo: the name of the art asset and
+// the text over it. Empty when there is no logo for it.
+struct System {
+    std::string image; // "fedora"
+    std::string name;  // "Fedora"
+};
+
+// From the text of an os-release file. Only the distribution itself counts,
+// not what it derives from: another one's logo would be wrong.
+System systemFromOsRelease(std::string_view text);
+// The one Aster runs on.
+System currentSystem();
 
 // What the profile shows.
 struct Activity {
@@ -26,6 +40,7 @@ struct Activity {
     size_t conversions = 0;    // conversions committed today
     int64_t start = 0;         // when this stretch of typing began (Unix time)
     bool typing = true;        // typed lately (or idle, when always shown)
+    System system;
 };
 
 // The JSON of a SET_ACTIVITY command.
@@ -55,6 +70,7 @@ private:
     void rollDay(); // with mutex_ held
 
     const std::string version_;
+    const System system_;
     std::mutex mutex_;
     std::condition_variable wake_;
     bool stop_ = false;

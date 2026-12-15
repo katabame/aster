@@ -1081,6 +1081,24 @@ void discordTests() {
            "\"start\":1700000000},\"assets\":{\"large_image\":\"aster\",\"large_text\":"
            "\"Aster 0.7.0\"},\"buttons\":[{\"label\":\"GitHub\",\"url\":"
            "\"https://github.com/katabame/aster\"}]}},\"nonce\":\"7\"}");
+    activity.system = {"fedora", "Fedora"};
+    expect("discord-command-system",
+           aster::discord::setActivityCommand(activity, 42, 7)
+                       .find("\"large_text\":\"Aster 0.7.0\",\"small_image\":\"fedora\","
+                             "\"small_text\":\"Fedora\"},\"buttons\"") != std::string::npos
+               ? "y"
+               : "n",
+           "y");
+    auto system = [](const char *text) {
+        const auto s = aster::discord::systemFromOsRelease(text);
+        return s.image + "/" + s.name;
+    };
+    expect("discord-system-fedora", system("NAME=\"Fedora Linux\"\nVERSION_ID=45\nID=fedora\n"),
+           "fedora/Fedora");
+    expect("discord-system-arch", system("ID=arch"), "arch/Arch");
+    expect("discord-system-quoted", system("ID=\"ubuntu\"\nID_LIKE=debian\n"), "ubuntu/Ubuntu");
+    expect("discord-system-derived", system("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), "/");
+    expect("discord-system-none", system(""), "/");
 
     {
         // What the session counts: characters committed, and conversions.
