@@ -235,6 +235,134 @@ bool Settings::getBool(const std::string &key, bool fallback) const {
     return fallback;
 }
 
+namespace {
+
+std::string lowerAscii(std::string_view text) {
+    std::string result(text);
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return result;
+}
+
+std::optional<std::vector<unsigned>> hotkeyVks(const std::string &name) {
+    using V = std::vector<unsigned>;
+    static const std::map<std::string, V> names = {
+        {"zenkaku_hankaku", {VK_KANJI, 0xF3, 0xF4}},
+        {"hankaku", {VK_KANJI, 0xF3, 0xF4}},
+        {"zenkaku", {VK_KANJI, 0xF3, 0xF4}},
+        {"kanji", {VK_KANJI, 0xF3, 0xF4}},
+        {"henkan", {VK_CONVERT}},
+        {"henkan_mode", {VK_CONVERT}},
+        {"muhenkan", {VK_NONCONVERT}},
+        {"hiragana_katakana", {0xF2, VK_KANA}},
+        {"eisu_toggle", {0xF0, VK_CAPITAL}},
+        {"caps_lock", {VK_CAPITAL}},
+        {"ime_on", {0x16}},
+        {"ime_off", {0x1A}},
+        {"space", {VK_SPACE}},
+        {"tab", {VK_TAB}},
+        {"return", {VK_RETURN}},
+        {"enter", {VK_RETURN}},
+        {"escape", {VK_ESCAPE}},
+        {"esc", {VK_ESCAPE}},
+        {"grave", {VK_OEM_3}},
+        {"`", {VK_OEM_3}},
+        {"comma", {VK_OEM_COMMA}},
+        {",", {VK_OEM_COMMA}},
+        {"period", {VK_OEM_PERIOD}},
+        {".", {VK_OEM_PERIOD}},
+        {"minus", {VK_OEM_MINUS}},
+        {"-", {VK_OEM_MINUS}},
+        {"semicolon", {VK_OEM_1}},
+        {";", {VK_OEM_1}},
+        {"slash", {VK_OEM_2}},
+        {"/", {VK_OEM_2}},
+    };
+    if (const auto it = names.find(name); it != names.end()) {
+        return it->second;
+    }
+    if (name.size() == 1 && std::isalnum(static_cast<unsigned char>(name[0]))) {
+        return V{static_cast<unsigned>(std::toupper(static_cast<unsigned char>(name[0])))};
+    }
+    if (name.size() >= 2 && name[0] == 'f') {
+        char *end = nullptr;
+        const long n = std::strtol(name.c_str() + 1, &end, 10);
+        if (end && *end == '\0' && n >= 1 && n <= 24) {
+            return V{static_cast<unsigned>(VK_F1 + n - 1)};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Hotkey> parseHotkey(std::string_view text) {
+    Hotkey key;
+    while (true) {
+        const size_t plus = text.find('+');
+        if (plus == std::string_view::npos || plus + 1 == text.size()) {
+            break;
+        }
+        const std::string modifier = lowerAscii(text.substr(0, plus));
+        if (modifier == "control" || modifier == "ctrl") {
+            key.ctrl = true;
+        } else if (modifier == "shift") {
+            key.shift = true;
+        } else if (modifier == "alt") {
+            key.alt = true;
+        } else {
+            return std::nullopt;
+        }
+        text.remove_prefix(plus + 1);
+    }
+    auto vks = hotkeyVks(lowerAscii(text));
+    if (!vks) {
+        return std::nullopt;
+    }
+    key.vks = std::move(*vks);
+    key.anyModifiers = !key.ctrl && !key.shift && !key.alt;
+    return key;
+}
+
+} // namespace
+
+std::vector<Hotkey> parseHotkeys(std::string_view text, std::vector<std::string> *unknown) {
+    std::vector<Hotkey> result;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        const size_t start = text.find_first_not_of(" \t,", pos);
+        if (start == std::string_view::npos) {
+            break;
+        }
+        size_t end = start;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\t' &&
+               !(text[end] == ',' && end > start && text[end - 1] != '+')) {
+            ++end;
+        }
+        const std::string_view word = text.substr(start, end - start);
+        if (lowerAscii(word) == "none") {
+            // no key
+        } else if (auto key = parseHotkey(word)) {
+            result.push_back(std::move(*key));
+        } else if (unknown) {
+            unknown->emplace_back(word);
+        }
+        pos = end;
+    }
+    return result;
+}
+
+bool matchHotkey(const std::vector<Hotkey> &keys, unsigned vk, bool ctrl, bool shift, bool alt) {
+    for (const auto &key : keys) {
+        if (std::find(key.vks.begin(), key.vks.end(), vk) == key.vks.end()) {
+            continue;
+        }
+        if (key.anyModifiers ||
+            (key.ctrl == ctrl && key.shift == shift && key.alt == alt)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void log(const wchar_t *name, const std::string &message) {
     const std::wstring dir = localDirectory();
     CreateDirectoryW(dir.c_str(), nullptr);

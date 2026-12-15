@@ -331,7 +331,26 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(false) << "← not among the candidates for ひだり";
         return true;
     });
-    // 17. Keys pass through when nothing is being composed.
+    // 17. Keys set in the configuration (Control+k converts, Control+j
+    //     commits).
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("Keys/Convert/0", "space");
+        config.setValueByPath("Keys/Convert/1", "Control+k");
+        config.setValueByPath("Keys/Commit/0", "Return");
+        config.setValueByPath("Keys/Commit/1", "Control+j");
+        aster->setConfig(config);
+        typeString(f, u, "nihongo");
+        key(f, u, "Control+k");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all && all->totalSize() > 0) << "Control+k did not convert";
+        expect(all->candidateFromAll(0).text().toString().c_str());
+        key(f, u, "Control+j");
+        return true;
+    });
+    // 18. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));

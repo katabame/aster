@@ -30,10 +30,6 @@ char printableAscii(const Key &key) {
     return key.ch;
 }
 
-bool isCtrl(const Key &key, char letter) {
-    return key.ctrl && !key.alt && key.sym == Key::Sym::Char && key.ch == letter;
-}
-
 } // namespace
 
 std::string SessionView::preeditText() const {
@@ -465,7 +461,6 @@ void Session::acceptCompletion(int index) {
 }
 
 bool Session::handleCompletionSelectKey(const Key &key) {
-    using S = Key::Sym;
     const int total = static_cast<int>(completions_.size());
     if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
         if (ch - '1' < total) {
@@ -473,33 +468,26 @@ bool Session::handleCompletionSelectKey(const Key &key) {
             return true;
         }
     }
-    if (!hasModifier(key)) {
-        switch (key.sym) {
-        case S::Tab:
-        case S::Down:
-        case S::Space:
-            if (key.shift && key.sym == S::Tab) {
-                completionSelected_ = (completionSelected_ + total - 1) % total;
-            } else {
-                completionSelected_ = (completionSelected_ + 1) % total;
-            }
-            updateUI();
-            return true;
-        case S::Up:
-            completionSelected_ = (completionSelected_ + total - 1) % total;
-            updateUI();
-            return true;
-        case S::Return:
-            acceptCompletion(completionSelected_);
-            return true;
-        case S::Escape:
-        case S::BackSpace:
-            completionSelected_ = -1; // back to what was typed
-            updateUI();
-            return true;
-        default:
-            break;
-        }
+    using A = KeyAction;
+    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(A::Convert)) {
+    case A::NextCandidate:
+        completionSelected_ = (completionSelected_ + 1) % total;
+        updateUI();
+        return true;
+    case A::PrevCandidate:
+        completionSelected_ = (completionSelected_ + total - 1) % total;
+        updateUI();
+        return true;
+    case A::Commit:
+        acceptCompletion(completionSelected_);
+        return true;
+    case A::Cancel:
+    case A::Backspace:
+        completionSelected_ = -1; // back to what was typed
+        updateUI();
+        return true;
+    default:
+        break;
     }
     // Anything else takes the completion and then does what it does.
     acceptCompletion(completionSelected_);
@@ -595,10 +583,6 @@ bool Session::handleInputKey(const Key &key) {
         return false;
     }
 
-    if (char ch = printableAscii(key)) {
-        insertChar(ch);
-        return true;
-    }
     if (c.alphaMode() && key.sym == S::Space && !hasModifier(key)) {
         if (key.shift) {
             c.insertLiteral(U" "); // Shift+Space: a space inside English text
@@ -609,37 +593,25 @@ bool Session::handleInputKey(const Key &key) {
         updateUI();
         return true;
     }
-    if (hasModifier(key)) {
-        // Emacs-like shortcuts that are common in IMEs.
-        if (key.ctrl && !key.alt && key.sym == S::Char) {
-            switch (key.ch) {
-            case 'h': c.backspace(); break;
-            case 'a': c.moveHome(); break;
-            case 'e': c.moveEnd(); break;
-            case 'b': c.moveLeft(); break;
-            case 'f': c.moveRight(); break;
-            case 'm': commitAll(); return true;
-            default: return true;
-            }
-            if (c.empty()) {
-                clear();
-            }
-            updateUI();
-        }
-        return true;
-    }
 
-    switch (key.sym) {
-    case S::BackSpace: c.backspace(); break;
-    case S::Delete: c.del(); break;
-    case S::Left: c.moveLeft(); break;
-    case S::Right: c.moveRight(); break;
-    case S::Home: c.moveHome(); break;
-    case S::End: c.moveEnd(); break;
-    case S::Escape: clear(); break;
-    case S::Return: commitAll(); return true;
-    case S::Tab:
-    case S::Down:
+    using A = KeyAction;
+    const auto action = config_.keymap.lookup(key, KeyState::Input);
+    if (!action) {
+        if (char ch = printableAscii(key)) {
+            insertChar(ch);
+        }
+        return true; // swallow other keys while composing
+    }
+    switch (*action) {
+    case A::Backspace: c.backspace(); break;
+    case A::Delete: c.del(); break;
+    case A::Left: c.moveLeft(); break;
+    case A::Right: c.moveRight(); break;
+    case A::Home: c.moveHome(); break;
+    case A::End: c.moveEnd(); break;
+    case A::Cancel: clear(); break;
+    case A::Commit: commitAll(); return true;
+    case A::Predict:
         if (!completions_.empty()) {
             completionSelected_ = 0;
             updateUI();
@@ -661,17 +633,16 @@ bool Session::handleInputKey(const Key &key) {
         tryCorrectKeyShift();
         startConversion(c.kana().size());
         return true;
-    case S::Space:
-    case S::Henkan:
+    case A::Convert:
         c.flush();
         tryCorrectKeyShift();
         startConversion(c.kana().size());
         return true;
-    case S::F6: selectVariant(0); return true;
-    case S::F7: selectVariant(1); return true;
-    case S::F8: selectVariant(2); return true;
-    case S::F9: selectVariant(3); return true;
-    default: return true; // swallow other keys while composing
+    case A::Hiragana: selectVariant(0); return true;
+    case A::Katakana: selectVariant(1); return true;
+    case A::HalfKatakana: selectVariant(2); return true;
+    case A::FullAlpha: selectVariant(3); return true;
+    default: return true;
     }
     if (c.empty()) {
         clear();
@@ -681,7 +652,6 @@ bool Session::handleInputKey(const Key &key) {
 }
 
 bool Session::handleConversionKey(const Key &key) {
-    using S = Key::Sym;
     const int total = static_cast<int>(candidates_.size());
     const int pageSize = std::max(config_.pageSize, 1);
     const size_t kanaLength = composer_.kana().size();
@@ -695,11 +665,23 @@ bool Session::handleConversionKey(const Key &key) {
         }
     }
 
-    if (key.shift && !hasModifier(key) && (key.sym == S::Left || key.sym == S::Right)) {
+    using A = KeyAction;
+    const auto action = config_.keymap.lookup(key, KeyState::Conversion);
+    if (!action) {
+        if (char ch = printableAscii(key)) {
+            // Typing during conversion: commit everything, then start new input.
+            commitAll();
+            insertChar(ch);
+        }
+        return true;
+    }
+    switch (*action) {
+    case A::Shrink:
+    case A::Expand: {
         size_t length = convLength_;
-        if (key.sym == S::Left && length > 1) {
+        if (*action == A::Shrink && length > 1) {
             --length;
-        } else if (key.sym == S::Right && length < kanaLength) {
+        } else if (*action == A::Expand && length < kanaLength) {
             ++length;
         }
         if (length != convLength_) {
@@ -707,76 +689,55 @@ bool Session::handleConversionKey(const Key &key) {
         }
         return true;
     }
-
-    switch (key.sym) {
-    case S::Space:
-    case S::Henkan:
-    case S::Down:
-    case S::Tab:
+    case A::NextCandidate:
         if (total > 0) {
-            if (key.shift && key.sym != S::Down) {
-                selected_ = (selected_ + total - 1) % total;
-            } else {
-                selected_ = (selected_ + 1) % total;
-            }
+            selected_ = (selected_ + 1) % total;
         }
         updateUI();
         return true;
-    case S::Up:
+    case A::PrevCandidate:
         if (total > 0) {
             selected_ = (selected_ + total - 1) % total;
         }
         updateUI();
         return true;
-    case S::PageDown:
+    case A::NextPage:
         if (total > 0) {
             selected_ = std::min(total - 1, (selected_ / pageSize + 1) * pageSize);
         }
         updateUI();
         return true;
-    case S::PageUp:
+    case A::PrevPage:
         if (total > 0) {
             selected_ = std::max(0, (selected_ / pageSize - 1) * pageSize);
         }
         updateUI();
         return true;
-    case S::Return:
+    case A::Commit:
         commitSelected(true);
         return true;
-    case S::Escape:
-    case S::BackSpace:
+    case A::Cancel:
+    case A::Backspace:
         mode_ = Mode::Input;
         candidates_.clear();
         updateUI();
         return true;
-    case S::Left:
-    case S::Right:
+    case A::Left:
+    case A::Right:
         mode_ = Mode::Input;
         candidates_.clear();
-        if (key.sym == S::Left) {
+        if (*action == A::Left) {
             composer_.moveEnd();
             composer_.moveLeft();
         }
         updateUI();
         return true;
-    case S::F6: selectVariant(0); return true;
-    case S::F7: selectVariant(1); return true;
-    case S::F8: selectVariant(2); return true;
-    case S::F9: selectVariant(3); return true;
-    default:
-        break;
+    case A::Hiragana: selectVariant(0); return true;
+    case A::Katakana: selectVariant(1); return true;
+    case A::HalfKatakana: selectVariant(2); return true;
+    case A::FullAlpha: selectVariant(3); return true;
+    default: return true;
     }
-
-    if (char ch = printableAscii(key)) {
-        // Typing during conversion: commit everything, then start new input.
-        commitAll();
-        insertChar(ch);
-        return true;
-    }
-    if (isCtrl(key, 'm')) {
-        commitSelected(true);
-    }
-    return true;
 }
 
 void Session::startConversion(size_t length, bool useModel) {

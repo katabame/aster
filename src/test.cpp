@@ -5,6 +5,7 @@
 #include "extras.h"
 #include "kana.h"
 #include "kanjireadings.h"
+#include "keymap.h"
 #include "keyshift.h"
 #include "lattice.h"
 #include "worker.h"
@@ -373,6 +374,90 @@ void sessionTests() {
         typeKeys(plain, "lupijs");
         plain.processKey(Key::special(S::Space));
         expect("keyshift-off", aster::toU8(backend2.submitted.back().kana), "ぅぴjs");
+    }
+
+    {
+        // Key names and the keymap.
+        auto name = [](std::string_view text) {
+            auto b = aster::parseKeyBinding(text);
+            if (!b) return std::string("(none)");
+            std::string out;
+            if (b->ctrl) out += "C-";
+            if (b->alt) out += "A-";
+            if (b->shift) out += "S-";
+            out += b->sym == S::Char ? std::string(1, b->ch) : std::to_string(static_cast<int>(b->sym));
+            return out;
+        };
+        expect("keyname-ctrl", name("Control+j"), "C-j");
+        expect("keyname-ctrl-upper", name("Ctrl+J"), "C-S-j");
+        expect("keyname-shift-tab", name("Shift+Tab"), name("ISO_Left_Tab"));
+        expect("keyname-case", name("SPACE"), name("space"));
+        expect("keyname-symbol", name("Control+comma"), "C-,");
+        expect("keyname-plus", name("Control++"), "C-+");
+        expect("keyname-unknown", name("Hyperspace"), "(none)");
+        expect("keyname-bad-modifier", name("Foo+a"), "(none)");
+        std::vector<std::string> unknown;
+        auto list = aster::parseKeyBindings("Control+j, Control+, nope Return", &unknown);
+        expect("keylist-size", std::to_string(list.size()), "3");
+        expect("keylist-unknown", unknown.size() == 1 ? unknown[0] : "?", "nope");
+
+        using A = aster::KeyAction;
+        using KS = aster::KeyState;
+        const aster::Keymap defaults;
+        auto action = [&](const aster::Keymap &map, const Key &key, KS state) {
+            auto a = map.lookup(key, state);
+            return a ? std::string(aster::keyActions()[static_cast<size_t>(*a)].name) : "(none)";
+        };
+        Key ctrlH = Key::character('h');
+        ctrlH.ctrl = true;
+        expect("keymap-default-convert", action(defaults, Key::special(S::Space), KS::Input),
+               "Convert");
+        expect("keymap-default-next", action(defaults, Key::special(S::Space), KS::Conversion),
+               "NextCandidate");
+        expect("keymap-default-prev", action(defaults, Key::special(S::Space, true), KS::Conversion),
+               "PrevCandidate");
+        expect("keymap-shift-ignored", action(defaults, Key::special(S::Return, true), KS::Input),
+               "Commit");
+        expect("keymap-shrink", action(defaults, Key::special(S::Left, true), KS::Conversion),
+               "Shrink");
+        expect("keymap-ctrl-h", action(defaults, ctrlH, KS::Input), "Backspace");
+        expect("keymap-char", action(defaults, Key::character('a'), KS::Input), "(none)");
+
+        // A session with other keys: Ctrl+J converts and moves to the next
+        // candidate, Ctrl+K back, Ctrl+L commits; Space only converts.
+        aster::SessionConfig custom = config;
+        auto keys = [](const char *text) { return aster::parseKeyBindings(text); };
+        custom.keymap.set(A::Convert, keys("space Control+j"));
+        custom.keymap.set(A::NextCandidate, keys("Control+j"));
+        custom.keymap.set(A::PrevCandidate, keys("Control+k"));
+        custom.keymap.set(A::Commit, keys("Control+l"));
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, custom);
+        auto ctrl = [](char c) {
+            Key key = Key::character(c);
+            key.ctrl = true;
+            return key;
+        };
+        typeKeys(session, "kami");
+        session.processKey(ctrl('j'));
+        expect("custom-convert", std::to_string(backend.submitted.size()), "1");
+        auto result = resultFor(backend.submitted.back(), {"紙", "神", "髪"});
+        session.onResult(result);
+        session.processKey(ctrl('j'));
+        session.processKey(ctrl('j'));
+        session.processKey(ctrl('k'));
+        expect("custom-selected", std::to_string(host.view.selected), "1");
+        session.processKey(Key::special(S::Space)); // no longer moves
+        expect("custom-space-unbound", std::to_string(host.view.selected), "1");
+        session.processKey(Key::special(S::Return)); // no longer commits
+        expect("custom-return-unbound", host.committed, "");
+        session.processKey(ctrl('l'));
+        expect("custom-commit", host.committed, "神");
+        // A letter bound to an action does it instead of typing.
+        custom.keymap.set(A::Cancel, keys("Escape q"));
+        typeKeys(session, "kaq");
+        expect("custom-letter", host.view.preeditText(), "");
     }
 
     {

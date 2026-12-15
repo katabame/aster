@@ -1,5 +1,6 @@
 #pragma once
 
+#include "keymap.h"
 #include "localbackend.h"
 #include "meanings.h"
 #include "shortcodes.h"
@@ -26,6 +27,61 @@
 #include <vector>
 
 namespace aster {
+
+// The keys of an action, as Fcitx keys.
+inline fcitx::KeyList defaultKeys(KeyAction action) {
+    return fcitx::Key::keyListFromString(keyActions()[static_cast<size_t>(action)].defaults);
+}
+inline std::string keyActionDescription(KeyAction action) {
+    return keyActions()[static_cast<size_t>(action)].description;
+}
+inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
+    return fcitx::KeyListConstrain(fcitx::KeyConstrainFlag::AllowModifierLess);
+}
+
+// Which key does what while composing (the "Keys" group of aster.conf).
+FCITX_CONFIGURATION(
+    AsterKeyConfig,
+    fcitx::KeyListOption convert{this, "Convert", keyActionDescription(KeyAction::Convert),
+                              defaultKeys(KeyAction::Convert), keyConstrain()};
+    fcitx::KeyListOption predict{this, "Predict", keyActionDescription(KeyAction::Predict),
+                              defaultKeys(KeyAction::Predict), keyConstrain()};
+    fcitx::KeyListOption commit{this, "Commit", keyActionDescription(KeyAction::Commit),
+                              defaultKeys(KeyAction::Commit), keyConstrain()};
+    fcitx::KeyListOption cancel{this, "Cancel", keyActionDescription(KeyAction::Cancel),
+                              defaultKeys(KeyAction::Cancel), keyConstrain()};
+    fcitx::KeyListOption backspace{this, "Backspace", keyActionDescription(KeyAction::Backspace),
+                              defaultKeys(KeyAction::Backspace), keyConstrain()};
+    fcitx::KeyListOption del{this, "Delete", keyActionDescription(KeyAction::Delete),
+                              defaultKeys(KeyAction::Delete), keyConstrain()};
+    fcitx::KeyListOption left{this, "Left", keyActionDescription(KeyAction::Left),
+                              defaultKeys(KeyAction::Left), keyConstrain()};
+    fcitx::KeyListOption right{this, "Right", keyActionDescription(KeyAction::Right),
+                              defaultKeys(KeyAction::Right), keyConstrain()};
+    fcitx::KeyListOption home{this, "Home", keyActionDescription(KeyAction::Home),
+                              defaultKeys(KeyAction::Home), keyConstrain()};
+    fcitx::KeyListOption end{this, "End", keyActionDescription(KeyAction::End),
+                              defaultKeys(KeyAction::End), keyConstrain()};
+    fcitx::KeyListOption nextCandidate{this, "NextCandidate", keyActionDescription(KeyAction::NextCandidate),
+                              defaultKeys(KeyAction::NextCandidate), keyConstrain()};
+    fcitx::KeyListOption prevCandidate{this, "PrevCandidate", keyActionDescription(KeyAction::PrevCandidate),
+                              defaultKeys(KeyAction::PrevCandidate), keyConstrain()};
+    fcitx::KeyListOption nextPage{this, "NextPage", keyActionDescription(KeyAction::NextPage),
+                              defaultKeys(KeyAction::NextPage), keyConstrain()};
+    fcitx::KeyListOption prevPage{this, "PrevPage", keyActionDescription(KeyAction::PrevPage),
+                              defaultKeys(KeyAction::PrevPage), keyConstrain()};
+    fcitx::KeyListOption shrink{this, "Shrink", keyActionDescription(KeyAction::Shrink),
+                              defaultKeys(KeyAction::Shrink), keyConstrain()};
+    fcitx::KeyListOption expand{this, "Expand", keyActionDescription(KeyAction::Expand),
+                              defaultKeys(KeyAction::Expand), keyConstrain()};
+    fcitx::KeyListOption hiragana{this, "Hiragana", keyActionDescription(KeyAction::Hiragana),
+                              defaultKeys(KeyAction::Hiragana), keyConstrain()};
+    fcitx::KeyListOption katakana{this, "Katakana", keyActionDescription(KeyAction::Katakana),
+                              defaultKeys(KeyAction::Katakana), keyConstrain()};
+    fcitx::KeyListOption halfKatakana{this, "HalfKatakana", keyActionDescription(KeyAction::HalfKatakana),
+                              defaultKeys(KeyAction::HalfKatakana), keyConstrain()};
+    fcitx::KeyListOption fullAlpha{this, "FullAlpha", keyActionDescription(KeyAction::FullAlpha),
+                              defaultKeys(KeyAction::FullAlpha), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -68,7 +124,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> checkForUpdates{
         this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
-                                       "Insert full-width space", true};);
+                                       "Insert full-width space", true};
+    fcitx::Option<AsterKeyConfig> keys{this, "Keys", "Keys"};);
 
 class AsterEngine;
 
@@ -128,6 +185,7 @@ public:
 private:
     void onResult(ConversionResult result);
     void applyConfig();
+    void applyKeys();
     std::string resolveDataFile(const std::string &configured, const char *env,
                                 const std::string &fileName) const;
 

@@ -24,12 +24,6 @@ constexpr LONG kContextLength = 40;
 constexpr LONG kModeNative = 0x0001 | 0x0008 | 0x0010;
 constexpr LONG kModeAlphanumeric = 0x0000;
 
-// Japanese keyboard keys (not all are named in older headers).
-constexpr WPARAM kVkImeOn = 0x16;
-constexpr WPARAM kVkImeOff = 0x1A;
-constexpr WPARAM kVkOemAuto = 0xF3; // 半角/全角
-constexpr WPARAM kVkOemEnlw = 0xF4; // 半角/全角
-
 class EditSession final : public ITfEditSession {
 public:
     explicit EditSession(std::function<HRESULT(TfEditCookie)> body) : body_(std::move(body)) {
@@ -344,6 +338,19 @@ void TextService::loadConfig() {
     config_.enableSymbols = s.getBool("EnableSymbols", true);
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
+
+    // Keys: Key<action>=Control+j Return ... ("none": no key).
+    std::vector<std::string> unknown;
+    for (const auto &action : keyActions()) {
+        const std::string value = s.get(std::string("Key") + action.name, action.defaults);
+        config_.keymap.set(action.action, parseKeyBindings(value, &unknown));
+    }
+    toggleKeys_ = parseHotkeys(s.get("KeyToggle", "Zenkaku_Hankaku Alt+grave"), &unknown);
+    onKeys_ = parseHotkeys(s.get("KeyOn", "Ime_On"), &unknown);
+    offKeys_ = parseHotkeys(s.get("KeyOff", "Ime_Off"), &unknown);
+    for (const auto &name : unknown) {
+        log(L"tip", "config.ini: unknown key " + name);
+    }
 }
 
 // Results from the server ----------------------------------------------------
@@ -408,21 +415,20 @@ void TextService::onCandidateClicked(int index) {
 // Keys -----------------------------------------------------------------------
 
 TextService::Toggle TextService::toggleKey(WPARAM vk) const {
-    switch (vk) {
-    case VK_KANJI:
-    case kVkOemAuto:
-    case kVkOemEnlw:
+    const bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
+    const bool shift = GetKeyState(VK_SHIFT) & 0x8000;
+    const bool alt = GetKeyState(VK_MENU) & 0x8000;
+    const auto key = static_cast<unsigned>(vk);
+    if (matchHotkey(toggleKeys_, key, ctrl, shift, alt)) {
         return Toggle::Toggle; // 半角/全角 (Alt+` on US keyboards)
-    case kVkImeOn:
-        return Toggle::Open;
-    case kVkImeOff:
-        return Toggle::Close;
-    case VK_OEM_3:
-        // Alt+` toggles on US keyboards.
-        return (GetKeyState(VK_MENU) & 0x8000) ? Toggle::Toggle : Toggle::None;
-    default:
-        return Toggle::None;
     }
+    if (matchHotkey(onKeys_, key, ctrl, shift, alt)) {
+        return Toggle::Open;
+    }
+    if (matchHotkey(offKeys_, key, ctrl, shift, alt)) {
+        return Toggle::Close;
+    }
+    return Toggle::None;
 }
 
 std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {

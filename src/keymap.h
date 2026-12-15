@@ -1,0 +1,96 @@
+#pragma once
+
+#include "key.h"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace aster {
+
+// What a key does while composing. Some actions do something in both states
+// (Commit commits the hiragana while typing and the candidate while
+// converting).
+enum class KeyAction {
+    Convert,       // typing: convert
+    Predict,       // typing: choose a prediction or completion
+    Commit,        // commit (typing: as hiragana; converting: the candidate)
+    Cancel,        // typing: drop the input; converting: back to typing
+    Backspace,     // typing: delete left; converting: back to typing
+    Delete,        // typing: delete right
+    Left,          // typing: caret left; converting: back to typing
+    Right,         // typing: caret right; converting: back to typing
+    Home,          // typing: caret to the start
+    End,           // typing: caret to the end
+    NextCandidate, // converting: next candidate
+    PrevCandidate, // converting: previous candidate
+    NextPage,      // converting: next page of candidates
+    PrevPage,      // converting: previous page
+    Shrink,        // converting: one character less
+    Expand,        // converting: one character more
+    Hiragana,      // ひらがな
+    Katakana,      // カタカナ
+    HalfKatakana,  // 半角カナ
+    FullAlpha,     // 全角英数
+};
+
+enum class KeyState { Input, Conversion };
+
+struct KeyActionInfo {
+    KeyAction action;
+    const char *name;        // the setting is "Key" + name (KeyConvert)
+    const char *defaults;    // default keys (Fcitx key names)
+    const char *description; // for the Fcitx configuration tool
+    bool input;              // used while typing
+    bool conversion;         // used while converting (and choosing completions)
+};
+
+constexpr size_t kKeyActionCount = 20;
+
+// All actions, in the order they are looked up.
+const std::array<KeyActionInfo, kKeyActionCount> &keyActions();
+
+// One key with its modifiers.
+struct KeyBinding {
+    Key::Sym sym = Key::Sym::Other;
+    char ch = 0; // for Sym::Char: lower case for letters
+    bool shift = false;
+    bool ctrl = false;
+    bool alt = false;
+
+    bool operator==(const KeyBinding &) const = default;
+};
+
+// The binding a key press matches.
+KeyBinding bindingOf(const Key &key);
+
+// Parses a key such as "Control+j", "Shift+Tab", "space" or "F7" (the names
+// Fcitx uses; case does not matter, and Ctrl, Enter, Esc and PageUp are
+// accepted too). nullopt for a key the input method does not know.
+std::optional<KeyBinding> parseKeyBinding(std::string_view text);
+
+// Parses keys separated by spaces or commas ("none" is no key). Unknown keys
+// are left out and returned in `unknown`.
+std::vector<KeyBinding> parseKeyBindings(std::string_view text,
+                                         std::vector<std::string> *unknown = nullptr);
+
+// Which key does what.
+class Keymap {
+public:
+    Keymap(); // the default keys
+
+    void set(KeyAction action, std::vector<KeyBinding> keys);
+    const std::vector<KeyBinding> &keys(KeyAction action) const;
+
+    // The action of a key in a state. A key with Shift that is not bound
+    // does what the key without Shift does (Shift+Return commits), except for
+    // characters.
+    std::optional<KeyAction> lookup(const Key &key, KeyState state) const;
+
+private:
+    std::array<std::vector<KeyBinding>, kKeyActionCount> keys_;
+};
+
+} // namespace aster

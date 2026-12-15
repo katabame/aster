@@ -124,6 +124,53 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 変換中 | Esc / BS | 変換を取り消して入力に戻る |
 | 変換中 | 文字キー | 確定してから入力を続ける |
 
+キーの割り当ては下の「キーの割り当て」で変えられます（表は既定の割り当て）。
+
+### キーの割り当て
+
+Linux では `fcitx5-configtool` の Aster の設定の「Keys」で、操作ごとにキーを設定します（`~/.config/fcitx5/conf/aster.conf` の `[Keys/Convert]` などの節にも書けます）。Aster のオン/オフは Fcitx5 本体の「グローバルオプション」→「ホットキー」で設定します。
+
+Windows では `%APPDATA%\Aster\config.ini` に `Key` + 操作名で書きます。キーは空白で区切り、`none` でその操作のキーをなくします。書かない操作は既定のままです。
+
+```ini
+[Aster]
+; Ctrl+J / Ctrl+K で候補を移動し、Ctrl+L でも確定する
+KeyNextCandidate=space Henkan Tab Down Control+j
+KeyPrevCandidate=Shift+space Shift+Henkan Shift+Tab Up Control+k
+KeyCommit=Return Control+m Control+l
+; オン/オフ（Windows だけ）。Ctrl+Space でも切り替える
+KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
+```
+
+キーは Fcitx5 と同じ名前で書きます（大文字と小文字は区別しません）。修飾キーは `Control+`（`Ctrl+`）、`Shift+`、`Alt+` です。キーの名前は次のとおりです。
+
+- `space`、`Return`、`BackSpace`、`Delete`、`Tab`、`Escape`
+- `Left`、`Right`、`Up`、`Down`、`Home`、`End`、`Page_Up`、`Page_Down`
+- `Henkan`、`F6`〜`F9`
+- 英数字、記号（`comma`、`period`、`grave` などの名前でも書けます）
+
+修飾キーのない文字キーを割り当てると、そのキーでは文字を入力できなくなります。
+
+| 操作 | 既定のキー | 動作 |
+|---|---|---|
+| `Convert` | space Henkan | 入力中: 変換 |
+| `Predict` | Tab Down | 入力中: 予測候補・補完候補を選ぶ |
+| `Commit` | Return Control+m | 確定（入力中はひらがなのまま） |
+| `Cancel` | Escape | 入力中: 入力を破棄、変換中: 入力に戻る |
+| `Backspace` | BackSpace Control+h | 入力中: 1 文字削除、変換中: 入力に戻る |
+| `Delete` | Delete | 入力中: カーソルの右を削除 |
+| `Left` / `Right` | Left Control+b / Right Control+f | 入力中: カーソル移動、変換中: 入力に戻る |
+| `Home` / `End` | Home Control+a / End Control+e | 入力中: 先頭 / 末尾へ |
+| `NextCandidate` | space Henkan Tab Down | 変換中: 次の候補 |
+| `PrevCandidate` | Shift+space Shift+Henkan Shift+Tab Up | 変換中: 前の候補 |
+| `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |
+| `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
+| `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` | F6 / F7 / F8 / F9 | ひらがな / カタカナ / 半角カナ / 全角英数 |
+| `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
+| `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |
+
+Shift を付けたキーに何も割り当てていなければ、Shift なしのキーと同じ動作をします（Shift+Return でも確定）。補完候補を選んでいるときは、変換中と同じ `NextCandidate`、`PrevCandidate`、`Commit`、`Cancel` を使います。Windows のオン/オフのキーは、修飾キーを付けずに書くと修飾キーの状態にかかわらず反応します。ほかに `Hiragana_Katakana`、`Eisu_toggle`、`Muhenkan`、`F1`〜`F24` も使えます。
+
 ## 設定
 
 Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Windows では `%APPDATA%\Aster\config.ini` で設定します。
@@ -143,6 +190,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
+- キーの割り当て: 上の「キーの割り当て」を参照
 
 ## 更新の確認
 

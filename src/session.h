@@ -2,6 +2,8 @@
 
 #include "composer.h"
 #include "extras.h"
+#include "key.h"
+#include "keymap.h"
 #include "request.h"
 
 #include <cstdint>
@@ -14,58 +16,6 @@
 #include <vector>
 
 namespace aster {
-
-// A key press, translated from the platform's key event.
-struct Key {
-    enum class Sym {
-        Other, // a key the input method does not use
-        Char,  // printable ASCII in `ch` (as produced by the keyboard layout)
-        Space,
-        Return,
-        BackSpace,
-        Delete,
-        Left,
-        Right,
-        Up,
-        Down,
-        Home,
-        End,
-        PageUp,
-        PageDown,
-        Tab,
-        Escape,
-        Henkan, // 変換
-        F6,
-        F7,
-        F8,
-        F9,
-    };
-
-    Sym sym = Sym::Other;
-    char ch = 0; // for Sym::Char; with Ctrl, the letter (e.g. 'h' for Ctrl+H)
-    bool shift = false;
-    bool ctrl = false;
-    bool alt = false; // Alt or another modifier (Super, ...)
-
-    // The platform's own key, so that a key can be handed back to the
-    // application (SessionHost::forwardKey).
-    uint64_t native = 0;
-    uint64_t nativeState = 0;
-
-    static Key character(char c, bool shift = false) {
-        Key key;
-        key.sym = Sym::Char;
-        key.ch = c;
-        key.shift = shift;
-        return key;
-    }
-    static Key special(Sym sym, bool shift = false) {
-        Key key;
-        key.sym = sym;
-        key.shift = shift;
-        return key;
-    }
-};
 
 struct SessionConfig {
     std::string profile;       // zenz-v3 profile condition
@@ -83,6 +33,7 @@ struct SessionConfig {
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool fullWidthSpace = true;
+    Keymap keymap;                       // which key does what while composing
 };
 
 // What the input method shows: the composition and the candidate list.

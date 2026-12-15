@@ -3,6 +3,7 @@
 #include "utf8.h"
 
 #include <emoji_public.h>
+#include <cctype>
 #include <notifications_public.h>
 #include <fcitx-utils/misc.h>
 #include <fcitx-utils/key.h>
@@ -83,6 +84,11 @@ Key toKey(const fcitx::Key &fkey) {
         if (fkey.sym() >= FcitxKey_exclam && fkey.sym() <= FcitxKey_asciitilde) {
             key.sym = S::Char;
             key.ch = static_cast<char>(fkey.sym());
+            if ((key.ctrl || key.alt) && std::isalpha(static_cast<unsigned char>(key.ch))) {
+                // Fcitx writes Control+k as Control+K: the letter, and Shift
+                // only if it is held.
+                key.ch = static_cast<char>(std::tolower(static_cast<unsigned char>(key.ch)));
+            }
         }
         break;
     }
@@ -332,6 +338,43 @@ std::string AsterEngine::resolveDataFile(const std::string &configured, const ch
     return {};
 }
 
+void AsterEngine::applyKeys() {
+    const AsterKeyConfig &keys = *config_.keys;
+    const std::pair<KeyAction, const fcitx::KeyListOption *> options[] = {
+        {KeyAction::Convert, &keys.convert},
+        {KeyAction::Predict, &keys.predict},
+        {KeyAction::Commit, &keys.commit},
+        {KeyAction::Cancel, &keys.cancel},
+        {KeyAction::Backspace, &keys.backspace},
+        {KeyAction::Delete, &keys.del},
+        {KeyAction::Left, &keys.left},
+        {KeyAction::Right, &keys.right},
+        {KeyAction::Home, &keys.home},
+        {KeyAction::End, &keys.end},
+        {KeyAction::NextCandidate, &keys.nextCandidate},
+        {KeyAction::PrevCandidate, &keys.prevCandidate},
+        {KeyAction::NextPage, &keys.nextPage},
+        {KeyAction::PrevPage, &keys.prevPage},
+        {KeyAction::Shrink, &keys.shrink},
+        {KeyAction::Expand, &keys.expand},
+        {KeyAction::Hiragana, &keys.hiragana},
+        {KeyAction::Katakana, &keys.katakana},
+        {KeyAction::HalfKatakana, &keys.halfKatakana},
+        {KeyAction::FullAlpha, &keys.fullAlpha},
+    };
+    static_assert(std::size(options) == kKeyActionCount);
+    for (const auto &[action, option] : options) {
+        std::vector<KeyBinding> bindings;
+        for (const fcitx::Key &fkey : option->value()) {
+            const Key key = toKey(fkey);
+            if (key.sym != Key::Sym::Other) {
+                bindings.push_back(bindingOf(key));
+            }
+        }
+        sessionConfig_.keymap.set(action, std::move(bindings));
+    }
+}
+
 void AsterEngine::applyConfig() {
     sessionConfig_.profile = *config_.profile;
     sessionConfig_.useContext = *config_.useContext;
@@ -350,6 +393,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableSymbols = *config_.enableSymbols;
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
+    applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");
     if (extrasPath != extrasPath_) {
@@ -426,6 +470,10 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         return;
     }
     Key key = toKey(keyEvent.key());
+    if (key.sym == Key::Sym::Char && (key.ctrl || key.alt)) {
+        // The normalized key drops Shift from Control+Shift+K.
+        key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
+    }
     if (keyEvent.rawKey().check(FcitxKey_KP_Enter)) {
         key = toKey(fcitx::Key(FcitxKey_Return));
     }

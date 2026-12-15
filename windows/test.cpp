@@ -62,6 +62,21 @@ void settingsTests() {
     expect("settings-false", !s.getBool("EnableEmoji", true));
     expect("settings-true", s.getBool("UseContext", false));
     expect("settings-default", s.getBool("EnableLearning", true));
+
+    // On/off keys.
+    std::vector<std::string> unknown;
+    const auto keys = parseHotkeys("Zenkaku_Hankaku, Alt+grave Control+space F13 none bogus",
+                                   &unknown);
+    expect("hotkey-count", keys.size() == 4);
+    expect("hotkey-unknown", unknown.size() == 1 && unknown[0] == "bogus");
+    expect("hotkey-zenkaku", matchHotkey(keys, 0xF3, false, false, false));
+    expect("hotkey-zenkaku-any", matchHotkey(keys, VK_KANJI, false, false, true));
+    expect("hotkey-alt-grave", matchHotkey(keys, VK_OEM_3, false, false, true));
+    expect("hotkey-grave-alone", !matchHotkey(keys, VK_OEM_3, false, false, false));
+    expect("hotkey-ctrl-space", matchHotkey(keys, VK_SPACE, true, false, false));
+    expect("hotkey-space", !matchHotkey(keys, VK_SPACE, false, false, false));
+    expect("hotkey-f13", matchHotkey(keys, VK_F13, false, false, false));
+    expect("hotkey-none", parseHotkeys("none").empty());
 }
 
 // Collects results from the backend's thread.

@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aster::win {
 
@@ -78,6 +79,22 @@ public:
 private:
     std::map<std::string, std::string> values_;
 };
+
+// A key that turns the input method on or off (config.ini: KeyToggle,
+// KeyOn, KeyOff): virtual keys (半角/全角 is three of them) and modifiers.
+struct Hotkey {
+    std::vector<unsigned> vks;
+    bool ctrl = false;
+    bool shift = false;
+    bool alt = false;
+    bool anyModifiers = false; // written without modifiers: works with any
+};
+
+// Parses keys separated by spaces or commas, such as "Zenkaku_Hankaku
+// Alt+grave Control+space" (Fcitx key names; case does not matter). "none"
+// is no key. Unknown keys are left out and returned in `unknown`.
+std::vector<Hotkey> parseHotkeys(std::string_view text, std::vector<std::string> *unknown = nullptr);
+bool matchHotkey(const std::vector<Hotkey> &keys, unsigned vk, bool ctrl, bool shift, bool alt);
 
 // Appends a line to %LOCALAPPDATA%\Aster\<name>.log (kept small).
 void log(const wchar_t *name, const std::string &message);

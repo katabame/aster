@@ -1,6 +1,7 @@
 #pragma once
 
 #include "candidatewindow.h"
+#include "common.h"
 #include "comptr.h"
 #include "dictionary.h"
 #include "extras.h"
@@ -129,6 +130,9 @@ private:
     RECT anchor_{};
 
     SessionConfig config_;
+    std::vector<Hotkey> toggleKeys_; // turn on or off (半角/全角)
+    std::vector<Hotkey> onKeys_;
+    std::vector<Hotkey> offKeys_;
     std::unique_ptr<PipeBackend> backend_;
     std::unique_ptr<Host> host_;
     std::unique_ptr<Session> session_;
