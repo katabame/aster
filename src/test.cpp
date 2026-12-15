@@ -397,6 +397,22 @@ void sessionTests() {
             expect("extras-parse-unknown", aster::Extras::parse(entries[1], extra) ? "y" : "n",
                    "n");
         }
+        {
+            // CRLF line ends (a checkout on Windows) end each line at LF too.
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << "ひだり\t←\t3\tsymbol\t矢印 左\r\nみぎ\t→\t3\r\n";
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path.string());
+            const auto left = dictionary.lookup("ひだり", 5);
+            const auto right = dictionary.lookup("みぎ", 5);
+            expect("dictionary-crlf",
+                   left.size() == 1 && right.size() == 1
+                       ? left[0].extra + "|" + std::to_string(right[0].cost)
+                       : "",
+                   "symbol\t矢印 左|3");
+        }
         std::error_code ec;
         std::filesystem::remove(path, ec);
     }

@@ -139,8 +139,11 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
         while (end < size_ && data_[end] != '\n') {
             ++end;
         }
-        const std::string_view line(data_ + pos, end - pos);
+        std::string_view line(data_ + pos, end - pos);
         pos = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1); // a file with CRLF line ends
+        }
         const size_t t1 = line.find('\t');
         if (t1 == std::string_view::npos || line.substr(0, t1) != reading) {
             break;

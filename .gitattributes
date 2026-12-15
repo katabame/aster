@@ -1,0 +1,8 @@
+# LF everywhere, also in a checkout on Windows (Git for Windows converts to
+# CRLF by default): the data files go into the installer as they are checked
+# out, and the readers split lines at LF.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.bmp binary
+*.gguf binary
