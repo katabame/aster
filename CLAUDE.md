@@ -13,6 +13,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
 - `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
+- Fcitx5 のアドオンは `build/addon-lib/aster.so` にできます（`build/aster.so` があれば、以前のビルドの残りです）。
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
 
@@ -33,7 +34,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
-- `src/discord.*`: Discord への表示（設定 `DiscordPresence`、既定で無効）。`Session` が確定のたびに `Backend::noteUsage`（文字数と変換回数だけ。パスワード欄は数えない）を呼び、`Presence` が別スレッドで Discord の IPC（Linux はソケット、Windows は名前付きパイプ）に送ります。使っていないときは接続を切って表示を消します（設定 `DiscordAlways` では消さずに「待機中」）。Fcitx5 はエンジン、Windows は `aster-server` が `Presence` を持ち、DLL は `protocol::Type::Usage` で送ります（0.7.0 より前のサーバーは知らないメッセージで接続を切るので、設定が有効なときだけ送る）。Discord のアプリケーション「Aster」の ID は `kDefaultClientId`、表示の画像はその Art Assets の `aster` と、OS のロゴ `arch`・`fedora`・`ubuntu`・`windows`（`currentSystem`。`os-release` の `ID` で選ぶ）。テストは偽の Discord（ソケットと名前付きパイプ）を立てて確かめます。
+- `src/discord.*`: Discord への表示（設定 `DiscordPresence`、既定で無効）。`Session` が確定のたびに `Backend::noteUsage`（文字数と変換回数だけ。パスワード欄は数えない）を呼び、`Presence` が別スレッドで Discord の IPC（Linux はソケット、Windows は名前付きパイプ）に送ります。使っていないときは接続を切って表示を消します（設定 `DiscordAlways` では消さずに「待機中」）。Fcitx5 はエンジン、Windows は `aster-server` が `Presence` を持ち、DLL は `protocol::Type::Usage` で送ります（0.7.0 より前のサーバーは知らないメッセージで接続を切るので、設定が有効なときだけ送る）。Discord のアプリケーション「Aster」の ID は `kDefaultClientId`、表示の画像はその Art Assets の `aster` と、OS のロゴ `arch`・`fedora`・`ubuntu`・`windows`（`currentSystem`。`os-release` の `ID` で選ぶ。別の OS のロゴを出さないよう `ID_LIKE` は見ないので、派生版はロゴなし。足すときは画像の登録と `systemFromOsRelease` の両方が必要）。Discord は画像の一覧をしばらくキャッシュするので、登録した直後は応答の `assets` に画像の ID が入らず、表示されません。Aster は表示の内容が変わったときだけ送り直します。テストは偽の Discord（ソケットと名前付きパイプ）を立てて確かめます。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
 - `windows/`: Windows 版。
   - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。
