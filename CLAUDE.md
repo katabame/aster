@@ -33,7 +33,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
-- `src/discord.*`: Discord への表示（設定 `DiscordPresence`、既定で無効）。`Session` が確定のたびに `Backend::noteUsage`（文字数と変換回数だけ。パスワード欄は数えない）を呼び、`Presence` が別スレッドで Discord の IPC（Linux はソケット、Windows は名前付きパイプ）に送ります。使っていないときは接続を切って表示を消します（設定 `DiscordAlways` では消さずに「待機中」）。Fcitx5 はエンジン、Windows は `aster-server` が `Presence` を持ち、DLL は `protocol::Type::Usage` で送ります（0.7.0 より前のサーバーは知らないメッセージで接続を切るので、設定が有効なときだけ送る）。Discord のアプリケーションの ID は `kDefaultClientId`。
+- `src/discord.*`: Discord への表示（設定 `DiscordPresence`、既定で無効）。`Session` が確定のたびに `Backend::noteUsage`（文字数と変換回数だけ。パスワード欄は数えない）を呼び、`Presence` が別スレッドで Discord の IPC（Linux はソケット、Windows は名前付きパイプ）に送ります。使っていないときは接続を切って表示を消します（設定 `DiscordAlways` では消さずに「待機中」）。Fcitx5 はエンジン、Windows は `aster-server` が `Presence` を持ち、DLL は `protocol::Type::Usage` で送ります（0.7.0 より前のサーバーは知らないメッセージで接続を切るので、設定が有効なときだけ送る）。Discord のアプリケーション「Aster」の ID は `kDefaultClientId`、表示の画像はその Art Assets の `aster`。テストは偽の Discord（ソケットと名前付きパイプ）を立てて確かめます。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
 - `windows/`: Windows 版。
   - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。
@@ -56,12 +56,15 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
+- 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。
+- Wine では `aster-win-test.exe` をサーバーの引数なしで実行します（サーバーのテストはモデルが必要です）。
 
 ## リポジトリ
 
 - SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
 - CI（`ci.yml`）: Fedora 45 のコンテナと windows-latest。リリース（`release.yml`）: Fedora、Ubuntu、Arch のパッケージと、Windows のインストーラ。
   - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。
+  - Windows ジョブの「Check for updates」は参考用（`continue-on-error`）です。GitHub の API の回数制限で失敗することがあり、そのときの「exit code 1」の注記は無視してかまいません。
   - `.md` だけを変えた push では CI は動きません。`actions/cache` は `..` を含むパスを保存しないので、キャッシュは作業ディレクトリの `.cache/` に置きます。
 - モデル（`*.gguf`）と `build*/` はコミットしないでください。モデルは CC-BY-SA-4.0、辞書は Mozc（IPAdic）由来です。Windows のインストーラだけが両方を同梱します。
 - コミットメッセージは英語で書きます。ユーザーとのやり取りは日本語です。
