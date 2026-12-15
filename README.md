@@ -204,6 +204,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - 入力した文字や読みは送りません。送るのは文字数と変換の回数だけです。パスワード欄での入力は数えません。
 - 数はその日のもので、日付が変わると 0 に戻ります。Fcitx5 や `aster-server` を再起動したときも 0 に戻ります。
 - 同じパソコンで動いている Discord のデスクトップアプリとだけやり取りします（Linux は `$XDG_RUNTIME_DIR/discord-ipc-0` など、Windows は `\\.\pipe\discord-ipc-0`）。Flatpak と Snap の Discord にも対応しています。
+- 表示には、このリポジトリを開く「GitHub」ボタンが付きます（Discord の仕様で、ボタンはほかの人からだけ見えます）。
 - 入力していないときも表示し続けるには、`DiscordAlways` も有効にします。5 分以上入力していない間は「待機中」と表示し、経過時間は表示を始めてからの時間になります。Windows では `aster-server` が動いている間（Aster を使ったアプリがある間）表示します。
 - 自分で作った Discord のアプリケーションを使う場合は、`DiscordClientId` にその Application ID を設定します。
 

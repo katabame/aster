@@ -1079,7 +1079,8 @@ void discordTests() {
            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":"
            "\"日本語を入力中\",\"state\":\"今日 1,234 文字・56 回変換\",\"timestamps\":{"
            "\"start\":1700000000},\"assets\":{\"large_image\":\"aster\",\"large_text\":"
-           "\"Aster 0.7.0\"}}},\"nonce\":\"7\"}");
+           "\"Aster 0.7.0\"},\"buttons\":[{\"label\":\"GitHub\",\"url\":"
+           "\"https://github.com/katabame/aster\"}]}},\"nonce\":\"7\"}");
 
     {
         // What the session counts: characters committed, and conversions.

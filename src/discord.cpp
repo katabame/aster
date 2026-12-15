@@ -92,8 +92,9 @@ std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t 
         json += ",\"timestamps\":{\"start\":" + std::to_string(activity.start) + "}";
     }
     json += ",\"assets\":{\"large_image\":\"aster\",\"large_text\":" +
-            jsonString("Aster " + activity.version) + "}}},\"nonce\":\"" +
-            std::to_string(nonce) + "\"}";
+            jsonString("Aster " + activity.version) +
+            "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
+            "}},\"nonce\":\"" + std::to_string(nonce) + "\"}";
     return json;
 }
 
