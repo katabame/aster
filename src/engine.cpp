@@ -392,7 +392,8 @@ void AsterEngine::applyConfig() {
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     checkForUpdates_ = *config_.checkForUpdates;
     if (presence_) {
-        presence_->configure(*config_.discordPresence, *config_.discordClientId);
+        presence_->configure(*config_.discordPresence, *config_.discordClientId,
+                             *config_.discordAlways);
     }
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 

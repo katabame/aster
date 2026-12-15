@@ -130,6 +130,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> discordPresence{
         this, "DiscordPresence",
         "Show Aster on your Discord profile while typing (with today's counts; no text)", false};
+    fcitx::Option<bool> discordAlways{
+        this, "DiscordAlways", "Show it on Discord always, not only while typing", false};
     fcitx::Option<std::string> discordClientId{
         this, "DiscordClientId", "Discord application id (empty: Aster's own)", ""};
     fcitx::Option<bool> checkForUpdates{

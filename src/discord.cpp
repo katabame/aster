@@ -85,7 +85,8 @@ std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t 
     const std::string state = "今日 " + groupDigits(activity.characters) + " 文字・" +
                               groupDigits(activity.conversions) + " 回変換";
     std::string json = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + std::to_string(pid) +
-                       ",\"activity\":{\"details\":" + jsonString("日本語を入力中") +
+                       ",\"activity\":{\"details\":" +
+                       jsonString(activity.typing ? "日本語を入力中" : "待機中") +
                        ",\"state\":" + jsonString(state);
     if (activity.start > 0) {
         json += ",\"timestamps\":{\"start\":" + std::to_string(activity.start) + "}";
@@ -288,10 +289,11 @@ Presence::~Presence() {
     thread_.join();
 }
 
-void Presence::configure(bool enabled, const std::string &clientId) {
+void Presence::configure(bool enabled, const std::string &clientId, bool always) {
     {
         std::lock_guard lock(mutex_);
         enabled_ = enabled;
+        always_ = always;
         clientId_ = clientId.empty() ? kDefaultClientId : clientId;
         poked_ = true;
     }
@@ -334,13 +336,13 @@ void Presence::run() {
     Connection connection;
     std::string connectedId;
     std::string shown; // the activity last sent (without the nonce)
+    int64_t shownSince = 0; // when the presence went up (shown always)
     uint64_t nonce = 0;
     std::unique_lock lock(mutex_);
     while (!stop_) {
         rollDay();
-        const bool active =
-            enabled_ && !clientId_.empty() && typed_ &&
-            std::chrono::steady_clock::now() - lastTyped_ <= kIdle;
+        const bool typing = typed_ && std::chrono::steady_clock::now() - lastTyped_ <= kIdle;
+        const bool active = enabled_ && !clientId_.empty() && (typing || always_);
         if (!active || clientId_ != connectedId) {
             // Closing the connection takes the presence away.
             connection.close();
@@ -348,7 +350,11 @@ void Presence::run() {
             shown.clear();
         }
         if (active) {
-            Activity activity{version_, characters_, conversions_, activeSince_};
+            if (!connection.isOpen()) {
+                shownSince = static_cast<int64_t>(std::time(nullptr));
+            }
+            Activity activity{version_, characters_, conversions_,
+                              always_ ? shownSince : activeSince_, typing};
             const std::string clientId = clientId_;
             lock.unlock();
             if (!connection.isOpen() && connection.open()) {

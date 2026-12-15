@@ -1067,6 +1067,14 @@ void discordTests() {
     expect("discord-digits-small", aster::discord::groupDigits(12), "12");
     expect("discord-digits-zero", aster::discord::groupDigits(0), "0");
     aster::discord::Activity activity{"0.7.0", 1234, 56, 1700000000};
+    aster::discord::Activity idle = activity;
+    idle.typing = false;
+    expect("discord-command-idle",
+           aster::discord::setActivityCommand(idle, 42, 7).find("\"details\":\"待機中\"") !=
+                   std::string::npos
+               ? "y"
+               : "n",
+           "y");
     expect("discord-command", aster::discord::setActivityCommand(activity, 42, 7),
            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"details\":"
            "\"日本語を入力中\",\"state\":\"今日 1,234 文字・56 回変換\",\"timestamps\":{"
@@ -1172,6 +1180,27 @@ void discordTests() {
             presence.configure(false, "");
             expect("discord-off-closes", readFrame(client, op), "<closed>");
             close(client);
+        }
+        {
+            // Shown always: up without typing, waiting.
+            aster::discord::Presence always("9.9.9");
+            always.configure(true, "123456", true);
+            pollfd q{server, POLLIN, 0};
+            const bool up = poll(&q, 1, 5000) > 0;
+            expect("discord-always-connects", up ? "y" : "n", "y");
+            if (up) {
+                const int client = accept(server, nullptr, nullptr);
+                uint32_t op = 99;
+                readFrame(client, op);
+                writeFrame(client, 1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+                const std::string set = readFrame(client, op);
+                expect("discord-always-idle",
+                       set.find("\"details\":\"待機中\"") != std::string::npos ? "y" : set, "y");
+                writeFrame(client, 1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null}");
+                always.configure(true, "123456", false); // back to while typing: goes away
+                expect("discord-always-off", readFrame(client, op), "<closed>");
+                close(client);
+            }
         }
         close(server);
         if (savedRuntime.empty()) {

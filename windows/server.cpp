@@ -133,7 +133,8 @@ private:
         options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
         backend_.setOptions(options);
         presence_.configure(settings.getBool("DiscordPresence", false),
-                            settings.get("DiscordClientId"));
+                            settings.get("DiscordClientId"),
+                            settings.getBool("DiscordAlways", false));
         std::wstring history = roamingDirectory() + L"\\history.tsv";
         wchar_t historyOverride[MAX_PATH] = {};
         if (const DWORD n = GetEnvironmentVariableW(L"ASTER_HISTORY", historyOverride, MAX_PATH);
