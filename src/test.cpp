@@ -998,6 +998,13 @@ int main() {
     expect("align-number-open", align(U"バージョン2", U"ばーじょんにてんいち", false), "yes");
     expect("align-number-unit", align(U"3.5倍", U"さんてんごばい", true), "yes");
     expect("align-number-mixed", align(U"１2", U"じゅうに", true), "yes");
+    // Numbers also read the Japanese way (2つ, 1人, 3日, 20歳).
+    expect("align-number-native", align(U"2つ目の角", U"ふたつめのかど", true), "yes");
+    expect("align-number-native-person", align(U"1人で", U"ひとりで", true), "yes");
+    expect("align-number-native-day", align(U"3日後", U"みっかご", true), "yes");
+    expect("align-number-native-first", align(U"1日", U"ついたち", true), "yes");
+    expect("align-number-native-twenty", align(U"20歳", U"はたち", true), "yes");
+    expect("align-number-native-open", align(U"2", U"ふたつめ", false), "yes");
     expect("align-number-word", align(U"５", U"ご", true), "yes");
     expect("align-number-not-word", align(U"5", U"う", true), "no");
     {

@@ -168,6 +168,11 @@ bool isNumberReading(std::u32string_view kana, bool open) {
         U"じゅっ", U"じっ", U"ひゃく", U"びゃく", U"ぴゃく", U"ひゃっ", U"ぴゃっ",
         U"せん", U"ぜん", U"まん", U"おく", U"ちょう", U"けい", U"れい", U"ぜろ",
         U"まる", U"てん",
+        // The Japanese way: 2つ (ふたつ), 1人 (ひとり), 3日 (みっか),
+        // 1日 (ついたち), 20歳 (はたち).
+        U"ひと", U"ひとっ", U"ふた", U"ふつ", U"み", U"みっ", U"よっ", U"よう",
+        U"いつ", U"む", U"むっ", U"むい", U"なの", U"や", U"やっ", U"ここの",
+        U"とお", U"はた", U"つい",
     };
     std::u32string folded(kana);
     for (char32_t &c : folded) {
