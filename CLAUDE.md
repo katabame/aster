@@ -62,7 +62,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 ## リリース
 
-1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。更新の確認はこの値と最新リリースを比べます。
+1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
 2. push して CI が通るのを待つ。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
 4. 公開すると `release.yml` がパッケージとインストーラを作って添付します。

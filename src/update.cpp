@@ -11,6 +11,7 @@
 #include <winhttp.h>
 #else
 #include <csignal>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -100,7 +101,9 @@ int compareVersions(std::string_view a, std::string_view b) {
         long long n = 0;
         size_t i = 0;
         while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
-            n = n * 10 + (s[i] - '0');
+            if (n < 100000000000LL) { // saturates instead of overflowing
+                n = n * 10 + (s[i] - '0');
+            }
             ++i;
         }
         const size_t dot = s.find('.');
@@ -214,7 +217,9 @@ void Fetcher::cancel() {
 
 std::optional<Release> Fetcher::fetchLatest() {
     int out[2];
-    if (pipe(out) != 0) {
+    // Close-on-exec: Fcitx5 may start other programs meanwhile (posix_spawn's
+    // dup2 still gives curl its stdout).
+    if (pipe2(out, O_CLOEXEC) != 0) {
         return std::nullopt;
     }
     const std::string url = std::string("https://") + kHost + kPath;

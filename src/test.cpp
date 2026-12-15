@@ -471,6 +471,8 @@ void sessionTests() {
         expect("update-compare", std::to_string(up::compareVersions("0.10.0", "0.9.1")), "1");
         expect("update-compare-equal", std::to_string(up::compareVersions("1.0", "1.0.0")), "0");
         expect("update-compare-less", std::to_string(up::compareVersions("0.1.0", "0.2.0")), "-1");
+        expect("update-compare-huge",
+               std::to_string(up::compareVersions("99999999999999999999999.0", "1.0")), "1");
         up::Release r{"0.2.0", "u"};
         expect("update-notify", up::shouldNotify(r, "0.1.0", "") ? "y" : "n", "y");
         expect("update-notify-same", up::shouldNotify(r, "0.2.0", "") ? "y" : "n", "n");

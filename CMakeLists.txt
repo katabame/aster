@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.28)
-set(ASTER_VERSION "0.4.0" CACHE STRING "Version of Aster (set from the release tag)")
+# The version of these sources. Packages may pass -DASTER_VERSION=<version>.
+# Not a cached default: a build directory would keep the version of its
+# first configure, and the update check would then tell of a release that
+# is already installed.
+set(ASTER_SOURCE_VERSION "0.4.0")
+get_property(aster_version_help CACHE ASTER_VERSION PROPERTY HELPSTRING)
+if(aster_version_help STREQUAL "Version of Aster (set from the release tag)")
+  unset(ASTER_VERSION CACHE) # the default an older CMakeLists.txt cached
+endif()
+if(NOT ASTER_VERSION)
+  set(ASTER_VERSION "${ASTER_SOURCE_VERSION}")
+endif()
 project(aster VERSION ${ASTER_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
