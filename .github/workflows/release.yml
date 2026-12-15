@@ -19,6 +19,7 @@ jobs:
   package:
     name: Package (${{ matrix.distro }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
@@ -31,10 +32,14 @@ jobs:
           - distro: arch
             image: docker.io/library/archlinux:latest
     steps:
+      # A mirror that stalls mid-download would hold the job until GitHub's
+      # six-hour limit: drop a mirror slower than 100 KiB/s for the next one.
       - name: Install git
         run: |
           case "${{ matrix.distro }}" in
-            fedora) dnf install -y git ;;
+            fedora)
+              printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
+              dnf install -y git ;;
             ubuntu) apt-get update && apt-get install -y --no-install-recommends git ca-certificates ;;
             arch) pacman -Syu --noconfirm --needed git ;;
           esac
@@ -75,6 +80,7 @@ jobs:
   windows:
     name: Package (windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash

@@ -21,16 +21,21 @@ jobs:
   build:
     name: Build and test (Fedora ${{ matrix.fedora }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
     strategy:
       fail-fast: false
       matrix:
         fedora: ["45"]
     steps:
+      # A mirror that stalls mid-download would hold the job until GitHub's
+      # six-hour limit: drop a mirror slower than 100 KiB/s for the next one.
+      #
       # fcitx5 provides the testfrontend/testim/testui addons used by the
       # integration test; fcitx5-devel does not pull it in.
       - name: Install dependencies
         run: |
+          printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
           dnf install -y --setopt=install_weak_deps=False \
             git cmake gcc-c++ extra-cmake-modules \
             fcitx5 fcitx5-devel llama-cpp-devel
@@ -88,6 +93,7 @@ jobs:
   windows:
     name: Build and test (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
