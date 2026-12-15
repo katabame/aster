@@ -159,6 +159,23 @@ void serverTests(const std::wstring &server) {
         backend.submit(request(5, U"きしゃ"));
         expect("server-superseded", results.waitFor(5, result, 30));
 
+        // Two applications: a request superseded by another application's is
+        // still answered (empty), and one application's cancel does not stop
+        // the other's conversion.
+        {
+            PipeBackend other(server, [&](ConversionResult r) { results.push(std::move(r)); });
+            expect("server-other-connect", other.waitConnected(20000), "no server");
+            backend.submit(request(10, U"きょうはいいてんきですねさんぽしたいきもちになります"));
+            other.submit(request(11, U"きしゃ"));
+            expect("server-other-dropped", results.waitFor(10, result, 30),
+                   "the superseded request was never answered");
+            expect("server-other-result", results.waitFor(11, result, 30));
+            other.submit(request(12, U"にほんご"));
+            backend.cancel();
+            expect("server-other-not-cancelled", results.waitFor(12, result, 30),
+                   "another application's cancel stopped the conversion");
+        }
+
         // The server goes away: the backend notices, starts it again and the
         // next request is answered.
         runServerCommand(server, L"--shutdown");

@@ -175,19 +175,40 @@ private:
                 // Ids are per client; the backend needs unique ones.
                 ConversionRequest request = std::move(message.request);
                 const uint64_t serverId = nextId_++;
+                std::map<uint64_t, Route> dropped;
                 {
                     std::lock_guard lock(mutex_);
                     // Only the newest request is computed: older routes are dead.
-                    routes_.clear();
-                    routes_[serverId] = {client, request.id};
+                    dropped.swap(routes_);
+                    routes_[serverId] = {client, request.id, request.kind, request.kana,
+                                         request.length};
                 }
                 request.id = serverId;
                 backend_.submit(std::move(request));
+                // A request of another application that will not be computed
+                // gets an empty result now, so that its session does not wait.
+                for (auto &[id, route] : dropped) {
+                    if (route.client.lock() != client) {
+                        answerEmpty(route);
+                    }
+                }
                 break;
             }
-            case protocol::Type::Cancel:
-                backend_.cancel();
+            case protocol::Type::Cancel: {
+                // Only the client's own request: another application's goes on.
+                bool own = false;
+                {
+                    std::lock_guard lock(mutex_);
+                    own = !routes_.empty() && routes_.begin()->second.client.lock() == client;
+                    if (own) {
+                        routes_.clear();
+                    }
+                }
+                if (own) {
+                    backend_.cancel();
+                }
                 break;
+            }
             case protocol::Type::Preload:
                 configure(); // picks up changed settings
                 backend_.preload();
@@ -202,6 +223,29 @@ private:
         client->done = true;
     }
 
+    // Where the result of a request goes.
+    struct Route {
+        std::weak_ptr<Client> client;
+        uint64_t clientId = 0;
+        RequestKind kind = RequestKind::Conversion;
+        std::u32string kana;
+        size_t length = 0;
+    };
+
+    static void answerEmpty(const Route &route) {
+        const auto client = route.client.lock();
+        if (!client) {
+            return;
+        }
+        protocol::Message message;
+        message.type = protocol::Type::Result;
+        message.result.id = route.clientId;
+        message.result.kind = route.kind;
+        message.result.kana = route.kana;
+        message.result.length = route.length;
+        client->connection.send(message);
+    }
+
     // Worker thread.
     void deliver(ConversionResult result) {
         std::shared_ptr<Client> client;
@@ -211,8 +255,8 @@ private:
             if (it == routes_.end()) {
                 return;
             }
-            client = it->second.first.lock();
-            result.id = it->second.second;
+            client = it->second.client.lock();
+            result.id = it->second.clientId;
             routes_.erase(it);
         }
         if (client) {
@@ -226,7 +270,7 @@ private:
     std::atomic<uint64_t> nextId_{1};
     std::mutex mutex_;
     std::vector<std::shared_ptr<Client>> clients_;
-    std::map<uint64_t, std::pair<std::weak_ptr<Client>, uint64_t>> routes_;
+    std::map<uint64_t, Route> routes_;
     LocalBackend backend_; // last: its worker calls deliver()
 };
 
