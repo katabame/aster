@@ -7,6 +7,7 @@
 #include "kanjireadings.h"
 #include "keymap.h"
 #include "keyshift.h"
+#include "latin.h"
 #include "lattice.h"
 #include "worker.h"
 #include "meanings.h"
@@ -999,12 +1000,67 @@ int main() {
     expect("align-number-mixed", align(U"１2", U"じゅうに", true), "yes");
     expect("align-number-word", align(U"５", U"ご", true), "yes");
     expect("align-number-not-word", align(U"5", U"う", true), "no");
+    {
+        // Words in Latin letters and how they read (a word and its kana, one
+        // space apart): words the model writes for what was typed, and words
+        // it copies from the context.
+        const char *reads[] = {
+        "Linux りなっくす", "Windows ういんどうず", "Chrome くろーむ", "Google ぐーぐる", "Gmail じーめーる",
+        "Excel えくせる", "iPhone あいふぉん", "Python ぱいそん", "Java じゃば", "Docker どっかー",
+        "computer こんぴゅーたー", "update あっぷでーと", "server さーばー", "smartphone すまーとふぉん",
+        "keyboard きーぼーど", "Microsoft まいくろそふと", "Amazon あまぞん", "Apple あっぷる", "Facebook ふぇいすぶっく",
+        "YouTube ゆーちゅーぶ", "Twitter ついったー", "ThinkPad しんくぱっど", "theme てーま", "Node のーど",
+        "React りあくと", "Vue びゅー", "Rust らすと", "GitHub ぎっとはぶ", "Slack すらっく", "Zoom ずーむ",
+        "Ubuntu うぶんつ", "Fedora ふぇどら", "Wi-Fi わいふぁい", "Bluetooth ぶるーとぅーす", "Kubernetes くばねてす",
+        "Tango たんご", "OneDrive わんどらいぶ", "Office おふぃす", "Edge えっじ", "Christmas くりすます",
+        "Steam すちーむ", "Japan じゃぱん", "knife ないふ", "night ないと", "Photoshop ふぉとしょっぷ",
+        "Xcode えっくすこーど", "eBay いーべい", "Unity ゆにてぃ", "Netflix ねっとふりっくす", "Instagram いんすたぐらむ",
+        "LINE らいん", "Discord でぃすこーど", "Mozc もずく", "macOS まっくおーえす", "Word わーど",
+        "PowerPoint ぱわーぽいんと", "HTML えいちてぃーえむえる", "USB ゆーえすびー", "PC ぴーしー", "AI えーあい",
+        "NHK えぬえいちけー", "SNS えすえぬえす", "PHP ぴーえいちぴー", "ICE あいす", "NASA なさ", "Ice あいす",
+        "Fcitx ふぁいてぃくす", "Vim ゔぃむ", "Emacs いーまっくす", "Git ぎっと", "Firefox ふぁいあふぉっくす",
+        "Safari さふぁり", "Android あんどろいど", "Kotlin ことりん", "Swift すうぃふと", "Ruby るびー", "Perl ぱーる",
+        "JavaScript じゃばすくりぷと", "TypeScript たいぷすくりぷと", "Go ごー", "CPU しーぴーゆー", "GPU じーぴーゆー",
+        "Intel いんてる", "AMD えーえむでぃー", "NVIDIA えぬびでぃあ", "Nintendo にんてんどう", "Sony そにー",
+        "Toyota とよた", "Tokyo とうきょう", "email いーめーる", "password ぱすわーど", "login ろぐいん",
+        "download だうんろーど", "cloud くらうど", "database でーたべーす", "program ぷろぐらむ", "software そふとうぇあ",
+        "hardware はーどうぇあ", "internet いんたーねっと", "network ねっとわーく", "project ぷろじぇくと",
+        "manager まねーじゃー", "design でざいん", "chat ちゃっと", "check ちぇっく", "coffee こーひー", "cake けーき",
+        "game げーむ", "music みゅーじっく", "party ぱーてぃー", "happy はっぴー", "OK おーけー", "Xerox ぜろっくす",
+        "Wikipedia うぃきぺでぃあ", "Zenzai ぜんざい", "Aster あすたー", "Debian でびあん", "Arch あーち",
+        "Steam すてぃーむ", "Visual びじゅある", "Studio すたじお", "Code こーど", "Claude くろーど",
+        "Anthropic あんそろぴっく", "OpenAI おーぷんえーあい", "ChatGPT ちゃっとじーぴーてぃー", "white ほわいと",
+        "what わっと", "station すてーしょん", "Tesla てすら", "Uber うーばー", "Spotify すぽてぃふぁい",
+        "Notion のーしょん", "Figma ふぃぐま", "Canva きゃんば", "Excel えくせる", "Teams ちーむず",
+        "Outlook あうとるっく", "Dropbox どろっぷぼっくす", "Adobe あどび", "Mac まっく", "iPad あいぱっど",
+        "Kindle きんどる", "Switch すいっち", "PlayStation ぷれいすてーしょん", "Xbox えっくすぼっくす",
+        };
+        const char *doesNotRead[] = {
+        "Linux へんこう", "Hinux へんこう", "React へんこう", "PHP へんこう", "Linuxinux へんこう", "Tango おなじたんご",
+        "Windows せってい", "Google けんさく", "Docker せってい", "Python かんすう", "Linux かーねる",
+        "Windows きのうのよる", "iPhone あいぼう", "Apple あっぷでーと", "Excel えき", "Zoom ずっと", "Slack すくらっぷ",
+        };
+        auto check = [](const char *pair) {
+            const std::string text = pair;
+            const size_t space = text.find(' ');
+            return aster::latinReads(aster::toU32(text.substr(0, space)),
+                                     aster::toU32(text.substr(space + 1)));
+        };
+        for (const char *pair : reads) {
+            expect(std::string("latin-reads ") + pair, check(pair) ? "yes" : "no", "yes");
+        }
+        for (const char *pair : doesNotRead) {
+            expect(std::string("latin-does-not-read ") + pair, check(pair) ? "yes" : "no", "no");
+        }
+    }
     // A word in Latin letters starts with its sound or its letter's name.
     expect("align-copied-word", align(U"Linux", U"へんこう", true), "no");
     expect("align-copied-word-dash", align(U"-React", U"へんこう", true), "no");
     expect("align-latin-sound", align(U"Linux", U"りなっくす", true), "yes");
     expect("align-latin-letter-name", align(U"HTML", U"えいちてぃーえむえる", true), "yes");
     expect("align-latin-prefix", align(U"Win", U"うぃんどうず", false), "yes");
+    expect("align-copied-similar-word", align(U"Hinux", U"へんこう", true), "no");
+    expect("align-camel-case", align(U"GitHubで", U"ぎっとはぶで", true), "yes");
 
     auto utf8 = [](const std::string &s) {
         switch (aster::checkUtf8(s)) {

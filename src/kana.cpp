@@ -1,5 +1,7 @@
 #include "kana.h"
 
+#include "latin.h"
+
 #include <algorithm>
 #include <unordered_map>
 #include <vector>
@@ -190,48 +192,6 @@ bool isNumberReading(std::u32string_view kana, bool open) {
     return reach[n] != 0;
 }
 
-// Whether a word written in Latin letters can start with the kana `first`:
-// the sound of its first letter, or the name of the letter (H is えいち).
-// The model copies words from the context (Linux for へんこう).
-bool latinCanStartWith(char32_t letter, char32_t first) {
-    static constexpr std::u32string_view kStarts[26] = {
-        U"あいうえお",           // a: apple, AI (えーあい)
-        U"ばびぶべぼ",           // b
-        U"かきくけこさしすせそち", // c: cloud, center, chat, C (しー)
-        U"だぢづでど",           // d
-        U"あいうえおゆ",         // e: Excel, eBay (いーべい), Europe
-        U"はひふへほえ",         // f: file (ふぁいる), F (えふ)
-        U"がぎぐげごじ",         // g: Google, Gmail (じーめーる)
-        U"はひふへほえあ",       // h: H (えいち), hour
-        U"あいうえお",           // i: iPhone (あいふぉん)
-        U"じ",                   // j: Java (じゃば), J (じぇー)
-        U"かきくけこな",         // k: K (けー), knife
-        U"らりるれろえ",         // l: Linux, L (える)
-        U"まみむめもえ",         // m: M (えむ)
-        U"なにぬねのえ",         // n: N (えぬ)
-        U"あいうえおわ",         // o: Office, one (わん)
-        U"ぱぴぷぺぽふさし",     // p: PHP (ぴー), photo, psycho
-        U"くきか",               // q: Q (きゅー)
-        U"らりるれろあ",         // r: Ruby, R (あーる)
-        U"さしすせそざじずぜぞえ", // s: S (えす)
-        U"たちつてとし",         // t: theme, think (しんく)
-        U"あうゆ",               // u: update (あっぷでーと), USB (ゆー)
-        U"ばびぶべぼゔ",         // v: V (ぶい)
-        U"わうだ",               // w: Windows (ういんどうず), W (だぶりゅー)
-        U"えざじず",             // x: Xcode (えっくす)
-        U"やゆよいわ",           // y: Y (わい)
-        U"ざじずぜぞ",           // z: Z (ぜっと)
-    };
-    char32_t lower = letter;
-    if (lower >= U'A' && lower <= U'Z') {
-        lower += U'a' - U'A';
-    }
-    if (lower < U'a' || lower > U'z') {
-        return true; // not a letter: no rule
-    }
-    return kStarts[lower - U'a'].find(foldKana(first)) != std::u32string_view::npos;
-}
-
 } // namespace
 
 bool isEmoji(char32_t c) {
@@ -302,8 +262,9 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
                 }
                 // Otherwise the run stands for some kana (e.g. 橋 for はし, or
                 // ICE for あいす). It never swallows punctuation or ASCII the
-                // user typed. A word in Latin letters starts with its sound.
-                if (kind == 1 && p < n && !latinCanStartWith(firstLetter, reading[p])) {
+                // user typed. A word in Latin letters reads roughly as it is
+                // spelled (only its start is known while it is being written).
+                if (kind == 1 && open && p < n && !latinCanStartWith(firstLetter, reading[p])) {
                     continue;
                 }
                 for (size_t k = 1; k <= maxConsume && p + k <= n; ++k) {
@@ -312,6 +273,9 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
                         break;
                     }
                     if (number && !isNumberReading(reading.substr(p, k), open)) {
+                        continue;
+                    }
+                    if (kind == 1 && !open && !latinReads(run, reading.substr(p, k))) {
                         continue;
                     }
                     if (k >= minConsume) {
