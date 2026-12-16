@@ -51,7 +51,13 @@ public:
 
     // Returns whether the input method took the key.
     bool key(WPARAM vk) {
-        const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
+        return press(vk, static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC)));
+    }
+    // The key in a place of the keyboard, whatever the layout makes of it.
+    bool keyAt(UINT scan) {
+        return press(MapVirtualKeyW(scan, MAPVK_VSC_TO_VK), static_cast<LPARAM>(scan));
+    }
+    bool press(WPARAM vk, LPARAM scan) {
         BOOL eaten = FALSE;
         keystrokes_->KeyDown(vk, 1 | (scan << 16), &eaten);
         BOOL ignored = FALSE;
@@ -418,7 +424,7 @@ int main() {
         };
         refocus("[Aster]\r\nKanaInput=true\r\n");
         typist.type("t");
-        typist.key(VK_OEM_3); // @ on a JIS keyboard: ゛
+        typist.keyAt(0x1A); // right of P, @ on a JIS keyboard: ゛
         typist.type("3");
         typist.key(VK_RETURN);
         check("settings: kana input", edit, L"があ", 5000);

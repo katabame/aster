@@ -227,6 +227,9 @@ jobs:
           $ja.InputMethodTips.Add("0411:{6D5B09FA-2CFD-44E6-8561-8D5D699634C1}{10E2A7F2-2564-4E81-9EB0-30CC383D7ABC}")
           Set-WinUserLanguageList $languages -Force
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
+          # (The DLL looks for its romaji table where the installer puts it.)
+          New-Item -ItemType Directory -Force build\data | Out-Null
+          Copy-Item data\romaji-azik.tsv build\data\
           .\build\aster-tip-test.exe
           $code = $LASTEXITCODE
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
@@ -234,6 +237,7 @@ jobs:
 
       # Works the settings window and checks what it writes.
       - name: Test the settings window
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p settings-window
           ./build/aster-settings-test.exe settings-window
@@ -248,6 +252,7 @@ jobs:
 
       # Draws the candidate window with an emoji: is it in color?
       - name: Test the candidate window
+        if: ${{ !cancelled() }}
         run: ./build/aster-candidate-test.exe candidate-window.bmp
 
       - name: Upload the candidate window
