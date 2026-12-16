@@ -13,10 +13,12 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
 - `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
+- `aster-fcitx-test` の変換結果は、モデルと、それまでの手順で確定した文字列（左文脈と学習）で変わります。手順やモデルを変えたら、`ASTER_MODEL` で v3.1 と v3.2 の両方を試します。モデルの順位を確かめるのでない手順では、期待値を表示中の候補から取ります。
 - メモリとスレッドの検査は `scripts/sanitize.sh <llama.cpp のソース>`（`libasan`、`libubsan`、`libtsan` が必要。llama.cpp はヘッダーだけを使い、リンクしない）。CI の Sanitizers ジョブでも毎回実行します。
 - Fcitx5 のアドオンは `build/addon-lib/aster.so` にできます（`build/aster.so` があれば、以前のビルドの残りです）。
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`-T`（打ち間違いの補正とコスト）、`-R`（文字列の読み）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - 変換の精度は `scripts/build-eval.py <出力先>` で評価データを作り、`aster-cli -U --eval <TSV>` で測ります。順位付けの重み（`Ranking`、`src/worker.h`）は `--rank 名前=値` で試せます。調整には `mozc.tsv` と `wikipedia.tsv` を使い、`ajimee.tsv`（AJIMEE-Bench）は最後の確認だけに使います。2026-12-17 の値（zenz-v3.2-small）は、AJIMEE 173/200、Mozc 471/538、Wikipedia 850/1218 です。
+- 精度を測るときの注意: 時間を比べるなら `-DCMAKE_BUILD_TYPE=Release` でビルドし（手元の `build/` は最適化なし）、1 つずつ実行します（並列に走らせるとスレッドを取り合い、数倍遅くなる）。`wikipedia.tsv` は正解の表記が 1 つだけで、読みも自動で付けたものなので、正解率の絶対値ではなく前後の差を見ます。試して効果がなかったもの: ビーム幅を 12 に広げる（BOS の修正前の測定）、探索の途中で単漢字の読みと照合する、Mozc 方式の上位をいつも zenz で採点する（時間だけ約 35% 増える）。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
 
 ## 構成
@@ -25,7 +27,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
 - `src/composer.*`・`src/romaji.*`・`src/kana.*`: 入力中の文字列（かなと未確定のローマ字）、ローマ字 → かな、かなの変換と候補が読みに合うかの照合（`alignsWithReading`）。`src/extras.*`: `mozc-extras.tsv` の記号・顔文字・単漢字・異体字・誤読の候補。
 - `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。出力の終わりは EOS だけでなく EOG のトークンすべてで数えます（zenz-v3 はトークン 3 で終える。EOS だけだと辞書語のスコアが大きく下がる）。プロンプトに BOS を付けてはいけません（zenz は BOS なしで学習していて、BOS の番号は `[PAD]`。付けると精度が大きく下がる）。モデルのファイル名は `kModelFileNames`（v3.2 がなければ、0.12 以前の v3.1 を使う）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
-- `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。部分変換は読み全体を変換してから区切ります。
+- `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。Mozc のコストは上位 300 経路から引き（`latticePaths`）、zenz で採点するのは、zenz が Mozc 方式の 1 位を出さなかったときの上位 4 経路だけです（`scoredPaths`。部分変換では、zenz が出していないものをいつも採点する）。部分変換は読み全体を変換してから区切ります。
 - `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。日本語の語は `data/wiktionary-meanings.tsv`（同じ形式。ウィクショナリー日本語版のダンプから `scripts/build-wiktionary.py` で作ってリポジトリに入れる。CC BY-SA 4.0）を優先します。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
@@ -49,6 +51,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
+- `src/evaluation.*`: `aster-cli --eval` の評価データの読み込みと採点。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
 - `src/discord.*`: Discord への表示（設定 `DiscordPresence`、既定で無効）。`Session` が確定のたびに `Backend::noteUsage`（文字数と変換回数だけ。パスワード欄は数えない）を呼び、`Presence` が別スレッドで Discord の IPC（Linux はソケット、Windows は名前付きパイプ）に送ります。使っていないときは接続を切って表示を消します（設定 `DiscordAlways` では消さずに「待機中」）。Fcitx5 はエンジン、Windows は `aster-server` が `Presence` を持ち、DLL は `protocol::Type::Usage` で送ります（0.7.0 より前のサーバーは知らないメッセージで接続を切るので、設定が有効なときだけ送る）。Discord のアプリケーション「Aster」の ID は `kDefaultClientId`、表示の画像はその Art Assets の `aster` と、OS のロゴ `arch`・`fedora`・`ubuntu`・`windows`（`currentSystem`。`os-release` の `ID` で選ぶ。別の OS のロゴを出さないよう `ID_LIKE` は見ないので、派生版はロゴなし。足すときは画像の登録と `systemFromOsRelease` の両方が必要）。Discord は画像の一覧をしばらくキャッシュするので、登録した直後は応答の `assets` に画像の ID が入らず、表示されません。Aster は表示の内容が変わったときだけ送り直します。テストは偽の Discord（ソケットと名前付きパイプ）を立てて確かめます。
 - `src/protocol.*`: Windows のパイプで使う、長さ付きフレームのメッセージ形式。
@@ -60,6 +63,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
 - zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。v3.2 の右文脈（U+EE07）はまだ使っていません。
+- zenz-v3.2 は、左文脈がひらがなだけだと、ひらがなのままの候補を出しやすくなります（きょうはいいてんき の後の しようを確認）。
+- モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README。先に `--eval` で比べます。
 - 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。
 
 ## データ
@@ -99,6 +104,6 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ## リリース
 
 1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
-2. push して CI が通るのを待つ。
+2. push して CI が通るのを待つ。パッケージやインストーラに関わる変更があるときは、`gh workflow run release.yml -f version=X.Y.Z` で予行する（成果物を作るだけで、リリースには触れない）。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
 4. 公開すると `release.yml` がパッケージとインストーラを作って添付します。
