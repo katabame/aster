@@ -472,6 +472,10 @@ int main() {
         typist.key(VK_SPACE);
         typist.key(VK_RETURN);
         check("phrase with a line break", edit, L"一行目\r\n二行目");
+        typist.control(VK_BACK);
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("undo of a phrase", edit, L"テイケイブン", 5000);
 
         // What was just committed goes to the user dictionary.
         clear(edit);

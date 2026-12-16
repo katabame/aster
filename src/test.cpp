@@ -1785,6 +1785,37 @@ static void syncTests() {
         once.run(720);
         expect("sync-emptied", once.learned() + b.learned(), "鵜;鵜;");
     }
+    {
+        // Nothing to do when nothing changed: what this device wrote itself is
+        // no change, what another one wrote is.
+        const fs::path shared = dir / "quiet";
+        fs::create_directories(shared);
+        aster::SyncFolder folder;
+        const std::string head = "# aster-sync 1\n";
+        folder.read(shared);
+        folder.writeOwn(shared / "aster-own.tsv", head);
+        folder.read(shared);
+        expect("sync-own-unchanged", folder.changed() ? "y" : "n", "n");
+        aster::SyncFolder::write(shared / "aster-other.tsv", head + "cleared\t5\n");
+        folder.read(shared);
+        expect("sync-other-changed", folder.changed() ? "y" : "n", "y");
+        folder.read(shared);
+        expect("sync-other-read", folder.changed() ? "y" : "n", "n");
+        // (The same size, the same moment.)
+        aster::SyncFolder::write(shared / "aster-other.tsv", head + "cleared\t6\n");
+        folder.read(shared);
+        expect("sync-other-again", folder.changed() ? "y" : "n", "y");
+        // The dictionary too.
+        Device d(dir, "quiet-device");
+        aster::addUserWords(d.words(), word("あ", "A"));
+        d.sync.update(d.history, d.words(), SyncData(), 1);
+        expect("sync-dictionary-same", d.sync.dictionaryChanged(d.words()) ? "y" : "n", "n");
+        aster::addUserWords(d.words(), word("い", "B"));
+        expect("sync-dictionary-changed", d.sync.dictionaryChanged(d.words()) ? "y" : "n", "y");
+        d.sync.update(d.history, d.words(), SyncData(), 2, false);
+        expect("sync-words-kept", d.sync.contents().find("word\tあ\tA") != std::string::npos ? "y" : "n",
+               "y");
+    }
     // Files that are broken, or not meant for this.
     expect("sync-parse-other", SyncData::parse("はし\t橋\n") ? "y" : "n", "n");
     expect("sync-parse-encoding", SyncData::parse("# aster-sync 1\nlearned\t\x82\t") ? "y" : "n",
@@ -1911,12 +1942,35 @@ static void thumbShiftTests() {
     session.onResult(result);
     expect("thumb-return", host.committed, "葉");
 
+    // Shift goes down before the thumb key goes up: it is up all the same.
+    {
+        type("> 20hh^ 200");
+        Key up = Key::special(S::Henkan);
+        up.shift = true;
+        up.code = 92;
+        expect("thumb-shifted-release", session.releaseKey(up) ? "y" : "n", "y");
+        expect("thumb-not-stuck", typed("hh^"), "みは");
+    }
+
+    // The focus moved while one was down: its release is never seen.
+    type("> 200");
+    session.forgetCommit();
+    expect("thumb-focus", typed("hh^"), "は");
+
     // Space as a thumb key, with nothing composed.
     config.thumbRight = {S::Space};
     config.fullWidthSpace = false;
     host.committed.clear();
     type("> 20>^ 10");
     expect("thumb-space", host.committed, " ");
+    // Return before it goes up: the space still comes first.
+    type("> 20");
+    expect("thumb-space-order-wanted", session.wantsKey(Key::special(S::Return)) ? "y" : "n", "y");
+    host.committed.clear();
+    expect("thumb-space-order", (session.processKey(Key::special(S::Return)) ? "taken" : "passed") +
+                                    host.committed, "passed ");
+    type(">^ 10");
+    expect("thumb-space-once", host.committed, " ");
     expect("thumb-space-key", typed("> 20h 20h^>^"), "み");
     // English words as in romaji input.
     Key upper = Key::character('A', true);
@@ -1978,6 +2032,33 @@ static void typoTests() {
     session.processKey(Key::special(S::Return));
     expect("typo-commit", host.committed, "ありがとう");
     expect("typo-learned", backend.recorded.back().first, "ありがとう");
+    {
+        // Added right after the commit, and chosen again after taking the
+        // commit back: by what was meant, not by the slip.
+        convert("arigatuo");
+        auto result = resultFor(backend.submitted.back(), {"有難う"});
+        result.kind = K::Correction;
+        result.kana = U"ありがとう";
+        session.onResult(result);
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        Key add = Key::character('d', true);
+        add.ctrl = true;
+        session.processKey(add);
+        expect("typo-add-word", backend.added.empty() ? "-"
+                                                      : backend.added.back().first + "=" +
+                                                            backend.added.back().second,
+               "ありがとう=有難う");
+        backend.recorded.clear();
+        host.tells = true;
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        session.processKey(undo);
+        session.processKey(Key::special(S::Return));
+        expect("typo-undo-learned", backend.recorded.empty() ? "-" : backend.recorded.back().first,
+               "ありがとう");
+        host.tells = false;
+    }
     // Too late to go second: the user is choosing already.
     convert("arigatuo");
     session.processKey(Key::special(S::Space));
@@ -2045,6 +2126,9 @@ static void phraseTests() {
     expect("unit-tsubo", units("30つぼ"), "99.17㎡ ");
     expect("unit-none", units("km") + units("5") + units("5x") + units("5.km"), "");
 
+    expect("relative-huge",
+           std::to_string(aster::relativeDateCandidates(U"65000ねんご", host.now()).size() +
+                          aster::relativeDateCandidates(U"99999かげつまえ", host.now()).size()), "0");
     expect("template", aster::expandTemplate("日報 {date:年}（{weekday}）{br}{x}", host.now()).value_or("-"),
            "日報 2026年12月16日（水）\n{x}");
     expect("template-none", aster::expandTemplate("{^o^}", host.now()).value_or("-"), "-");
@@ -2070,6 +2154,13 @@ static void phraseTests() {
     session.processKey(Key::special(S::Return));
     expect("template-commit", host.committed, "2026/12/16 日報\n以上");
     expect("template-learned", backend.recorded.back().second, "{date} 日報{br}以上");
+    {
+        Key add = Key::character('d', true);
+        add.ctrl = true;
+        session.processKey(add);
+        expect("template-add-word", backend.added.empty() ? "-" : backend.added.back().second,
+               "{date} 日報{br}以上");
+    }
     host.committed.clear();
     convert("nippou", {"日報"}, {"{date} 日報{br}以上"});
     expect("template-recalled", host.view.preeditText(), "2026/12/16 日報⏎以上");

@@ -31,7 +31,7 @@ struct SyncData {
     std::map<Key, Word> words;
     std::map<Key, int64_t> removed; // words taken out
 
-    void merge(const SyncData &other);
+    void merge(const SyncData &other, bool withWords = true);
     bool isForgotten(const Key &key, int64_t time) const;
 
     // A tab-separated file. nullopt: it is not one, or not UTF-8.
@@ -61,13 +61,18 @@ public:
 
     // Brings the history and the dictionary file in line with what the other
     // devices know. Returns whether the history changed.
+    // Unless `words`, the dictionary and the words of the others are the same as
+    // last time, and left out (there may be very many).
     bool update(UserHistory &history, const std::string &dictionaryPath, const SyncData &others,
-                int64_t now);
+                int64_t now, bool words = true);
+    // Whether the dictionary is not as the last update() found it.
+    bool dictionaryChanged(const std::string &path) const;
     // What to write to this device's file, after update().
     std::string contents() const { return data_.format(); }
     bool save(); // the state, if it changed
 
 private:
+    void updateWords(const std::string &path, const SyncData &others, int64_t now);
     void readWords(const UserDictionary &file, const SyncData &others, int64_t now);
     bool writeWords(const std::string &path, const std::map<SyncData::Key, SyncData::Word> &before);
 
@@ -77,6 +82,9 @@ private:
     bool joined_ = false;     // synced before
     bool hadHistory_ = false; // something was learned at the last sync
     SyncData data_;
+    using Stamp = std::pair<std::filesystem::file_time_type, uintmax_t>;
+    static Stamp stampOf(const std::string &path);
+    std::optional<Stamp> dictionary_; // as it was before the last update()
 };
 
 // Reads the files of a folder again only when they changed.
@@ -84,6 +92,10 @@ class SyncFolder {
 public:
     // What all files say together. nullopt: there is no such folder.
     std::optional<SyncData> read(const std::filesystem::path &folder);
+    // Whether the last read() found something else than the one before (what
+    // writeOwn() wrote is nothing new).
+    bool changed() const { return changed_; }
+    bool writeOwn(const std::filesystem::path &path, const std::string &contents);
     // Writes a file unless it has these contents already.
     static bool write(const std::filesystem::path &path, const std::string &contents);
 
@@ -91,8 +103,10 @@ private:
     struct File {
         std::filesystem::file_time_type time{};
         uintmax_t size = 0;
+        size_t hash = 0; // of the contents
         std::optional<SyncData> data;
     };
+    bool changed_ = false;
     std::map<std::filesystem::path, File> files_;
 };
 

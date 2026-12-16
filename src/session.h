@@ -167,8 +167,11 @@ public:
     // already took the composition text).
     void abandon();
     // The caret went elsewhere (focus moved): the last commit cannot be taken
-    // back any more.
-    void forgetCommit() { undo_.reset(); }
+    // back any more, and the thumb keys held may go up unseen.
+    void forgetCommit() {
+        undo_.reset();
+        thumbs_.clear();
+    }
     // Delivers a backend result. Returns true if it was for this session.
     bool onResult(ConversionResult &result);
 
@@ -202,6 +205,7 @@ private:
     void endShortcode();
     void insertChar(char ch);
     ThumbFace thumbOf(const Key &key) const;
+    bool isHeldThumb(const Key &key) const;
     bool thumbShiftActive(const Key &key) const;
     bool processThumbShift(const Key &key);
     void pressedAlone(const Key &key);
@@ -248,6 +252,8 @@ private:
         std::vector<std::string> unlearned;
         std::unordered_set<std::string> elsewhere;
         std::unordered_map<std::string, std::string> templates;
+        std::string corrected;
+        std::string correctedReading;
         int selected = 0;
         size_t length = 0;
     };

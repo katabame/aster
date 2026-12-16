@@ -73,6 +73,9 @@ bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
     }
+    if (thumbs_.aloneSoFar() && key.sym != Key::Sym::Other) {
+        return true; // what the thumb key does goes before this key
+    }
     // (Asking the application what is in it changes nothing in the session.)
     auto &self = const_cast<Session &>(*this);
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
@@ -235,10 +238,19 @@ void Session::pressedAlone(const Key &key) {
     }
 }
 
+// Whether it is the thumb key being held, whatever modifiers went down since.
+bool Session::isHeldThumb(const Key &key) const {
+    if (thumbs_.held() == ThumbFace::Plain) {
+        return false;
+    }
+    if (key.code != 0 && thumbKey_.code != 0) {
+        return key.code == thumbKey_.code;
+    }
+    return key.sym == thumbKey_.sym && releasedLetter(key) == releasedLetter(thumbKey_);
+}
+
 bool Session::wantsRelease(const Key &key) const {
-    if (config_.thumbShift &&
-        ((thumbOf(key) != ThumbFace::Plain && thumbs_.holds(thumbOf(key))) ||
-         thumbs_.holdsKey(key.code))) {
+    if (config_.thumbShift && (isHeldThumb(key) || thumbs_.holdsKey(key.code))) {
         return true;
     }
     const char letter = releasedLetter(key);
@@ -251,8 +263,7 @@ bool Session::releaseKey(const Key &key) {
     }
     if (config_.thumbShift) {
         thumbs_.releaseKey(key.code);
-        if (const ThumbFace face = thumbOf(key);
-            face != ThumbFace::Plain && thumbs_.releaseThumb(face)) {
+        if (isHeldThumb(key) && thumbs_.releaseThumb(thumbs_.held())) {
             pressedAlone(thumbKey_);
         }
         return true;
@@ -1495,6 +1506,8 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.unlearned = unlearned_;
         undo.elsewhere = elsewhere_;
         undo.templates = templates_;
+        undo.corrected = corrected_;
+        undo.correctedReading = correctedReading_;
         undo.selected = selected_;
         undo.length = convLength_;
     }
@@ -1518,17 +1531,27 @@ bool Session::addWord() {
         return converting;
     }
     const std::string text = converting ? candidates_[selected_] : undo_->text;
+    const std::string &corrected = converting ? corrected_ : undo_->corrected;
     const std::string reading =
-        converting && !corrected_.empty() && text == corrected_
-            ? correctedReading_
+        !corrected.empty() && text == corrected
+            ? (converting ? correctedReading_ : undo_->correctedReading)
             : toU8(converting ? composer_.kana().substr(0, convLength_) : undo_->kana);
+    // (A phrase with its marks, not today's date.)
+    const auto &templates = converting ? templates_ : undo_->templates;
+    const auto phrase = templates.find(text);
     std::string told;
     if (converting ? computed_.count(text) > 0 : undo_->computed.count(text) > 0) {
         told = "日付や計算の結果は登録できません";
     } else if (text == reading) {
         told = "読みと同じなので登録しません";
     } else {
-        backend_.addWord(reading, converting ? asStored(text) : text);
+        // (A phrase that was only a part of it is not among the templates: its
+        // line breaks, at least, are kept as marks.)
+        std::string word = phrase == templates.end() ? text : phrase->second;
+        for (size_t at = 0; (at = word.find('\n', at)) != std::string::npos;) {
+            word.replace(at, 1, "{br}");
+        }
+        backend_.addWord(reading, word);
         told = "ユーザー辞書に登録しました: " + reading + " → " + text;
     }
     if (converting) {
@@ -1568,6 +1591,8 @@ bool Session::undoCommit() {
         unlearned_ = std::move(undo.unlearned);
         elsewhere_ = std::move(undo.elsewhere);
         templates_ = std::move(undo.templates);
+        corrected_ = std::move(undo.corrected);
+        correctedReading_ = std::move(undo.correctedReading);
         selected_ = undo.selected;
         convLength_ = undo.length;
     }

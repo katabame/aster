@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <random>
 #include <tuple>
@@ -103,10 +104,9 @@ bool SyncData::isForgotten(const Key &key, int64_t time) const {
     return it != forgotten.end() && time <= it->second;
 }
 
-void SyncData::merge(const SyncData &other) {
+void SyncData::merge(const SyncData &other, bool withWords) {
     cleared = std::max(cleared, other.cleared);
     addTimes(forgotten, other.forgotten);
-    addTimes(removed, other.removed);
     for (const auto &[key, entry] : other.learned) {
         const auto [it, added] = learned.try_emplace(key, entry);
         if (added) {
@@ -128,16 +128,20 @@ void SyncData::merge(const SyncData &other) {
             }
         }
     }
+    std::erase_if(learned, [&](const auto &e) { return isForgotten(e.first, e.second.time); });
+    std::erase_if(forgotten, [&](const auto &e) {
+        return learned.count(e.first) > 0 || e.second <= cleared;
+    });
+    if (!withWords) {
+        return;
+    }
+    addTimes(removed, other.removed);
     for (const auto &[key, word] : other.words) {
         const auto [it, added] = words.try_emplace(key, word);
         if (!added && isNewer(word, it->second)) {
             it->second = word;
         }
     }
-    std::erase_if(learned, [&](const auto &e) { return isForgotten(e.first, e.second.time); });
-    std::erase_if(forgotten, [&](const auto &e) {
-        return learned.count(e.first) > 0 || e.second <= cleared;
-    });
     std::erase_if(words, [&](const auto &e) {
         const auto it = removed.find(e.first);
         return it != removed.end() && e.second.time <= it->second;
@@ -371,8 +375,50 @@ bool Sync::writeWords(const std::string &path, const std::map<Key, SyncData::Wor
     return true;
 }
 
+Sync::Stamp Sync::stampOf(const std::string &path) {
+    std::error_code ec;
+    const fs::path file = pathFromUtf8(path);
+    const auto time = fs::last_write_time(file, ec);
+    const auto size = ec ? 0 : fs::file_size(file, ec);
+    return ec ? Stamp() : Stamp(time, size);
+}
+
+bool Sync::dictionaryChanged(const std::string &path) const {
+    return !dictionary_ || *dictionary_ != stampOf(path);
+}
+
+// Brings the dictionary file in line with the others.
+void Sync::updateWords(const std::string &dictionaryPath, const SyncData &others, int64_t now) {
+    UserDictionary file;
+    std::error_code ec;
+    const bool exists = fs::exists(pathFromUtf8(dictionaryPath), ec);
+    // A file that cannot be read is left alone. One that is gone is written
+    // again: that is not how words are deleted.
+    const bool useWords = !dictionaryPath.empty() && !ec && (!exists || file.load(dictionaryPath));
+    if (useWords && exists) {
+        readWords(file, others, now);
+    }
+    const auto words = data_.words;
+    const auto removed = data_.removed;
+    data_.merge(others);
+    const size_t wanted = data_.words.size();
+    if (!useWords) {
+        data_.words = words;
+        data_.removed = removed;
+    } else if (!writeWords(dictionaryPath, exists ? words : std::map<Key, SyncData::Word>())) {
+        data_.words = words;
+        data_.removed = removed;
+    }
+    if (useWords && data_.words.size() < wanted) {
+        dictionary_.reset(); // not all could be written: try again
+    }
+    std::erase_if(data_.removed, [&](const auto &e) {
+        return e.second < now - kRemember && others.words.count(e.first) == 0;
+    });
+}
+
 bool Sync::update(UserHistory &history, const std::string &dictionaryPath, const SyncData &others,
-                  int64_t now) {
+                  int64_t now, bool withWords) {
     data_.learned.clear();
     for (const auto &entry : history.entries()) {
         const Key key(entry.reading, entry.text);
@@ -388,32 +434,17 @@ bool Sync::update(UserHistory &history, const std::string &dictionaryPath, const
         data_.learned.try_emplace(key, std::move(known));
     }
 
-    UserDictionary file;
-    std::error_code ec;
-    const bool exists = fs::exists(pathFromUtf8(dictionaryPath), ec);
-    // A file that cannot be read is left alone. One that is gone is written
-    // again: that is not how words are deleted.
-    const bool useWords = !dictionaryPath.empty() && !ec && (!exists || file.load(dictionaryPath));
-    if (useWords && exists) {
-        readWords(file, others, now);
-    }
-    const auto words = data_.words;
-    const auto removed = data_.removed;
-    data_.merge(others);
-    if (!useWords) {
-        data_.words = words;
-        data_.removed = removed;
-    } else if (!writeWords(dictionaryPath, exists ? words : std::map<Key, SyncData::Word>())) {
-        data_.words = words;
-        data_.removed = removed;
+    data_.merge(others, false);
+
+    if (withWords) {
+        // (Before it is read: a change after that is seen next time.)
+        dictionary_ = stampOf(dictionaryPath);
+        updateWords(dictionaryPath, others, now);
     }
 
     // Deletions that no file needs any more.
     std::erase_if(data_.forgotten, [&](const auto &e) {
         return e.second < now - kRemember && others.learned.count(e.first) == 0;
-    });
-    std::erase_if(data_.removed, [&](const auto &e) {
-        return e.second < now - kRemember && others.words.count(e.first) == 0;
     });
 
     // Most recent first; those of the same time as they were here.
@@ -460,6 +491,7 @@ bool Sync::save() {
 
 std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
     std::error_code ec;
+    changed_ = false;
     if (!fs::is_directory(folder, ec)) {
         files_.clear();
         return std::nullopt;
@@ -482,12 +514,18 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
         const auto known = files_.find(it->path());
         if (known != files_.end() && file.time < settled && known->second.time == file.time &&
             known->second.size == file.size) {
+            file.hash = known->second.hash;
             file.data = std::move(known->second.data);
         } else if (const auto text = readFile(it->path())) {
+            file.hash = std::hash<std::string>()(*text);
             file.data = SyncData::parse(*text);
+            changed_ = changed_ || known == files_.end() || known->second.hash != file.hash;
+        } else {
+            changed_ = true;
         }
         files[it->path()] = std::move(file);
     }
+    changed_ = changed_ || files.size() != files_.size();
     files_ = std::move(files);
     SyncData all;
     for (const auto &[path, file] : files_) {
@@ -496,6 +534,16 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
         }
     }
     return all;
+}
+
+bool SyncFolder::writeOwn(const fs::path &path, const std::string &contents) {
+    if (!write(path, contents)) {
+        return false;
+    }
+    File &file = files_[path];
+    file.time = {}; // to be read again
+    file.hash = std::hash<std::string>()(contents);
+    return true;
 }
 
 bool SyncFolder::write(const fs::path &path, const std::string &contents) {

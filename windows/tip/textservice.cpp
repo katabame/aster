@@ -138,6 +138,11 @@ public:
                 if (!buffer.empty() && buffer[0] >= 0xDC00 && buffer[0] < 0xE000) {
                     buffer.erase(0, 1); // half a character
                 }
+                // Line breaks are \r\n or \r here, and \n to the session.
+                for (size_t at = 0; (at = buffer.find(L'\r', at)) != std::wstring::npos; ++at) {
+                    buffer.replace(at, at + 1 < buffer.size() && buffer[at + 1] == L'\n' ? 2 : 1,
+                                   L"\n");
+                }
                 const auto text = toU32(narrow(buffer));
                 before = toU8(text.substr(text.size() - std::min(text.size(), length)));
             }
@@ -1088,16 +1093,32 @@ void TextService::eraseBeforeCaret(TfEditCookie ec, ITfContext *context,
         fetched != 1) {
         return;
     }
+    ComPtr<ITfRange> before;
+    before.attach(selection.range);
+    before->Collapse(ec, TF_ANCHOR_START);
+    // Applications keep the line breaks of a phrase in different ways.
     ComPtr<ITfRange> range;
-    range.attach(selection.range);
-    const LONG length = static_cast<LONG>(text.size());
-    LONG moved = 0;
-    std::wstring found(text.size(), L'\0');
-    ULONG read = 0;
-    range->Collapse(ec, TF_ANCHOR_START);
-    if (FAILED(range->ShiftStart(ec, -length, &moved, nullptr)) ||
-        FAILED(range->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) ||
-        read != text.size() || found != text) {
+    for (const wchar_t *lineBreak : {L"\r\n", L"\r", L"\n"}) {
+        std::wstring want;
+        for (const wchar_t c : text) {
+            want += c == L'\n' ? std::wstring(lineBreak) : std::wstring(1, c);
+        }
+        ComPtr<ITfRange> candidate;
+        if (FAILED(before->Clone(candidate.put()))) {
+            return;
+        }
+        const LONG length = static_cast<LONG>(want.size());
+        LONG moved = 0;
+        std::wstring found(want.size(), L'\0');
+        ULONG read = 0;
+        if (SUCCEEDED(candidate->ShiftStart(ec, -length, &moved, nullptr)) &&
+            SUCCEEDED(candidate->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) &&
+            read == want.size() && found == want) {
+            range = candidate;
+            break;
+        }
+    }
+    if (!range) {
         return;
     }
     range->SetText(ec, 0, L"", 0);

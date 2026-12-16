@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace aster {
 
@@ -80,9 +81,10 @@ void LocalBackend::syncSoon() {
 void LocalBackend::syncLoop() {
     SyncFolder files;
     std::string complained; // the folder an error was told about
+    bool again = true; // something went wrong, or nothing was done yet
     std::unique_lock lock(mutex_);
     while (!stopping_) {
-        syncDue_ = false;
+        const bool due = std::exchange(syncDue_, false) || again;
         const std::string folder = syncFolder_;
         std::string error;
         if (sync()) {
@@ -99,8 +101,10 @@ void LocalBackend::syncLoop() {
             }
             if (!others) {
                 error = "no sync folder " + folder;
-            } else {
-                if (sync->update(history_, userDictionaryPath_, *others, nowSeconds()) &&
+            } else if (const bool words =
+                           again || files.changed() || sync->dictionaryChanged(userDictionaryPath_);
+                       due || words) {
+                if (sync->update(history_, userDictionaryPath_, *others, nowSeconds(), words) &&
                     !history_.save(historyPath_)) {
                     error = "failed to save " + historyPath_;
                 }
@@ -111,12 +115,13 @@ void LocalBackend::syncLoop() {
                 const std::string contents = sync->contents();
                 const auto path = pathFromUtf8(folder) / sync->fileName();
                 lock.unlock();
-                if (!SyncFolder::write(path, contents)) {
+                if (!files.writeOwn(path, contents)) {
                     error = "failed to write to the sync folder " + folder;
                 }
                 lock.lock();
             }
         }
+        again = !error.empty();
         if (error.empty()) {
             complained.clear();
         } else if (complained != folder) {

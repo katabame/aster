@@ -524,7 +524,8 @@ std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const 
     std::string_view text = key;
     if (const auto span = takeSpan(text)) {
         const int sign = text == "ご" ? 1 : text == "まえ" ? -1 : 0;
-        if (sign != 0 && span->first > 0) {
+        const bool tooFar = span->second == Span::Year && span->first > 9999;
+        if (sign != 0 && span->first > 0 && !tooFar) {
             static const char *const kNames[] = {"日", "週間", "か月", "年"};
             const std::string comment = std::to_string(span->first) +
                                         kNames[static_cast<int>(span->second)] +

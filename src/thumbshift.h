@@ -48,6 +48,8 @@ public:
     }
 
     bool holds(ThumbFace face) const { return down_ == face; }
+    ThumbFace held() const { return down_; } // Plain: none
+    bool aloneSoFar() const { return down_ != ThumbFace::Plain && !used_; }
     bool holdsKey(unsigned code) const { return code != 0 && keyDown_ && key_ == code; }
     unsigned lastKey() const { return key_; }
     void clear() { *this = ThumbShift(); }
