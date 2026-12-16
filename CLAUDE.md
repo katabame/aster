@@ -38,7 +38,13 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/computed.*`: 計算して出す候補（日付・時刻、`=` で終わる式、数字の書き方、郵便番号の読み取り）。時刻は `SessionHost::now` から渡します。`Session::insertComputed` が、読み全体の変換のときだけ、日付は 4 番目、ほかは 2 番目から入れます（きょう のように候補の多い読みでは、後ろに足すと見つからないため）。`computed_` に入れた候補は学習しません。
 - 確定の取り消し（`Session::undoCommit`）: 確定のたびに、文字列・読み・候補を `undo_` に残します（パスワード欄を除く）。次のキーとフォーカスの移動で忘れ、カーソルの左が確定した文字列と一致するときだけ（`SessionHost::textBeforeCaret`）キーを受け取ります。分けて確定したときは `committed_` にためて、全体を変換し直します。
 - 再変換（`Session::requestReading`）: 選択した文字列の読みを `RequestKind::Reading` で求め（`src/reading.*`: 辞書全体を 1 回走査し、接続コストで最良の区切りを選ぶ。学習履歴にあればその読み。予測を選ぶと打ったところまでの読み（きょ → 今日）で学習するので、`UserHistory::readingOf` が途中までの読みを除く）、選択を消して通常の変換を始めます。0.10.0 より前のサーバーは `Reading` を知らず変換の結果を返すので、`kind` が違う結果は捨てます。読みは `aster-cli -R 文字列` で試せます。
-- `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
+- `src/history.*`: 学習履歴。`history.tsv` の列は、読み、語、時刻、回数、文脈（直前の文字列。10 文字まで、3 件まで）。0.11 以前の 2 列のファイルも読みます（0.11 以前は新しい形式を読めません）。文脈は、確定した読みと先頭が合う最新の要求の `leftContext` から取ります（サーバーは `Client` ごとに最新の要求を覚える）。
+- 文脈が合わない学習（弱い候補）は、先頭にせずモデルの順位のままにします。`Result` の形を変えずに伝えるため、**弱い候補は `candidates` に 2 回入れます**（`learned` にも入る）。Session は 2 回あるものを先頭に動かしません。古い DLL は今までどおり先頭に出します。
+- `src/typo.*`: 打ち間違いの補正（設定 `CorrectTypos`）。`RequestKind::Correction` で打ったキーを送り、1 か所だけ直した読みのうち Mozc 方式のコストが 6000 以上安いものを 1 つ選びます。Session は変換結果が届いた後に要求します。古いサーバーは変換として答えるので、`Reading` と同じく `kind` が違う結果は捨てます。`aster-cli -T` で試せます。しきい値は、正しい入力での誤検出が 1% 未満になるように決めました。変えるときは測り直します。
+- `src/thumbshift.*`: 親指シフト（NICOLA。設定 `ThumbShift`）。タイマーは使わず、文字キーはすぐ単独のかなを入れ、時間内に親指キーが来たら打ち直します（`Session::retypeLast`）。`Key::time` は Fcitx5 が `KeyEvent::time()`、Windows が `GetMessageTime()`。親指キーの元の働きは、離したときに行います。
+- `src/sync.*`: 学習とユーザー辞書の共有（設定 `SyncFolder`）。`LocalBackend` の専用スレッドが、端末ごとのファイル（全状態を持つ）を書き、すべてのファイルを読んで、（読み、語）ごとに新しい時刻を採ります。併合の順序で結果が変わってはいけません。削除の印と前回の辞書の控えは、履歴と同じディレクトリの `sync-state.tsv` にあります。辞書に書けなかった語を控えに入れると、次に「削除された」と誤解するので、書いた後に読み直したものだけを控えにします。共有フォルダは作りません（マウントされていないだけかもしれないため）。
+- 辞書登録（`KeyAction::AddWord`）: `Backend::addWord` → Windows では `protocol::Type::AddWord`。定型文の印（`{date}` など）は `computed.*` の `expandTemplate` で展開し、学習・削除・登録には `Session::asStored` で元の語に戻したものを使います。
+- `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`、`AppProfiles`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
@@ -52,6 +58,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
+- zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は zenz-v3.1-small では変換を壊すので（慎重に検討する → 慎院医療）、設定にしません。
 - 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。
 
 ## データ

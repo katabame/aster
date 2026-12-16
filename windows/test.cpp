@@ -203,6 +203,14 @@ void serverTests(const std::wstring &server) {
                                        result.candidates[0] == "弓水橋",
                join(result.candidates));
 
+        // A word added to it.
+        backend.addWord("ずんだもち", "豆打餅");
+        backend.submit(request(23, U"ずんだもち"));
+        expect("server-add-word", results.waitFor(23, result, 30) &&
+                                      !result.candidates.empty() &&
+                                      result.candidates[0] == "豆打餅",
+               join(result.candidates));
+
         // How a text is read (by a word of the user's: there may be no other
         // dictionary here).
         {

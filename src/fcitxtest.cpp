@@ -18,6 +18,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <vector>
 #include <filesystem>
@@ -542,7 +543,69 @@ void setup(TestRunner &t) {
         config.setValueByPath("RomajiTable", "");
         aster->setConfig(config);
     }));
-    // 28. Keys pass through when nothing is being composed.
+    // 28. Thumb-shift input: a kana alone, one with a thumb key after it, one
+    //     before, and the thumb key alone (変換) converts.
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("ThumbShift", "True");
+        aster->setConfig(config);
+        auto press = [=](KeySym sym, int code, bool release) {
+            return f->call<ITestFrontend::sendKeyEvent>(u, Key(sym, KeyStates(), code), release);
+        };
+        expect("はみば");
+        FCITX_ASSERT(press(FcitxKey_h, 43, false));
+        press(FcitxKey_h, 43, true);
+        FCITX_ASSERT(press(FcitxKey_h, 43, false));
+        FCITX_ASSERT(press(FcitxKey_Henkan, 100, false));
+        press(FcitxKey_h, 43, true);
+        FCITX_ASSERT(press(FcitxKey_Henkan, 100, true));
+        FCITX_ASSERT(press(FcitxKey_Muhenkan, 102, false));
+        FCITX_ASSERT(press(FcitxKey_h, 43, false));
+        press(FcitxKey_h, 43, true);
+        FCITX_ASSERT(press(FcitxKey_Muhenkan, 102, true));
+        key(f, u, "Return");
+        config.setValueByPath("ThumbShift", "False");
+        aster->setConfig(config);
+    }));
+    // 29. A phrase with a line break.
+    t.steps.push_back(step([=] {
+        expect("一行目\n二行目");
+        typeString(f, u, "teikeibunn");
+        key(f, u, "space");
+        key(f, u, "Return");
+    }));
+    // 30. What was just committed goes to the user dictionary, and the folder
+    //     for other devices gets it.
+    t.steps.push_back(step([=] {
+        expect("ズンダモチ");
+        typeString(f, u, "zundamoti");
+        key(f, u, "F7");
+        key(f, u, "Return");
+        key(f, u, "Control+Shift+D");
+        RawConfig config;
+        config.setValueByPath("SyncFolder", "~/shared");
+        std::filesystem::create_directories(std::string(std::getenv("HOME")) + "/shared");
+        aster->setConfig(config);
+    }));
+    t.steps.push_back([=] {
+        const std::string home = std::getenv("HOME");
+        auto contains = [](const std::filesystem::path &path, const std::string &text) {
+            std::ifstream in(path);
+            const std::string all((std::istreambuf_iterator<char>(in)), {});
+            return all.find(text) != std::string::npos;
+        };
+        FCITX_ASSERT(contains(home + "/aster/user-dictionary.tsv", "ずんだもち\tズンダモチ"));
+        for (const auto &file : std::filesystem::directory_iterator(home + "/shared")) {
+            if (contains(file.path(), "word\tずんだもち\tズンダモチ")) {
+                RawConfig config;
+                config.setValueByPath("SyncFolder", "");
+                aster->setConfig(config);
+                return true;
+            }
+        }
+        return false;
+    });
+    // 31. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -583,7 +646,7 @@ int main() {
         std::ofstream shortcodes(tmp / "aster" / "emoji-shortcodes.tsv");
         shortcodes << "+1\t👍\nthumbsup\t👍\n";
         std::ofstream user(tmp / "aster" / "user-dictionary.tsv");
-        user << "ゆみずばし\t弓水橋\t地名\n";
+        user << "ゆみずばし\t弓水橋\t地名\nていけいぶん\t一行目{br}二行目\t短縮よみ\n";
         std::ofstream postal(tmp / "aster" / "postal-codes.tsv");
         postal << "1000001\t東京都千代田区千代田\t0\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");

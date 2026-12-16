@@ -65,12 +65,26 @@ public:
         pump(20);
         return eaten != FALSE;
     }
-    // With Control held.
-    bool control(WPARAM vk) {
+    // A key that goes down, or up.
+    void down(WPARAM vk, LPARAM scan) {
+        BOOL ignored = FALSE;
+        keystrokes_->KeyDown(vk, 1 | (scan << 16), &ignored);
+        pump(20);
+    }
+    void up(WPARAM vk, LPARAM scan) {
+        BOOL ignored = FALSE;
+        keystrokes_->KeyUp(vk, 1 | (scan << 16) | (1LL << 30) | (1LL << 31), &ignored);
+        pump(20);
+    }
+    // With Control (and Shift) held.
+    bool control(WPARAM vk, bool shift = false) {
         BYTE before[256], state[256];
         GetKeyboardState(before);
         std::copy(std::begin(before), std::end(before), state);
         state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
+        if (shift) {
+            state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+        }
         SetKeyboardState(state);
         const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
         BOOL wanted = FALSE, eaten = FALSE;
@@ -134,7 +148,7 @@ int main() {
     const auto words = std::filesystem::temp_directory_path() / "aster-tip-test-words.tsv";
     {
         std::ofstream out(words, std::ios::binary);
-        out << "おうと\t嘔吐\t名詞\n";
+        out << "おうと\t嘔吐\t名詞\nていけいぶん\t一行目{br}二行目\t短縮よみ\n";
     }
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
 
@@ -432,6 +446,55 @@ int main() {
         typist.type("kzji");
         typist.key(VK_RETURN);
         check("settings: romaji table", edit, L"かんじ", 5000);
+
+        // Thumb-shift input: the thumb key after the key, before it, the other
+        // one, and a key alone.
+        refocus("[Aster]\r\nThumbShift=true\r\n");
+        typist.down('H', 0x23);
+        typist.down(VK_CONVERT, 0x79);
+        typist.up('H', 0x23);
+        typist.up(VK_CONVERT, 0x79);
+        typist.down(VK_CONVERT, 0x79);
+        typist.down('K', 0x25);
+        typist.up('K', 0x25);
+        typist.up(VK_CONVERT, 0x79);
+        typist.down(VK_NONCONVERT, 0x7B);
+        typist.down('H', 0x23);
+        typist.up('H', 0x23);
+        typist.up(VK_NONCONVERT, 0x7B);
+        typist.keyAt(0x23);
+        typist.key(VK_RETURN);
+        check("settings: thumb shift", edit, L"みのばは", 5000);
+
+        // A phrase with a line break.
+        refocus("[Aster]\r\n");
+        typist.type("teikeibunn");
+        typist.key(VK_SPACE);
+        typist.key(VK_RETURN);
+        check("phrase with a line break", edit, L"一行目\r\n二行目");
+
+        // What was just committed goes to the user dictionary.
+        clear(edit);
+        typist.type("zundamoti");
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("word to add", edit, L"ズンダモチ", 5000);
+        const bool taken = typist.control('D', true);
+        auto added = [&words] {
+            std::ifstream in(words, std::ios::binary);
+            const std::string all((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            return all.find("ずんだもち\tズンダモチ") != std::string::npos;
+        };
+        for (int i = 0; i < 50 && !added(); ++i) {
+            pump(100);
+        }
+        if (!taken || !added()) {
+            std::cerr << "FAIL add word: taken " << taken << ", added " << added() << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   add word\n";
+        }
     }
 
     keystrokes->Release();

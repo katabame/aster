@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -464,6 +465,9 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
         return std::nullopt;
     }
     std::map<fs::path, File> files;
+    // A file written this moment may be written again without its time or size
+    // telling.
+    const auto settled = fs::file_time_type::clock::now() - std::chrono::seconds(5);
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code error;
         if (!Sync::isSyncFile(toU8Path(it->path().filename())) || !it->is_regular_file(error)) {
@@ -476,7 +480,7 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
             continue;
         }
         const auto known = files_.find(it->path());
-        if (known != files_.end() && known->second.time == file.time &&
+        if (known != files_.end() && file.time < settled && known->second.time == file.time &&
             known->second.size == file.size) {
             file.data = std::move(known->second.data);
         } else if (const auto text = readFile(it->path())) {
