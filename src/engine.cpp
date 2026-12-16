@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include "apps.h"
 #include "utf8.h"
 
 #include <emoji_public.h>
@@ -19,6 +20,7 @@
 #include <fcitx/userinterfacemanager.h>
 
 #include <algorithm>
+#include <utility>
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
@@ -155,6 +157,56 @@ std::optional<std::string> FcitxHost::surroundingText() {
 bool FcitxHost::sensitive() const {
     return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
 }
+
+const fcitx::SurroundingText *FcitxHost::surrounding() const {
+    if (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText) ||
+        !ic_->surroundingText().isValid()) {
+        return nullptr;
+    }
+    return &ic_->surroundingText();
+}
+
+void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
+    auto &cached = ic_->surroundingText();
+    const std::string before = cached.text();
+    ic_->deleteSurroundingText(offset, size);
+    if (cached.isValid() && cached.text() == before) {
+        // The application tells what is left only later.
+        cached.deleteText(offset, size);
+    }
+}
+
+std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {
+    const auto *around = surrounding();
+    if (!around || around->cursor() != around->anchor()) {
+        return std::nullopt;
+    }
+    const auto text = toU32(around->text());
+    const size_t cursor = std::min<size_t>(around->cursor(), text.size());
+    const size_t begin = cursor > length ? cursor - length : 0;
+    return toU8(text.substr(begin, cursor - begin));
+}
+
+void FcitxHost::deleteBeforeCaret(const std::string &text) {
+    const auto length = toU32(text).size();
+    deleteSurrounding(-static_cast<int>(length), static_cast<unsigned int>(length));
+}
+
+std::string FcitxHost::selectedText() {
+    const auto *around = surrounding();
+    return around ? around->selectedText() : std::string();
+}
+
+void FcitxHost::deleteSelection() {
+    if (const auto *around = surrounding()) {
+        const unsigned int cursor = around->cursor(), anchor = around->anchor();
+        const unsigned int begin = std::min(cursor, anchor);
+        deleteSurrounding(static_cast<int>(begin) - static_cast<int>(cursor),
+                          std::max(cursor, anchor) - begin);
+    }
+}
+
+bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_->program()); }
 
 bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
 
@@ -420,6 +472,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::FullAlpha, &keys.fullAlpha},
         {KeyAction::Forget, &keys.forget},
         {KeyAction::PauseLearning, &keys.pauseLearning},
+        {KeyAction::UndoCommit, &keys.undoCommit},
+        {KeyAction::Reconvert, &keys.reconvert},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -538,7 +592,23 @@ void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
     }
 }
 
+bool AsterEngine::learningDisabled(const std::string &program) const {
+    return listsApp(*config_.noLearningApps, program);
+}
+
 void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
+    auto *ic = event.inputContext();
+    if (!std::exchange(state(ic)->activated, true) &&
+        event.type() == fcitx::EventType::InputContextFocusIn &&
+        listsApp(*config_.offApps, ic->program())) {
+        // The first time in this field, and not because the user turned the
+        // input method on. Not while Fcitx is still switching to it.
+        dispatcher_.scheduleWithContext(ic->watch(), [this, ic] {
+            if (instance_->lastFocusedInputContext() == ic) {
+                instance_->deactivate();
+            }
+        });
+    }
     if (*config_.enableLearning) {
         event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
                                                      &learningAction_);
@@ -549,7 +619,9 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
 
 void AsterEngine::deactivate(const fcitx::InputMethodEntry &,
                              fcitx::InputContextEvent &event) {
-    state(event.inputContext())->session.reset();
+    auto &session = state(event.inputContext())->session;
+    session.reset();
+    session.forgetCommit();
 }
 
 void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {

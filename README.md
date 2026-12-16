@@ -8,6 +8,8 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
 - 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
 - 日付・時刻（きょう → 2026/12/16）、計算（`12*3=` → 36）、郵便番号（1000001 → 東京都千代田区千代田）の候補
+- 確定の取り消し（Ctrl+BackSpace）と、選択した文字列の再変換（変換キー）
+- アプリごとに、オフで始める・学習しないの設定
 - ユーザー辞書（登録した語を候補の先頭に。文の途中でも使われ、Mozc・Google 日本語入力・MS-IME から書き出した辞書も取り込めます）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
 - Mozc のデータによる追加の候補（説明つき）
@@ -128,6 +130,8 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 変換中 | Enter | 確定（残りの読みがあれば続けて変換） |
 | 変換中 | Esc / BS | 変換を取り消して入力に戻る |
 | 変換中 | 文字キー | 確定してから入力を続ける |
+| 確定の直後 | Ctrl+BackSpace | 確定を取り消して変換中に戻す |
+| 文字を選択中 | 変換 | 選択した文字列を再変換 |
 
 キーの割り当ては下の「キーの割り当て」で変えられます（表は既定の割り当て）。
 
@@ -173,6 +177,8 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` | F6 / F7 / F8 / F9 | ひらがな / カタカナ / 半角カナ / 全角英数 |
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
+| `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
+| `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列を再変換 |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |
 
@@ -188,6 +194,8 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
   候補を 1 つだけ忘れさせるには、変換中にその候補を選んで Ctrl+Delete を押します。一時的に止める方法は下の「学習を止める」を参照
+- `NoLearningApps`: 学習しないアプリの名前（カンマ区切り。例: `keepassxc, foot`）。学習した候補も表示しません
+- `OffApps`: 最初はオフで始めるアプリの名前（カンマ区切り）。あとから手でオンにできます。詳しくは下の「アプリごとの設定」を参照
 - `EnableEmoji`: 変換候補に絵文字を含めるか
 - `EnableSymbols`: 変換候補に記号と顔文字（ひだり → ←、にこにこ → (^^) など）を含めるか
 - `EnableSingleKanji`: 変換候補に単漢字と旧字体（あい → 藍、学校 → 學校）を含めるか
@@ -243,6 +251,22 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 aster-cli --add-word あすた Aster
 aster-cli --import-dictionary 書き出したファイル.txt
 ```
+
+## 確定の取り消しと再変換
+
+- **確定の取り消し**: 確定した直後に Ctrl+BackSpace を押すと、確定した文字列を消して変換中の状態に戻します。その確定で新しく覚えた学習も取り消します。ほかのキーを押したあとや、カーソルを動かしたあとでは取り消せません（キーはアプリにそのまま渡ります）。
+- **再変換**: 確定済みの文字列を選択して変換キーを押すと、読みを調べて変換し直します。Esc で元の文字列に戻ります。40 文字までで、改行を含む選択と、読みが分からない文字列では何もしません。変換キーのないキーボードでは、キーの割り当ての `Reconvert` を設定してください。
+
+どちらも、カーソルの周りの文字列を入力メソッドに伝えるアプリでだけ使えます。端末などの伝えないアプリでは何もせず、キーをアプリに渡します。
+
+## アプリごとの設定
+
+`OffApps` と `NoLearningApps` には、アプリの名前をカンマか空白で区切って書きます。大文字と小文字、`.exe` の有無は区別しません。
+
+- Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
+- Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。
+
+`OffApps` のアプリでは、入力欄に最初に移ったときだけオフになります。Linux では、Fcitx5 の入力メソッドの一覧で Aster より前にキーボードがあることが必要です。
 
 ## 学習を止める
 

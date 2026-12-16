@@ -26,6 +26,7 @@ struct ConversionData {
     const KanjiReadings *readings = nullptr;
     const LatticeConverter *lattice = nullptr;
     const UserDictionary *user = nullptr;
+    const Connection *connection = nullptr;
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new

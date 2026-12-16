@@ -150,8 +150,11 @@ bool decode(std::string_view payload, Message &message) {
     const uint8_t type = r.u8();
     auto kind = [&r]() {
         const uint8_t k = r.u8();
-        return k == static_cast<uint8_t>(RequestKind::Prediction) ? RequestKind::Prediction
-                                                                   : RequestKind::Conversion;
+        switch (k) {
+        case static_cast<uint8_t>(RequestKind::Prediction): return RequestKind::Prediction;
+        case static_cast<uint8_t>(RequestKind::Reading): return RequestKind::Reading;
+        default: return RequestKind::Conversion;
+        }
     };
     switch (type) {
     case static_cast<uint8_t>(Type::Submit): {

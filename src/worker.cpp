@@ -1,6 +1,7 @@
 #include "worker.h"
 
 #include "kana.h"
+#include "reading.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -211,11 +212,17 @@ void ConversionWorker::run() {
         result.length = request->length;
         result.modelAvailable = ensureModel();
         const ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
-                                  user.get()};
+                                  user.get(), connection_.get()};
         if (!cancelled()) {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
                     result.candidates = predict(*zenz_, *request, cancelled);
+                }
+            } else if (request->kind == RequestKind::Reading) {
+                if (const auto reading = findReading(
+                        request->kana,
+                        {data.dictionary, data.connection, data.readings, data.user})) {
+                    result.candidates.push_back(toU8(*reading));
                 }
             } else {
                 // Without the model the lattice still converts.

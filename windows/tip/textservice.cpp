@@ -1,9 +1,11 @@
 #include "textservice.h"
 
+#include "apps.h"
 #include "common.h"
 #include "displayattr.h"
 #include "dll.h"
 #include "langbar.h"
+#include "utf8.h"
 
 #include <inputscope.h>
 
@@ -98,6 +100,74 @@ public:
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
     bool sensitive() const override { return service_->sensitive_; }
     bool learningPaused() const override { return service_->learningPaused(); }
+    bool learningDisabled() const override { return service_->learningDisabled_; }
+    std::optional<std::string> textBeforeCaret(size_t length) override {
+        std::optional<std::string> before;
+        service_->readNow([&](TfEditCookie ec, ITfContext *context) {
+            TF_SELECTION selection{};
+            ULONG fetched = 0;
+            if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+                fetched != 1) {
+                return;
+            }
+            ComPtr<ITfRange> range;
+            range.attach(selection.range);
+            BOOL empty = FALSE;
+            if (FAILED(range->IsEmpty(ec, &empty)) || !empty) {
+                return; // something is selected
+            }
+            // UTF-16 units: a character may be two.
+            const LONG units = static_cast<LONG>(length * 2);
+            LONG moved = 0;
+            std::wstring buffer(static_cast<size_t>(units), L'\0');
+            ULONG read = 0;
+            if (SUCCEEDED(range->ShiftStart(ec, -units, &moved, nullptr)) &&
+                SUCCEEDED(range->GetText(ec, 0, buffer.data(), static_cast<ULONG>(units), &read))) {
+                buffer.resize(read);
+                if (!buffer.empty() && buffer[0] >= 0xDC00 && buffer[0] < 0xE000) {
+                    buffer.erase(0, 1); // half a character
+                }
+                const auto text = toU32(narrow(buffer));
+                before = toU8(text.substr(text.size() - std::min(text.size(), length)));
+            }
+        });
+        return before;
+    }
+    void deleteBeforeCaret(const std::string &text) override {
+        Op op;
+        op.erase = true;
+        op.text = text;
+        service_->ops_.push_back(std::move(op));
+        // The context of the conversion that follows.
+        if (auto &left = service_->leftContext_; left && left->size() >= text.size() &&
+                                                 left->compare(left->size() - text.size(),
+                                                               text.size(), text) == 0) {
+            left->resize(left->size() - text.size());
+        }
+    }
+    std::string selectedText() override {
+        // (When a result arrives the application may not let us read: what
+        // was selected when the key was pressed still is.)
+        service_->readNow([&](TfEditCookie ec, ITfContext *context) {
+            service_->selectedText_.clear();
+            TF_SELECTION selection{};
+            ULONG fetched = 0;
+            if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+                fetched != 1) {
+                return;
+            }
+            ComPtr<ITfRange> range;
+            range.attach(selection.range);
+            wchar_t buffer[128] = {}; // longer ones are not converted again
+            ULONG read = 0;
+            if (SUCCEEDED(range->GetText(ec, 0, buffer, 128, &read))) {
+                service_->selectedText_ = narrow(std::wstring_view(buffer, read));
+            }
+            service_->readSurroundings(ec, context);
+        });
+        return service_->selectedText_;
+    }
+    // (deleteSelection: the composition takes the place of the selection.)
     void setLearningPaused(bool paused) override { service_->setLearningPaused(paused); }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override {
         constexpr size_t kMaxEmoji = 10;
@@ -284,7 +354,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
         document->GetTop(focusContext_.put());
     }
 
-    setOpen(true); // start in hiragana mode
+    setOpen(!startOff_); // start in hiragana mode
     openChanged(readOpen());
     backend_->preload();
     return S_OK;
@@ -365,6 +435,10 @@ void TextService::loadConfig() {
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
     discordPresence_ = s.getBool("DiscordPresence", false);
+    wchar_t program[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, program, MAX_PATH);
+    startOff_ = listsApp(s.get("OffApps"), narrow(program));
+    learningDisabled_ = listsApp(s.get("NoLearningApps"), narrow(program));
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;
@@ -536,7 +610,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
     return S_OK;
 }
 
-STDMETHODIMP TextService::OnTestKeyDown(ITfContext *, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
+STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
     }
@@ -547,6 +621,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *, WPARAM wParam, LPARAM lPar
     if (toggleKey(wParam) != Toggle::None) {
         *eaten = TRUE;
     } else if (open_) {
+        if (!composition_ && context) {
+            focusContext_ = ComPtr<ITfContext>(context); // wantsKey may read it
+        }
         if (auto key = translateKey(wParam, lParam)) {
             *eaten = session_->wantsKey(*key);
         }
@@ -782,10 +859,14 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
 // Focus and composition ------------------------------------------------------
 
 STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
-    if (session_ && session_->composing()) {
+    if (session_ && (session_->composing() || session_->busy())) {
         session_->reset(); // commit into the document losing focus
         requestEdit();
     }
+    if (session_) {
+        session_->forgetCommit();
+    }
+    selectedText_.clear();
     focusContext_.reset();
     if (focus) {
         focus->GetTop(focusContext_.put());
@@ -857,7 +938,9 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
         return S_OK;
     }
     for (const auto &op : ops) {
-        if (op.commit) {
+        if (op.erase) {
+            eraseBeforeCaret(ec, context, widen(op.text));
+        } else if (op.commit) {
             commitText(ec, context, widen(op.text));
         } else {
             showComposition(ec, context, op.view);
@@ -867,6 +950,54 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
     readSurroundings(ec, context);
     updateCandidateWindow(ec, context);
     return S_OK;
+}
+
+bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> &read) {
+    ComPtr<ITfContext> context = focusContext_;
+    if (!context) {
+        return false;
+    }
+    bool done = false;
+    auto *session = new (std::nothrow) EditSession([&](TfEditCookie ec) {
+        read(ec, context.get());
+        done = true;
+        return S_OK;
+    });
+    if (!session) {
+        return false;
+    }
+    HRESULT result = E_FAIL;
+    context->RequestEditSession(clientId_, session, TF_ES_SYNC | TF_ES_READ, &result);
+    session->Release();
+    return done;
+}
+
+void TextService::eraseBeforeCaret(TfEditCookie ec, ITfContext *context,
+                                   const std::wstring &text) {
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+        fetched != 1) {
+        return;
+    }
+    ComPtr<ITfRange> range;
+    range.attach(selection.range);
+    const LONG length = static_cast<LONG>(text.size());
+    LONG moved = 0;
+    std::wstring found(text.size(), L'\0');
+    ULONG read = 0;
+    range->Collapse(ec, TF_ANCHOR_START);
+    if (FAILED(range->ShiftStart(ec, -length, &moved, nullptr)) ||
+        FAILED(range->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) ||
+        read != text.size() || found != text) {
+        return;
+    }
+    range->SetText(ec, 0, L"", 0);
+    TF_SELECTION caret{};
+    caret.range = range.get();
+    caret.style.ase = TF_AE_NONE;
+    caret.style.fInterimChar = FALSE;
+    context->SetSelection(ec, 1, &caret);
 }
 
 bool TextService::startComposition(TfEditCookie ec, ITfContext *context) {

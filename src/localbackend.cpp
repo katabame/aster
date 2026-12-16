@@ -126,7 +126,18 @@ void LocalBackend::record(const std::string &reading, const std::string &text) {
 void LocalBackend::deliver(ConversionResult result) {
     {
         std::lock_guard lock(mutex_);
-        if (result.id == latestId_ && userDictionary_) {
+        bool latest = result.id == latestId_;
+        if (result.kind == RequestKind::Reading) {
+            // A text chosen before: its reading is known.
+            if (result.id == latestId_ && latestUseHistory_) {
+                if (std::string reading = history_.readingOf(toU8(result.kana));
+                    !reading.empty()) {
+                    result.candidates = {std::move(reading)};
+                }
+            }
+            latest = false;
+        }
+        if (latest && userDictionary_) {
             // The user's own words come before the model's.
             auto words = result.kind == RequestKind::Prediction
                              ? userDictionary_->predict(toU8(result.kana),
@@ -140,7 +151,7 @@ void LocalBackend::deliver(ConversionResult result) {
             }
             result.candidates = std::move(words);
         }
-        if (result.id == latestId_ && latestUseHistory_) {
+        if (latest && latestUseHistory_) {
             if (result.kind == RequestKind::Prediction) {
                 result.learned = history_.predict(toU8(result.kana),
                                                   static_cast<size_t>(latestNumCandidates_));

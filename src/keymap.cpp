@@ -97,6 +97,10 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Forget, "Forget", "Control+Delete", "Forget that the candidate was learned", false,
          true),
     info(A::PauseLearning, "PauseLearning", "", "Stop learning, or learn again", true, true, true),
+    info(A::UndoCommit, "UndoCommit", "Control+BackSpace", "Take back what was just committed",
+         false, false, true),
+    info(A::Reconvert, "Reconvert", "Henkan_Mode", "Convert the selected text again", false,
+         false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -111,7 +115,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::PauseLearning) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::Reconvert) + 1 == kKeyActionCount);
     return kActions;
 }
 

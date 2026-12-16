@@ -431,7 +431,87 @@ void setup(TestRunner &t) {
         key(f, u, "space");
         key(f, u, "Return");
     }));
-    // 24. Keys pass through when nothing is being composed.
+    // 24. Control+BackSpace takes back the last commit, where the application
+    //     tells what is left of the caret.
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto flags = ic->capabilityFlags();
+        ic->setCapabilityFlags(flags | CapabilityFlag::SurroundingText);
+        expect("あいう");
+        typeString(f, u, "aiu");
+        key(f, u, "Return");
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Control+BackSpace"), false))
+            << "taken without knowing the text";
+        ic->surroundingText().setText("前あいう", 4, 4);
+        ic->updateSurroundingText();
+        expect("あいう");
+        typeString(f, u, "aiu");
+        key(f, u, "Return");
+        ic->surroundingText().setText("前あいう", 4, 4);
+        ic->updateSurroundingText();
+        key(f, u, "Control+BackSpace");
+        FCITX_ASSERT(ic->inputPanel().clientPreedit().toString() == "あいう" ||
+                     ic->inputPanel().preedit().toString() == "あいう");
+        FCITX_ASSERT(ic->surroundingText().text() == "前") << ic->surroundingText().text();
+        expect("あいうえ");
+        typeString(f, u, "e");
+        key(f, u, "Return");
+    }));
+    // 25. 変換 converts the selected text again.
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->surroundingText().setText("前に嘔吐した", 2, 4); // selected from right to left
+        ic->updateSurroundingText();
+        key(f, u, "Henkan_Mode");
+    }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        if (ic->inputPanel().auxUp().toString().find("おうと") == std::string::npos) {
+            FCITX_ASSERT(++*tries < 4000) << "no reconversion";
+            return false;
+        }
+        FCITX_ASSERT(ic->surroundingText().text() == "前にした") << ic->surroundingText().text();
+        expect("嘔吐"); // Escape: as it was
+        key(f, u, "Escape");
+        ic->surroundingText().invalidate();
+        return true;
+    });
+    // 26. An application to start in with the input method off; the user can
+    //     still turn it on.
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
+        config.setValueByPath("OffApps", "offapp");
+        instance->addonManager().addon("aster", true)->setConfig(config);
+        // New fields start with the input method on.
+        RawConfig global;
+        instance->globalConfig().save(global);
+        global.setValueByPath("Behavior/ActiveByDefault", "True");
+        instance->globalConfig().load(global, true);
+        ic->focusOut();
+        auto *on = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("onapp"));
+        on->focusIn();
+        FCITX_ASSERT(instance->inputMethod(on) == "aster") << instance->inputMethod(on);
+        on->focusOut();
+        auto *other = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("offapp"));
+        other->focusIn();
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto *other = instance->lastFocusedInputContext();
+        FCITX_ASSERT(other && other->program() == "offapp");
+        FCITX_ASSERT(instance->inputMethod(other) == "testim") << instance->inputMethod(other);
+        instance->activate();
+        FCITX_ASSERT(instance->inputMethod(other) == "aster");
+        other->focusOut();
+        other->focusIn();
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto *other = instance->lastFocusedInputContext();
+        FCITX_ASSERT(instance->inputMethod(other) == "aster") << "turned off again";
+        other->focusOut();
+        ic->focusIn();
+        instance->setCurrentInputMethod(ic, "aster", false);
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster");
+    }));
+    // 27. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));

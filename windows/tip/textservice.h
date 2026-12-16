@@ -13,6 +13,7 @@
 
 #include "tsfcompat.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,7 +77,8 @@ private:
     class Host;
     struct Op {
         bool commit = false;
-        std::string text;  // commit
+        bool erase = false; // delete `text` left of the caret
+        std::string text;   // commit, erase
         SessionView view;  // update
     };
     enum class Toggle { None, Toggle, Open, Close };
@@ -110,6 +112,9 @@ private:
     void showComposition(TfEditCookie ec, ITfContext *context, const SessionView &view);
     void updateCandidateWindow(TfEditCookie ec, ITfContext *context);
     void readSurroundings(TfEditCookie ec, ITfContext *context);
+    // Reads the document now (false when the application does not let us).
+    bool readNow(const std::function<void(TfEditCookie, ITfContext *)> &read);
+    void eraseBeforeCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
 
     bool createMessageWindow();
     void destroyMessageWindow();
@@ -164,7 +169,10 @@ private:
     std::vector<Op> ops_;
     SessionView shownView_;
     std::optional<std::string> leftContext_;
+    std::string selectedText_; // as read last
     bool sensitive_ = false;
+    bool learningDisabled_ = false; // this application is in NoLearningApps
+    bool startOff_ = false;         // in OffApps
     bool open_ = false;
     ULONGLONG lastOpenChange_ = 0;
 };

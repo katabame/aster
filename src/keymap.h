@@ -36,6 +36,8 @@ enum class KeyAction {
     FullAlpha,     // 全角英数
     Forget,        // converting: forget that the candidate was learned
     PauseLearning, // any time: stop learning, or learn again
+    UndoCommit,    // nothing composed: take back what was just committed
+    Reconvert,     // nothing composed: convert the selected text again
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -50,7 +52,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 22;
+constexpr size_t kKeyActionCount = 24;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

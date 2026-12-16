@@ -69,7 +69,12 @@ bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
     }
-    if (config_.keymap.lookup(key, KeyState::Idle)) {
+    // (Asking the application what is in it changes nothing in the session.)
+    auto &self = const_cast<Session &>(*this);
+    const auto action = config_.keymap.lookup(key, KeyState::Idle);
+    if (action == KeyAction::PauseLearning ||
+        (action == KeyAction::UndoCommit && self.canUndo()) ||
+        (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
         return true;
     }
     if (hasModifier(key)) {
@@ -134,6 +139,7 @@ bool Session::feedKey(const Key &key) {
         if (key.sym == Key::Sym::Escape) {
             cancelPending();
             queuedKeys_.clear();
+            restoreReconverted();
             updateUI();
         } else {
             // Replay the key once the result arrives, so typing ahead behaves
@@ -149,13 +155,23 @@ bool Session::dispatchKey(const Key &key) {
     const KeyState state = mode_ == Mode::Conversion ? KeyState::Conversion
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
-    if (config_.keymap.lookup(key, state) == KeyAction::PauseLearning) {
+    const auto action = config_.keymap.lookup(key, state);
+    if (action == KeyAction::PauseLearning) {
         host_.setLearningPaused(!host_.learningPaused());
         if (mode_ == Mode::Input && pendingId_ == 0) {
             clearPrediction(); // ask again, with or without what was learned
             clearLive();
         }
         updateUI();
+        return true;
+    }
+    if (action == KeyAction::UndoCommit && undoCommit()) {
+        return true;
+    }
+    if (key.sym != Key::Sym::Other) {
+        undo_.reset(); // (Control going down is not yet another key)
+    }
+    if (action == KeyAction::Reconvert && requestReading()) {
         return true;
     }
     if (mode_ == Mode::Conversion) {
@@ -201,12 +217,18 @@ void Session::cancelPending() {
         liveId_ = 0;
         liveRequestedKana_.clear();
     }
+    readingId_ = 0;
+    readingText_.clear();
     pendingId_ = 0;
     mode_ = Mode::Input;
     candidates_.clear();
 }
 
 bool Session::onResult(ConversionResult &result) {
+    if (readingId_ != 0 && result.id == readingId_) {
+        onReading(result);
+        return true;
+    }
     if (liveId_ != 0 && result.id == liveId_) {
         liveId_ = 0;
         // The first candidate, as a conversion would list it (learned first).
@@ -399,7 +421,8 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
 }
 
 bool Session::canLearn() const {
-    return config_.enableLearning && !host_.sensitive() && !host_.learningPaused();
+    return config_.enableLearning && !host_.sensitive() && !host_.learningDisabled() &&
+           !host_.learningPaused();
 }
 
 void Session::learn(size_t length, const std::string &text) {
@@ -407,7 +430,12 @@ void Session::learn(size_t length, const std::string &text) {
     if (!canLearn() || pendingId_ != 0 || computed_.count(text)) {
         return;
     }
-    backend_.record(toU8(composer_.kana().substr(0, length)), text);
+    const std::string reading = toU8(composer_.kana().substr(0, length));
+    backend_.record(reading, text);
+    if (mode_ == Mode::Conversion &&
+        std::find(learned_.begin(), learned_.end(), text) == learned_.end()) {
+        learning_.push_back({reading, text}); // new: forgotten if taken back
+    }
 }
 
 void Session::clearPrediction() {
@@ -849,7 +877,11 @@ bool Session::handleInputKey(const Key &key) {
     case A::Right: c.moveRight(); break;
     case A::Home: c.moveHome(); break;
     case A::End: c.moveEnd(); break;
-    case A::Cancel: clear(); break;
+    case A::Cancel:
+        if (!restoreReconverted()) {
+            clear();
+        }
+        break;
     case A::Commit:
         if (!waitForLive(key)) {
             commitAll();
@@ -963,6 +995,10 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Forget: forgetSelected(); return true;
     case A::Cancel:
     case A::Backspace:
+        if (*action == A::Cancel && restoreReconverted()) {
+            updateUI();
+            return true;
+        }
         mode_ = Mode::Input;
         candidates_.clear();
         updateUI();
@@ -1106,9 +1142,11 @@ void Session::selectCandidate(int index) {
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
+        auto undo = undoFor(text);
         learn(composer_.kana().size(), text); // as when chosen with Tab
         clear();
         commitText(text, true);
+        undo_ = std::move(undo);
         updateUI();
         return;
     }
@@ -1128,7 +1166,17 @@ void Session::commitSelected(bool continueRest) {
     const std::string text = candidates_[selected_];
     const size_t length = convLength_;
     keyShiftTyped_.clear();
+    reconverted_.clear(); // part of it is committed
     learn(length, text);
+    std::optional<Undo> undo;
+    if (length >= composer_.kana().size()) {
+        undo = undoFor(text);
+    } else {
+        committed_.text += text;
+        committed_.kana += composer_.kana().substr(0, length);
+        committed_.learned.insert(committed_.learned.end(), learning_.begin(), learning_.end());
+        learning_.clear();
+    }
     commitText(text, true);
     composer_.eraseFront(length);
     candidates_.clear();
@@ -1140,11 +1188,144 @@ void Session::commitSelected(bool continueRest) {
     }
     if (composer_.empty()) {
         clear();
+        undo_ = std::move(undo);
     }
     updateUI();
 }
 
+// What takes back the commit of `text`, all that is composed now (with the
+// pieces committed before it).
+std::optional<Session::Undo> Session::undoFor(const std::string &text) {
+    if (host_.sensitive() || text.empty()) {
+        return std::nullopt; // do not keep a password
+    }
+    Undo undo = committed_;
+    undo.pieces = !committed_.text.empty();
+    undo.text += text;
+    undo.kana += composer_.kana();
+    undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
+    if (mode_ == Mode::Conversion && !undo.pieces) {
+        undo.converting = true;
+        undo.candidates = candidates_;
+        undo.comments = candidateComments_;
+        undo.noMeaning = noMeaning_;
+        undo.computed = computed_;
+        undo.learnedCandidates = learned_;
+        undo.unlearned = unlearned_;
+        undo.selected = selected_;
+        undo.length = convLength_;
+    }
+    return undo;
+}
+
+// Whether what was committed last is still left of the caret.
+bool Session::canUndo() {
+    if (!undo_) {
+        return false;
+    }
+    const auto before = host_.textBeforeCaret(toU32(undo_->text).size());
+    return before && *before == undo_->text;
+}
+
+bool Session::undoCommit() {
+    if (!canUndo()) {
+        return false;
+    }
+    Undo undo = std::move(*undo_);
+    undo_.reset();
+    host_.deleteBeforeCaret(undo.text);
+    const size_t length = toU32(undo.text).size();
+    history_.erase(history_.size() - std::min(history_.size(), length));
+    for (const auto &item : undo.learned) {
+        backend_.forget(item.reading, item.text);
+    }
+    clear();
+    composer_.insertLiteral(undo.kana);
+    if (undo.pieces) {
+        startConversion(undo.kana.size());
+        return true;
+    }
+    if (undo.converting) {
+        mode_ = Mode::Conversion;
+        candidates_ = std::move(undo.candidates);
+        candidateComments_ = std::move(undo.comments);
+        noMeaning_ = std::move(undo.noMeaning);
+        computed_ = std::move(undo.computed);
+        learned_ = std::move(undo.learnedCandidates);
+        unlearned_ = std::move(undo.unlearned);
+        selected_ = undo.selected;
+        convLength_ = undo.length;
+    }
+    updateUI();
+    return true;
+}
+
+// The selected text, if it is something to convert again.
+std::string Session::reconvertible() {
+    constexpr size_t kMaxLength = 40;
+    const std::string text = host_.selectedText();
+    if (host_.sensitive()) { // (known once the application was read)
+        return {};
+    }
+    const std::u32string chars = toU32(text);
+    const bool japanese = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
+        return c >= 0x3005 && c != U'　' && !(c >= 0xFF00 && c <= 0xFF65); // not only symbols
+    });
+    const bool control =
+        std::any_of(chars.begin(), chars.end(), [](char32_t c) { return c < 0x20; });
+    return japanese && !control && chars.size() <= kMaxLength ? text : std::string();
+}
+
+bool Session::requestReading() {
+    std::string text = reconvertible();
+    if (text.empty()) {
+        return false;
+    }
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kind = RequestKind::Reading;
+    request.kana = toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = canLearn();
+    readingText_ = std::move(text);
+    readingId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    backend_.submit(std::move(request));
+    return true;
+}
+
+void Session::onReading(const ConversionResult &result) {
+    const std::string text = std::move(readingText_);
+    readingText_.clear();
+    readingId_ = 0;
+    pendingId_ = 0;
+    // (Not known, or the selection changed meanwhile: leave the text alone.)
+    if (result.kind == RequestKind::Reading && !result.candidates.empty() &&
+        !result.candidates.front().empty() && host_.selectedText() == text) {
+        host_.deleteSelection();
+        clear();
+        composer_.insertLiteral(toU32(result.candidates.front()));
+        reconverted_ = text;
+        startConversion(composer_.kana().size());
+    }
+    replayQueuedKeys();
+}
+
+// Gives up converting a text again: puts it back as it was.
+bool Session::restoreReconverted() {
+    if (reconverted_.empty()) {
+        return false;
+    }
+    const std::string text = std::move(reconverted_);
+    clear();
+    host_.commit(text);
+    return true;
+}
+
 void Session::commitAll() {
+    if (pendingId_ != 0 && restoreReconverted()) {
+        updateUI();
+        return; // no conversion yet: leave the text as it was
+    }
     std::string text;
     bool converted = true;
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
@@ -1158,9 +1339,11 @@ void Session::commitAll() {
         text = toU8(composer_.kana());
         converted = false;
     }
+    auto undo = undoFor(text);
     clear();
     if (!text.empty()) {
         commitText(text, converted);
+        undo_ = std::move(undo);
     }
     updateUI();
 }
@@ -1178,6 +1361,9 @@ void Session::commitText(const std::string &text, bool converted) {
 
 void Session::clear() {
     cancelPending();
+    committed_ = Undo();
+    learning_.clear();
+    reconverted_.clear();
     clearPrediction();
     completions_.clear();
     completionLength_ = 0;

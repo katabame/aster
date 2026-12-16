@@ -21,6 +21,8 @@ struct ZenzCondition {
 enum class RequestKind {
     Conversion, // convert kana[0, length)
     Prediction, // suggestions while typing: kana as typed plus predicted continuation
+    Reading,    // how the text in `kana` is read: the only candidate (none: not
+                // known; servers before 0.10.0 answer with a conversion)
 };
 
 struct ConversionRequest {

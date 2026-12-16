@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,6 +34,11 @@ public:
 
     // Words whose reading is exactly `reading` (hiragana), most common first.
     std::vector<Entry> lookup(std::string_view reading, size_t limit) const;
+
+    // Calls `each` with every line: the reading, the word and the rest of the
+    // line (cost, ...).
+    void forEach(const std::function<void(std::string_view reading, std::string_view word,
+                                          std::string_view rest)> &each) const;
 
 private:
     void unload();

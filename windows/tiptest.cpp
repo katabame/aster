@@ -11,6 +11,7 @@
 #include "tsfcompat.h"
 #include <richedit.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
@@ -56,6 +57,24 @@ public:
         BOOL ignored = FALSE;
         keystrokes_->KeyUp(vk, 1 | (scan << 16) | (1LL << 30) | (1LL << 31), &ignored);
         pump(20);
+        return eaten != FALSE;
+    }
+    // With Control held.
+    bool control(WPARAM vk) {
+        BYTE before[256], state[256];
+        GetKeyboardState(before);
+        std::copy(std::begin(before), std::end(before), state);
+        state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
+        SetKeyboardState(state);
+        const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
+        BOOL wanted = FALSE, eaten = FALSE;
+        // As the system does: the key is sent only if it is wanted.
+        keystrokes_->TestKeyDown(vk, 1 | (scan << 16), &wanted);
+        if (wanted) {
+            keystrokes_->KeyDown(vk, 1 | (scan << 16), &eaten);
+        }
+        SetKeyboardState(before);
+        pump(50);
         return eaten != FALSE;
     }
     void type(const char *ascii) {
@@ -105,6 +124,14 @@ int main() {
     std::filesystem::remove(history);
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", L"aster-tip-test-no-words.tsv");
+
+    // Aster starts off in this program (OffApps).
+    const auto settings = std::filesystem::temp_directory_path() / "aster-tip-test-config.ini";
+    {
+        std::ofstream out(settings, std::ios::binary);
+        out << "[Aster]\r\nOffApps=notepad, aster-tip-test\r\n";
+    }
+    SetEnvironmentVariableW(L"ASTER_CONFIG", settings.wstring().c_str());
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -208,6 +235,17 @@ int main() {
 
     Typist typist(keystrokes);
 
+    if (typist.key('A')) {
+        std::cerr << "FAIL start off: a letter was taken\n";
+        ++failures;
+        typist.key(VK_ESCAPE);
+    } else {
+        std::cout << "ok   start off\n";
+        typist.key(VK_KANJI);
+        pump(200);
+    }
+    clear(edit);
+
     // Composition shows in the text box while typing.
     typist.type("nihongo");
     check("composition", edit, L"にほんご", 5000);
@@ -255,6 +293,58 @@ int main() {
     typist.type("a");
     typist.key(VK_RETURN);
     check("toggle back on", edit, L"あ", 5000);
+
+    // Control+BackSpace takes back the last commit.
+    {
+        clear(edit);
+        typist.type("aiu");
+        typist.key(VK_RETURN);
+        check("undo: commit", edit, L"あいう", 5000);
+        const bool took = typist.control(VK_BACK);
+        typist.key(VK_F7); // of what came back
+        typist.key(VK_RETURN);
+        check("undo", edit, L"アイウ", 5000);
+        if (!took) {
+            std::cerr << "FAIL undo: the key was not taken\n";
+            ++failures;
+        }
+        // Something else there by now: the key is the application's.
+        SetWindowTextW(edit, L"別の文");
+        SendMessageW(edit, EM_SETSEL, 3, 3);
+        pump(50);
+        if (typist.control(VK_BACK)) {
+            std::cerr << "FAIL undo: taken after the text changed\n";
+            ++failures;
+        }
+    }
+
+    // 変換 converts the selected text again; Escape puts it back.
+    {
+        clear(edit);
+        if (typist.key(VK_CONVERT)) {
+            std::cerr << "FAIL reconvert: taken with nothing selected\n";
+            ++failures;
+        }
+        SetWindowTextW(edit, L"前に嘔吐した");
+        SendMessageW(edit, EM_SETSEL, 2, 4);
+        pump(50);
+        const bool took = typist.key(VK_CONVERT);
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("reconvert", edit, L"前にオウトした");
+        SetWindowTextW(edit, L"前に嘔吐した");
+        SendMessageW(edit, EM_SETSEL, 2, 4);
+        pump(50);
+        typist.key(VK_CONVERT);
+        typist.key(VK_F7);
+        check("reconvert: composing", edit, L"前にオウトした");
+        typist.key(VK_ESCAPE);
+        check("reconvert: escape", edit, L"前に嘔吐した", 5000);
+        if (!took) {
+            std::cerr << "FAIL reconvert: the key was not taken\n";
+            ++failures;
+        }
+    }
 
     // Learning stopped (what the menu does, seen by every application):
     // nothing reaches the history.
@@ -323,6 +413,7 @@ int main() {
         CloseHandle(event);
     }
     std::filesystem::remove(history);
+    std::filesystem::remove(settings);
 
     if (failures == 0) {
         std::cout << "all tests passed\n";

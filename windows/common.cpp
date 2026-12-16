@@ -196,7 +196,13 @@ Settings Settings::parse(std::string_view text) {
 }
 
 Settings Settings::load() {
-    std::ifstream in(std::filesystem::path(roamingDirectory() + L"\\config.ini"), std::ios::binary);
+    std::wstring path = roamingDirectory() + L"\\config.ini";
+    wchar_t other[MAX_PATH] = {}; // for tests
+    if (const DWORD n = GetEnvironmentVariableW(L"ASTER_CONFIG", other, MAX_PATH);
+        n > 0 && n < MAX_PATH) {
+        path = other;
+    }
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
     if (!in) {
         return {};
     }

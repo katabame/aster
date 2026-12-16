@@ -2,6 +2,7 @@
 
 #include "utf8.h"
 
+#include <algorithm>
 #include <charconv>
 
 #ifdef _WIN32
@@ -165,6 +166,26 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
         }
     }
     return out;
+}
+
+void Dictionary::forEach(const std::function<void(std::string_view, std::string_view,
+                                                  std::string_view)> &each) const {
+    const std::string_view all(data_ ? data_ : "", data_ ? size_ : 0);
+    for (size_t pos = 0; pos < all.size();) {
+        const size_t end = std::min(all.find('\n', pos), all.size());
+        std::string_view line = all.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        const size_t t1 = line.find('\t');
+        if (t1 == std::string_view::npos) {
+            continue;
+        }
+        const size_t t2 = std::min(line.find('\t', t1 + 1), line.size());
+        each(line.substr(0, t1), line.substr(t1 + 1, t2 - t1 - 1),
+             t2 < line.size() ? line.substr(t2 + 1) : std::string_view());
+    }
 }
 
 } // namespace aster

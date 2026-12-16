@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -28,8 +29,13 @@ public:
     bool explains(std::u32string_view text, std::u32string_view reading,
                   const Dictionary *dictionary) const;
 
+    // The reading a kanji has most often, as far as the data tells (empty:
+    // not in the data).
+    std::u32string commonReading(char32_t kanji) const;
+
 private:
     std::unordered_map<char32_t, std::vector<std::u32string>> readings_;
+    std::unordered_map<char32_t, std::pair<int, std::u32string>> common_; // rank, reading
 };
 
 } // namespace aster

@@ -123,6 +123,8 @@ add_library(aster-input STATIC
   src/discord.cpp
   src/userdictionary.cpp
   src/computed.cpp
+  src/reading.cpp
+  src/apps.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES

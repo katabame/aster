@@ -36,6 +36,15 @@ bool UserHistory::forget(const std::string &reading, const std::string &text) {
     return entries_.size() != before;
 }
 
+std::string UserHistory::readingOf(const std::string &text) const {
+    for (const auto &entry : entries_) {
+        if (entry.text == text) {
+            return entry.reading;
+        }
+    }
+    return {};
+}
+
 std::vector<std::string> UserHistory::lookup(const std::string &reading) const {
     std::vector<std::string> out;
     for (const auto &e : entries_) {

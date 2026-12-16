@@ -183,6 +183,18 @@ void serverTests(const std::wstring &server) {
                                        result.candidates[0] == "弓水橋",
                join(result.candidates));
 
+        // How a text is read.
+        {
+            auto ask = request(22, U"今日は");
+            ask.kind = RequestKind::Reading;
+            backend.submit(ask);
+            expect("server-reading", results.waitFor(22, result, 30) &&
+                                         result.kind == RequestKind::Reading &&
+                                         result.candidates.size() == 1 &&
+                                         result.candidates[0] == "きょうは",
+                   join(result.candidates));
+        }
+
         // Predictions.
         backend.submit(request(3, U"ありがと", RequestKind::Prediction));
         expect("server-prediction-result", results.waitFor(3, result, 30));

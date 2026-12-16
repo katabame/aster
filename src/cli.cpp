@@ -5,6 +5,7 @@
 #include "kanjireadings.h"
 #include "lattice.h"
 #include "update.h"
+#include "reading.h"
 #include "userdictionary.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -98,6 +99,7 @@ void usage() {
                  "  -l  convert only the first N kana (a segment of the reading)\n"
                  "  -M  show only the Mozc-style lattice conversion (no model)\n"
                  "  -L  do not use the lattice\n"
+                 "  -R  show how the given texts are read (as reconversion does)\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -121,6 +123,7 @@ int main(int argc, char **argv) {
     size_t segment = 0;
     bool latticeOnly = false;
     bool noLattice = false;
+    bool showReading = false;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -161,6 +164,7 @@ int main(int argc, char **argv) {
         else if (a == "-l") segment = std::stoul(next());
         else if (a == "-M") latticeOnly = true;
         else if (a == "-L") noLattice = true;
+        else if (a == "-R") showReading = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;
@@ -194,6 +198,26 @@ int main(int argc, char **argv) {
     if (!userPath.empty() && std::filesystem::exists(userPath) && !user.load(userPath)) {
         std::cerr << "cannot read " << userPath << " (it must be UTF-8 or UTF-16)\n";
         return 1;
+    }
+    if (showReading) {
+        aster::KanjiReadings kanji;
+        if (!extrasPath.empty()) {
+            kanji.load(extrasPath);
+        }
+        auto show = [&](const std::string &input) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto reading = aster::findReading(
+                aster::toU32(input), {&dictionary, &connection, &kanji, user.empty() ? nullptr : &user});
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0).count();
+            std::cout << input << "\t" << (reading ? aster::toU8(*reading) : "?") << "\t" << ms
+                      << " ms\n";
+        };
+        if (inputs.empty()) {
+            for (std::string line; std::getline(std::cin, line);) show(line);
+        }
+        for (const auto &input : inputs) show(input);
+        return 0;
     }
     if (latticeOnly) {
         if (!lattice.available()) {

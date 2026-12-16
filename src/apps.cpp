@@ -1,0 +1,50 @@
+#include "apps.h"
+
+#include <cctype>
+#include <string>
+
+namespace aster {
+
+namespace {
+
+std::string normalize(std::string_view name) {
+    if (const size_t slash = name.find_last_of("/\\"); slash != std::string_view::npos) {
+        name.remove_prefix(slash + 1);
+    }
+    std::string out;
+    for (const char c : name) {
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (out.size() > 4 && out.compare(out.size() - 4, 4, ".exe") == 0) {
+        out.resize(out.size() - 4);
+    }
+    return out;
+}
+
+} // namespace
+
+bool listsApp(std::string_view list, std::string_view program) {
+    const std::string name = normalize(program);
+    if (name.empty()) {
+        return false;
+    }
+    while (!list.empty()) {
+        const size_t end = list.find_first_of(", \t");
+        const std::string item = normalize(list.substr(0, end));
+        list.remove_prefix(end == std::string_view::npos ? list.size() : end + 1);
+        if (item.empty()) {
+            continue;
+        }
+        if (item == name) {
+            return true;
+        }
+        // org.mozilla.firefox, for firefox.
+        if (name.size() > item.size() + 1 && name[name.size() - item.size() - 1] == '.' &&
+            name.compare(name.size() - item.size(), item.size(), item) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace aster

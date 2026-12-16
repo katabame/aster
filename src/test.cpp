@@ -18,7 +18,9 @@
 #include "shortcodes.h"
 #include "wordlist.h"
 #include "update.h"
+#include "apps.h"
 #include "computed.h"
+#include "reading.h"
 #include "localbackend.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -86,6 +88,26 @@ struct FakeHost : aster::SessionHost {
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
     bool sensitive() const override { return isSensitive; }
+    // The application tells what is in it: `committed`, the caret at its end,
+    // and `selected`.
+    bool tells = false;
+    std::string selected;
+    int deletedSelections = 0;
+    std::optional<std::string> textBeforeCaret(size_t length) override {
+        if (!tells) return std::nullopt;
+        const auto text = aster::toU32(committed);
+        return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
+    }
+    void deleteBeforeCaret(const std::string &text) override {
+        committed.resize(committed.size() - text.size());
+    }
+    std::string selectedText() override { return tells ? selected : ""; }
+    void deleteSelection() override {
+        selected.clear();
+        ++deletedSelections;
+    }
+    bool noLearning = false;
+    bool learningDisabled() const override { return noLearning; }
     bool paused = false;
     bool learningPaused() const override { return paused; }
     void setLearningPaused(bool p) override { paused = p; }
@@ -1675,6 +1697,329 @@ void computedTests() {
     }
 }
 
+// Taking back what was just committed (Control+BackSpace).
+void undoTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto convert = [](aster::Session &session, FakeBackend &backend, const std::string &keys,
+                      std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        expect("undo-nothing", session.wantsKey(undo) || session.processKey(undo) ? "y" : "n", "n");
+        host.committed = "前の";
+        convert(session, backend, "kisha", {"記者", "汽車", "貴社"});
+        session.processKey(Key::special(S::Space));
+        const std::string before = candidateTexts(host.view);
+        session.processKey(Key::special(S::Return));
+        expect("undo-committed", host.committed, "前の汽車");
+        session.processKey(Key{}); // Control goes down
+        expect("undo-wants", session.wantsKey(undo) ? "y" : "n", "y");
+        expect("undo-takes", session.processKey(undo) ? "y" : "n", "y");
+        expect("undo-deleted", host.committed, "前の");
+        expect("undo-candidates", candidateTexts(host.view), before);
+        expect("undo-selected", host.view.preeditText(), "汽車");
+        expect("undo-forgets", backend.forgotten.size() == 1 ? backend.forgotten[0].second : "",
+               "汽車");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("undo-other", host.committed, "前の貴社");
+        // Once another key is typed the commit stays.
+        session.processKey(Key::special(S::Left));
+        expect("undo-late", session.wantsKey(undo) || session.processKey(undo) ? "y" : "n", "n");
+    }
+    {
+        // What was learned before stays learned.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        convert(session, backend, "kisha", {"記者"}, {"貴社"});
+        session.processKey(Key::special(S::Return));
+        session.processKey(undo);
+        expect("undo-keeps-learned", std::to_string(backend.forgotten.size()), "0");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        // Hiragana comes back as it was typed.
+        typeKeys(session, "aiu");
+        session.processKey(Key::special(S::Return));
+        session.processKey(undo);
+        expect("undo-hiragana", host.view.preeditText() + "/" + host.committed, "あいう/");
+        typeKeys(session, "e");
+        expect("undo-go-on", host.view.preeditText(), "あいうえ");
+    }
+    {
+        // An application that does not tell, or has something else there.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "aiu");
+        session.processKey(Key::special(S::Return));
+        expect("undo-silent", session.wantsKey(undo) || session.processKey(undo) ? "y" : "n", "n");
+        host.tells = true;
+        typeKeys(session, "aiu");
+        session.processKey(Key::special(S::Return));
+        host.committed += "x";
+        expect("undo-changed", session.wantsKey(undo) || session.processKey(undo) ? "y" : "n", "n");
+        typeKeys(session, "aiu");
+        session.processKey(Key::special(S::Return));
+        session.forgetCommit();
+        expect("undo-focus", session.wantsKey(undo) ? "y" : "n", "n");
+        host.isSensitive = true;
+        typeKeys(session, "aiu");
+        session.processKey(Key::special(S::Return));
+        expect("undo-password", session.wantsKey(undo) ? "y" : "n", "n");
+    }
+    {
+        // Committed piece by piece: all of it comes back.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        convert(session, backend, "kyouhaare", {"今日は晴れ"});
+        Key shorter = Key::special(S::Left);
+        shorter.shift = true;
+        for (int i = 0; i < 2; ++i) {
+            session.processKey(shorter);
+            auto result = resultFor(backend.submitted.back(), {"今日は"});
+            session.onResult(result);
+        }
+        session.processKey(Key::special(S::Return));
+        expect("undo-piece", host.committed, "今日は");
+        auto rest = resultFor(backend.submitted.back(), {"晴れ"});
+        session.onResult(rest);
+        session.processKey(Key::special(S::Return));
+        expect("undo-pieces", host.committed, "今日は晴れ");
+        session.processKey(undo);
+        expect("undo-pieces-deleted", host.committed, "");
+        expect("undo-pieces-reading", aster::toU8(backend.submitted.back().kana), "きょうはあれ");
+        expect("undo-pieces-forgotten", std::to_string(backend.forgotten.size()), "2");
+    }
+}
+
+// Converting the selected text again (変換).
+void reconversionTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    using K = aster::RequestKind;
+    const Key henkan = Key::special(S::Henkan);
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto reading = [](aster::Session &session, FakeBackend &backend, const std::string &text) {
+        auto result = resultFor(backend.submitted.back(), text.empty()
+                                                              ? std::vector<std::string>{}
+                                                              : std::vector<std::string>{text});
+        session.onResult(result);
+    };
+    auto setUp = [](FakeHost &host, const std::string &selected) {
+        host.tells = true;
+        host.selected = selected;
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        expect("reconvert-nothing", session.wantsKey(henkan) || session.processKey(henkan) ? "y" : "n",
+               "n");
+        for (const std::string &bad :
+             {std::string("hello"), std::string("記者\n汽車"), std::string("、。"),
+              aster::toU8(std::u32string(41, U'字'))}) {
+            setUp(host, bad);
+            expect("reconvert-bad", session.wantsKey(henkan) ? "y" : "n", "n");
+        }
+        setUp(host, "記者");
+        host.isSensitive = true;
+        expect("reconvert-password", session.wantsKey(henkan) ? "y" : "n", "n");
+        host.isSensitive = false;
+        expect("reconvert-wants", session.wantsKey(henkan) ? "y" : "n", "y");
+        session.processKey(henkan);
+        expect("reconvert-request", backend.submitted.back().kind == K::Reading
+                                        ? aster::toU8(backend.submitted.back().kana)
+                                        : "",
+               "記者");
+        expect("reconvert-untouched", std::to_string(host.deletedSelections), "0");
+        session.processKey(Key::special(S::Space)); // typed ahead
+        reading(session, backend, "きしゃ");
+        expect("reconvert-deleted", std::to_string(host.deletedSelections), "1");
+        expect("reconvert-conversion", backend.submitted.back().kind == K::Conversion
+                                           ? aster::toU8(backend.submitted.back().kana)
+                                           : "",
+               "きしゃ");
+        auto result = resultFor(backend.submitted.back(), {"記者", "汽車"});
+        session.onResult(result);
+        expect("reconvert-ahead", host.view.preeditText(), "汽車");
+        session.processKey(Key::special(S::Return));
+        expect("reconvert-commit", host.committed, "汽車");
+    }
+    for (const bool editing : {false, true}) {
+        // Escape puts the text back, also after going back to the reading.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        setUp(host, "記者");
+        session.processKey(henkan);
+        reading(session, backend, "きしゃ");
+        auto result = resultFor(backend.submitted.back(), {"汽車"});
+        session.onResult(result);
+        if (editing) {
+            session.processKey(Key::special(S::BackSpace));
+            session.processKey(Key::special(S::BackSpace));
+        }
+        session.processKey(Key::special(S::Escape));
+        expect("reconvert-escape", host.committed + "/" + host.view.preeditText(), "記者/");
+        expect("reconvert-escape-learns", std::to_string(backend.recorded.size()), "0");
+    }
+    {
+        // Escape while converting.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        setUp(host, "記者");
+        session.processKey(henkan);
+        reading(session, backend, "きしゃ");
+        session.processKey(Key::special(S::Escape));
+        expect("reconvert-escape-pending", host.committed + "/" + host.view.preeditText(), "記者/");
+        // Focus moving away before the conversion arrives.
+        setUp(host, "記者");
+        host.committed.clear();
+        session.processKey(henkan);
+        reading(session, backend, "きしゃ");
+        session.reset();
+        expect("reconvert-reset", host.committed + "/" + host.view.preeditText(), "記者/");
+        // And while the reading is looked up: nothing was touched yet.
+        setUp(host, "記者");
+        session.processKey(henkan);
+        session.processKey(Key::special(S::Escape));
+        expect("reconvert-escape-reading", host.committed + "/" + host.selected, "記者/記者");
+        // No reading, an older server's answer, or another selection by then.
+        session.processKey(henkan);
+        reading(session, backend, "");
+        session.processKey(henkan);
+        auto old = resultFor(backend.submitted.back(), {"記者"});
+        old.kind = K::Conversion;
+        session.onResult(old);
+        session.processKey(henkan);
+        host.selected = "汽車";
+        reading(session, backend, "きしゃ");
+        expect("reconvert-unknown", host.selected + host.view.preeditText() +
+                                        (session.busy() || session.composing() ? "y" : "n"),
+               "汽車n");
+        typeKeys(session, "a");
+        expect("reconvert-after", host.view.preeditText(), "あ");
+    }
+    {
+        // An application where nothing is to be learned.
+        FakeBackend backend;
+        FakeHost host;
+        host.noLearning = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kisha");
+        session.processKey(Key::special(S::Space));
+        expect("no-learning-history", backend.submitted.back().useHistory ? "y" : "n", "n");
+        auto result = resultFor(backend.submitted.back(), {"記者"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("no-learning", std::to_string(backend.recorded.size()) + host.committed, "0記者");
+    }
+    for (const auto &[list, program, want] :
+         {std::tuple<const char *, const char *, const char *>{"firefox, foot", "firefox", "y"},
+          {"firefox, foot", "/usr/bin/foot", "y"},
+          {"Code.exe", "C:\\Programs\\code.exe", "y"},
+          {"code", "Code.exe", "y"},
+          {"firefox", "org.mozilla.firefox", "y"},
+          {"fox", "firefox", "n"},
+          {"fox", "org.mozilla.firefox", "n"},
+          {"", "firefox", "n"},
+          {" , ", "firefox", "n"},
+          {"firefox", "", "n"}}) {
+        expect(std::string("app ") + list + " " + program, aster::listsApp(list, program) ? "y" : "n",
+               want);
+    }
+    {
+        // Finding the reading, with parts of speech: 0 the sentence's ends,
+        // 1 nouns, 2 particles.
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "aster-test-reading";
+        fs::create_directories(dir);
+        const std::string path = (dir / "dictionary.tsv").string();
+        {
+            std::ofstream out(path, std::ios::binary);
+            out << "きょう\t今日\t3000\t1\t1\nこんにち\t今日\t5000\t1\t1\n"
+                   "さん3\t三\t1\t1\t1\nじん\t人\t4000\t1\t1\nは\tは\t100\t2\t2\n"
+                   "ひと\t人\t3000\t1\t1\n";
+        }
+        { // (Windows does not delete a file that is mapped.)
+            aster::Dictionary dictionary;
+            dictionary.load(path);
+            aster::Connection connection;
+            // Nouns after nouns cost much.
+            connection.assign("3\n0\n0\n5000\n0\n5000\n0\n0\n0\n5000\n",
+                              "1 名詞,一般,*,*,*,*,*\n2 助詞\n");
+            aster::KanjiReadings kanji;
+            kanji.assign("か\t花\t100009\tkanji\t\nはな\t花\t100000\tkanji\t\n"
+                         "さん\t三\t100000\tkanji\t\n");
+            aster::UserDictionary user;
+            user.assign("あすた\t今日人\t名詞\n");
+            auto read = [&](const std::u32string &text, const aster::ReadingData &data) {
+                const auto found = aster::findReading(text, data);
+                return found ? aster::toU8(*found) : std::string("-");
+            };
+            const aster::ReadingData data{&dictionary, &connection, &kanji, nullptr};
+            expect("reading", read(U"今日は", data), "きょうは");
+            expect("reading-kanji", read(U"花は三", data), "はなはさん");
+            expect("reading-other", read(U"今日、Aアは", data), "きょう、Aあは");
+            expect("reading-unknown", read(U"今日は鬱", data), "-");
+            expect("reading-empty", read(U"", data), "-");
+            expect("reading-user", read(U"今日人", {&dictionary, &connection, &kanji, &user}), "あすた");
+            expect("reading-plain", read(U"今日は", {&dictionary, nullptr, nullptr, nullptr}), "きょうは");
+            expect("reading-nothing", read(U"今日", {}), "-");
+        }
+        fs::remove_all(dir);
+    }
+    {
+        // Through the backend: a text chosen before has its reading.
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::vector<aster::ConversionResult> results;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                results.push_back(std::move(r));
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        backend.record("ひと", "人");
+        backend.record("もの", "人");
+        auto ask = [&](uint64_t id, bool history) {
+            aster::ConversionRequest request;
+            request.id = id;
+            request.kind = K::Reading;
+            request.kana = U"人";
+            request.length = 1;
+            request.useHistory = history;
+            backend.submit(request);
+            std::unique_lock lock(mutex);
+            arrived.wait_for(lock, std::chrono::seconds(10),
+                             [&] { return !results.empty() && results.back().id == id; });
+            return results.empty() || results.back().candidates.empty()
+                       ? std::string("-")
+                       : results.back().candidates[0];
+        };
+        expect("reading-history", ask(1, true) + ask(2, false), "もの-");
+    }
+}
+
 // Cases found by reading through the session code.
 void sessionStateTests() {
     using aster::Key;
@@ -1963,6 +2308,8 @@ int main() {
     userDictionaryTests();
     learningTests();
     computedTests();
+    undoTests();
+    reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

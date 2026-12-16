@@ -17,6 +17,8 @@ public:
     // Forgets `text` for the readings starting with `reading`. False if it was
     // not learned.
     bool forget(const std::string &reading, const std::string &text);
+    // The reading `text` was last chosen for (empty: none).
+    std::string readingOf(const std::string &text) const;
     // Texts chosen for exactly this reading, most recent first.
     std::vector<std::string> lookup(const std::string &reading) const;
     // Texts whose reading starts with `prefix`, most recent first.

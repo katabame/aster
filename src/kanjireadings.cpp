@@ -4,6 +4,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <sstream>
 
@@ -74,6 +75,7 @@ bool KanjiReadings::load(const std::string &path) {
 
 void KanjiReadings::assign(std::string_view text) {
     readings_.clear();
+    common_.clear();
     std::unordered_map<char32_t, std::vector<std::u32string>> plain;
     size_t pos = 0;
     while (pos < text.size()) {
@@ -102,6 +104,14 @@ void KanjiReadings::assign(std::string_view text) {
         const std::u32string reading = toU32(line.substr(0, f[0]));
         if (kanji.size() == 1 && !reading.empty()) {
             plain[kanji[0]].push_back(reading);
+            // The place among the kanji of the reading: the higher, the more
+            // it is this kanji's.
+            int rank = 0;
+            std::from_chars(line.data() + f[1] + 1, line.data() + f[2], rank);
+            const auto [it, added] = common_.try_emplace(kanji[0], rank, reading);
+            if (!added && rank < it->second.first) {
+                it->second = {rank, reading};
+            }
         }
     }
     for (auto &[kanji, list] : plain) {
@@ -110,6 +120,11 @@ void KanjiReadings::assign(std::string_view text) {
             addForms(reading, forms);
         }
     }
+}
+
+std::u32string KanjiReadings::commonReading(char32_t kanji) const {
+    const auto it = common_.find(kanji);
+    return it == common_.end() ? std::u32string() : it->second.second;
 }
 
 bool KanjiReadings::explains(std::u32string_view text, std::u32string_view reading,

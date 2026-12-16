@@ -87,7 +87,11 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption forget{this, "Forget", keyActionDescription(KeyAction::Forget),
                               defaultKeys(KeyAction::Forget), keyConstrain()};
     fcitx::KeyListOption pauseLearning{this, "PauseLearning", keyActionDescription(KeyAction::PauseLearning),
-                              defaultKeys(KeyAction::PauseLearning), keyConstrain()};);
+                              defaultKeys(KeyAction::PauseLearning), keyConstrain()};
+    fcitx::KeyListOption undoCommit{this, "UndoCommit", keyActionDescription(KeyAction::UndoCommit),
+                              defaultKeys(KeyAction::UndoCommit), keyConstrain()};
+    fcitx::KeyListOption reconvert{this, "Reconvert", keyActionDescription(KeyAction::Reconvert),
+                              defaultKeys(KeyAction::Reconvert), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -150,6 +154,10 @@ FCITX_CONFIGURATION(
         this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};
+    fcitx::Option<std::string> offApps{
+        this, "OffApps", "Applications to start in with the input method off (firefox, foot)", ""};
+    fcitx::Option<std::string> noLearningApps{
+        this, "NoLearningApps", "Applications where nothing is learned", ""};
     fcitx::Option<AsterKeyConfig> keys{this, "Keys", "Keys"};);
 
 class AsterEngine;
@@ -166,6 +174,11 @@ public:
     bool sensitive() const override;
     bool learningPaused() const override;
     void setLearningPaused(bool paused) override;
+    bool learningDisabled() const override;
+    std::optional<std::string> textBeforeCaret(size_t length) override;
+    void deleteBeforeCaret(const std::string &text) override;
+    std::string selectedText() override;
+    void deleteSelection() override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::string describe(const std::string &text) override;
@@ -175,6 +188,9 @@ public:
                                                                       size_t limit) override;
 
 private:
+    const fcitx::SurroundingText *surrounding() const; // null: not known
+    void deleteSurrounding(int offset, unsigned int size);
+
     AsterEngine *engine_;
     fcitx::InputContext *ic_;
 };
@@ -183,6 +199,7 @@ struct AsterState : public fcitx::InputContextProperty {
     AsterState(AsterEngine *engine, fcitx::InputContext *ic);
     FcitxHost host;
     Session session;
+    bool activated = false; // at least once
 };
 
 class AsterEngine : public fcitx::InputMethodEngineV2 {
@@ -212,6 +229,7 @@ public:
     const Dictionary &postalCodes() const { return *postalCodes_; }
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
+    bool learningDisabled(const std::string &program) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
 
 private:

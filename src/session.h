@@ -86,6 +86,16 @@ public:
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
     // Password or other sensitive field: nothing is learned.
     virtual bool sensitive() const { return false; }
+    // An application where nothing is to be learned (the user's setting).
+    virtual bool learningDisabled() const { return false; }
+    // The text left of the caret as it is now, up to `length` characters, if
+    // the application tells and nothing is selected; and deletes it.
+    virtual std::optional<std::string> textBeforeCaret(size_t /*length*/) { return std::nullopt; }
+    virtual void deleteBeforeCaret(const std::string & /*text*/) {}
+    // The text selected in the application (empty: none, or it does not
+    // tell), and deletes it: what is composed next takes its place.
+    virtual std::string selectedText() { return {}; }
+    virtual void deleteSelection() {}
     // Whether the user stopped learning for now (nothing is learned, and what
     // was learned is not shown), and stopping it or going on.
     virtual bool learningPaused() const { return false; }
@@ -141,6 +151,9 @@ public:
     // Drops what is being composed without committing it (the application
     // already took the composition text).
     void abandon();
+    // The caret went elsewhere (focus moved): the last commit cannot be taken
+    // back any more.
+    void forgetCommit() { undo_.reset(); }
     // Delivers a backend result. Returns true if it was for this session.
     bool onResult(ConversionResult &result);
 
@@ -187,6 +200,34 @@ private:
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
     void commitAll();
+
+    // The state to go back to when a commit is taken back.
+    struct Learned {
+        std::string reading;
+        std::string text;
+    };
+    struct Undo {
+        std::string text;    // committed
+        std::u32string kana; // the reading of all of it
+        std::vector<Learned> learned;
+        bool converting = false; // the members below are set
+        bool pieces = false;     // committed piece by piece: converted again
+        std::vector<std::string> candidates;
+        std::unordered_map<std::string, std::string> comments;
+        std::unordered_set<std::string> noMeaning;
+        std::unordered_set<std::string> computed;
+        std::vector<std::string> learnedCandidates;
+        std::vector<std::string> unlearned;
+        int selected = 0;
+        size_t length = 0;
+    };
+    std::optional<Undo> undoFor(const std::string &text);
+    bool canUndo();
+    bool undoCommit();
+    std::string reconvertible();
+    bool requestReading();
+    void onReading(const ConversionResult &result);
+    bool restoreReconverted();
     void clear();
     void updateUI();
 
@@ -214,6 +255,12 @@ private:
     size_t convLength_ = 0;  // number of kana characters being converted
     std::string typed_;         // keys typed into the composition, as typed
     std::string keyShiftTyped_; // the keys, when the reading was corrected
+    std::optional<Undo> undo_;      // the last commit, until another key
+    Undo committed_;                // pieces committed of the current reading
+    std::vector<Learned> learning_; // learned with the commit being made
+    std::string readingText_;       // selected text whose reading was asked for
+    uint64_t readingId_ = 0;        // the request
+    std::string reconverted_;       // the text being converted again, as it was
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it

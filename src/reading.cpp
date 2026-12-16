@@ -1,0 +1,193 @@
+#include "reading.h"
+
+#include "dictionary.h"
+#include "kana.h"
+#include "kanjireadings.h"
+#include "lattice.h"
+#include "userdictionary.h"
+#include "utf8.h"
+
+#include <algorithm>
+#include <bitset>
+#include <charconv>
+#include <limits>
+#include <vector>
+
+namespace aster {
+
+namespace {
+
+// Costs on the scale of Mozc's: of a kana or kanji no word covers, of other
+// characters (kept as they are), and of a word of the user's.
+constexpr int kKanaCost = 10000;
+constexpr int kKanjiCost = 14000;
+constexpr int kOtherCost = 1000;
+constexpr int kUserCost = 500;
+// A word after another when the parts of speech are not known.
+constexpr int kPlainConnection = 3000;
+
+bool isKana(char32_t c) {
+    return (c >= U'ぁ' && c <= U'ゖ') || (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
+}
+
+bool isKanji(char32_t c) {
+    return c == U'々' || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) ||
+           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+struct Node {
+    size_t begin = 0;
+    size_t end = 0;
+    std::u32string reading;
+    int lid = -1;
+    int rid = -1;
+    int cost = 0;
+    // Of the best way here.
+    int total = std::numeric_limits<int>::max();
+    const Node *previous = nullptr;
+};
+
+// The first bytes of a word, to pass over nearly all of the dictionary.
+size_t headOf(std::string_view s) {
+    size_t h = 0;
+    for (size_t i = 0; i < 3 && i < s.size(); ++i) {
+        h = h * 31 + static_cast<unsigned char>(s[i]);
+    }
+    return h & 0xffff;
+}
+
+} // namespace
+
+std::optional<std::u32string> findReading(std::u32string_view text, const ReadingData &data) {
+    const size_t n = text.size();
+    if (n == 0) {
+        return std::nullopt;
+    }
+    const std::string bytes = toU8(text);
+    // Byte offsets of the characters, and back.
+    std::vector<size_t> charAt(bytes.size() + 1, 0);
+    std::bitset<0x10000> heads;
+    {
+        size_t at = 0;
+        for (size_t i = 0; i < n; ++i) {
+            charAt[at] = i;
+            heads.set(headOf(std::string_view(bytes).substr(at)));
+            at += toU8(std::u32string(1, text[i])).size();
+        }
+        charAt[bytes.size()] = n;
+    }
+
+    std::vector<std::vector<Node>> from(n); // by begin
+    auto add = [&](std::string_view word, std::string_view reading, int lid, int rid, int cost) {
+        for (size_t at = bytes.find(word); at != std::string::npos; at = bytes.find(word, at + 1)) {
+            Node node;
+            node.begin = charAt[at];
+            node.end = charAt[at + word.size()];
+            node.reading = toU32(reading);
+            node.lid = lid;
+            node.rid = rid;
+            node.cost = cost;
+            from[node.begin].push_back(std::move(node));
+        }
+    };
+    if (data.dictionary) {
+        data.dictionary->forEach([&](std::string_view reading, std::string_view word,
+                                     std::string_view rest) {
+            // (Words of one or two bytes are ASCII, which reads as it is.)
+            if (word.size() < 3 || !heads.test(headOf(word)) ||
+                bytes.find(word) == std::string::npos) {
+                return;
+            }
+            // 三月 is also listed as 3がつ.
+            auto digit = [](char c) { return c >= '0' && c <= '9'; };
+            if (std::any_of(reading.begin(), reading.end(), digit) &&
+                std::none_of(word.begin(), word.end(), digit)) {
+                return;
+            }
+            int values[3] = {0, -1, -1}; // cost, left and right part of speech
+            const char *p = rest.data();
+            const char *const end = p + rest.size();
+            for (int &value : values) {
+                const auto parsed = std::from_chars(p, end, value);
+                if (parsed.ec != std::errc{}) {
+                    break;
+                }
+                p = parsed.ptr < end ? parsed.ptr + 1 : end;
+            }
+            add(word, reading, values[1], values[2], values[0]);
+        });
+    }
+    const int noun = data.connection ? data.connection->posId("名詞,一般,*,*,*,*,*") : -1;
+    if (data.user) {
+        for (const auto &word : data.user->words()) {
+            if (toU32(word.text).size() >= 2) {
+                add(word.text, word.reading, noun, noun, kUserCost);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const char32_t c = text[i];
+        Node node;
+        node.begin = i;
+        node.end = i + 1;
+        node.lid = node.rid = noun;
+        if (isKanji(c)) {
+            if (data.readings) {
+                node.reading = data.readings->commonReading(c == U'々' && i > 0 ? text[i - 1] : c);
+            }
+            if (node.reading.empty()) {
+                continue;
+            }
+            node.cost = kKanjiCost;
+        } else {
+            node.reading = katakanaToHiragana(std::u32string(1, c));
+            node.cost = isKana(c) ? kKanaCost : kOtherCost;
+        }
+        from[i].push_back(std::move(node));
+    }
+
+    auto connect = [&](int rid, int lid) {
+        return data.connection && data.connection->loaded() && rid >= 0 && lid >= 0
+                   ? data.connection->cost(rid, lid)
+                   : kPlainConnection;
+    };
+    // Id 0 is the start and the end of a sentence.
+    std::vector<std::vector<const Node *>> to(n + 1); // reachable, by end
+    for (size_t i = 0; i < n; ++i) {
+        for (Node &node : from[i]) {
+            if (i == 0) {
+                node.total = connect(0, node.lid) + node.cost;
+            }
+            for (const Node *before : to[i]) {
+                const int total = before->total + connect(before->rid, node.lid) + node.cost;
+                if (total < node.total) {
+                    node.total = total;
+                    node.previous = before;
+                }
+            }
+            if (i == 0 || node.previous) {
+                to[node.end].push_back(&node);
+            }
+        }
+    }
+    const Node *best = nullptr;
+    int bestTotal = std::numeric_limits<int>::max();
+    for (const Node *node : to[n]) {
+        // (Often only part of a sentence is chosen, so how it ends says little.)
+        const int total = node->total + connect(node->rid, 0) / 2;
+        if (total < bestTotal) {
+            bestTotal = total;
+            best = node;
+        }
+    }
+    if (!best) {
+        return std::nullopt;
+    }
+    std::u32string reading;
+    for (const Node *node = best; node; node = node->previous) {
+        reading.insert(0, node->reading);
+    }
+    return reading;
+}
+
+} // namespace aster
