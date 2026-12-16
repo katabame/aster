@@ -85,7 +85,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
-- 使用中の DLL は上書きできないので、インストーラは古いファイルを `<名前>.<番号>.old` に変えてから新しいものを置き、再起動を不要にしています（`aster.iss` の `MoveAside`。`data\` のファイルも、DLL がメモリマップするので同じ）。`.old` は次の Windows の起動時か、次の更新で消えます。`release.yml` の「Test an update」（`packaging/windows/test-update.ps1`）で、使用中のまま更新して確かめます。
+- 使用中の DLL は上書きできないので、インストーラは古いファイルを `<名前>.<番号>.old` に変えてから新しいものを置き、再起動を不要にしています（`aster.iss` の `MoveAside`。`data\` のファイルも、DLL がメモリマップするので同じ）。使用中だった `.old` は次の更新で消えます（起動時の削除を予約すると、再起動するまで次の更新をインストーラが拒否するので、予約しない）。`release.yml` の「Test an update」（`packaging/windows/test-update.ps1`）で、使用中のまま更新して確かめます。
 - 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。逆に、古い DLL は新しいサーバーの `Result` を読むので、既存のメッセージに項目を足してはいけません（`protocol-result-bytes` のテストで確かめます）。
 - Wine では `aster-win-test.exe` をサーバーの引数なしで実行します。サーバーのテストも行うには、引数に `aster-server.exe` を渡し、`ASTER_MODEL` と `ASTER_DICTIONARY` でモデルと辞書を指定します（例: `Z:\m\dictionary.tsv`）。テストでは、`ASTER_CONFIG` で別の `config.ini` を読ませることができます。
 - Wine で `aster-test.exe` を実行するときは、ビルドしたときと同じパスにソースを置きます（`ASTER_SOURCE_DIR` から `data/` を読むため。ないと `postal-data` と `azik-load` が失敗します）。

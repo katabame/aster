@@ -110,14 +110,10 @@ begin
     Log('Cannot move aside ' + Path);
     exit;
   end;
-  if not DeleteFile(Old) then begin
+  { One in use is left for the next update ([InstallDelete]). Deleting it on
+    restart (RestartReplace) would make Setup refuse to run until then. }
+  if not DeleteFile(Old) then
     Log('In use, moved aside: ' + Old);
-    try
-      RestartReplace(Old, '');  { deleted when Windows starts next }
-    except
-      Log('Left for the next update: ' + GetExceptionMessage);
-    end;
-  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

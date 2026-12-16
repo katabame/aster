@@ -22,7 +22,7 @@ function Install([string] $setup, [string] $name) {
     $null = $p.Handle # or there is no exit code
     if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "${name}: the installer hangs" }
     Write-Host "${name}: exit code $($p.ExitCode)"
-    Select-String -Path $log -Pattern 'aside|next update|restart|in use' |
+    Select-String -Path $log -Pattern 'aside|restart|in use' |
         ForEach-Object { Write-Host "  $($_.Line)" }
     if ($p.ExitCode -ne 0) {
         Get-Content $log -Tail 60 | Write-Host
@@ -85,6 +85,12 @@ try {
     Start-Sleep -Seconds 2
     if (-not (Get-Process aster-server -ErrorAction SilentlyContinue)) { throw 'no server is running' }
     Get-ChildItem $app -Filter 'aster-server.exe.*.old' | Remove-Item -Force
+
+    # Another update, with the files moved aside still in use.
+    Install $New 'second'
+    if (@(OldFiles | Where-Object Name -like 'aster.dll.*').Count -ne 4) {
+        throw 'the second update did not move the DLLs aside'
+    }
 
     # Once nothing uses them, the next update removes the files moved aside.
     $holders | Stop-Process -Force
