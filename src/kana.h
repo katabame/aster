@@ -17,14 +17,16 @@ std::u32string toFullWidthAscii(std::u32string_view s);
 std::u32string normalizeForZenz(std::u32string_view s);
 
 // Pictographic emoji and emoji modifiers. Conversion results from the model
-// never contain these: emoji come from the dedicated emoji lookup instead.
+// never contain these, unless they are in the reading (from a shortcode): emoji
+// come from the dedicated emoji lookup instead.
 bool isEmoji(char32_t c);
 
 // Checks whether `output` (a conversion result, or a prefix of one when
 // `complete` is false) can be aligned with `reading`. Kana and punctuation in
 // the output must match the reading exactly (hiragana and katakana are
-// equivalent); every other run of characters (kanji, Latin, digits, ...)
-// must stand for a non-empty part of the reading of plausible length.
+// equivalent), and so must emoji and symbols that are in the reading; every
+// other run of characters (kanji, Latin, digits, ...) must stand for a
+// non-empty part of the reading of plausible length.
 bool alignsWithReading(std::u32string_view output, std::u32string_view reading, bool complete);
 
 } // namespace aster

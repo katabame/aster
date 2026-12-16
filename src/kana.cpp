@@ -138,11 +138,24 @@ char32_t foldKana(char32_t c) {
     return c;
 }
 
+// Spaces other than the usual two, and control characters: nobody sees that
+// the model wrote one (hello\u00A0世界 for helloせかい).
+bool isInvisible(char32_t c) {
+    return c < 0x20 || (c >= 0x7F && c <= 0xA0) || c == 0xAD || (c >= 0x2000 && c <= 0x200F) ||
+           (c >= 0x2028 && c <= 0x202F) || (c >= 0x205F && c <= 0x206F) || c == 0xFEFF;
+}
+
 // Characters that must appear in the output exactly as in the reading.
-bool isLiteral(char32_t c) { return isKana(c) || isPunctuation(c) || c == U' '; }
+bool isLiteral(char32_t c) {
+    return isKana(c) || isPunctuation(c) || c == U' ' || isInvisible(c);
+}
 
 // Half-width ASCII except space: English words typed by the user.
 bool isAscii(char32_t c) { return c > 0x20 && c < 0x7F; }
+
+// Characters of a reading that are not how something reads but what the user
+// put there: emoji (from a shortcode), arrows, full-width brackets, ...
+bool isTyped(char32_t c) { return !isLiteral(c) && !isAscii(c); }
 
 // Kanji (and 々): each reads at least one kana.
 bool isIdeograph(char32_t c) {
@@ -210,11 +223,15 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
     const size_t n = reading.size();
     std::vector<char> positions(n + 1, 0), next(n + 1, 0);
     positions[0] = 1;
+    const bool anyTyped = std::any_of(reading.begin(), reading.end(), isTyped);
+    auto asTyped = [&](char32_t c) {
+        return anyTyped && isTyped(c) && reading.find(c) != std::u32string_view::npos;
+    };
     size_t i = 0;
     while (i < output.size()) {
         std::fill(next.begin(), next.end(), 0);
         const char32_t c = output[i];
-        if (isLiteral(c)) {
+        if (isLiteral(c) || asTyped(c)) {
             const char32_t fc = foldKana(c);
             for (size_t p = 0; p < n; ++p) {
                 if (positions[p] && foldKana(reading[p]) == fc) {
@@ -228,7 +245,8 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
             const bool ascii = isAscii(c);
             const int kind = runKind(c);
             size_t j = i;
-            while (j < output.size() && !isLiteral(output[j]) && runKind(output[j]) == kind) {
+            while (j < output.size() && !isLiteral(output[j]) && runKind(output[j]) == kind &&
+                   !asTyped(output[j])) {
                 ++j;
             }
             const size_t runLength = j - i;
@@ -258,23 +276,21 @@ bool alignsWithReading(std::u32string_view output, std::u32string_view reading, 
                     continue;
                 }
                 // English typed by the user is kept verbatim.
-                if (ascii) {
-                    const size_t len = std::min(runLength, n - p);
-                    if (reading.substr(p, len) == run.substr(0, len) &&
-                        (len == runLength || open)) {
-                        next[p + len] = 1;
-                    }
+                if (ascii && reading.substr(p, runLength) == run) {
+                    next[p + runLength] = 1;
                 }
                 // Otherwise the run stands for some kana (e.g. 橋 for はし, or
-                // ICE for あいす). It never swallows punctuation or ASCII the
-                // user typed. A word in Latin letters reads roughly as it is
-                // spelled (only its start is known while it is being written).
+                // ICE for あいす). It never swallows punctuation, symbols or
+                // ASCII the user typed. A word in Latin letters reads roughly
+                // as it is spelled (only its start is known while it is being
+                // written).
                 if (kind == 1 && open && p < n && !latinCanStartWith(firstLetter, reading[p])) {
                     continue;
                 }
                 for (size_t k = 1; k <= maxConsume && p + k <= n; ++k) {
                     const char32_t r = reading[p + k - 1];
-                    if (isPunctuation(r) || isAscii(r) || r == U' ') {
+                    if (isPunctuation(r) || isAscii(r) || r == U' ' || isInvisible(r) ||
+                        isTyped(r)) {
                         break;
                     }
                     if (number && !isNumberReading(reading.substr(p, k), open)) {

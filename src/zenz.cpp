@@ -240,6 +240,12 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     const bool restoreSpaces = readingKana.find(U' ') != std::u32string::npos &&
                                readingKana.find(U'　') == std::u32string::npos;
     const int maxNewTokens = std::max(8, readingLength * 2 + 4);
+    // Emoji are offered apart from the conversions: only those the user typed
+    // (by a shortcode) belong in the output.
+    const bool emojiTyped = std::any_of(readingKana.begin(), readingKana.end(), isEmoji);
+    auto strayEmoji = [&readingKana](char32_t c) {
+        return isEmoji(c) && readingKana.find(c) == std::u32string::npos;
+    };
     const int beamWidth = std::max(options_.beamWidth, 1);
     if (static_cast<int>(promptTokens.size()) + maxNewTokens >= options_.nCtx) {
         return results;
@@ -330,13 +336,13 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                     continue;
                 }
                 // A partial character that can only become an emoji (F0 9F ...).
-                if (char32_t lo, hi; state == Utf8State::IncompleteTail &&
+                if (char32_t lo, hi; !emojiTyped && state == Utf8State::IncompleteTail &&
                                      incompleteTailRange(partial, &lo, &hi) && isEmoji(lo) &&
                                      isEmoji(hi)) {
                     continue;
                 }
                 const auto partial32 = toU32(partial);
-                if (std::any_of(partial32.begin(), partial32.end(), isEmoji) ||
+                if (std::any_of(partial32.begin(), partial32.end(), strayEmoji) ||
                     !alignsWithReading(partial32, readingKana, false)) {
                     continue;
                 }

@@ -24,58 +24,52 @@
 
 namespace {
 
-std::string defaultModelPath() {
-    if (const char *env = std::getenv("ASTER_MODEL")) {
-        return env;
+// $XDG_DATA_HOME/aster, where aster-download-model puts the data ("": unknown).
+std::string userDataDirectory() {
+    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+        return std::string(xdg) + "/aster/";
     }
-    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    for (const std::string name : aster::kModelFileNames) {
-        for (const std::string &p : {home + "/.local/share/aster/" + name,
-                                     "/usr/share/aster/" + name}) {
-            if (std::filesystem::exists(p)) {
-                return p;
-            }
+    const char *home = std::getenv("HOME");
+    return home ? std::string(home) + "/.local/share/aster/" : std::string();
+}
+
+// A data file where the input method looks for it (empty: there is none).
+std::string findDataFile(const char *variable, const std::string &name) {
+    if (const char *value = std::getenv(variable); value && *value) {
+        return value;
+    }
+    for (const std::string &dir : {userDataDirectory(), std::string("/usr/local/share/aster/"),
+                                   std::string("/usr/share/aster/")}) {
+        std::error_code ec;
+        if (!dir.empty() && std::filesystem::exists(dir + name, ec)) {
+            return dir + name;
         }
     }
     return {};
 }
 
-std::string defaultDictionaryPath() {
-    if (const char *env = std::getenv("ASTER_DICTIONARY")) {
-        return env;
-    }
-    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    for (const std::string &p : {home + "/.local/share/aster/dictionary.tsv",
-                                 std::string("/usr/share/aster/dictionary.tsv")}) {
-        if (std::filesystem::exists(p)) {
-            return p;
+std::string defaultModelPath() {
+    for (const std::string name : aster::kModelFileNames) {
+        if (std::string path = findDataFile("ASTER_MODEL", name); !path.empty()) {
+            return path;
         }
     }
     return {};
 }
+
+std::string defaultDictionaryPath() { return findDataFile("ASTER_DICTIONARY", "dictionary.tsv"); }
 
 std::string defaultExtrasPath() {
-    if (const char *env = std::getenv("ASTER_EXTRAS")) {
-        return env;
+    if (std::string path = findDataFile("ASTER_EXTRAS", "mozc-extras.tsv"); !path.empty()) {
+        return path;
     }
-    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    for (const std::string &p : {home + "/.local/share/aster/mozc-extras.tsv",
-                                 std::string("/usr/local/share/aster/mozc-extras.tsv"),
-                                 std::string("/usr/share/aster/mozc-extras.tsv"),
-                                 std::string(ASTER_SOURCE_DIR "/data/mozc-extras.tsv")}) {
-        if (std::filesystem::exists(p)) {
-            return p;
-        }
-    }
-    return {};
+    const std::string source = ASTER_SOURCE_DIR "/data/mozc-extras.tsv";
+    return std::filesystem::exists(source) ? source : std::string();
 }
 
 std::string defaultUserDictionaryPath() {
-    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-        return std::string(xdg) + "/aster/user-dictionary.tsv";
-    }
-    const char *home = std::getenv("HOME");
-    return home ? std::string(home) + "/.local/share/aster/user-dictionary.tsv" : std::string();
+    const std::string dir = userDataDirectory();
+    return dir.empty() ? dir : dir + "user-dictionary.tsv";
 }
 
 int addWords(const std::string &path, const std::vector<aster::UserWord> &words) {

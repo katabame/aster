@@ -1220,8 +1220,9 @@ bool Session::handleConversionKey(const Key &key) {
     const size_t kanaLength = composer_.kana().size();
 
     // (In kana input the digits of the main keyboard type kana.)
-    if (const char ch = printableAscii(key); ch >= '1' && ch <= '9' && kanaOf(key) == 0) {
-        const int digit = ch - '1';
+    // 0 is the tenth, on pages that have so many.
+    if (const char ch = printableAscii(key); ch >= '0' && ch <= '9' && kanaOf(key) == 0) {
+        const int digit = ch == '0' ? 9 : ch - '1';
         const int index = (selected_ / pageSize) * pageSize + digit;
         if (index < total && digit < pageSize) {
             selectCandidate(index);

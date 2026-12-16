@@ -869,6 +869,25 @@ void sessionTests() {
     }
 
     {
+        // 0 is the tenth candidate of a page of ten, and else what it types.
+        for (const int pageSize : {10, 9}) {
+            aster::SessionConfig ten = config;
+            ten.pageSize = pageSize;
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session(backend, host, ten);
+            typeKeys(session, "a");
+            session.processKey(Key::special(S::Space));
+            auto result = resultFor(backend.submitted.back(), {"一", "二", "三", "四", "五", "六",
+                                                               "七", "八", "九", "十"});
+            session.onResult(result);
+            session.processKey(Key::character('0'));
+            expect("session-digit-0", host.committed + "|" + host.view.preeditText(),
+                   pageSize == 10 ? "十|" : "一|0");
+        }
+    }
+
+    {
         // Password fields: no history used or recorded.
         FakeBackend backend;
         FakeHost host;
@@ -3426,6 +3445,18 @@ int main() {
     expect("align-digits", align(U"2000円", U"にせんえん", true), "yes");
     expect("align-fullwidth-digits", align(U"２０００", U"にせん", true), "yes");
     expect("align-english-prefix", align(U"App", U"Appleの", false), "yes");
+    // What the user typed besides kana stays: emoji, arrows, brackets.
+    expect("align-emoji", align(U"了解👍です", U"りょうかい👍です", true), "yes");
+    expect("align-emoji-prefix", align(U"了解👍", U"りょうかい👍です", false), "yes");
+    expect("align-emoji-swallowed", align(U"粒間田ね", U"りょう🎉またね", true), "no");
+    expect("align-emoji-other", align(U"了解◎", U"りょうかい👍", true), "no");
+    expect("align-emoji-dropped", align(U"了解", U"りょうかい👍", true), "no");
+    expect("align-arrow", align(U"次→", U"つぎ→", true), "yes");
+    expect("align-brackets", align(U"（括弧）", U"（かっこ）", true), "yes");
+    expect("align-typed-digit", align(U"午前９時", U"ごぜん９じ", true), "yes");
+    expect("align-typed-digit-swallowed", align(U"午前餐", U"ごぜん９じ", true), "no");
+    expect("align-invisible", align(U"hello\u00A0世界", U"helloせかい", true), "no");
+    expect("align-english-too-long", align(U"Apples", U"Apple", false), "no");
     expect("align-space", align(U"New　York", U"New York", true), "yes");
     // Numbers read as numbers; the model copies them from the context.
     expect("align-copied-number", align(U"PHP8.2", U"へんこう", true), "no");

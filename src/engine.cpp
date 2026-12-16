@@ -152,7 +152,9 @@ std::optional<std::string> FcitxHost::surroundingText() {
         return std::nullopt;
     }
     const auto text = toU32(surrounding.text());
-    const size_t cursor = std::min<size_t>(surrounding.cursor(), text.size());
+    // (What is typed takes the place of a selection, so its text is no context.)
+    const size_t cursor = std::min<size_t>(std::min(surrounding.cursor(), surrounding.anchor()),
+                                           text.size());
     const size_t begin = cursor > kContextLength ? cursor - kContextLength : 0;
     return toU8(text.substr(begin, cursor - begin));
 }

@@ -1329,7 +1329,11 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
             wchar_t buffer[kContextLength + 1] = {};
             ULONG length = 0;
             if (SUCCEEDED(left->GetText(ec, 0, buffer, kContextLength, &length))) {
-                leftContext_ = narrow(std::wstring_view(buffer, length));
+                std::wstring_view text(buffer, length);
+                if (!text.empty() && text[0] >= 0xDC00 && text[0] < 0xE000) {
+                    text.remove_prefix(1); // half a character
+                }
+                leftContext_ = narrow(text);
             }
         }
     }

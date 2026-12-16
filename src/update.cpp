@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #else
+#include <cerrno>
 #include <csignal>
 #include <fcntl.h>
 #include <spawn.h>
@@ -259,13 +260,20 @@ std::optional<Release> Fetcher::fetchLatest() {
     if (spawned != 0) {
         return std::nullopt;
     }
+    // Waits first and reaps under the lock: cancel() must not signal a process
+    // that took over the number of this one.
+    siginfo_t info{};
+    while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {
+    }
     int status = 0;
-    waitpid(pid, &status, 0);
+    pid_t reaped;
     {
         std::lock_guard lock(mutex_);
+        while ((reaped = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
+        }
         running_ = 0;
     }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    if (reaped != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         return std::nullopt;
     }
     return parseLatestRelease(body);
