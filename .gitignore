@@ -2,3 +2,4 @@ build/
 *.gguf
 build-windows/
 build32/
+build-sanitize/

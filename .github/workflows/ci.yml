@@ -119,7 +119,11 @@ jobs:
     name: Sanitizers
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    container: registry.fedoraproject.org/fedora:45
+    # ThreadSanitizer turns address randomization off, which Docker's seccomp
+    # profile does not let it do.
+    container:
+      image: registry.fedoraproject.org/fedora:45
+      options: --security-opt seccomp=unconfined
     steps:
       - name: Install dependencies
         run: |
