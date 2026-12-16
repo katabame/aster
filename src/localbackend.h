@@ -38,7 +38,12 @@ public:
     void submit(ConversionRequest request) override;
     void cancel() override;
     void preload() override;
+    // Learns it after the left context of the latest request, if that was
+    // for this reading.
     void record(const std::string &reading, const std::string &text) override;
+    // The same with the request given (the server has several clients).
+    void record(const std::string &reading, const std::string &text,
+                const ConversionRequest &request);
     void forget(const std::string &reading, const std::string &text) override;
     // Forgets all that was learned.
     void clearHistory();
@@ -64,8 +69,8 @@ private:
     ZenzOptions options_;
     bool optionsSet_ = false;
     uint64_t latestId_ = 0;
-    bool latestUseHistory_ = true;
-    int latestNumCandidates_ = 0;
+    ConversionRequest latest_;
+    ConversionRequest contextRequest_; // the latest one with a context
 
     ConversionWorker worker_; // last: its thread uses the members above
 };

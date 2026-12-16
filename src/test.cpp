@@ -1501,6 +1501,27 @@ void userDictionaryTests() {
         backend.clearHistory();
         expect("history-clear", convert(7, U"あすた", K::Conversion, true), "/Aster,ASTER,");
         expect("history-forget", convert(5, U"あすた", K::Conversion, true), "/Aster,ASTER,");
+        // Learned after the context of the request it was chosen from.
+        aster::ConversionRequest after;
+        after.id = 8;
+        after.kana = U"はしを";
+        after.length = 2;
+        after.condition.leftContext = "ご飯を";
+        backend.submit(after);
+        backend.record("はし", "箸");
+        expect("context-backend", convert(9, U"はし", K::Conversion, true), "箸,/");
+        after.id = 10;
+        after.condition.leftContext = "川の";
+        after.kana = U"はし";
+        backend.submit(after);
+        {
+            std::unique_lock lock(mutex);
+            arrived.wait_for(lock, std::chrono::seconds(10),
+                             [&] { return results.back().id == 10; });
+            expect("context-backend-other",
+                   join(results.back().learned) + "/" + join(results.back().candidates),
+                   "箸,/箸,箸,");
+        }
         fs::remove(path);
         expect("userdict-backend-removed", convert(6, U"あすた", K::Conversion, true), "/");
     }
@@ -1514,6 +1535,67 @@ void userDictionaryTests() {
         expect("history-forget-rest", std::to_string(history.size()), "2");
         expect("history-forget-unknown", history.forget("き", "汽車") ? "y" : "n", "n");
     }
+}
+
+// What was chosen after some text comes first after that text only.
+static void historyContextTests() {
+    auto show = [](const std::vector<aster::UserHistory::Found> &found) {
+        std::string out;
+        for (const auto &f : found) out += f.text + (f.fits ? "+" : "-");
+        return out;
+    };
+    aster::UserHistory h;
+    h.record("はし", "橋", "川にかかる", 100);
+    expect("context-other", show(h.find("はし", "ご飯を")), "橋-");
+    expect("context-same", show(h.find("はし", "海にかかる")), "橋+");
+    expect("context-none", show(h.find("はし", "")), "橋+");
+    expect("context-sentence", show(h.find("はし", "食べた。")), "橋+");
+    h.record("はし", "橋", "長い", 101);
+    expect("context-always", show(h.find("はし", "ご飯を")), "橋+");
+    h.record("はし", "箸", "ご飯を", 102);
+    expect("context-two", show(h.find("はし", "昨日ご飯を")), "箸+橋-");
+    expect("context-two-back", show(h.find("はし", "川にかかる")), "橋+箸-");
+    expect("context-two-neither", show(h.find("はし", "端の")), "箸-橋-");
+    expect("context-predict", h.predict("は", 1, "川にかかる").front(), "橋");
+    expect("context-kept", aster::UserHistory::contextOf("昨日は雨。あいうえおかきくけこさ"),
+           "いうえおかきくけこさ");
+
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "aster-context-test.tsv").string();
+    h.save(path);
+    aster::UserHistory loaded;
+    loaded.load(path);
+    expect("context-loaded", show(loaded.find("はし", "川にかかる")), "橋+箸-");
+    std::ofstream(path, std::ios::binary) << "はし\t橋\r\nいぬ\t犬\n"; // before 0.12.0
+    loaded.load(path);
+    expect("context-old-file", show(loaded.find("はし", "ご飯を")) + show(loaded.find("いぬ", "")),
+           "橋+犬+");
+    std::filesystem::remove(path);
+
+    // The backend gives them to the session in a way older ones understand.
+    using S = aster::Key::Sym;
+    using aster::Key;
+    FakeBackend backend;
+    FakeHost host;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    aster::Session session(backend, host, config);
+    for (char c : std::string("hasi")) session.processKey(Key::character(c));
+    session.processKey(Key::special(S::Space));
+    auto result = resultFor(backend.submitted.back(), {"箸", "橋", "端", "橋"}, {"橋"});
+    session.onResult(result);
+    auto first = [&] {
+        std::string out;
+        for (size_t i = 0; i < 3; ++i) out += host.view.candidates[i].text;
+        return out;
+    };
+    expect("context-session", first(), "箸橋端");
+    session.processKey(Key::special(S::Space));
+    Key ctrlDelete = Key::special(S::Delete);
+    ctrlDelete.ctrl = true;
+    session.processKey(ctrlDelete);
+    expect("context-session-forget",
+           backend.forgotten.size() == 1 ? backend.forgotten[0].second + first() : "", "橋箸橋端");
 }
 
 // Forgetting what was learned, and not learning for a while.
@@ -2744,6 +2826,7 @@ int main() {
         expect("load", loaded.lookup("はし").front() + loaded.lookup("あ").front(), "橋亜");
         std::filesystem::remove(path);
     }
+    historyContextTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

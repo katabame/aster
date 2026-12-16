@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <iterator>
 
 namespace aster {
 
@@ -251,6 +252,27 @@ void Session::cancelPending() {
     candidates_.clear();
 }
 
+namespace {
+
+// The learned texts of a conversion that do not come first (listed twice, see
+// ConversionResult); leaves each in the list once.
+std::unordered_set<std::string> learnedElsewhere(ConversionResult &result) {
+    std::unordered_set<std::string> seen, twice;
+    std::vector<std::string> once;
+    for (auto &text : result.candidates) {
+        if (seen.insert(text).second) {
+            once.push_back(std::move(text));
+        } else if (std::find(result.learned.begin(), result.learned.end(), text) !=
+                   result.learned.end()) {
+            twice.insert(std::move(text));
+        }
+    }
+    result.candidates = std::move(once);
+    return twice;
+}
+
+} // namespace
+
 bool Session::onResult(ConversionResult &result) {
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
@@ -259,8 +281,12 @@ bool Session::onResult(ConversionResult &result) {
     if (liveId_ != 0 && result.id == liveId_) {
         liveId_ = 0;
         // The first candidate, as a conversion would list it (learned first).
-        if (!result.learned.empty()) {
-            liveText_ = result.learned.front();
+        const auto elsewhere = learnedElsewhere(result);
+        const auto learned =
+            std::find_if(result.learned.begin(), result.learned.end(),
+                         [&](const std::string &text) { return !elsewhere.count(text); });
+        if (learned != result.learned.end()) {
+            liveText_ = *learned;
         } else if (!result.candidates.empty()) {
             liveText_ = result.candidates.front();
         } else {
@@ -314,6 +340,7 @@ bool Session::onResult(ConversionResult &result) {
     // Model candidates first (a correction of a misread reading after the
     // first), then emoji, symbols and emoticons, the kana variants already
     // listed, the old form of the first candidate, and single kanji.
+    elsewhere_ = learnedElsewhere(result);
     std::vector<std::string> merged = std::move(result.candidates);
     auto listed = [&merged](const std::string &text) {
         return std::find(merged.begin(), merged.end(), text) != merged.end();
@@ -390,21 +417,24 @@ bool Session::onResult(ConversionResult &result) {
     }
     learned_ = result.learned;
     unlearned_ = merged;
-    if (!result.learned.empty()) {
-        // Candidates chosen before for this reading come first.
-        std::vector<std::string> ranked = result.learned;
-        for (auto &cand : merged) {
-            if (std::find(ranked.begin(), ranked.end(), cand) == ranked.end()) {
-                ranked.push_back(std::move(cand));
-            }
+    candidates_ = learnedFirst();
+    for (auto &cand : merged) {
+        if (std::find(candidates_.begin(), candidates_.end(), cand) == candidates_.end()) {
+            candidates_.push_back(std::move(cand));
         }
-        merged = std::move(ranked);
     }
-    candidates_ = std::move(merged);
     selected_ = 0;
     updateUI();
     replayQueuedKeys();
     return true;
+}
+
+// The candidates learned that come before all others.
+std::vector<std::string> Session::learnedFirst() const {
+    std::vector<std::string> out;
+    std::copy_if(learned_.begin(), learned_.end(), std::back_inserter(out),
+                 [this](const std::string &text) { return !elsewhere_.count(text); });
+    return out;
 }
 
 // Dates, results and addresses for the reading, near the top: a common
@@ -619,6 +649,7 @@ void Session::selectSuggestions() {
     }
     learned_ = std::move(suggestionsLearned_);
     unlearned_ = std::move(suggestionsUnlearned_);
+    elsewhere_.clear();
     clearPrediction();
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
@@ -1085,6 +1116,7 @@ void Session::startConversion(size_t length, bool useModel) {
     candidates_ = std::move(candidates);
     learned_.clear();
     unlearned_.clear();
+    elsewhere_.clear();
     candidateComments_.clear();
     if (whole && !keyShiftTyped_.empty()) {
         candidateComments_[keyShiftTyped_] = "入力どおり";
@@ -1117,7 +1149,7 @@ void Session::forgetSelected() {
     backend_.forget(toU8(composer_.kana().substr(0, convLength_)), text);
     learned_.erase(it);
     // The list as it would be had it never been learned.
-    std::vector<std::string> candidates = learned_;
+    std::vector<std::string> candidates = learnedFirst();
     auto add = [&candidates](const std::string &cand) {
         if (std::find(candidates.begin(), candidates.end(), cand) == candidates.end()) {
             candidates.push_back(cand);
@@ -1240,6 +1272,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.computed = computed_;
         undo.learnedCandidates = learned_;
         undo.unlearned = unlearned_;
+        undo.elsewhere = elsewhere_;
         undo.selected = selected_;
         undo.length = convLength_;
     }
@@ -1281,6 +1314,7 @@ bool Session::undoCommit() {
         computed_ = std::move(undo.computed);
         learned_ = std::move(undo.learnedCandidates);
         unlearned_ = std::move(undo.unlearned);
+        elsewhere_ = std::move(undo.elsewhere);
         selected_ = undo.selected;
         convLength_ = undo.length;
     }
@@ -1408,6 +1442,7 @@ void Session::clear() {
     candidates_.clear();
     learned_.clear();
     unlearned_.clear();
+    elsewhere_.clear();
     selected_ = 0;
     convLength_ = 0;
     mode_ = Mode::Input;

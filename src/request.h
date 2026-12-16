@@ -48,6 +48,9 @@ struct ConversionResult {
     std::vector<std::string> candidates;
     // Learned texts: for a conversion, those chosen before for kana[0, length),
     // most recent first; for a prediction, those whose reading starts with kana.
+    // For a conversion, one that `candidates` has twice was chosen after other
+    // text than this: it stays where it is there instead of coming first (the
+    // text service before 0.12.0 puts it first all the same).
     std::vector<std::string> learned;
 
     bool operator==(const ConversionResult &) const = default;

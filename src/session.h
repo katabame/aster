@@ -201,6 +201,7 @@ private:
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
     void forgetSelected();
+    std::vector<std::string> learnedFirst() const;
     void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
                         bool whole);
     void commitSelected(bool continueRest);
@@ -224,6 +225,7 @@ private:
         std::unordered_set<std::string> computed;
         std::vector<std::string> learnedCandidates;
         std::vector<std::string> unlearned;
+        std::unordered_set<std::string> elsewhere;
         int selected = 0;
         size_t length = 0;
     };
@@ -256,6 +258,8 @@ private:
     // The candidates learned, and the order of all without what was learned.
     std::vector<std::string> learned_;
     std::vector<std::string> unlearned_;
+    // Of those learned, the ones chosen after other text: not put first.
+    std::unordered_set<std::string> elsewhere_;
     std::string notice_; // shown once, in the status line
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted
