@@ -13,6 +13,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
 - `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
+- メモリとスレッドの検査は、`aster-input` のソースと `worker.cpp`、`zenz.cpp`、`localbackend.cpp`、`test.cpp` を `-fsanitize=address,undefined` と `-fsanitize=thread` でそれぞれビルドして実行します（`libasan`、`libubsan`、`libtsan` が必要。llama.cpp は `-Wl,--unresolved-symbols=ignore-all` でリンクせずに済む）。
 - Fcitx5 のアドオンは `build/addon-lib/aster.so` にできます（`build/aster.so` があれば、以前のビルドの残りです）。
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
@@ -36,8 +37,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/userdictionary.*`: ユーザー辞書（`user-dictionary.tsv`。Mozc の書き出しと同じ形式、UTF-16 も可）。`LocalBackend` が更新日時を見て読み直し、読みが一致する語を `ConversionResult::candidates` の先頭に入れます（`learned` は学習した候補だけ。Ctrl+Delete で消せるものと区別するため）。文の途中の語は `LatticeConverter` に低いコストで加え、最良の経路に入れば `preferUserWord` で先頭にします。
 - `src/computed.*`: 計算して出す候補（日付・時刻、`=` で終わる式、数字の書き方、郵便番号の読み取り）。時刻は `SessionHost::now` から渡します。`Session::insertComputed` が、読み全体の変換のときだけ、日付は 4 番目、ほかは 2 番目から入れます（きょう のように候補の多い読みでは、後ろに足すと見つからないため）。`computed_` に入れた候補は学習しません。
 - 確定の取り消し（`Session::undoCommit`）: 確定のたびに、文字列・読み・候補を `undo_` に残します（パスワード欄を除く）。次のキーとフォーカスの移動で忘れ、カーソルの左が確定した文字列と一致するときだけ（`SessionHost::textBeforeCaret`）キーを受け取ります。分けて確定したときは `committed_` にためて、全体を変換し直します。
-- 再変換（`Session::requestReading`）: 選択した文字列の読みを `RequestKind::Reading` で求め（`src/reading.*`: 辞書全体を 1 回走査し、接続コストで最良の区切りを選ぶ。学習履歴にあればその読み）、選択を消して通常の変換を始めます。0.10.0 より前のサーバーは `Reading` を知らず変換の結果を返すので、`kind` が違う結果は捨てます。読みは `aster-cli -R 文字列` で試せます。
-- `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。
+- 再変換（`Session::requestReading`）: 選択した文字列の読みを `RequestKind::Reading` で求め（`src/reading.*`: 辞書全体を 1 回走査し、接続コストで最良の区切りを選ぶ。学習履歴にあればその読み。予測を選ぶと打ったところまでの読み（きょ → 今日）で学習するので、`UserHistory::readingOf` が途中までの読みを除く）、選択を消して通常の変換を始めます。0.10.0 より前のサーバーは `Reading` を知らず変換の結果を返すので、`kind` が違う結果は捨てます。読みは `aster-cli -R 文字列` で試せます。
+- `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
@@ -58,12 +59,14 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - 取得するもの（Linux は `aster-download-model` が `~/.local/share/aster/` に、Windows は `packaging/windows/build-data.py` がインストーラの `data\` に作る）: `dictionary.tsv`、`mozc-connection.txt`、`mozc-pos.txt`、`english.txt`、`meanings.tsv`、モデル。2 つのスクリプトは同じファイルを作ります。片方を変えたらもう片方も変え、両方を実行して出力が一致することを確かめてください（Mozc などの取得元はリビジョンを固定しています）。
 - リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`romaji-azik.tsv`、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
+- ユーザーのファイル（ユーザー辞書、学習履歴）は、一時ファイルに書いてから置き換えます。シンボリックリンクを壊さないよう、書き込み先は `linkTarget`（`src/utf8.h`）で決めます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
 - リポジトリに入れるデータを足すときは、`CMakeLists.txt` の install と `packaging/windows/build-installer.sh` の一覧にも足します。
 
 ## Windows
 
 - MinGW でのクロスビルドと Wine でのテストができます。ただし Wine では TSF の登録が動かないので、TSF は GitHub Actions の Windows ジョブ（`aster-tip-test`）で確かめます。
+- MinGW のビルド（Fedora の `mingw64-*`・`mingw32-*` パッケージ）: 64bit は `cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=/usr/share/mingw/toolchain-mingw64.cmake -DASTER_BUNDLED_LLAMA=ON -DCMAKE_BUILD_TYPE=Release`、32bit の DLL は `toolchain-mingw32.cmake` と `-DASTER_TIP_ONLY=ON` を使います。
 - MinGW に足りない TSF の宣言は `windows/tsfcompat.h` で補っています。
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
