@@ -920,7 +920,11 @@ private:
     }
 
     void clearHistory() {
-        if (MessageBoxW(hwnd_, L"学習した候補をすべて消去しますか？元に戻せません。",
+        const bool shared = !Settings::load().get("SyncFolder").empty();
+        if (MessageBoxW(hwnd_,
+                        shared ? L"学習した候補をすべて消去しますか？"
+                                 L"共有しているほかの端末からも消えます。元に戻せません。"
+                               : L"学習した候補をすべて消去しますか？元に戻せません。",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
             return;
         }
@@ -936,8 +940,9 @@ private:
                 Sleep(100);
             }
         } else {
-            std::error_code ec;
-            std::filesystem::remove(path, ec);
+            // Emptied, not removed: the server tells the devices it shares
+            // with from that (Sync::foundEmpty).
+            std::ofstream(path, std::ios::binary | std::ios::trunc).close();
         }
         if (!gone()) {
             MessageBoxW(hwnd_, L"学習を消去できませんでした。", L"Aster の設定",
