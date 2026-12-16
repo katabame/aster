@@ -124,6 +124,15 @@ jobs:
           ASTER_MODEL_CACHE: ${{ github.workspace }}/.cache/aster-model
         run: bash packaging/windows/build-installer.sh "${{ steps.version.outputs.version }}" dist
 
+      # Updates an installation in use: it must not ask for a restart.
+      - name: Test an update
+        shell: pwsh
+        run: |
+          $old = "$env:RUNNER_TEMP\aster-old-setup.exe"
+          curl.exe -fsSL --retry 3 -o $old https://github.com/katabame/aster/releases/download/v0.13.0/aster-0.13.0-windows-x64-setup.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./packaging/windows/test-update.ps1 -Old $old -New (Get-Item dist\*.exe).FullName -Stage build-windows\stage
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:

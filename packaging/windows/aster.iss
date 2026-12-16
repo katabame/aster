@@ -35,8 +35,8 @@ OutputBaseFilename=aster-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; The DLL is loaded into running applications; it is replaced on restart
-; when in use, so there is nothing to close.
+; The DLL is loaded into running applications. The one in use is moved aside
+; (MoveAside), so there is nothing to close and no need to restart.
 CloseApplications=no
 RestartIfNeededByRun=no
 
@@ -51,17 +51,26 @@ japanese.SettingsName=Aster の設定
 english.SettingsName=Aster Settings
 
 [Files]
-Source: "{#SourceDir}\aster.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete
-Source: "{#SourceDir}\x86\aster.dll"; DestDir: "{app}\x86"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
-Source: "{#SourceDir}\aster-server.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
-Source: "{#SourceDir}\aster-settings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
-Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion
+Source: "{#SourceDir}\aster.dll"; DestDir: "{app}"; BeforeInstall: MoveAside; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete
+Source: "{#SourceDir}\x86\aster.dll"; DestDir: "{app}\x86"; BeforeInstall: MoveAside; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
+Source: "{#SourceDir}\aster-server.exe"; DestDir: "{app}"; BeforeInstall: MoveAside; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#SourceDir}\aster-settings.exe"; DestDir: "{app}"; BeforeInstall: MoveAside; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; BeforeInstall: MoveAside; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; The model of 0.12 and before.
 Type: files; Name: "{app}\data\zenz-v3.1-small.gguf"
+; What earlier updates moved aside.
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\x86\*.old"
+Type: files; Name: "{app}\data\*.old"
+
+[UninstallDelete]
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\x86\*.old"
+Type: files; Name: "{app}\data\*.old"
 
 [Icons]
 Name: "{autoprograms}\{cm:SettingsName}"; Filename: "{app}\aster-settings.exe"
@@ -72,6 +81,9 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\aster-server.exe"; Parameters: "--enable"; Flags: runasoriginaluser waituntilterminated; StatusMsg: "{cm:EnableKeyboard}"
+; An application may have started the old server again in the meantime; the new
+; one exits when another is running.
+Filename: "{app}\aster-server.exe"; Parameters: "--shutdown"; Flags: runasoriginaluser waituntilterminated
 Filename: "{app}\aster-server.exe"; Flags: runasoriginaluser nowait
 
 [UninstallRun]
@@ -79,6 +91,35 @@ Filename: "{app}\aster-server.exe"; Parameters: "--disable"; RunOnceId: "AsterDi
 Filename: "{app}\aster-server.exe"; Parameters: "--shutdown"; RunOnceId: "AsterShutdown"; Flags: waituntilterminated
 
 [Code]
+{ Windows does not let a file in use be replaced, but does let it be renamed:
+  programs that have it go on with it, and those started from now on get the
+  new one. When that fails, restartreplace replaces the file on restart. }
+procedure MoveAside();
+var
+  Path, Old: String;
+  I: Integer;
+begin
+  Path := ExpandConstant(CurrentFileName);
+  if not FileExists(Path) then
+    exit;
+  I := 1;
+  while FileExists(Path + '.' + IntToStr(I) + '.old') do
+    I := I + 1;
+  Old := Path + '.' + IntToStr(I) + '.old';
+  if not RenameFile(Path, Old) then begin
+    Log('Cannot move aside ' + Path);
+    exit;
+  end;
+  if not DeleteFile(Old) then begin
+    Log('In use, moved aside: ' + Old);
+    try
+      RestartReplace(Old, '');  { deleted when Windows starts next }
+    except
+      Log('Left for the next update: ' + GetExceptionMessage);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Server: String;
