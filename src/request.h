@@ -23,6 +23,9 @@ enum class RequestKind {
     Prediction, // suggestions while typing: kana as typed plus predicted continuation
     Reading,    // how the text in `kana` is read: the only candidate (none: not
                 // known; servers before 0.10.0 answer with a conversion)
+    Correction, // `kana` has the keys typed (arigatuo): if they are a slip, the
+                // result's `kana` is the reading meant and its only candidate
+                // the conversion (servers before 0.12.0 answer as above)
 };
 
 struct ConversionRequest {

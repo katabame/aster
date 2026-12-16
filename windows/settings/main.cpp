@@ -50,6 +50,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
     {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
     {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
+    {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
     {kInput, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
     {kInput, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
     {kInput, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},

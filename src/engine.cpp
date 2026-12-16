@@ -527,6 +527,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableCalculator = *config_.enableCalculator;
     sessionConfig_.enablePostalCode = *config_.enablePostalCode;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
+    sessionConfig_.correctTypos = *config_.correctTypos;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
     sessionConfig_.kanaInput = *config_.kanaInput;

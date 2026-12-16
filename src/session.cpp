@@ -282,6 +282,10 @@ bool Session::onResult(ConversionResult &result) {
         onReading(result);
         return true;
     }
+    if (correctionId_ != 0 && result.id == correctionId_) {
+        onCorrection(result);
+        return true;
+    }
     if ((liveId_ != 0 && result.id == liveId_) ||
         (predictionId_ != 0 && result.id == predictionId_) ||
         (pendingId_ != 0 && result.id == pendingId_)) {
@@ -441,7 +445,58 @@ bool Session::onResult(ConversionResult &result) {
     selected_ = 0;
     updateUI();
     replayQueuedKeys();
+    requestCorrection();
     return true;
+}
+
+// Asks whether the keys typed were a slip (arigatuo), once the conversion of
+// what they say is there.
+void Session::requestCorrection() {
+    if (!config_.correctTypos || config_.chordInput || config_.kanaInput || config_.romajiTable ||
+        mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
+        !corrected_.empty() || !keyShiftTyped_.empty() || !learned_.empty()) {
+        return; // (what was learned for the reading is what is meant)
+    }
+    const std::u32string kana = composer_.kana();
+    if (convLength_ != kana.size() || readingOf(typed_) != kana) {
+        return;
+    }
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kind = RequestKind::Correction;
+    request.kana = toU32(typed_);
+    request.length = request.kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.useHistory = canLearn();
+    correctionId_ = request.id;
+    backend_.submit(std::move(request));
+}
+
+void Session::onCorrection(ConversionResult &result) {
+    correctionId_ = 0;
+    if (result.kind != RequestKind::Correction || result.candidates.empty() ||
+        mode_ != Mode::Conversion || pendingId_ != 0 || convLength_ != composer_.kana().size()) {
+        return;
+    }
+    expandTemplates(result);
+    const std::string text = std::move(result.candidates.front());
+    const auto it = std::find(candidates_.begin(), candidates_.end(), text);
+    if (it != candidates_.end() && it - candidates_.begin() <= 1) {
+        return; // it is there anyway
+    }
+    corrected_ = text;
+    correctedReading_ = toU8(result.kana);
+    candidateComments_[text] = "もしかして: " + correctedReading_;
+    if (selected_ == 0) {
+        if (it != candidates_.end()) {
+            candidates_.erase(it);
+        }
+        candidates_.insert(candidates_.begin() + (candidates_.empty() ? 0 : 1), text);
+    } else if (it == candidates_.end()) {
+        candidates_.push_back(text); // the user is choosing: the numbers stay
+    }
+    updateUI();
 }
 
 // Fills in the date and so on in phrases of the user's dictionary.
@@ -526,7 +581,9 @@ void Session::learn(size_t length, const std::string &text) {
     if (!canLearn() || pendingId_ != 0 || computed_.count(text)) {
         return;
     }
-    const std::string reading = toU8(composer_.kana().substr(0, length));
+    const std::string reading = !corrected_.empty() && text == corrected_
+                                    ? correctedReading_
+                                    : toU8(composer_.kana().substr(0, length));
     backend_.record(reading, asStored(text));
     if (mode_ == Mode::Conversion &&
         std::find(learned_.begin(), learned_.end(), text) == learned_.end()) {
@@ -691,6 +748,8 @@ void Session::selectSuggestions() {
     elsewhere_.clear();
     clearPrediction();
     mode_ = Mode::Conversion;
+    correctionId_ = 0;
+    corrected_.clear();
     candidates_ = std::move(candidates);
     candidateComments_.clear();
     noMeaning_.clear();
@@ -1153,6 +1212,8 @@ void Session::startConversion(size_t length, bool useModel) {
 
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
+    correctionId_ = 0;
+    corrected_.clear();
     learned_.clear();
     unlearned_.clear();
     elsewhere_.clear();
@@ -1337,7 +1398,9 @@ bool Session::addWord() {
     }
     const std::string text = converting ? candidates_[selected_] : undo_->text;
     const std::string reading =
-        toU8(converting ? composer_.kana().substr(0, convLength_) : undo_->kana);
+        converting && !corrected_.empty() && text == corrected_
+            ? correctedReading_
+            : toU8(converting ? composer_.kana().substr(0, convLength_) : undo_->kana);
     std::string told;
     if (converting ? computed_.count(text) > 0 : undo_->computed.count(text) > 0) {
         told = "日付や計算の結果は登録できません";
@@ -1508,6 +1571,8 @@ void Session::clear() {
     noMeaning_.clear();
     computed_.clear();
     templates_.clear();
+    correctionId_ = 0;
+    corrected_.clear();
     composer_.clear();
     candidates_.clear();
     learned_.clear();

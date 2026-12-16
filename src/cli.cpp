@@ -3,9 +3,11 @@
 #include "dictionary.h"
 #include "worker.h"
 #include "kanjireadings.h"
+#include "keyshift.h"
 #include "lattice.h"
 #include "update.h"
 #include "reading.h"
+#include "typo.h"
 #include "userdictionary.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -100,6 +102,7 @@ void usage() {
                  "  -M  show only the Mozc-style lattice conversion (no model)\n"
                  "  -L  do not use the lattice\n"
                  "  -R  show how the given texts are read (as reconversion does)\n"
+                 "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -123,7 +126,7 @@ int main(int argc, char **argv) {
     size_t segment = 0;
     bool latticeOnly = false;
     bool noLattice = false;
-    bool showReading = false;
+    bool showReading = false, showTypos = false;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -165,6 +168,7 @@ int main(int argc, char **argv) {
         else if (a == "-M") latticeOnly = true;
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
+        else if (a == "-T") showTypos = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;
@@ -212,6 +216,32 @@ int main(int argc, char **argv) {
                                 std::chrono::steady_clock::now() - t0).count();
             std::cout << input << "\t" << (reading ? aster::toU8(*reading) : "?") << "\t" << ms
                       << " ms\n";
+        };
+        if (inputs.empty()) {
+            for (std::string line; std::getline(std::cin, line);) show(line);
+        }
+        for (const auto &input : inputs) show(input);
+        return 0;
+    }
+    if (showTypos) {
+        if (!lattice.available()) {
+            std::cerr << "no lattice: run aster-download-model\n";
+            return 1;
+        }
+        const aster::UserDictionary *words = user.empty() ? nullptr : &user;
+        auto show = [&](const std::string &typed) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto best = aster::bestTypoFix(typed, lattice, words);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0).count();
+            const auto chosen = aster::correctTypo(typed, dictionary, lattice, words);
+            std::cout << typed << "\t" << aster::toU8(aster::readingOf(typed)) << "\t"
+                      << (chosen ? aster::toU8(*chosen) : "-");
+            if (best) {
+                std::cout << "\t" << aster::toU8(best->reading) << "\t" << best->typedCost << "\t"
+                          << best->cost << "\t" << static_cast<int>(best->kind);
+            }
+            std::cout << "\t" << ms << " ms\n";
         };
         if (inputs.empty()) {
             for (std::string line; std::getline(std::cin, line);) show(line);

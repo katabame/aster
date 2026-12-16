@@ -4,6 +4,7 @@
 #include "discord.h"
 #include "history.h"
 #include "extras.h"
+#include "typo.h"
 #include "kana.h"
 #include "kanjireadings.h"
 #include "keymap.h"
@@ -272,6 +273,12 @@ void sessionTests() {
             const aster::LatticeConverter lattice(dictionary, connection);
             expect("lattice-available", lattice.available() ? "y" : "n", "y");
             {
+                const auto typo = aster::correctTypo("kurmade", dictionary, lattice);
+                expect("typo-lattice", typo ? aster::toU8(*typo) : "-", "くるまで");
+                expect("typo-lattice-right",
+                       aster::correctTypo("kurumade", dictionary, lattice) ? "y" : "n", "n");
+            }
+            {
                 aster::UserDictionary user;
                 user.assign("きしゃ\t喜社\t組織\nめあど\tMAIL\t短縮よみ\n");
                 const auto paths = lattice.convert(U"きしゃ", 3, 0, &user);
@@ -408,7 +415,7 @@ void sessionTests() {
         session.processKey(Key::special(S::Escape));
         typeKeys(session, "gakkou");
         session.processKey(Key::special(S::Space));
-        result = resultFor(backend.submitted[1], {"学校"});
+        result = resultFor(backend.submitted.back(), {"学校"});
         session.onResult(result);
         expect("old-form", candidateTexts(host.view), "学校,がっこう,ガッコウ,ｶﾞｯｺｳ,學校,");
         expect("old-form-comment", host.view.candidates[4].comment, "旧字体");
@@ -1628,6 +1635,79 @@ static void addWordTests() {
                               "," + profile("org.mozilla.Thunderbird") + "," + profile("X") + "," +
                               profile("firefox"),
            "山田/技術,山田/技術,営業 部,,(none)");
+}
+
+// Slips of the fingers.
+static void typoTests() {
+    auto fixes = [](const char *typed, const char32_t *meant) {
+        for (const auto &fix : aster::typoFixes(typed)) {
+            if (fix.reading == meant) return std::to_string(static_cast<int>(fix.kind));
+        }
+        return std::string("-");
+    };
+    expect("typo-swap", fixes("arigatuo", U"ありがとう"), "0");
+    expect("typo-neighbor", fixes("arigstou", U"ありがとう"), "1");
+    expect("typo-extra", fixes("arigaatou", U"ありがとう"), "2");
+    expect("typo-missing", fixes("arigtou", U"ありがとう"), "3");
+    expect("typo-two", fixes("argiatuo", U"ありがとう"), "-");
+    expect("typo-itself", fixes("arigatou", U"ありがとう"), "-");
+    expect("typo-short", std::to_string(aster::typoFixes("aki").size()), "0");
+    expect("typo-symbols", std::to_string(aster::typoFixes("12*3=abc").size()), "0");
+
+    using S = aster::Key::Sym;
+    using K = aster::RequestKind;
+    using aster::Key;
+    FakeBackend backend;
+    FakeHost host;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    aster::Session session(backend, host, config);
+    auto convert = [&](const char *keys, std::vector<std::string> learned = {}) {
+        for (const char *c = keys; *c; ++c) session.processKey(Key::character(*c));
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"有賀津尾", "蟻が津尾"}, std::move(learned));
+        session.onResult(result);
+    };
+    auto answer = [&](K kind) {
+        auto result = resultFor(backend.submitted.back(), {"ありがとう"});
+        result.kind = kind;
+        result.kana = U"ありがとう";
+        session.onResult(result);
+    };
+    auto escape = [&] {
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+    };
+    convert("arigatuo");
+    expect("typo-request", backend.submitted.back().kind == K::Correction
+                               ? aster::toU8(backend.submitted.back().kana) : "-", "arigatuo");
+    answer(K::Correction);
+    expect("typo-second", host.view.candidates[1].text + " " + host.view.candidates[1].comment,
+           "ありがとう もしかして: ありがとう");
+    expect("typo-first", host.view.preeditText(), "有賀津尾");
+    session.processKey(Key::special(S::Space));
+    session.processKey(Key::special(S::Return));
+    expect("typo-commit", host.committed, "ありがとう");
+    expect("typo-learned", backend.recorded.back().first, "ありがとう");
+    // Too late to go second: the user is choosing already.
+    convert("arigatuo");
+    session.processKey(Key::special(S::Space));
+    answer(K::Correction);
+    expect("typo-late", host.view.candidates[1].text + "," + host.view.candidates.back().text,
+           "蟻が津尾,ありがとう");
+    escape();
+    // A server before 0.12.0 converts the letters.
+    convert("arigatuo");
+    const size_t before = host.view.candidates.size();
+    answer(K::Conversion);
+    expect("typo-old-server", std::to_string(host.view.candidates.size() - before), "0");
+    escape();
+    convert("arigatuo", {"有賀津尾"});
+    expect("typo-not-learned", backend.submitted.back().kind == K::Conversion ? "y" : "n", "y");
+    escape();
+    config.correctTypos = false;
+    convert("arigatuo");
+    expect("typo-off", backend.submitted.back().kind == K::Conversion ? "y" : "n", "y");
 }
 
 // Days told by their distance or week, units, phrases with the date in them
@@ -3023,6 +3103,7 @@ int main() {
     historyContextTests();
     addWordTests();
     phraseTests();
+    typoTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

@@ -198,6 +198,17 @@ void LocalBackend::deliver(ConversionResult result) {
             }
             latest = false;
         }
+        if (result.kind == RequestKind::Correction) {
+            if (latest && latest_.useHistory && !result.candidates.empty()) {
+                // The way the user writes it.
+                const auto found =
+                    history_.find(toU8(result.kana), latest_.condition.leftContext);
+                if (!found.empty() && found.front().fits) {
+                    result.candidates = {found.front().text};
+                }
+            }
+            latest = false;
+        }
         if (latest && userDictionary_) {
             // The user's own words come before the model's.
             auto words = result.kind == RequestKind::Prediction

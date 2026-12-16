@@ -2,6 +2,7 @@
 
 #include "kana.h"
 #include "reading.h"
+#include "typo.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -223,6 +224,25 @@ void ConversionWorker::run() {
                         request->kana,
                         {data.dictionary, data.connection, data.readings, data.user})) {
                     result.candidates.push_back(toU8(*reading));
+                }
+            } else if (request->kind == RequestKind::Correction) {
+                const auto reading =
+                    data.lattice && data.dictionary
+                        ? correctTypo(toU8(request->kana), *data.dictionary, *data.lattice,
+                                      data.user, cancelled)
+                        : std::nullopt;
+                if (reading) {
+                    ConversionRequest meant = *request;
+                    meant.kind = RequestKind::Conversion;
+                    meant.kana = *reading;
+                    meant.length = reading->size();
+                    result.candidates = convert(result.modelAvailable ? zenz_.get() : nullptr,
+                                                data, meant, cancelled);
+                    if (result.candidates.size() > 1) {
+                        result.candidates.resize(1);
+                    }
+                    result.kana = meant.kana;
+                    result.length = meant.length;
                 }
             } else {
                 // Without the model the lattice still converts.

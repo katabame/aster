@@ -40,6 +40,7 @@ struct SessionConfig {
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
+    bool correctTypos = true;            // a slip of the fingers: arigatuo → ありがとう
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
@@ -210,6 +211,8 @@ private:
     void expandTemplates(ConversionResult &result);
     const std::string &asStored(const std::string &text) const;
     void addMeanings(SessionView &view);
+    void requestCorrection();
+    void onCorrection(ConversionResult &result);
     void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
                         bool whole);
     void commitSelected(bool continueRest);
@@ -278,6 +281,9 @@ private:
     size_t convLength_ = 0;  // number of kana characters being converted
     std::string typed_;         // keys typed into the composition, as typed
     std::string keyShiftTyped_; // the keys, when the reading was corrected
+    uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip
+    std::string corrected_;         // the candidate for it
+    std::string correctedReading_;  // and how it reads
     std::optional<Undo> undo_;      // the last commit, until another key
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made

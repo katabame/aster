@@ -141,6 +141,9 @@ FCITX_CONFIGURATION(
         true};
     fcitx::Option<bool> correctKeyShift{
         this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
+    fcitx::Option<bool> correctTypos{
+        this, "CorrectTypos", "Offer what was meant for a slip of the fingers (arigatuo → ありがとう)",
+        true};
     fcitx::Option<bool> liveConversion{
         this, "LiveConversion", "Live conversion: show the conversion while typing", false};
     fcitx::Option<bool> chordInput{

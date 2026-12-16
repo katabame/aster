@@ -476,6 +476,7 @@ void TextService::loadConfig() {
     config_.enableCalculator = s.getBool("EnableCalculator", true);
     config_.enablePostalCode = s.getBool("EnablePostalCode", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
+    config_.correctTypos = s.getBool("CorrectTypos", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
     config_.kanaInput = s.getBool("KanaInput", false);

@@ -126,6 +126,7 @@ add_library(aster-input STATIC
   src/computed.cpp
   src/reading.cpp
   src/apps.cpp
+  src/typo.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
