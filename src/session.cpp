@@ -282,6 +282,11 @@ bool Session::onResult(ConversionResult &result) {
         onReading(result);
         return true;
     }
+    if ((liveId_ != 0 && result.id == liveId_) ||
+        (predictionId_ != 0 && result.id == predictionId_) ||
+        (pendingId_ != 0 && result.id == pendingId_)) {
+        expandTemplates(result);
+    }
     if (liveId_ != 0 && result.id == liveId_) {
         liveId_ = 0;
         // The first candidate, as a conversion would list it (learned first).
@@ -371,6 +376,12 @@ bool Session::onResult(ConversionResult &result) {
             }
         }
     }
+    for (const auto &text : merged) {
+        if (templates_.count(text)) {
+            candidateComments_[text] = "定型文";
+            noMeaning_.insert(text);
+        }
+    }
     insertComputed(merged, result.kana.substr(0, result.length),
                    result.length == result.kana.size());
     if (config_.enableEmoji) {
@@ -433,6 +444,24 @@ bool Session::onResult(ConversionResult &result) {
     return true;
 }
 
+// Fills in the date and so on in phrases of the user's dictionary.
+void Session::expandTemplates(ConversionResult &result) {
+    for (auto *list : {&result.learned, &result.candidates}) {
+        for (auto &text : *list) {
+            if (auto expanded = expandTemplate(text, host_.now()); expanded && !expanded->empty()) {
+                templates_[*expanded] = text;
+                text = std::move(*expanded);
+            }
+        }
+    }
+}
+
+// A candidate as it is in the dictionary and in what was learned.
+const std::string &Session::asStored(const std::string &text) const {
+    const auto it = templates_.find(text);
+    return it == templates_.end() ? text : it->second;
+}
+
 // The candidates learned that come before all others.
 std::vector<std::string> Session::learnedFirst() const {
     std::vector<std::string> out;
@@ -463,6 +492,7 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
     };
     if (config_.enableDateTime) {
         insert(3, dateCandidates(reading, host_.now()));
+        insert(1, relativeDateCandidates(reading, host_.now()));
     }
     size_t at = 1;
     if (config_.enablePostalCode) {
@@ -477,6 +507,11 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
     }
     if (config_.enableCalculator) {
         at = insert(at, calculatorCandidates(reading));
+        // Units are typed in letters that romaji may take for kana (5mi).
+        const auto units = unitCandidates(
+            !typed_.empty() && !config_.romajiTable && readingOf(typed_) == reading ? typed_
+                                                                                    : toU8(reading));
+        at = insert(at, units);
         insert(at, numberCandidates(reading));
     }
 }
@@ -492,10 +527,10 @@ void Session::learn(size_t length, const std::string &text) {
         return;
     }
     const std::string reading = toU8(composer_.kana().substr(0, length));
-    backend_.record(reading, text);
+    backend_.record(reading, asStored(text));
     if (mode_ == Mode::Conversion &&
         std::find(learned_.begin(), learned_.end(), text) == learned_.end()) {
-        learning_.push_back({reading, text}); // new: forgotten if taken back
+        learning_.push_back({reading, asStored(text)}); // new: forgotten if taken back
     }
 }
 
@@ -1150,7 +1185,7 @@ void Session::forgetSelected() {
     if (it == learned_.end()) {
         return;
     }
-    backend_.forget(toU8(composer_.kana().substr(0, convLength_)), text);
+    backend_.forget(toU8(composer_.kana().substr(0, convLength_)), asStored(text));
     learned_.erase(it);
     // The list as it would be had it never been learned.
     std::vector<std::string> candidates = learnedFirst();
@@ -1277,6 +1312,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.learnedCandidates = learned_;
         undo.unlearned = unlearned_;
         undo.elsewhere = elsewhere_;
+        undo.templates = templates_;
         undo.selected = selected_;
         undo.length = convLength_;
     }
@@ -1308,7 +1344,7 @@ bool Session::addWord() {
     } else if (text == reading) {
         told = "読みと同じなので登録しません";
     } else {
-        backend_.addWord(reading, text);
+        backend_.addWord(reading, converting ? asStored(text) : text);
         told = "ユーザー辞書に登録しました: " + reading + " → " + text;
     }
     if (converting) {
@@ -1347,6 +1383,7 @@ bool Session::undoCommit() {
         learned_ = std::move(undo.learnedCandidates);
         unlearned_ = std::move(undo.unlearned);
         elsewhere_ = std::move(undo.elsewhere);
+        templates_ = std::move(undo.templates);
         selected_ = undo.selected;
         convLength_ = undo.length;
     }
@@ -1470,6 +1507,7 @@ void Session::clear() {
     candidateComments_.clear();
     noMeaning_.clear();
     computed_.clear();
+    templates_.clear();
     composer_.clear();
     candidates_.clear();
     learned_.clear();
@@ -1486,6 +1524,41 @@ std::string Session::leftContext() {
         return toU8(u32.substr(u32.size() > kHistoryLength ? u32.size() - kHistoryLength : 0));
     }
     return toU8(history_);
+}
+
+// Short meanings next to the candidates on the page, to tell words of the same
+// reading apart (意思, 意志): only when there is something to compare.
+void Session::addMeanings(SessionView &view) {
+    constexpr size_t kMaxLength = 16;
+    if (!config_.showMeanings || !config_.showMeaningList || mode_ != Mode::Conversion ||
+        !view.conversion || view.selected < 0) {
+        return;
+    }
+    const size_t pageSize = static_cast<size_t>(view.pageSize);
+    const size_t first = static_cast<size_t>(view.selected) / pageSize * pageSize;
+    std::vector<std::pair<size_t, std::string>> meanings;
+    for (size_t i = first; i < std::min(first + pageSize, view.candidates.size()); ++i) {
+        if (noMeaning_.count(candidates_[i])) {
+            continue;
+        }
+        if (auto meaning = host_.describe(candidates_[i]); !meaning.empty()) {
+            meanings.emplace_back(i, std::move(meaning));
+        }
+    }
+    if (meanings.size() < 2) {
+        return;
+    }
+    for (auto &[i, meaning] : meanings) {
+        if (!view.candidates[i].comment.empty()) {
+            continue;
+        }
+        std::u32string text = toU32(meaning);
+        if (text.size() > kMaxLength) {
+            text.resize(kMaxLength - 1);
+            text += U'…';
+        }
+        view.candidates[i].comment = toU8(text);
+    }
 }
 
 void Session::updateUI() {
@@ -1579,6 +1652,22 @@ void Session::updateUI() {
             view.cursor =
                 toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
         }
+    }
+    addMeanings(view);
+    // Line breaks of a phrase are shown as a sign.
+    auto showBreaks = [](std::string &text) {
+        for (size_t at = 0; (at = text.find('\n', at)) != std::string::npos;) {
+            text.replace(at, 1, "⏎");
+        }
+    };
+    const std::string before = view.preeditText().substr(0, view.cursor);
+    view.cursor += (std::string_view("⏎").size() - 1) *
+                   static_cast<size_t>(std::count(before.begin(), before.end(), '\n'));
+    for (auto &segment : view.preedit) {
+        showBreaks(segment.text);
+    }
+    for (auto &c : view.candidates) {
+        showBreaks(c.text);
     }
     if (!view.preedit.empty()) {
         auto tell = [&view](const std::string &text) {

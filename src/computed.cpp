@@ -366,6 +366,366 @@ std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm 
     return {};
 }
 
+namespace {
+
+chrono::year_month_day dayOf(const std::tm &now) {
+    return {chrono::year(now.tm_year + 1900), chrono::month(static_cast<unsigned>(now.tm_mon + 1)),
+            chrono::day(static_cast<unsigned>(now.tm_mday))};
+}
+
+bool take(std::string_view &text, std::string_view prefix) {
+    if (text.substr(0, prefix.size()) != prefix) {
+        return false;
+    }
+    text.remove_prefix(prefix.size());
+    return true;
+}
+
+// A whole number at the start of the text, in digits (half or full width).
+std::optional<int> takeDigits(std::string_view &text) {
+    static const char *const kWide[] = {"０", "１", "２", "３", "４", "５", "６", "７", "８", "９"};
+    int value = 0, count = 0;
+    while (count < 5) {
+        int digit = -1;
+        if (!text.empty() && isDigit(text[0])) {
+            digit = text[0] - '0';
+            text.remove_prefix(1);
+        } else {
+            for (int i = 0; i < 10 && digit < 0; ++i) {
+                if (take(text, kWide[i])) {
+                    digit = i;
+                }
+            }
+        }
+        if (digit < 0) {
+            break;
+        }
+        value = value * 10 + digit;
+        ++count;
+    }
+    return count > 0 ? std::optional<int>(value) : std::nullopt;
+}
+
+enum class Span { Day, Week, Month, Year };
+
+// "3にち", "みっか", "いっしゅうかん", "にかげつ", ... at the start.
+std::optional<std::pair<int, Span>> takeSpan(std::string_view &text) {
+    static const std::pair<const char *, int> kDays[] = {
+        {"いちにち", 1}, {"ふつか", 2}, {"みっか", 3}, {"よっか", 4},   {"いつか", 5},  {"むいか", 6},
+        {"なのか", 7},   {"ようか", 8}, {"ここのか", 9}, {"とおか", 10}, {"はつか", 20}};
+    static const std::pair<const char *, int> kNumbers[] = {
+        {"いち", 1}, {"いっ", 1}, {"に", 2},   {"さん", 3}, {"よん", 4}, {"よ", 4},     {"ご", 5},
+        {"ろく", 6}, {"ろっ", 6}, {"なな", 7}, {"しち", 7}, {"はち", 8}, {"はっ", 8},   {"きゅう", 9},
+        {"じゅう", 10}, {"じゅっ", 10}, {"じっ", 10}};
+    static const std::pair<const char *, Span> kUnits[] = {
+        {"にち", Span::Day}, {"しゅうかん", Span::Week}, {"かげつ", Span::Month}, {"ねん", Span::Year}};
+    auto unit = [](std::string_view &rest) -> std::optional<Span> {
+        for (const auto &[name, span] : kUnits) {
+            if (take(rest, name)) {
+                return span;
+            }
+        }
+        return std::nullopt;
+    };
+    for (const auto &[name, days] : kDays) {
+        if (take(text, name)) {
+            return std::pair{days, Span::Day};
+        }
+    }
+    if (take(text, "はんとし")) {
+        return std::pair{6, Span::Month};
+    }
+    std::string_view rest = text;
+    if (const auto number = takeDigits(rest)) {
+        if (const auto span = unit(rest)) {
+            text = rest;
+            return std::pair{*number, *span};
+        }
+        return std::nullopt;
+    }
+    for (const auto &[name, number] : kNumbers) {
+        rest = text;
+        if (take(rest, name)) {
+            // (A day count such as ににち is not how it is read.)
+            if (const auto span = unit(rest); span && *span != Span::Day) {
+                text = rest;
+                return std::pair{number, *span};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// The same day of another month, or its last day if it has no such day.
+chrono::sys_days monthsFrom(chrono::year_month_day day, int months) {
+    const auto month = day.year() / day.month() + chrono::months(months);
+    const chrono::year_month_day same = month / day.day();
+    return same.ok() ? chrono::sys_days(same) : chrono::sys_days(month / chrono::last);
+}
+
+struct Era {
+    const char *reading;
+    const char *name;
+    int first;
+    int last;
+};
+constexpr Era kEras[] = {{"れいわ", "令和", 2019, 9999},
+                         {"へいせい", "平成", 1989, 2019},
+                         {"しょうわ", "昭和", 1926, 1989},
+                         {"たいしょう", "大正", 1912, 1926},
+                         {"めいじ", "明治", 1868, 1912}};
+
+std::vector<Computed> yearCandidates(std::string_view text) {
+    std::vector<Computed> out;
+    for (const auto &era : kEras) {
+        std::string_view rest = text;
+        if (!take(rest, era.reading)) {
+            continue;
+        }
+        const bool first = take(rest, "がん");
+        const auto number = first ? std::optional<int>(1) : takeDigits(rest);
+        if (number && *number > 0 && rest == "ねん" && era.first + *number - 1 <= era.last) {
+            const std::string year = std::to_string(era.first + *number - 1) + "年";
+            const std::string name =
+                std::string(era.name) + (*number == 1 ? "元" : std::to_string(*number)) + "年";
+            out.push_back({year, name});
+            out.push_back({name + "（" + year + "）", "和暦と西暦"});
+        }
+        return out;
+    }
+    if (const auto year = takeDigits(text); year && text == "ねん") {
+        for (const auto &era : kEras) {
+            if (*year >= era.first && *year <= era.last) {
+                const int n = *year - era.first + 1;
+                const std::string name =
+                    std::string(era.name) + (n == 1 ? "元" : std::to_string(n)) + "年";
+                const std::string western = std::to_string(*year) + "年";
+                out.push_back({name, western});
+                if (out.size() == 1) {
+                    out.push_back({western + "（" + name + "）", "西暦と和暦"});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const std::tm &now) {
+    constexpr size_t kMaxLength = 24;
+    if (reading.size() > kMaxLength) {
+        return {};
+    }
+    const std::string key = toU8(katakanaToHiragana(reading));
+    const chrono::year_month_day today = dayOf(now);
+    const chrono::sys_days at = today;
+
+    std::string_view text = key;
+    if (const auto span = takeSpan(text)) {
+        const int sign = text == "ご" ? 1 : text == "まえ" ? -1 : 0;
+        if (sign != 0 && span->first > 0) {
+            static const char *const kNames[] = {"日", "週間", "か月", "年"};
+            const std::string comment = std::to_string(span->first) +
+                                        kNames[static_cast<int>(span->second)] +
+                                        (sign > 0 ? "後" : "前");
+            const int n = sign * span->first;
+            chrono::sys_days day = at;
+            switch (span->second) {
+            case Span::Day: day = at + chrono::days(n); break;
+            case Span::Week: day = at + chrono::days(7 * n); break;
+            case Span::Month: day = monthsFrom(today, n); break;
+            case Span::Year: day = monthsFrom(today, 12 * n); break;
+            }
+            const int year = static_cast<int>(chrono::year_month_day(day).year());
+            return year > 0 && year < 10000 ? dayForms(day, comment) : std::vector<Computed>{};
+        }
+    }
+
+    static const std::pair<const char *, std::pair<int, const char *>> kWeeks[] = {
+        {"こんしゅう", {0, "今週"}},   {"らいしゅう", {1, "来週"}}, {"さらいしゅう", {2, "再来週"}},
+        {"せんせんしゅう", {-2, "先々週"}}, {"せんしゅう", {-1, "先週"}}};
+    static const char *const kDays[] = {"にちよう", "げつよう", "かよう", "すいよう",
+                                        "もくよう", "きんよう", "どよう"};
+    text = key;
+    for (const auto &[name, week] : kWeeks) {
+        if (!take(text, name)) {
+            continue;
+        }
+        take(text, "の");
+        for (int d = 0; d < 7; ++d) {
+            std::string_view rest = text;
+            if (take(rest, kDays[d]) && (rest.empty() || rest == "び")) {
+                // Weeks start on Monday.
+                const int fromMonday = static_cast<int>(chrono::weekday(at).iso_encoding()) - 1;
+                const int wanted = (d + 6) % 7;
+                return dayForms(at + chrono::days(7 * week.first - fromMonday + wanted),
+                                std::string(week.second) + "の" + kWeekdays[d] + "曜日");
+            }
+        }
+        return {};
+    }
+
+    static const std::pair<const char *, std::pair<int, const char *>> kMonthEnds[] = {
+        {"げつまつ", {0, "今月末"}},   {"こんげつまつ", {0, "今月末"}},
+        {"らいげつまつ", {1, "来月末"}}, {"せんげつまつ", {-1, "先月末"}}};
+    for (const auto &[name, month] : kMonthEnds) {
+        if (key == name) {
+            const auto wanted = today.year() / today.month() + chrono::months(month.first);
+            return dayForms(chrono::sys_days(wanted / chrono::last), month.second);
+        }
+    }
+    return yearCandidates(key);
+}
+
+std::vector<Computed> unitCandidates(std::string_view text) {
+    if (text.empty() || text.size() > 32) {
+        return {};
+    }
+    // The number.
+    size_t end = 0;
+    double value = 0.0, scale = 1.0;
+    bool point = false, digit = false;
+    for (; end < text.size(); ++end) {
+        const char c = text[end];
+        if (isDigit(c)) {
+            digit = true;
+            value = value * 10.0 + (c - '0');
+            scale *= point ? 10.0 : 1.0;
+        } else if (c == '.' && digit && !point) {
+            point = true;
+        } else {
+            break;
+        }
+    }
+    if (!digit || end == text.size() || text[end - 1] == '.') {
+        return {};
+    }
+    value /= scale;
+    std::string unit(text.substr(end));
+    for (char &c : unit) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    struct Conversion {
+        const char *from;
+        const char *shown;
+        double factor;
+        const char *to;
+    };
+    static constexpr Conversion kConversions[] = {
+        {"km", "km", 1000, "m"},       {"km", "km", 1 / 1.609344, "mi"},
+        {"m", "m", 100, "cm"},         {"m", "m", 1 / 0.3048, "ft"},
+        {"cm", "cm", 0.01, "m"},       {"cm", "cm", 1 / 2.54, "in"},
+        {"mm", "mm", 0.1, "cm"},       {"mm", "mm", 1 / 25.4, "in"},
+        {"in", "in", 2.54, "cm"},      {"inch", "in", 2.54, "cm"},
+        {"ft", "ft", 0.3048, "m"},     {"ft", "ft", 30.48, "cm"},
+        {"yd", "yd", 0.9144, "m"},     {"mi", "mi", 1.609344, "km"},
+        {"mile", "mi", 1.609344, "km"},
+        {"t", "t", 1000, "kg"},        {"kg", "kg", 1000, "g"},
+        {"kg", "kg", 1 / 0.45359237, "lb"}, {"g", "g", 0.001, "kg"},
+        {"g", "g", 1 / 28.349523125, "oz"}, {"mg", "mg", 0.001, "g"},
+        {"lb", "lb", 0.45359237, "kg"}, {"oz", "oz", 28.349523125, "g"},
+        {"l", "L", 1000, "mL"},        {"l", "L", 1 / 3.785411784, "gal"},
+        {"ml", "mL", 0.001, "L"},      {"cc", "cc", 0.001, "L"},
+        {"gal", "gal", 3.785411784, "L"},
+        {"tb", "TB", 1000, "GB"},      {"tb", "TB", 1024, "GB"},
+        {"gb", "GB", 1000, "MB"},      {"gb", "GB", 1024, "MB"},
+        {"mb", "MB", 1000, "KB"},      {"mb", "MB", 1024, "KB"},
+        {"kb", "KB", 1000, "B"},       {"kb", "KB", 1024, "B"},
+        {"つぼ", "坪", 400.0 / 121.0, "㎡"},
+        {"へいべい", "㎡", 121.0 / 400.0, "坪"},
+        {"へいほうめーとる", "㎡", 121.0 / 400.0, "坪"},
+        {"へくたーる", "ヘクタール", 10000, "㎡"},
+        {"まいる", "マイル", 1.609344, "km"},
+        {"いんち", "インチ", 2.54, "cm"},
+        {"ふぃーと", "フィート", 0.3048, "m"},
+        {"ぽんど", "ポンド", 0.45359237, "kg"},
+        {"おんす", "オンス", 28.349523125, "g"},
+        {"がろん", "ガロン", 3.785411784, "L"},
+    };
+    // Four significant digits, and no fewer than the whole number has.
+    auto rounded = [](double v) {
+        const double size = std::fabs(v);
+        if (size == 0.0) {
+            return formatValue(0.0);
+        }
+        const double exact = std::round(size * 1e6) / 1e6;
+        if (exact == std::floor(exact) && size >= 1.0) {
+            return formatValue(std::copysign(exact, v));
+        }
+        const int digits = std::max(0, 3 - static_cast<int>(std::floor(std::log10(size))));
+        const double power = std::pow(10.0, std::min(digits, 12));
+        return formatValue(std::round(v * power) / power);
+    };
+    const std::string amount = formatValue(value);
+    std::vector<Computed> out;
+    auto add = [&](double result, const char *to, const std::string &from) {
+        if (const std::string number = rounded(result); !number.empty() && number != "0") {
+            out.push_back({number + to, from});
+        }
+    };
+    if (unit == "c" || unit == "f") {
+        const bool celsius = unit == "c";
+        const std::string result = rounded(celsius ? value * 1.8 + 32.0 : (value - 32.0) / 1.8);
+        if (!result.empty()) {
+            out.push_back({result + (celsius ? "°F" : "℃"), amount + (celsius ? "℃" : "°F")});
+        }
+        return out;
+    }
+    for (const auto &c : kConversions) {
+        if (unit == c.from) {
+            add(value * c.factor, c.to, amount + c.shown);
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now) {
+    if (text.find('{') == std::string::npos) {
+        return std::nullopt;
+    }
+    const chrono::year_month_day today = dayOf(now);
+    const chrono::sys_days at = today;
+    const std::string y = number(now.tm_year + 1900);
+    const std::string m = number(now.tm_mon + 1), d = number(now.tm_mday);
+    const std::string mm = number(now.tm_mon + 1, 2), dd = number(now.tm_mday, 2);
+    const std::pair<const char *, std::string> values[] = {
+        {"{date}", y + "/" + mm + "/" + dd},
+        {"{date:/}", y + "/" + mm + "/" + dd},
+        {"{date:-}", y + "-" + mm + "-" + dd},
+        {"{date:年}", y + "年" + m + "月" + d + "日"},
+        {"{date:和}", era(today) + m + "月" + d + "日"},
+        {"{time}", number(now.tm_hour, 2) + ":" + number(now.tm_min, 2)},
+        {"{year}", y},
+        {"{month}", m},
+        {"{day}", d},
+        {"{weekday}", kWeekdays[chrono::weekday(at).c_encoding()]},
+        {"{br}", "\n"},
+    };
+    std::string out;
+    bool any = false;
+    for (size_t i = 0; i < text.size();) {
+        bool found = false;
+        if (text[i] == '{') {
+            for (const auto &[name, value] : values) {
+                const std::string_view key = name;
+                if (text.compare(i, key.size(), key) == 0) {
+                    out += value;
+                    i += key.size();
+                    found = any = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            out += text[i++];
+        }
+    }
+    return any ? std::optional<std::string>(std::move(out)) : std::nullopt;
+}
+
 std::vector<Computed> calculatorCandidates(std::u32string_view reading) {
     const std::string text = toAscii(reading);
     if (text.size() < 2 || text.back() != '=') {

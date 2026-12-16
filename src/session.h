@@ -33,6 +33,7 @@ struct SessionConfig {
     bool enableEnglishCompletion = true; // complete words in English word mode
     bool enableEmojiShortcodes = true;   // :+1: → 👍
     bool showMeanings = true;            // meaning of the selected candidate
+    bool showMeaningList = true;         // and of each, when several have one
     bool enableSymbols = true;           // symbols and emoticons (ひだり → ←)
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
     bool enableDateTime = true;          // きょう → 2026/12/16
@@ -206,6 +207,9 @@ private:
     void selectVariant(int variant);
     void forgetSelected();
     std::vector<std::string> learnedFirst() const;
+    void expandTemplates(ConversionResult &result);
+    const std::string &asStored(const std::string &text) const;
+    void addMeanings(SessionView &view);
     void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
                         bool whole);
     void commitSelected(bool continueRest);
@@ -230,6 +234,7 @@ private:
         std::vector<std::string> learnedCandidates;
         std::vector<std::string> unlearned;
         std::unordered_set<std::string> elsewhere;
+        std::unordered_map<std::string, std::string> templates;
         int selected = 0;
         size_t length = 0;
     };
@@ -265,6 +270,9 @@ private:
     std::vector<std::string> unlearned_;
     // Of those learned, the ones chosen after other text: not put first.
     std::unordered_set<std::string> elsewhere_;
+    // Phrases with the date and so on filled in, and as they are in the
+    // dictionary (what is learned: a date would be wrong tomorrow).
+    std::unordered_map<std::string, std::string> templates_;
     std::string notice_; // shown once, in the status line
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted

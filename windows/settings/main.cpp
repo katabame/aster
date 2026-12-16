@@ -60,6 +60,7 @@ constexpr Field kFields[] = {
 
     {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
     {kConversion, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
+    {kConversion, Kind::Check, "ShowMeaningList", L"候補の横に短い意味を並べる（同音異義語の使い分け）", "true"},
     {kConversion, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},
     {kConversion, Kind::Check, "EnableSymbols", L"記号と顔文字を候補に出す", "true"},
     {kConversion, Kind::Check, "EnableSingleKanji", L"単漢字と旧字体を候補に出す", "true"},

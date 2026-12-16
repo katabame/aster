@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ctime>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,19 @@ struct Computed {
 
 // Dates and times (きょう → 2026/12/16, いま → 14:05) at `now`, local time.
 std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm &now);
+
+// A day told by how far it is or by its week (3にちご, みっかまえ,
+// らいしゅうのげつようび, らいげつまつ), and a year of the western calendar or
+// of an era in the other (2026ねん → 令和8年).
+std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const std::tm &now);
+
+// An amount in other units (5km → 3.107mi, 100f → 37.78℃). `text` is what was
+// typed or its reading (30つぼ → 99.17㎡).
+std::vector<Computed> unitCandidates(std::string_view text);
+
+// A phrase of the user's dictionary with {date}, {time}, {br}, ... filled in.
+// nullopt when it has none of these.
+std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now);
 
 // The value of a formula ending in "=" (12*3= → 36).
 std::vector<Computed> calculatorCandidates(std::u32string_view reading);

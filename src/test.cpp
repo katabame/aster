@@ -1630,6 +1630,100 @@ static void addWordTests() {
            "山田/技術,山田/技術,営業 部,,(none)");
 }
 
+// Days told by their distance or week, units, phrases with the date in them
+// and meanings next to the candidates.
+static void phraseTests() {
+    FakeHost host;
+    auto first = [](const std::vector<aster::Computed> &list) {
+        return list.empty() ? std::string("-") : list[0].text + " " + list[0].comment;
+    };
+    auto day = [&](const char32_t *reading, std::optional<std::tm> at = {}) {
+        return first(aster::relativeDateCandidates(reading, at.value_or(host.now())));
+    };
+    expect("day-after", day(U"3にちご"), "2026/12/19 3日後");
+    expect("day-kana", day(U"みっかまえ"), "2026/12/13 3日前");
+    expect("day-week", day(U"にしゅうかんご"), "2026/12/30 2週間後");
+    expect("day-month", day(U"いっかげつご"), "2027/01/16 1か月後");
+    expect("day-year", day(U"10ねんまえ"), "2016/12/16 10年前");
+    expect("day-next-week", day(U"らいしゅうのげつようび"), "2026/12/21 来週の月曜日");
+    expect("day-next-sunday", day(U"らいしゅうのにちよう"), "2026/12/27 来週の日曜日");
+    expect("day-this-sunday", day(U"こんしゅうのにちようび"), "2026/12/20 今週の日曜日");
+    expect("day-last-week", day(U"せんしゅうのすいようび"), "2026/12/09 先週の水曜日");
+    expect("day-month-end", day(U"らいげつまつ"), "2027/01/31 来月末");
+    expect("day-not", day(U"らいしゅう") + day(U"みっか") + day(U"にちようび") + day(U"ご"), "----");
+    std::tm leap{};
+    leap.tm_year = 124, leap.tm_mon = 1, leap.tm_mday = 29;
+    expect("day-leap-year", day(U"1ねんご", leap), "2025/02/28 1年後");
+    leap.tm_mon = 0, leap.tm_mday = 31;
+    expect("day-leap-month", day(U"1かげつご", leap), "2024/02/29 1か月後");
+    leap.tm_mon = 11, leap.tm_mday = 29; // a Sunday
+    expect("day-sunday-week", day(U"こんしゅうのげつようび", leap), "2024/12/23 今週の月曜日");
+    expect("year-era", day(U"2026ねん") + "," + day(U"2019ねん") + "," + day(U"1989ねん"),
+           "令和8年 2026年,令和元年 2019年,平成元年 1989年");
+    expect("year-western", day(U"れいわ8ねん") + "," + day(U"しょうわがんねん") + "," +
+                               day(U"へいせい40ねん"),
+           "2026年 令和8年,1926年 昭和元年,-");
+
+    auto units = [](const char *text) {
+        std::string out;
+        for (const auto &c : aster::unitCandidates(text)) out += c.text + " ";
+        return out;
+    };
+    expect("unit-km", units("5km"), "5000m 3.107mi ");
+    expect("unit-point", units("2.5kg"), "2500g 5.512lb ");
+    expect("unit-temperature", units("100F") + units("36.5c"), "37.78℃ 97.7°F ");
+    expect("unit-data", units("2GB"), "2000MB 2048MB ");
+    expect("unit-tsubo", units("30つぼ"), "99.17㎡ ");
+    expect("unit-none", units("km") + units("5") + units("5x") + units("5.km"), "");
+
+    expect("template", aster::expandTemplate("日報 {date:年}（{weekday}）{br}{x}", host.now()).value_or("-"),
+           "日報 2026年12月16日（水）\n{x}");
+    expect("template-none", aster::expandTemplate("{^o^}", host.now()).value_or("-"), "-");
+
+    using S = aster::Key::Sym;
+    using aster::Key;
+    FakeBackend backend;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    aster::Session session(backend, host, config);
+    auto convert = [&](const char *keys, std::vector<std::string> candidates,
+                       std::vector<std::string> learned = {}) {
+        for (const char *c = keys; *c; ++c) session.processKey(Key::character(*c));
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    convert("nippou", {"{date} 日報{br}以上", "日報"});
+    expect("template-shown", host.view.preeditText() + " " + host.view.candidates[0].comment,
+           "2026/12/16 日報⏎以上 定型文");
+    expect("template-cursor", std::to_string(host.view.cursor),
+           std::to_string(host.view.preeditText().size()));
+    session.processKey(Key::special(S::Return));
+    expect("template-commit", host.committed, "2026/12/16 日報\n以上");
+    expect("template-learned", backend.recorded.back().second, "{date} 日報{br}以上");
+    host.committed.clear();
+    convert("nippou", {"日報"}, {"{date} 日報{br}以上"});
+    expect("template-recalled", host.view.preeditText(), "2026/12/16 日報⏎以上");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+
+    // The unit as typed: romaji makes 5み of 5mi.
+    convert("5mi", {"5み"});
+    expect("unit-typed", host.view.candidates[1].text, "8.047km");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+
+    host.meanings = {{"意思", "何かをしようとする考え"}, {"意志", "物事を成し遂げようとする積極的な心の働き"}};
+    convert("isi", {"意思", "石", "意志"});
+    expect("meaning-list", host.view.candidates[0].comment + "," + host.view.candidates[1].comment +
+                               "," + host.view.candidates[2].comment,
+           "何かをしようとする考え,,物事を成し遂げようとする積極的…");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+    convert("isi", {"意思", "石"});
+    expect("meaning-list-one", host.view.candidates[0].comment, "");
+}
+
 // What was chosen after some text comes first after that text only.
 static void historyContextTests() {
     auto show = [](const std::vector<aster::UserHistory::Found> &found) {
@@ -2928,6 +3022,7 @@ int main() {
     }
     historyContextTests();
     addWordTests();
+    phraseTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

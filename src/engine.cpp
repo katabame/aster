@@ -519,6 +519,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 
     sessionConfig_.showMeanings = *config_.showMeanings;
+    sessionConfig_.showMeaningList = *config_.showMeaningList;
     sessionConfig_.enableEmojiShortcodes = *config_.enableEmojiShortcodes;
     sessionConfig_.enableSymbols = *config_.enableSymbols;
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;

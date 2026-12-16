@@ -152,6 +152,9 @@ FCITX_CONFIGURATION(
         this, "KanaInput", "Type kana by the JIS kana keyboard instead of romaji", false};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
+    fcitx::Option<bool> showMeaningList{
+        this, "ShowMeaningList", "Show short meanings next to the candidates when several have one",
+        true};
     fcitx::Option<bool> discordPresence{
         this, "DiscordPresence",
         "Show Aster on your Discord profile while typing (with today's counts; no text)", false};

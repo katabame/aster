@@ -468,6 +468,7 @@ void TextService::loadConfig() {
     config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);
+    config_.showMeaningList = s.getBool("ShowMeaningList", true);
     config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
     config_.enableSymbols = s.getBool("EnableSymbols", true);
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
@@ -1036,7 +1037,11 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
         if (op.erase) {
             eraseBeforeCaret(ec, context, widen(op.text));
         } else if (op.commit) {
-            commitText(ec, context, widen(op.text));
+            std::wstring text = widen(op.text);
+            for (size_t at = 0; (at = text.find(L'\n', at)) != std::wstring::npos; at += 2) {
+                text.replace(at, 1, L"\r\n"); // line breaks of a phrase
+            }
+            commitText(ec, context, text);
         } else {
             showComposition(ec, context, op.view);
             shownView_ = op.view;
