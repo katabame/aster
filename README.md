@@ -7,6 +7,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - ローマ字かな入力（促音・撥音・拗音・記号）
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
 - 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
+- ユーザー辞書（登録した語を候補の先頭に。文の途中でも使われ、Mozc・Google 日本語入力・MS-IME から書き出した辞書も取り込めます）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
 - Mozc のデータによる追加の候補（説明つき）
   - 記号: ひだり → ←、ほし → ☆、やじるし → → ← ↑ ↓
@@ -122,6 +123,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 変換中 | Space / Tab / ↓, Shift+Tab / ↑ | 次 / 前の候補 |
 | 変換中 | 1–9 | 候補を選んで確定 |
 | 変換中 | Shift+← / Shift+→ | 変換範囲を縮める / 伸ばす |
+| 変換中 | Ctrl+Delete | 選んでいる候補の学習を削除（学習した候補だけ） |
 | 変換中 | Enter | 確定（残りの読みがあれば続けて変換） |
 | 変換中 | Esc / BS | 変換を取り消して入力に戻る |
 | 変換中 | 文字キー | 確定してから入力を続ける |
@@ -168,6 +170,8 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |
 | `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` | F6 / F7 / F8 / F9 | ひらがな / カタカナ / 半角カナ / 全角英数 |
+| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
+| `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |
 
@@ -182,6 +186,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
 - `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
+  候補を 1 つだけ忘れさせるには、変換中にその候補を選んで Ctrl+Delete を押します。一時的に止める方法は下の「学習を止める」を参照
 - `EnableEmoji`: 変換候補に絵文字を含めるか
 - `EnableSymbols`: 変換候補に記号と顔文字（ひだり → ←、にこにこ → (^^) など）を含めるか
 - `EnableSingleKanji`: 変換候補に単漢字と旧字体（あい → 藍、学校 → 學校）を含めるか
@@ -196,6 +201,37 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
 - キーの割り当て: 上の「キーの割り当て」を参照
+
+## ユーザー辞書
+
+よく使う名前や用語を登録すると、その読みを変換したときに先頭の候補になります（その読みで前に選んだ候補があれば、その次）。文の途中に出てきたときも使われます。
+
+ファイルは 1 行に 1 語で、読み・語・品詞・コメントをタブで区切ります（品詞とコメントは省けます）。文字コードは UTF-8 か UTF-16 で、`#` か `!` で始まる行は無視します。変更は保存するとすぐに反映されます。
+
+- Linux: `~/.local/share/aster/user-dictionary.tsv`
+- Windows: `%APPDATA%\Aster\user-dictionary.tsv`
+
+```
+あすた	Aster	固有名詞
+かたばめ	katabame	人名
+めあど	me@example.com	短縮よみ
+```
+
+- 品詞は Mozc と同じ名前です。`固有名詞`、`人名`、`姓`、`名`、`組織`、`地名`、`名詞サ変`、`名詞形動`、`副詞`、`数` のほかは名詞として扱います（動詞などの活用はしません）。`短縮よみ`、`記号`、`顔文字` は読み全体が一致したときだけ、`サジェストのみ` は予測にだけ使います。`抑制単語` は読み飛ばします。
+- Mozc、Google 日本語入力、MS-IME から書き出したファイルはそのまま置けます。Linux では `aster-cli` で今の辞書に追加することもできます。
+
+```sh
+aster-cli --add-word あすた Aster
+aster-cli --import-dictionary 書き出したファイル.txt
+```
+
+## 学習を止める
+
+画面の共有中など、入力した語を覚えさせたくないときは、学習を一時的に止められます。止めている間は、学習した候補も表示しません（ユーザー辞書は使います）。入力中は「学習停止中」と表示されます。
+
+- Linux: Fcitx5 のトレイアイコンのメニューの「学習を止める」。Fcitx5 を再起動すると元に戻ります。
+- Windows: タスクバーの「あ」を右クリックして「学習を止める」。すべてのアプリで止まり、サインアウトすると元に戻ります。
+- キーで切り替えるには、キーの割り当ての `PauseLearning`（Windows は `KeyPauseLearning`）を設定します。
 
 ## Discord への表示
 

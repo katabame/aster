@@ -81,6 +81,10 @@ public:
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
     // Password or other sensitive field: nothing is learned.
     virtual bool sensitive() const { return false; }
+    // Whether the user stopped learning for now (nothing is learned, and what
+    // was learned is not shown), and stopping it or going on.
+    virtual bool learningPaused() const { return false; }
+    virtual void setLearningPaused(bool /*paused*/) {}
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
     // Corrections, symbols, emoticons and single kanji for a reading, or the
@@ -168,6 +172,7 @@ private:
 
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
+    void forgetSelected();
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
     void commitAll();
@@ -189,6 +194,10 @@ private:
     // Comments shown next to candidates (絵文字, 矢印 左, もしかして: ...).
     std::unordered_map<std::string, std::string> candidateComments_;
     std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
+    // The candidates learned, and the order of all without what was learned.
+    std::vector<std::string> learned_;
+    std::vector<std::string> unlearned_;
+    std::string notice_; // shown once, in the status line
     int selected_ = 0;
     size_t convLength_ = 0;  // number of kana characters being converted
     std::string typed_;         // keys typed into the composition, as typed
@@ -207,6 +216,8 @@ private:
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request
     std::vector<std::string> suggestions_;
+    std::vector<std::string> suggestionsLearned_;   // those learned
+    std::vector<std::string> suggestionsUnlearned_; // without learning
     std::u32string suggestionKana_; // reading the suggestions were made for
 
     // Completions of what is left of the caret: the English word (English

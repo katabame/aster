@@ -13,6 +13,8 @@
 
 #include <fcitx-utils/event.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/statusarea.h>
+#include <fcitx/action.h>
 
 #include <cstdlib>
 #include <functional>
@@ -393,7 +395,35 @@ void setup(TestRunner &t) {
         key(f, u, "KP_2");
         key(f, u, "Return");
     }));
-    // 21. Keys pass through when nothing is being composed.
+    // 21. A word of the user's dictionary, inside a sentence too (the model
+    //     does not know how it reads).
+    t.steps.push_back(step([=] {
+        expect("弓水橋");
+        typeString(f, u, "yumizubashi");
+        key(f, u, "space");
+        key(f, u, "Return");
+    }));
+    // 22. Learning is stopped from the status area: 弓水橋 was learned in the
+    //     last step and Control+Delete has nothing to forget now.
+    t.steps.push_back(step([=, ic = t.ic] {
+        bool found = false;
+        for (auto *action : ic->statusArea().allActions()) {
+            if (action->name() == "aster-pause-learning") {
+                found = true;
+                action->activate(ic);
+                FCITX_ASSERT(action->isChecked(ic));
+                typeString(f, u, "a");
+                FCITX_ASSERT(ic->inputPanel().auxUp().toString().find("学習停止中") !=
+                             std::string::npos);
+                key(f, u, "Escape");
+                action->activate(ic);
+                FCITX_ASSERT(!action->isChecked(ic));
+                break;
+            }
+        }
+        FCITX_ASSERT(found) << "no action to stop learning";
+    }));
+    // 23. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -431,6 +461,8 @@ int main() {
         japanese << "嘔吐\t食べた物を吐くこと\t1\n";
         std::ofstream shortcodes(tmp / "aster" / "emoji-shortcodes.tsv");
         shortcodes << "+1\t👍\nthumbsup\t👍\n";
+        std::ofstream user(tmp / "aster" / "user-dictionary.tsv");
+        user << "ゆみずばし\t弓水橋\t地名\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");
         extras << "ひだり\t←\t1\tsymbol\t矢印 左\n";
     }

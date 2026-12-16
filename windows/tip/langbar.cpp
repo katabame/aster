@@ -58,7 +58,9 @@ HICON makeIcon(bool open) {
 
 } // namespace
 
-InputModeButton::InputModeButton(std::function<void()> onClick) : onClick_(std::move(onClick)) {
+InputModeButton::InputModeButton(std::function<void()> onClick,
+                                 std::function<void(POINT)> onMenu)
+    : onClick_(std::move(onClick)), onMenu_(std::move(onMenu)) {
     dllAddRef();
 }
 
@@ -137,8 +139,12 @@ STDMETHODIMP InputModeButton::GetTooltipString(BSTR *tooltip) {
     return *tooltip ? S_OK : E_OUTOFMEMORY;
 }
 
-STDMETHODIMP InputModeButton::OnClick(TfLBIClick, POINT, const RECT *) {
-    if (onClick_) {
+STDMETHODIMP InputModeButton::OnClick(TfLBIClick click, POINT pt, const RECT *) {
+    if (click == TF_LBI_CLK_RIGHT) {
+        if (onMenu_) {
+            onMenu_(pt);
+        }
+    } else if (onClick_) {
         onClick_();
     }
     return S_OK;

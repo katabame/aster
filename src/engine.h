@@ -13,6 +13,7 @@
 #include <fcitx-config/iniparser.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontextproperty.h>
@@ -82,7 +83,11 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption halfKatakana{this, "HalfKatakana", keyActionDescription(KeyAction::HalfKatakana),
                               defaultKeys(KeyAction::HalfKatakana), keyConstrain()};
     fcitx::KeyListOption fullAlpha{this, "FullAlpha", keyActionDescription(KeyAction::FullAlpha),
-                              defaultKeys(KeyAction::FullAlpha), keyConstrain()};);
+                              defaultKeys(KeyAction::FullAlpha), keyConstrain()};
+    fcitx::KeyListOption forget{this, "Forget", keyActionDescription(KeyAction::Forget),
+                              defaultKeys(KeyAction::Forget), keyConstrain()};
+    fcitx::KeyListOption pauseLearning{this, "PauseLearning", keyActionDescription(KeyAction::PauseLearning),
+                              defaultKeys(KeyAction::PauseLearning), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -152,6 +157,8 @@ public:
     void forwardKey(const Key &key) override;
     std::optional<std::string> surroundingText() override;
     bool sensitive() const override;
+    bool learningPaused() const override;
+    void setLearningPaused(bool paused) override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::string describe(const std::string &text) override;
@@ -194,6 +201,9 @@ public:
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Extras &extras() const { return *extras_; }
+    // Until Fcitx restarts, or learning goes on again.
+    bool learningPaused() const { return learningPaused_; }
+    void setLearningPaused(bool paused, fcitx::InputContext *ic);
 
 private:
     void onResult(ConversionResult result);
@@ -223,6 +233,8 @@ private:
     std::unique_ptr<discord::Presence> presence_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;
+    bool learningPaused_ = false;
+    fcitx::SimpleAction learningAction_; // in the status area
 
     // Checking for new releases, on its own thread.
     std::thread updateThread_;

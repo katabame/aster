@@ -33,6 +33,7 @@ public:
     void cancel() override;
     void preload() override;
     void record(const std::string &reading, const std::string &text) override;
+    void forget(const std::string &reading, const std::string &text) override;
     void noteUsage(size_t characters, size_t conversions) override;
     // Whether noteUsage tells the server (the Discord presence is on).
     void setUsageEnabled(bool enabled) { usageEnabled_ = enabled; }

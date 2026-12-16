@@ -62,8 +62,9 @@ KeyBinding charBinding(char ch, bool shift) {
 }
 
 constexpr KeyActionInfo info(KeyAction action, const char *name, const char *defaults,
-                             const char *description, bool input, bool conversion) {
-    return {action, name, defaults, description, input, conversion};
+                             const char *description, bool input, bool conversion,
+                             bool idle = false) {
+    return {action, name, defaults, description, input, conversion, idle};
 }
 
 using A = KeyAction;
@@ -93,16 +94,24 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Katakana, "Katakana", "F7", "Katakana", true, true),
     info(A::HalfKatakana, "HalfKatakana", "F8", "Half-width katakana", true, true),
     info(A::FullAlpha, "FullAlpha", "F9", "Full-width alphanumeric", true, true),
+    info(A::Forget, "Forget", "Control+Delete", "Forget that the candidate was learned", false,
+         true),
+    info(A::PauseLearning, "PauseLearning", "", "Stop learning, or learn again", true, true, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
-    return state == KeyState::Input ? info.input : info.conversion;
+    switch (state) {
+    case KeyState::Idle: return info.idle;
+    case KeyState::Input: return info.input;
+    case KeyState::Conversion: return info.conversion;
+    }
+    return false;
 }
 
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::FullAlpha) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::PauseLearning) + 1 == kKeyActionCount);
     return kActions;
 }
 

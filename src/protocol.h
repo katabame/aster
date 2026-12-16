@@ -21,14 +21,16 @@ enum class Type : uint8_t {
     Usage = 6,   // client → server: characters, conversions committed (for the
                  // Discord presence; sent only when it is on, since servers
                  // before 0.7.0 close the connection on an unknown message)
+    Forget = 7,  // client → server: reading, text (servers before 0.8.0 close
+                 // the connection; the client connects again)
 };
 
 struct Message {
     Type type = Type::Cancel;
     ConversionRequest request; // Submit
     ConversionResult result;   // Result
-    std::string reading;       // Record
-    std::string text;          // Record
+    std::string reading;       // Record, Forget
+    std::string text;          // Record, Forget
     uint32_t characters = 0;   // Usage
     uint32_t conversions = 0;  // Usage
 };

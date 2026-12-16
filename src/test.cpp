@@ -18,6 +18,8 @@
 #include "shortcodes.h"
 #include "wordlist.h"
 #include "update.h"
+#include "localbackend.h"
+#include "userdictionary.h"
 #include "utf8.h"
 #include "zenz.h"
 
@@ -63,6 +65,10 @@ struct FakeBackend : aster::Backend {
     void record(const std::string &reading, const std::string &text) override {
         recorded.emplace_back(reading, text);
     }
+    std::vector<std::pair<std::string, std::string>> forgotten;
+    void forget(const std::string &reading, const std::string &text) override {
+        forgotten.emplace_back(reading, text);
+    }
     size_t characters = 0, conversions = 0;
     void noteUsage(size_t c, size_t v) override {
         characters += c;
@@ -79,6 +85,9 @@ struct FakeHost : aster::SessionHost {
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
     bool sensitive() const override { return isSensitive; }
+    bool paused = false;
+    bool learningPaused() const override { return paused; }
+    void setLearningPaused(bool p) override { paused = p; }
     std::map<std::string, std::string> meanings;
     std::string describe(const std::string &text) override {
         auto it = meanings.find(text);
@@ -220,6 +229,29 @@ void sessionTests() {
             oldDictionary.load(withoutPos.string());
             const aster::LatticeConverter lattice(dictionary, connection);
             expect("lattice-available", lattice.available() ? "y" : "n", "y");
+            {
+                aster::UserDictionary user;
+                user.assign("きしゃ\t喜社\t組織\nめあど\tMAIL\t短縮よみ\n");
+                const auto paths = lattice.convert(U"きしゃ", 3, 0, &user);
+                expect("lattice-user-word", paths.empty() ? "" : paths[0].text(), "喜社");
+                expect("lattice-user-flag",
+                       !paths.empty() && paths[0].hasUserWord() ? "y" : "n", "y");
+                std::vector<aster::ZenzCandidate> ranked{{"記者", -1.0f}, {"喜社", -20.0f}};
+                aster::ConversionWorker::preferUserWord(ranked, paths, "喜社");
+                expect("prefer-user-word", ranked[1].logProb > ranked[0].logProb ? "y" : "n", "y");
+                ranked = {{"記者", -1.0f}};
+                aster::ConversionWorker::preferUserWord(ranked, paths, "喜社");
+                expect("prefer-user-word-missing",
+                       ranked.size() == 2 && ranked[1].logProb > ranked[0].logProb ? "y" : "n",
+                       "y");
+                ranked = {{"記者", -1.0f}, {"汽車", -2.0f}};
+                aster::ConversionWorker::preferUserWord(ranked, lattice.convert(U"きしゃ", 3),
+                                                        "汽車");
+                expect("prefer-user-word-none", ranked[1].logProb < ranked[0].logProb ? "y" : "n",
+                       "y");
+                const auto mail = lattice.convert(U"めあど", 1, 0, &user);
+                expect("lattice-user-alone", mail.empty() ? "" : mail[0].text(), "めあど");
+            }
             expect("lattice-old-dictionary",
                    aster::LatticeConverter(oldDictionary, connection).available() ? "y" : "n", "n");
             auto show = [](const std::vector<aster::LatticePath> &paths) {
@@ -1247,6 +1279,220 @@ void discordTests() {
 #endif
 }
 
+void userDictionaryTests() {
+    namespace fs = std::filesystem;
+    auto join = [](const std::vector<std::string> &list) {
+        std::string out;
+        for (const auto &s : list) out += s + ",";
+        return out;
+    };
+    const std::string text = "# comment\r\n!Microsoft IME Dictionary Tool\r\n"
+                             "アスタ\tAster\t固有名詞\tこのIME\r\nあすたー\tAster\r\n"
+                             "あすた\tasta\t名詞\n\nこわれた行\n"
+                             "きんし\t禁止語\t抑制単語\nめあど\tme@example.com\t短縮よみ\n"
+                             "よそく\t予測だけ\tサジェストのみ\n";
+    {
+        aster::UserDictionary user;
+        expect("userdict-utf8", user.assign("\xEF\xBB\xBF" + text) ? "y" : "n", "y");
+        expect("userdict-count", std::to_string(user.size()), "5");
+        expect("userdict-lookup", join(user.lookup("あすた")), "Aster,asta,");
+        expect("userdict-predict", join(user.predict("あす", 9)), "Aster,asta,");
+        expect("userdict-predict-limit", join(user.predict("あす", 1)), "Aster,");
+        expect("userdict-suppressed", join(user.lookup("きんし")), "");
+        expect("userdict-suggest-only", join(user.lookup("よそく")) + join(user.predict("よそ", 9)),
+               "予測だけ,");
+        expect("userdict-alone", std::to_string(user.inSentence("めあど").size()) +
+                                     std::to_string(user.inSentence("あすた").size()),
+               "02");
+        expect("userdict-comment", user.words()[0].comment, "このIME");
+        expect("userdict-longest", std::to_string(user.longestReading()), "4");
+    }
+    {
+        // UTF-16, both byte orders, with a surrogate pair (𠮷).
+        std::u32string wide = U"よしだ\t𠮷田\t姓\r\n";
+        std::string little = "\xFF\xFE", big = "\xFE\xFF";
+        auto unit = [&](unsigned u) {
+            little += static_cast<char>(u & 0xff);
+            little += static_cast<char>(u >> 8);
+            big += static_cast<char>(u >> 8);
+            big += static_cast<char>(u & 0xff);
+        };
+        for (const char32_t c : wide) {
+            if (c >= 0x10000) {
+                unit(static_cast<unsigned>(0xD800 + ((c - 0x10000) >> 10)));
+                unit(static_cast<unsigned>(0xDC00 + ((c - 0x10000) & 0x3ff)));
+            } else {
+                unit(static_cast<unsigned>(c));
+            }
+        }
+        for (const auto &bytes : {little, big}) {
+            aster::UserDictionary user;
+            expect("userdict-utf16", user.assign(bytes) ? join(user.lookup("よしだ")) : "-",
+                   "𠮷田,");
+        }
+        aster::UserDictionary sjis;
+        expect("userdict-sjis", sjis.assign("\x82\xa0\t\x88\xbf\n") ? "y" : "n", "n");
+    }
+    const fs::path dir = fs::temp_directory_path() / "aster-test-userdict";
+    fs::remove_all(dir);
+    const std::string path = (dir / "user-dictionary.tsv").string();
+    {
+        expect("userdict-add", std::to_string(aster::addUserWords(
+                                   path, {{"アスタ", "Aster", "", ""},
+                                          {"あすた", "Aster", "", ""},
+                                          {"", "x", "", ""},
+                                          {"たぶ", "a\tb", "名詞", "c\nd"}})),
+               "2");
+        expect("userdict-add-again",
+               std::to_string(aster::addUserWords(path, {{"あすた", "Aster", "", ""}})), "0");
+        aster::UserDictionary user;
+        user.load(path);
+        expect("userdict-add-read", join(user.lookup("あすた")) + join(user.lookup("たぶ")),
+               "Aster,a b,");
+    }
+    {
+        // Without a model: the words of the reading, and a changed file.
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::vector<aster::ConversionResult> results;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                results.push_back(std::move(r));
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        backend.setUserDictionaryPath(path);
+        auto convert = [&](uint64_t id, const std::u32string &kana, aster::RequestKind kind,
+                           bool history) {
+            aster::ConversionRequest request;
+            request.id = id;
+            request.kind = kind;
+            request.kana = kana;
+            request.length = kana.size();
+            request.useHistory = history;
+            backend.submit(request);
+            std::unique_lock lock(mutex);
+            if (!arrived.wait_for(lock, std::chrono::seconds(10), [&] {
+                    return !results.empty() && results.back().id == id;
+                })) {
+                return std::string("<timeout>");
+            }
+            return join(results.back().learned) + "/" + join(results.back().candidates);
+        };
+        using K = aster::RequestKind;
+        expect("userdict-backend", convert(1, U"あすた", K::Conversion, true), "/Aster,");
+        expect("userdict-backend-prediction", convert(2, U"あす", K::Prediction, true), "/Aster,");
+        expect("userdict-backend-private", convert(3, U"あすた", K::Conversion, false), "/Aster,");
+        backend.record("あすた", "明日他");
+        aster::addUserWords(path, {{"あすた", "ASTER", "", ""}});
+        expect("userdict-backend-reload", convert(4, U"あすた", K::Conversion, true),
+               "明日他,/Aster,ASTER,");
+        backend.forget("あすた", "明日他");
+        expect("history-forget", convert(5, U"あすた", K::Conversion, true), "/Aster,ASTER,");
+        fs::remove(path);
+        expect("userdict-backend-removed", convert(6, U"あすた", K::Conversion, true), "/");
+    }
+    fs::remove_all(dir);
+    {
+        aster::UserHistory history;
+        history.record("きしゃ", "記者");
+        history.record("きしゃかい", "記者会");
+        history.record("きかい", "記者");
+        expect("history-forget-prefix", history.forget("きし", "記者") ? "y" : "n", "y");
+        expect("history-forget-rest", std::to_string(history.size()), "2");
+        expect("history-forget-unknown", history.forget("き", "汽車") ? "y" : "n", "n");
+    }
+}
+
+// Forgetting what was learned, and not learning for a while.
+void learningTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    Key ctrlDelete = Key::special(S::Delete);
+    ctrlDelete.ctrl = true;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kisha");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"記者", "汽車", "貴社"},
+                                {"貴社", "帰社"});
+        session.onResult(result);
+        expect("forget-before", candidateTexts(host.view).substr(0, 28), "貴社,帰社,記者,汽車,");
+        session.processKey(ctrlDelete);
+        // Back where the model has it.
+        expect("forget-after", candidateTexts(host.view).substr(0, 28), "帰社,記者,汽車,貴社,");
+        expect("forget-backend", backend.forgotten.size() == 1 ? backend.forgotten[0].first + "/" +
+                                                                     backend.forgotten[0].second
+                                                               : "",
+               "きしゃ/貴社");
+        expect("forget-notice",
+               host.view.aux.find("学習を削除しました") != std::string::npos ? "y" : "n", "y");
+        session.processKey(Key::special(S::Space)); // 記者: not learned
+        expect("forget-notice-once",
+               host.view.aux.find("学習を削除しました") == std::string::npos ? "y" : "n", "y");
+        session.processKey(ctrlDelete);
+        expect("forget-not-learned", std::to_string(backend.forgotten.size()) +
+                                         host.view.preeditText(),
+               "1記者");
+        session.processKey(Key::special(S::Up));
+        session.processKey(ctrlDelete); // 帰社: only learned, so it goes
+        expect("forget-gone", candidateTexts(host.view).substr(0, 21), "記者,汽車,貴社,");
+    }
+    {
+        // Among predictions.
+        aster::SessionConfig predicting;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, predicting);
+        typeKeys(session, "ohayo");
+        auto result = resultFor(backend.submitted.back(), {"おはよう"}, {"お早うさん"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Tab));
+        session.processKey(ctrlDelete);
+        expect("forget-prediction", candidateTexts(host.view), "おはよう,おはよ,");
+        expect("forget-prediction-backend",
+               backend.forgotten.empty() ? "" : backend.forgotten[0].first, "おはよ");
+    }
+    {
+        // Paused: nothing is learned or asked of what was learned.
+        aster::SessionConfig keyed = config;
+        keyed.keymap.set(aster::KeyAction::PauseLearning, aster::parseKeyBindings("Control+q"));
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, keyed);
+        Key ctrlQ = Key::character('q');
+        ctrlQ.ctrl = true;
+        Key ctrlW = Key::character('w');
+        ctrlW.ctrl = true;
+        expect("pause-wants", std::string(session.wantsKey(ctrlQ) ? "y" : "n") +
+                                  (session.wantsKey(ctrlW) ? "y" : "n"),
+               "yn");
+        expect("pause-key", session.processKey(ctrlQ) && host.paused ? "y" : "n", "y");
+        typeKeys(session, "kisha");
+        expect("pause-shown", host.view.aux, "学習停止中");
+        session.processKey(Key::special(S::Space));
+        expect("pause-history", backend.submitted.back().useHistory ? "y" : "n", "n");
+        auto result = resultFor(backend.submitted.back(), {"記者"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("pause-committed", host.committed, "記者");
+        expect("pause-not-recorded", std::to_string(backend.recorded.size()), "0");
+        session.processKey(ctrlQ);
+        typeKeys(session, "kisha");
+        expect("pause-over", host.view.aux, "");
+        session.processKey(Key::special(S::Space));
+        result = resultFor(backend.submitted.back(), {"記者"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("pause-recorded", std::to_string(backend.recorded.size()), "1");
+    }
+}
+
 // Cases found by reading through the session code.
 void sessionStateTests() {
     using aster::Key;
@@ -1452,6 +1698,42 @@ void protocolTests() {
         expect("protocol-cancel", got[3].type == pr::Type::Cancel ? "y" : "n", "y");
     }
 
+    {
+        // Applications keep an older DLL after an update: what they know must
+        // not change.
+        auto hex = [](const std::string &bytes) {
+            std::string out;
+            for (const unsigned char c : bytes) {
+                char buf[3];
+                std::snprintf(buf, sizeof buf, "%02x", c);
+                out += buf;
+            }
+            return out;
+        };
+        pr::Message fixed;
+        fixed.type = pr::Type::Result;
+        fixed.result.id = 1;
+        fixed.result.kana = U"a";
+        fixed.result.length = 1;
+        fixed.result.candidates = {"b"};
+        fixed.result.learned = {"c"};
+        expect("protocol-result-bytes", hex(pr::encode(fixed)),
+               "26000000" "05" "0100000000000000" "00" "0100000061" "01000000" "00"
+               "010000000100000062" "010000000100000063");
+        pr::Message forget;
+        forget.type = pr::Type::Forget;
+        forget.reading = "a";
+        forget.text = "b";
+        expect("protocol-forget-bytes", hex(pr::encode(forget)), "0b000000" "07" "0100000061"
+                                                                  "0100000062");
+        pr::Message got;
+        expect("protocol-forget", pr::decode(pr::encode(forget).substr(4), got) &&
+                                          got.type == pr::Type::Forget && got.text == "b"
+                                      ? "y"
+                                      : "n",
+               "y");
+    }
+
     pr::Message usage;
     usage.type = pr::Type::Usage;
     usage.characters = 1234;
@@ -1496,6 +1778,8 @@ int main() {
     liveConversionTests();
     discordTests();
     sessionStateTests();
+    userDictionaryTests();
+    learningTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

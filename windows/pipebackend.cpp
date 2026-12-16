@@ -108,6 +108,15 @@ void PipeBackend::record(const std::string &reading, const std::string &text) {
     send(message);
 }
 
+void PipeBackend::forget(const std::string &reading, const std::string &text) {
+    std::lock_guard lock(mutex_);
+    protocol::Message message;
+    message.type = protocol::Type::Forget;
+    message.reading = reading;
+    message.text = text;
+    send(message);
+}
+
 void PipeBackend::noteUsage(size_t characters, size_t conversions) {
     if (!usageEnabled_) {
         return;

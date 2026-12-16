@@ -4,6 +4,7 @@
 #include "kanjireadings.h"
 #include "lattice.h"
 #include "request.h"
+#include "userdictionary.h"
 #include "zenz.h"
 
 #include <atomic>
@@ -24,6 +25,7 @@ struct ConversionData {
     const Dictionary *dictionary = nullptr;
     const KanjiReadings *readings = nullptr;
     const LatticeConverter *lattice = nullptr;
+    const UserDictionary *user = nullptr;
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
@@ -42,6 +44,8 @@ public:
 
     // Sets the model options; the model is (re)loaded lazily on the worker.
     void setOptions(const ZenzOptions &options);
+    // The user's words, from the next request on (null: none).
+    void setUserDictionary(std::shared_ptr<const UserDictionary> user);
     // Loads the model in the background if it is not loaded yet.
     void preload();
     void submit(ConversionRequest request);
@@ -61,6 +65,11 @@ public:
         Zenz &zenz, const ConversionData &data, const std::string &reading,
         const ZenzCondition &condition, int numCandidates,
         const std::function<bool()> &cancelled = {});
+    // When the lattice's best path has a word of the user's, puts its text
+    // (`text`: the path's, or a segment of it) first: zenz does not know the
+    // word and would rank it low.
+    static void preferUserWord(std::vector<ZenzCandidate> &ranked,
+                               const std::vector<LatticePath> &paths, const std::string &text);
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {});
 
@@ -78,6 +87,7 @@ private:
     std::optional<ConversionRequest> pending_;
     ZenzOptions options_;
     uint64_t optionsGeneration_ = 0;
+    std::shared_ptr<const UserDictionary> user_;
     std::atomic<uint64_t> latestId_{0};
 
     // Worker thread state.

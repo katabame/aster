@@ -9,6 +9,7 @@
 namespace aster {
 
 class Dictionary;
+class UserDictionary;
 
 // Mozc's costs of a word of one part of speech following another
 // (mozc-connection.txt: the matrix size, then one cost a line, row by row of
@@ -41,12 +42,14 @@ struct LatticeWord {
     int lid = 0;
     int rid = 0;
     int cost = 0;
+    bool user = false; // from the user's dictionary
 };
 
 struct LatticePath {
     std::vector<LatticeWord> words;
     int cost = 0;
     std::string text() const;
+    bool hasUserWord() const;
 };
 
 // Conversion the way Mozc does it: every way of covering the reading with
@@ -63,11 +66,15 @@ public:
 
     // Up to `maxPaths` conversions of `reading` with different texts, best
     // first. With a `boundary` (0 < boundary < reading size) no word spans
-    // it, so that each path splits there into two segments.
+    // it, so that each path splits there into two segments. Words of `user`
+    // join those of the dictionary, at a low cost.
     std::vector<LatticePath> convert(std::u32string_view reading, size_t maxPaths,
-                                     size_t boundary = 0) const;
+                                     size_t boundary = 0,
+                                     const UserDictionary *user = nullptr) const;
 
 private:
+    int userPosId(const std::string &pos) const;
+
     const Dictionary &dictionary_;
     const Connection &connection_;
     bool available_ = false;

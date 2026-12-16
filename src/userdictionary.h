@@ -1,0 +1,64 @@
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace aster {
+
+// A word the user registered.
+struct UserWord {
+    std::string reading; // hiragana
+    std::string text;
+    std::string pos;     // part of speech, by Mozc's names (名詞, 人名, ...)
+    std::string comment;
+
+    bool operator==(const UserWord &) const = default;
+};
+
+// The user's own words: a text file with a word a line,
+//
+//   reading<TAB>word<TAB>part of speech<TAB>comment
+//
+// (the last two may be missing), the format Mozc and Google Japanese Input
+// export. Files in UTF-16 (MS-IME exports) are read too; lines starting with
+// "!" or "#" are comments.
+class UserDictionary {
+public:
+    // Reads a file. False if it cannot be read or is in another encoding.
+    bool load(const std::string &path);
+    // Reads from memory (the bytes of a file).
+    bool assign(std::string_view bytes);
+
+    bool empty() const { return words_.empty(); }
+    size_t size() const { return count_; }
+    std::vector<UserWord> words() const; // sorted by reading
+    bool contains(const std::string &reading, const std::string &text) const;
+
+    // Words of exactly this reading, in the order of the file.
+    std::vector<std::string> lookup(const std::string &reading) const;
+    // Words whose reading starts with `prefix`.
+    std::vector<std::string> predict(const std::string &prefix, size_t limit) const;
+    // Words of this reading that may stand inside a sentence (abbreviations,
+    // symbols and emoticons stand alone).
+    std::vector<const UserWord *> inSentence(const std::string &reading) const;
+    // The longest reading, in characters.
+    size_t longestReading() const { return longest_; }
+
+private:
+    std::map<std::string, std::vector<UserWord>> words_;
+    size_t count_ = 0;
+    size_t longest_ = 0;
+};
+
+// Hiragana without surrounding spaces, as readings are stored (empty: no
+// reading, e.g. it has a tab or is blank).
+std::string normalizeUserReading(std::string_view reading);
+
+// Adds words to the file (made if missing), leaving out those it has already.
+// Returns how many were added, or -1 when it cannot be written.
+int addUserWords(const std::string &path, const std::vector<UserWord> &words);
+
+} // namespace aster

@@ -13,8 +13,10 @@
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/statusarea.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
+#include <fcitx/userinterfacemanager.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -154,6 +156,10 @@ bool FcitxHost::sensitive() const {
     return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
 }
 
+bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
+
+void FcitxHost::setLearningPaused(bool paused) { engine_->setLearningPaused(paused, ic_); }
+
 std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &keys) {
     return engine_->lookupEmoji(keys);
 }
@@ -246,13 +252,23 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
     backend_->setUsageCallback([this](size_t characters, size_t conversions) {
         presence_->note(characters, conversions);
     });
+    learningAction_.setShortText("学習を止める");
+    learningAction_.setLongText("Aster の学習を一時的に止めます");
+    learningAction_.setIcon("media-playback-pause");
+    learningAction_.setCheckable(true);
+    learningAction_.connect<fcitx::SimpleAction::Activated>(
+        [this](fcitx::InputContext *ic) { setLearningPaused(!learningPaused_, ic); });
+    learningAction_.registerAction("aster-pause-learning", &instance_->userInterfaceManager());
     instance_->inputContextManager().registerProperty("asterState", &factory_);
     reloadConfig();
 
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
         backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
+        backend_->setUserDictionaryPath(std::string(xdg) + "/aster/user-dictionary.tsv");
     } else if (const char *home = std::getenv("HOME")) {
         backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
+        backend_->setUserDictionaryPath(std::string(home) +
+                                        "/.local/share/aster/user-dictionary.tsv");
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }
@@ -394,6 +410,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::Katakana, &keys.katakana},
         {KeyAction::HalfKatakana, &keys.halfKatakana},
         {KeyAction::FullAlpha, &keys.fullAlpha},
+        {KeyAction::Forget, &keys.forget},
+        {KeyAction::PauseLearning, &keys.pauseLearning},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -490,7 +508,20 @@ void AsterEngine::applyConfig() {
     backend_->setOptions(options);
 }
 
-void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &) {
+void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
+    learningPaused_ = paused;
+    learningAction_.setChecked(paused);
+    if (ic) {
+        learningAction_.update(ic);
+        instance_->showCustomInputMethodInformation(ic, paused ? "学習停止中" : "学習を再開");
+    }
+}
+
+void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
+    if (*config_.enableLearning) {
+        event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
+                                                     &learningAction_);
+    }
     // Load the model in the background so the first conversion is fast.
     backend_->preload();
 }

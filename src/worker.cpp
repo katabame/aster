@@ -37,8 +37,8 @@ float latticeBehind(const std::string &text, const std::vector<LatticePath> &pat
 
 // The lattice's conversions within reach of its best.
 std::vector<LatticePath> latticePaths(const LatticeConverter &lattice, std::u32string_view reading,
-                                      size_t boundary = 0) {
-    auto paths = lattice.convert(reading, kLatticePaths, boundary);
+                                      const UserDictionary *user, size_t boundary = 0) {
+    auto paths = lattice.convert(reading, kLatticePaths, boundary, user);
     if (!paths.empty()) {
         const int limit = paths.front().cost + static_cast<int>(kLatticeCap * 500.0f);
         paths.erase(std::remove_if(paths.begin(), paths.end(),
@@ -78,6 +78,11 @@ void ConversionWorker::setOptions(const ZenzOptions &options) {
     std::lock_guard lock(mutex_);
     options_ = options;
     ++optionsGeneration_;
+}
+
+void ConversionWorker::setUserDictionary(std::shared_ptr<const UserDictionary> user) {
+    std::lock_guard lock(mutex_);
+    user_ = std::move(user);
 }
 
 void ConversionWorker::preload() {
@@ -167,6 +172,7 @@ bool ConversionWorker::ensureModel() {
 void ConversionWorker::run() {
     while (true) {
         std::optional<ConversionRequest> request;
+        std::shared_ptr<const UserDictionary> user;
         bool doPreload = false;
         {
             std::unique_lock lock(mutex_);
@@ -175,6 +181,7 @@ void ConversionWorker::run() {
                 return;
             }
             request.swap(pending_);
+            user = user_;
             doPreload = preloadRequested_;
             preloadRequested_ = false;
         }
@@ -203,7 +210,8 @@ void ConversionWorker::run() {
         result.kana = request->kana;
         result.length = request->length;
         result.modelAvailable = ensureModel();
-        const ConversionData data{dictionary_.get(), readings_.get(), lattice_.get()};
+        const ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
+                                  user.get()};
         if (!cancelled()) {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
@@ -222,18 +230,38 @@ void ConversionWorker::run() {
     }
 }
 
+void ConversionWorker::preferUserWord(std::vector<ZenzCandidate> &ranked, const std::vector<LatticePath> &paths,
+                                      const std::string &text) {
+    if (paths.empty() || !paths.front().hasUserWord() || text.empty()) {
+        return;
+    }
+    float top = 0.0f;
+    bool any = false;
+    for (const auto &c : ranked) {
+        top = any ? std::max(top, c.logProb) : c.logProb;
+        any = true;
+    }
+    const auto it = std::find_if(ranked.begin(), ranked.end(),
+                                 [&text](const auto &c) { return c.text == text; });
+    if (it != ranked.end()) {
+        it->logProb = top + 1.0f;
+    } else {
+        ranked.push_back({text, top + 1.0f});
+    }
+}
+
 std::vector<std::string> ConversionWorker::convertWithDictionary(
     Zenz &zenz, const ConversionData &data, const std::string &reading,
     const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
     const Dictionary *dictionary = data.dictionary;
     const KanjiReadings *readings = data.readings;
     std::vector<ZenzCandidate> ranked = zenz.convert(reading, condition, numCandidates, cancelled);
+    std::vector<LatticePath> paths;
     if (!(cancelled && cancelled())) {
         // The small model does not know every word (e.g. おうと → 嘔吐) and
         // sometimes goes astray, so the lattice's conversions and the
         // dictionary words of the reading join the race, scored by zenz.
         std::vector<std::string> words;
-        std::vector<LatticePath> paths;
         auto addWord = [&ranked, &words](std::string word) {
             const bool known = std::any_of(ranked.begin(), ranked.end(), [&](const auto &c) {
                 return c.text == word;
@@ -243,7 +271,7 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
             }
         };
         if (data.lattice) {
-            paths = latticePaths(*data.lattice, toU32(reading));
+            paths = latticePaths(*data.lattice, toU32(reading), data.user);
             // Scoring takes time: the lattice's conversions join only when
             // zenz missed its best one (else its costs just re-rank).
             const std::string best = paths.empty() ? std::string() : paths.front().text();
@@ -278,11 +306,17 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
         constexpr float kUnexplainedPenalty = 4.0f;
         const std::u32string reading32 = toU32(reading);
         for (auto &c : ranked) {
+            if (std::any_of(paths.begin(), paths.end(), [&c](const LatticePath &p) {
+                    return p.hasUserWord() && p.text() == c.text;
+                })) {
+                continue; // the user says how it reads
+            }
             if (!readings->explains(toU32(c.text), reading32, dictionary)) {
                 c.logProb -= kUnexplainedPenalty;
             }
         }
     }
+    preferUserWord(ranked, paths, paths.empty() ? std::string() : paths.front().text());
     {
         std::stable_sort(ranked.begin(), ranked.end(),
                          [](const ZenzCandidate &a, const ZenzCandidate &b) {
@@ -314,7 +348,7 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
     auto latticeOnly = [&] {
         if (data.lattice) {
             const size_t boundary = length < request.kana.size() ? length : 0;
-            for (const auto &path : latticePaths(*data.lattice, request.kana, boundary)) {
+            for (const auto &path : latticePaths(*data.lattice, request.kana, data.user, boundary)) {
                 std::string head;
                 for (const auto &word : path.words) {
                     if (word.end <= length) {
@@ -340,7 +374,7 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                                          request.numCandidates, cancelled);
         std::vector<LatticePath> paths;
         if (data.lattice) {
-            paths = latticePaths(*data.lattice, request.kana, length);
+            paths = latticePaths(*data.lattice, request.kana, data.user, length);
         }
         for (const auto &cand : whole) {
             const auto text = toU32(cand.text);
@@ -386,6 +420,19 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 if (std::isfinite(scores[i])) {
                     heads.push_back({latticeHeads[i], scores[i] - kLatticeWeight * behind[i]});
                 }
+            }
+        }
+        if (!paths.empty()) {
+            std::string head;
+            bool user = false;
+            for (const auto &word : paths.front().words) {
+                if (word.end <= length) {
+                    head += word.text;
+                    user = user || word.user;
+                }
+            }
+            if (user) {
+                preferUserWord(heads, paths, head);
             }
         }
         std::stable_sort(heads.begin(), heads.end(),

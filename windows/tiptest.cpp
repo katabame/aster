@@ -13,6 +13,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -102,6 +104,7 @@ int main() {
     const auto history = std::filesystem::temp_directory_path() / "aster-tip-test-history.tsv";
     std::filesystem::remove(history);
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", L"aster-tip-test-no-words.tsv");
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -252,6 +255,58 @@ int main() {
     typist.type("a");
     typist.key(VK_RETURN);
     check("toggle back on", edit, L"あ", 5000);
+
+    // Learning stopped (what the menu does, seen by every application):
+    // nothing reaches the history.
+    {
+        auto setPaused = [&](LONG paused) {
+            ITfCompartmentMgr *manager = nullptr;
+            ITfCompartment *compartment = nullptr;
+            VARIANT value;
+            VariantInit(&value);
+            value.vt = VT_I4;
+            value.lVal = paused;
+            const bool ok =
+                SUCCEEDED(threadMgr->GetGlobalCompartment(&manager)) &&
+                SUCCEEDED(manager->GetCompartment(kCompartmentLearningPaused, &compartment)) &&
+                SUCCEEDED(compartment->SetValue(clientId, &value));
+            if (compartment) {
+                compartment->Release();
+            }
+            if (manager) {
+                manager->Release();
+            }
+            return ok;
+        };
+        auto learned = [&history](const char *reading) {
+            std::ifstream in(history, std::ios::binary);
+            const std::string all((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            return all.find(reading) != std::string::npos;
+        };
+        const bool set = setPaused(1);
+        clear(edit);
+        typist.type("sakura");
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("pause commit", edit, L"サクラ", 5000);
+        setPaused(0);
+        clear(edit);
+        typist.type("tsubaki");
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("resume commit", edit, L"ツバキ", 5000);
+        for (int i = 0; i < 50 && !learned("つばき"); ++i) {
+            pump(100);
+        }
+        if (!set || learned("さくら") || !learned("つばき")) {
+            std::cerr << "FAIL pause learning: set " << set << ", learned while paused "
+                      << learned("さくら") << ", learned after " << learned("つばき") << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   pause learning\n";
+        }
+    }
 
     keystrokes->Release();
     threadMgr->Deactivate();

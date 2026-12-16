@@ -4,7 +4,10 @@
 #include "request.h"
 #include "worker.h"
 
+#include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -29,15 +32,20 @@ public:
     // An empty path keeps the history in memory only.
     void setHistoryPath(const std::string &path);
 
+    // The user's words; read again whenever the file changes.
+    void setUserDictionaryPath(const std::string &path);
+
     void submit(ConversionRequest request) override;
     void cancel() override;
     void preload() override;
     void record(const std::string &reading, const std::string &text) override;
+    void forget(const std::string &reading, const std::string &text) override;
     void noteUsage(size_t characters, size_t conversions) override;
     // Where noteUsage goes (set before use).
     void setUsageCallback(UsageCallback onUsage) { onUsage_ = std::move(onUsage); }
 
 private:
+    void refreshUserDictionary(); // with mutex_ held
     void deliver(ConversionResult result); // worker thread
 
     ResultCallback onResult_;
@@ -47,6 +55,10 @@ private:
     std::mutex mutex_; // guards everything below
     UserHistory history_;
     std::string historyPath_;
+    std::string userDictionaryPath_;
+    std::filesystem::file_time_type userDictionaryTime_{};
+    uintmax_t userDictionarySize_ = 0;
+    std::shared_ptr<const UserDictionary> userDictionary_;
     ZenzOptions options_;
     bool optionsSet_ = false;
     uint64_t latestId_ = 0;

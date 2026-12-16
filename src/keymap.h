@@ -34,9 +34,11 @@ enum class KeyAction {
     Katakana,      // カタカナ
     HalfKatakana,  // 半角カナ
     FullAlpha,     // 全角英数
+    Forget,        // converting: forget that the candidate was learned
+    PauseLearning, // any time: stop learning, or learn again
 };
 
-enum class KeyState { Input, Conversion };
+enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
 
 struct KeyActionInfo {
     KeyAction action;
@@ -45,9 +47,10 @@ struct KeyActionInfo {
     const char *description; // for the Fcitx configuration tool
     bool input;              // used while typing
     bool conversion;         // used while converting (and choosing completions)
+    bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 20;
+constexpr size_t kKeyActionCount = 22;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

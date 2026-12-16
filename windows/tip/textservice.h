@@ -92,6 +92,10 @@ private:
     void setOpen(bool open);
     void toggleOpen();
     void openChanged(bool open);
+    ComPtr<ITfCompartment> learningCompartment() const;
+    bool learningPaused() const;
+    void setLearningPaused(bool paused);
+    void showMenu(POINT pt);
 
     void onResult(ConversionResult &result);
     void onCandidateClicked(int index);

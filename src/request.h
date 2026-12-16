@@ -41,7 +41,9 @@ struct ConversionResult {
     std::u32string kana; // the request's reading
     size_t length = 0;   // the request's length
     bool modelAvailable = false;
-    std::vector<std::string> candidates; // model candidates for kana[0, length)
+    // Candidates for kana[0, length): the user's own words of the reading, then
+    // the model's.
+    std::vector<std::string> candidates;
     // Learned texts: for a conversion, those chosen before for kana[0, length),
     // most recent first; for a prediction, those whose reading starts with kana.
     std::vector<std::string> learned;
@@ -64,6 +66,8 @@ public:
     virtual void preload() = 0;
     // Learns that `text` was committed for `reading`.
     virtual void record(const std::string &reading, const std::string &text) = 0;
+    // Forgets that `text` was chosen for `reading` (or one starting with it).
+    virtual void forget(const std::string & /*reading*/, const std::string & /*text*/) {}
     // Text was committed: how many characters, and whether it was a
     // conversion (counted for the Discord presence; nothing else is kept).
     virtual void noteUsage(size_t /*characters*/, size_t /*conversions*/) {}

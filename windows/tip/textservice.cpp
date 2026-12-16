@@ -97,6 +97,8 @@ public:
     }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
     bool sensitive() const override { return service_->sensitive_; }
+    bool learningPaused() const override { return service_->learningPaused(); }
+    void setLearningPaused(bool paused) override { service_->setLearningPaused(paused); }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override {
         constexpr size_t kMaxEmoji = 10;
         std::vector<std::string> found;
@@ -256,7 +258,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     backend_->setUsageEnabled(discordPresence_);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
-    modeButton_ = new (std::nothrow) InputModeButton([this] { toggleOpen(); });
+    modeButton_ = new (std::nothrow) InputModeButton([this] { toggleOpen(); },
+                                                   [this](POINT pt) { showMenu(pt); });
     ComPtr<ITfLangBarItemMgr> langBar;
     if (modeButton_ && SUCCEEDED(threadMgr_.as(langBar))) {
         langBar->AddItem(modeButton_);
@@ -659,6 +662,70 @@ void TextService::setOpen(bool open) {
         openClose->SetValue(clientId_, &value); // OnChange follows
     } else {
         openChanged(open);
+    }
+}
+
+// A global compartment: every application sees the same.
+ComPtr<ITfCompartment> TextService::learningCompartment() const {
+    ComPtr<ITfCompartment> result;
+    ComPtr<ITfCompartmentMgr> manager;
+    if (threadMgr_ && SUCCEEDED(threadMgr_->GetGlobalCompartment(manager.put())) && manager) {
+        manager->GetCompartment(kCompartmentLearningPaused, result.put());
+    }
+    return result;
+}
+
+bool TextService::learningPaused() const {
+    auto paused = learningCompartment();
+    if (!paused) {
+        return false;
+    }
+    VARIANT value;
+    VariantInit(&value);
+    const bool result = SUCCEEDED(paused->GetValue(&value)) && value.vt == VT_I4 &&
+                        value.lVal != 0;
+    VariantClear(&value);
+    return result;
+}
+
+void TextService::setLearningPaused(bool paused) {
+    if (auto compartment = learningCompartment()) {
+        VARIANT value;
+        VariantInit(&value);
+        value.vt = VT_I4;
+        value.lVal = paused ? 1 : 0;
+        compartment->SetValue(clientId_, &value);
+    }
+}
+
+void TextService::showMenu(POINT pt) {
+    enum : UINT { kOpen = 1, kPauseLearning };
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        return;
+    }
+    AppendMenuW(menu, MF_STRING | (open_ ? MF_CHECKED : 0), kOpen, L"ひらがな入力");
+    if (config_.enableLearning) {
+        AppendMenuW(menu, MF_STRING | (learningPaused() ? MF_CHECKED : 0), kPauseLearning,
+                    L"学習を止める");
+    }
+    // The menu runs a message loop: the input method may go away meanwhile.
+    ComPtr<TextService> self(this);
+    HWND owner = GetFocus();
+    if (!owner) {
+        owner = messageWindow_;
+    }
+    const UINT chosen = TrackPopupMenuEx(
+        menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, owner,
+        nullptr);
+    DestroyMenu(menu);
+    if (!session_) {
+        return;
+    }
+    if (chosen == kOpen) {
+        setOpen(!open_);
+    } else if (chosen == kPauseLearning) {
+        setLearningPaused(!learningPaused());
     }
 }
 

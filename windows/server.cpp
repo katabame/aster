@@ -142,6 +142,13 @@ private:
             history = historyOverride;
         }
         backend_.setHistoryPath(narrow(history));
+        std::wstring words = roamingDirectory() + L"\\user-dictionary.tsv";
+        if (const DWORD n = GetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", historyOverride,
+                                                    MAX_PATH);
+            n > 0 && n < MAX_PATH) {
+            words = historyOverride;
+        }
+        backend_.setUserDictionaryPath(narrow(words));
     }
 
     void startClient(HANDLE pipe) {
@@ -225,6 +232,9 @@ private:
                 break;
             case protocol::Type::Record:
                 backend_.record(message.reading, message.text);
+                break;
+            case protocol::Type::Forget:
+                backend_.forget(message.reading, message.text);
                 break;
             case protocol::Type::Usage:
                 presence_.note(message.characters, message.conversions);

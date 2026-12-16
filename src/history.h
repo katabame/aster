@@ -14,6 +14,9 @@ public:
 
     // Records that `text` was committed for `reading`.
     void record(const std::string &reading, const std::string &text);
+    // Forgets `text` for the readings starting with `reading`. False if it was
+    // not learned.
+    bool forget(const std::string &reading, const std::string &text);
     // Texts chosen for exactly this reading, most recent first.
     std::vector<std::string> lookup(const std::string &reading) const;
     // Texts whose reading starts with `prefix`, most recent first.

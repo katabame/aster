@@ -1,6 +1,7 @@
 #include "lattice.h"
 
 #include "dictionary.h"
+#include "userdictionary.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -132,6 +133,10 @@ std::string LatticePath::text() const {
     return out;
 }
 
+bool LatticePath::hasUserWord() const {
+    return std::any_of(words.begin(), words.end(), [](const LatticeWord &w) { return w.user; });
+}
+
 LatticeConverter::LatticeConverter(const Dictionary &dictionary, const Connection &connection)
     : dictionary_(dictionary), connection_(connection) {
     nounId_ = connection.posId("名詞,一般,*,*,*,*,*");
@@ -153,8 +158,33 @@ LatticeConverter::LatticeConverter(const Dictionary &dictionary, const Connectio
                  dictionary.columns() >= 5;
 }
 
+// The part of speech of a user's word (Mozc's names for them), as a noun when
+// it is something else.
+int LatticeConverter::userPosId(const std::string &pos) const {
+    static const std::unordered_map<std::string, const char *> names = {
+        {"固有名詞", "名詞,固有名詞,一般,*,*,*,*"},
+        {"人名", "名詞,固有名詞,人名,一般,*,*,*"},
+        {"姓", "名詞,固有名詞,人名,姓,*,*,*"},
+        {"名", "名詞,固有名詞,人名,名,*,*,*"},
+        {"組織", "名詞,固有名詞,組織,*,*,*,*"},
+        {"地名", "名詞,固有名詞,地域,一般,*,*,*"},
+        {"名詞サ変", "名詞,サ変接続,*,*,*,*,*"},
+        {"さ変名詞", "名詞,サ変接続,*,*,*,*,*"},
+        {"名詞形動", "名詞,形容動詞語幹,*,*,*,*,*"},
+        {"副詞", "副詞,一般,*,*,*,*,*"},
+        {"数", "名詞,数,*,*,*,*,*"},
+    };
+    if (const auto it = names.find(pos); it != names.end()) {
+        if (const int id = connection_.posId(it->second); id >= 0) {
+            return id;
+        }
+    }
+    return nounId_;
+}
+
 std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, size_t maxPaths,
-                                                   size_t boundary) const {
+                                                   size_t boundary,
+                                                   const UserDictionary *user) const {
     std::vector<LatticePath> out;
     const size_t n = reading.size();
     if (!available_ || n == 0 || maxPaths == 0) {
@@ -179,6 +209,17 @@ std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, 
     std::transform(hiragana.begin(), hiragana.end(), hiragana.begin(), toHiragana);
     for (size_t i = 0; i < n; ++i) {
         const char32_t c = reading[i];
+        for (size_t len = 1; user && len <= user->longestReading() && i + len <= n; ++len) {
+            if (crosses(i, i + len)) {
+                break;
+            }
+            for (const UserWord *word : user->inSentence(toU8(hiragana.substr(i, len)))) {
+                // Short readings would turn up inside other words.
+                const int cost = len == 1 ? 9000 : len == 2 ? 5000 : 2500;
+                const int id = userPosId(word->pos);
+                addWord({word->text, i, i + len, id, id, cost, true});
+            }
+        }
         if (isKana(c)) {
             for (size_t len = 1; len <= kMaxWordLength && i + len <= n; ++len) {
                 if (!isKana(reading[i + len - 1]) || crosses(i, i + len)) {
@@ -197,11 +238,12 @@ std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, 
                                 .ec != std::errc{}) {
                         continue;
                     }
-                    addWord({std::move(entry.word), i, i + len, lid, rid, entry.cost});
+                    addWord({std::move(entry.word), i, i + len, lid, rid, entry.cost, false});
                 }
             }
             // A kana no word covers passes through as typed.
-            addWord({toU8(std::u32string(1, c)), i, i + 1, nounId_, nounId_, kUnknownKanaCost});
+            addWord({toU8(std::u32string(1, c)), i, i + 1, nounId_, nounId_, kUnknownKanaCost,
+                     false});
         } else if (isAscii(c)) {
             // English typed by the user: the whole run is one word.
             size_t j = i;
@@ -214,11 +256,11 @@ std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, 
                     return (d >= U'0' && d <= U'9') || d == U'.' || d == U',';
                 });
                 const int id = number ? numberId_ : nounId_;
-                addWord({toU8(run), i, j, id, id, kPassThroughCost});
+                addWord({toU8(run), i, j, id, id, kPassThroughCost, false});
             }
         } else {
             const int id = c == U'。' ? periodId_ : c == U'、' ? commaId_ : symbolId_;
-            addWord({toU8(std::u32string(1, c)), i, i + 1, id, id, kPassThroughCost});
+            addWord({toU8(std::u32string(1, c)), i, i + 1, id, id, kPassThroughCost, false});
         }
     }
 

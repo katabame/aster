@@ -31,6 +31,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/keyshift.*`: キーのずれの補正（手が 1 キー横にずれた入力 `lupijs` → きょうは）。Session が打ったキーを `typed_` に記録し、変換を始めるときに、入力どおりの読みがローマ字にならず、左右の一方だけが読みになるなら置き換えます。
 - `src/latin.*`: 英単語のつづりと読みの大まかな照合（子音の並びを比べる。大文字の語はアルファベットの名前でも読む）。モデルが文脈から写した語（へんこう → Linux）を `alignsWithReading`（`src/kana.cpp`）で除きます。数字は数の読みのときだけ使えます（`isNumberReading`）。
 - `src/chord.*`: 同時押し入力（設定 `ChordInput`）。Session は押したローマ字のキーを `Chord` に集め、そのどれかが離されたら、集めたキーを子音・母音の順のつづり（`chordRomaji`）にして通常のキーとして流します。キーを離したイベントは Fcitx5 が `keyEvent` の release、Windows が `OnKeyUp` から `Session::releaseKey` に渡します。
+- `src/userdictionary.*`: ユーザー辞書（`user-dictionary.tsv`。Mozc の書き出しと同じ形式、UTF-16 も可）。`LocalBackend` が更新日時を見て読み直し、読みが一致する語を `ConversionResult::candidates` の先頭に入れます（`learned` は学習した候補だけ。Ctrl+Delete で消せるものと区別するため）。文の途中の語は `LatticeConverter` に低いコストで加え、最良の経路に入れば `preferUserWord` で先頭にします。
+- 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
@@ -57,8 +59,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
-- 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。
-- Wine では `aster-win-test.exe` をサーバーの引数なしで実行します（サーバーのテストはモデルが必要です）。
+- 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。逆に、古い DLL は新しいサーバーの `Result` を読むので、既存のメッセージに項目を足してはいけません（`protocol-result-bytes` のテストで確かめます）。
+- Wine では `aster-win-test.exe` をサーバーの引数なしで実行します。サーバーのテストも行うには、引数に `aster-server.exe` を渡し、`ASTER_MODEL` と `ASTER_DICTIONARY` でモデルと辞書を指定します（例: `Z:\m\dictionary.tsv`）。
 
 ## リポジトリ
 

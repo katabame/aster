@@ -69,6 +69,9 @@ bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
     }
+    if (config_.keymap.lookup(key, KeyState::Idle)) {
+        return true;
+    }
     if (hasModifier(key)) {
         return false;
     }
@@ -143,6 +146,18 @@ bool Session::feedKey(const Key &key) {
 }
 
 bool Session::dispatchKey(const Key &key) {
+    const KeyState state = mode_ == Mode::Conversion ? KeyState::Conversion
+                           : composer_.empty()       ? KeyState::Idle
+                                                     : KeyState::Input;
+    if (config_.keymap.lookup(key, state) == KeyAction::PauseLearning) {
+        host_.setLearningPaused(!host_.learningPaused());
+        if (mode_ == Mode::Input && pendingId_ == 0) {
+            clearPrediction(); // ask again, with or without what was learned
+            clearLive();
+        }
+        updateUI();
+        return true;
+    }
     if (mode_ == Mode::Conversion) {
         return handleConversionKey(key);
     }
@@ -220,6 +235,8 @@ bool Session::onResult(ConversionResult &result) {
         predictionId_ = 0;
         // Texts learned for readings starting with this one come first.
         std::vector<std::string> suggestions;
+        suggestionsLearned_ = result.learned;
+        suggestionsUnlearned_ = result.candidates;
         const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 0));
         for (auto *list : {&result.learned, &result.candidates}) {
             for (auto &cand : *list) {
@@ -320,6 +337,8 @@ bool Session::onResult(ConversionResult &result) {
             }
         }
     }
+    learned_ = result.learned;
+    unlearned_ = merged;
     if (!result.learned.empty()) {
         // Candidates chosen before for this reading come first.
         std::vector<std::string> ranked = result.learned;
@@ -337,7 +356,9 @@ bool Session::onResult(ConversionResult &result) {
     return true;
 }
 
-bool Session::canLearn() const { return config_.enableLearning && !host_.sensitive(); }
+bool Session::canLearn() const { 
+    return config_.enableLearning && !host_.sensitive() && !host_.learningPaused();
+}
 
 void Session::learn(size_t length, const std::string &text) {
     if (!canLearn() || pendingId_ != 0) {
@@ -353,6 +374,8 @@ void Session::clearPrediction() {
     predictionId_ = 0;
     requestedKana_.clear();
     suggestions_.clear();
+    suggestionsLearned_.clear();
+    suggestionsUnlearned_.clear();
     suggestionKana_.clear();
 }
 
@@ -491,9 +514,13 @@ void Session::selectSuggestions() {
     const std::u32string kana = composer_.kana();
     std::vector<std::string> candidates = std::move(suggestions_);
     const std::string hiragana = toU8(kana);
-    if (std::find(candidates.begin(), candidates.end(), hiragana) == candidates.end()) {
-        candidates.push_back(hiragana);
+    for (auto *list : {&candidates, &suggestionsUnlearned_}) {
+        if (std::find(list->begin(), list->end(), hiragana) == list->end()) {
+            list->push_back(hiragana);
+        }
     }
+    learned_ = std::move(suggestionsLearned_);
+    unlearned_ = std::move(suggestionsUnlearned_);
     clearPrediction();
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
@@ -647,6 +674,8 @@ bool Session::handleCompletionSelectKey(const Key &key) {
     case A::Commit:
         acceptCompletion(completionSelected_);
         return true;
+    case A::Forget:
+        return true; // completions are not learned
     case A::Cancel:
     case A::Backspace:
         completionSelected_ = -1; // back to what was typed
@@ -887,6 +916,7 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Commit:
         commitSelected(true);
         return true;
+    case A::Forget: forgetSelected(); return true;
     case A::Cancel:
     case A::Backspace:
         mode_ = Mode::Input;
@@ -945,6 +975,8 @@ void Session::startConversion(size_t length, bool useModel) {
 
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
+    learned_.clear();
+    unlearned_.clear();
     candidateComments_.clear();
     if (whole && !keyShiftTyped_.empty()) {
         candidateComments_[keyShiftTyped_] = "入力どおり";
@@ -964,6 +996,36 @@ void Session::startConversion(size_t length, bool useModel) {
         pendingId_ = request.id;
         backend_.submit(std::move(request));
     }
+    updateUI();
+}
+
+void Session::forgetSelected() {
+    const std::string text = candidates_[selected_];
+    const auto it = std::find(learned_.begin(), learned_.end(), text);
+    if (it == learned_.end()) {
+        return;
+    }
+    backend_.forget(toU8(composer_.kana().substr(0, convLength_)), text);
+    learned_.erase(it);
+    // The list as it would be had it never been learned.
+    std::vector<std::string> candidates = learned_;
+    auto add = [&candidates](const std::string &cand) {
+        if (std::find(candidates.begin(), candidates.end(), cand) == candidates.end()) {
+            candidates.push_back(cand);
+        }
+    };
+    std::for_each(unlearned_.begin(), unlearned_.end(), add);
+    for (const auto &cand : candidates_) {
+        if (cand != text) {
+            add(cand);
+        }
+    }
+    candidates_ = std::move(candidates);
+    selected_ = std::min(selected_, static_cast<int>(candidates_.size()) - 1);
+    if (liveTextKana_ == composer_.kana()) {
+        clearLive(); // it may have been what was shown
+    }
+    notice_ = "学習を削除しました";
     updateUI();
 }
 
@@ -1084,6 +1146,8 @@ void Session::clear() {
     noMeaning_.clear();
     composer_.clear();
     candidates_.clear();
+    learned_.clear();
+    unlearned_.clear();
     selected_ = 0;
     convLength_ = 0;
     mode_ = Mode::Input;
@@ -1189,6 +1253,18 @@ void Session::updateUI() {
                 toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
         }
     }
+    if (!view.preedit.empty()) {
+        auto tell = [&view](const std::string &text) {
+            view.aux += (view.aux.empty() ? "" : "  ") + text;
+        };
+        if (!notice_.empty()) {
+            tell(notice_);
+        }
+        if (config_.enableLearning && host_.learningPaused()) {
+            tell("学習停止中");
+        }
+    }
+    notice_.clear();
     host_.update(view);
 }
 

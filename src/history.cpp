@@ -28,6 +28,14 @@ void UserHistory::record(const std::string &reading, const std::string &text) {
     }
 }
 
+bool UserHistory::forget(const std::string &reading, const std::string &text) {
+    const size_t before = entries_.size();
+    entries_.remove_if([&](const Entry &e) {
+        return e.text == text && e.reading.compare(0, reading.size(), reading) == 0;
+    });
+    return entries_.size() != before;
+}
+
 std::vector<std::string> UserHistory::lookup(const std::string &reading) const {
     std::vector<std::string> out;
     for (const auto &e : entries_) {

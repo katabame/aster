@@ -139,6 +139,13 @@ void serverTests(const std::wstring &server) {
     std::filesystem::remove(history);
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
 
+    const auto words = std::filesystem::temp_directory_path() / "aster-win-test-words.tsv";
+    {
+        std::ofstream out(words, std::ios::binary);
+        out << "ゆみずばし\t弓水橋\t地名\n";
+    }
+    SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
+
     Results results;
     {
         // The backend starts the server itself.
@@ -162,6 +169,19 @@ void serverTests(const std::wstring &server) {
         expect("server-learned-result", results.waitFor(2, result, 30));
         expect("server-learned", !result.learned.empty() && result.learned[0] == "二本語",
                join(result.learned));
+
+        // And is forgotten.
+        backend.forget("にほんご", "二本語");
+        backend.submit(request(20, U"にほんご"));
+        expect("server-forget", results.waitFor(20, result, 30) && result.learned.empty(),
+               join(result.learned));
+
+        // The user's dictionary.
+        backend.submit(request(21, U"ゆみずばし"));
+        expect("server-user-word", results.waitFor(21, result, 30) &&
+                                       !result.candidates.empty() &&
+                                       result.candidates[0] == "弓水橋",
+               join(result.candidates));
 
         // Predictions.
         backend.submit(request(3, U"ありがと", RequestKind::Prediction));
@@ -214,6 +234,7 @@ void serverTests(const std::wstring &server) {
                "no failure result");
     }
     std::filesystem::remove(history);
+    std::filesystem::remove(words);
 }
 
 } // namespace

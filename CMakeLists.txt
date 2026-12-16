@@ -121,6 +121,7 @@ add_library(aster-input STATIC
   src/keymap.cpp
   src/latin.cpp
   src/discord.cpp
+  src/userdictionary.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
