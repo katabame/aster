@@ -54,12 +54,11 @@ while ($true) {
 '@
 Set-Content "$work\holder.ps1" $holder
 
-$holders = @()
-try {
-    Install $Old 'old'
+# Two of them, of 64 and 32 bits.
+function StartHolders {
     foreach ($bits in @(@('System32', 'aster.dll'), @('SysWOW64', 'x86\aster.dll'))) {
-        $ready = "$work\$($bits[0]).ready"
-        $holders += Start-Process "$env:windir\$($bits[0])\WindowsPowerShell\v1.0\powershell.exe" `
+        $ready = "$work\$([Guid]::NewGuid()).ready"
+        Start-Process "$env:windir\$($bits[0])\WindowsPowerShell\v1.0\powershell.exe" `
             -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
             '-File', "`"$work\holder.ps1`"", "`"$app\$($bits[1])`"", "`"$app\data\emoji.tsv`"",
             "`"$app\aster-server.exe`"", "`"$ready`""
@@ -68,6 +67,19 @@ try {
             Start-Sleep -Milliseconds 100
         }
     }
+}
+
+# The server running now is the new one: the old file can be deleted.
+function CheckServer {
+    Start-Sleep -Seconds 2
+    if (-not (Get-Process aster-server -ErrorAction SilentlyContinue)) { throw 'no server is running' }
+    Get-ChildItem $app -Filter 'aster-server.exe.*.old' | Remove-Item -Force
+}
+
+$holders = @()
+try {
+    Install $Old 'old'
+    $holders += StartHolders
 
     Install $New 'update'
     foreach ($h in $holders) { if ($h.HasExited) { throw 'a holder has exited' } }
@@ -81,16 +93,16 @@ try {
     $names = OldFiles | ForEach-Object { $_.Name }
     Write-Host "moved aside: $names"
     if (@($names -like 'aster.dll.*').Count -ne 2) { throw 'the DLLs were not in use: nothing was tested' }
-    # The server running now is the new one: the old file can be deleted.
-    Start-Sleep -Seconds 2
-    if (-not (Get-Process aster-server -ErrorAction SilentlyContinue)) { throw 'no server is running' }
-    Get-ChildItem $app -Filter 'aster-server.exe.*.old' | Remove-Item -Force
+    CheckServer
 
-    # Another update, with the files moved aside still in use.
+    # Another update, with applications that have the files moved aside and
+    # others, started since, that have the ones in place.
+    $holders += StartHolders
     Install $New 'second'
     if (@(OldFiles | Where-Object Name -like 'aster.dll.*').Count -ne 4) {
         throw 'the second update did not move the DLLs aside'
     }
+    CheckServer
 
     # Once nothing uses them, the next update removes the files moved aside.
     $holders | Stop-Process -Force
