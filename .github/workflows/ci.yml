@@ -115,6 +115,38 @@ jobs:
           ASTER_MODEL: ${{ env.MODEL_PATH }}
         run: ./build/aster-cli -r kyouhaiitenkidesune
 
+  sanitizers:
+    name: Sanitizers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install dependencies
+        run: |
+          printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
+          dnf install -y --setopt=install_weak_deps=False \
+            git gcc-c++ libasan libubsan libtsan
+
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # The workspace belongs to the runner user, not root in the container.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      # Only its headers are needed.
+      - name: Get llama.cpp
+        run: git clone --quiet --depth=1 --branch b9840 https://github.com/ggml-org/llama.cpp /tmp/llama
+
+      - name: Test with AddressSanitizer, UBSan and ThreadSanitizer
+        run: sh scripts/sanitize.sh /tmp/llama
+
   windows:
     name: Build and test (Windows)
     runs-on: windows-latest

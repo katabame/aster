@@ -13,7 +13,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
 - `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
-- メモリとスレッドの検査は、`aster-input` のソースと `worker.cpp`、`zenz.cpp`、`localbackend.cpp`、`test.cpp` を `-fsanitize=address,undefined` と `-fsanitize=thread` でそれぞれビルドして実行します（`libasan`、`libubsan`、`libtsan` が必要。llama.cpp は `-Wl,--unresolved-symbols=ignore-all` でリンクせずに済む）。
+- メモリとスレッドの検査は `scripts/sanitize.sh <llama.cpp のソース>`（`libasan`、`libubsan`、`libtsan` が必要。llama.cpp はヘッダーだけを使い、リンクしない）。CI の Sanitizers ジョブでも毎回実行します。
 - Fcitx5 のアドオンは `build/addon-lib/aster.so` にできます（`build/aster.so` があれば、以前のビルドの残りです）。
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
