@@ -525,8 +525,16 @@ void setup(TestRunner &t) {
             FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, k, false));
         }
         key(f, u, "Return");
+        // With Shift: the small kana, also where the layout has a symbol.
+        expect("ぁぃを");
+        for (const auto &k : {Key(FcitxKey_numbersign, KeyState::Shift, 12),
+                              Key(FcitxKey_E, KeyState::Shift, 26),
+                              Key(FcitxKey_parenright, KeyState::Shift, 19)}) {
+            FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, k, false));
+        }
+        key(f, u, "Return");
         config.setValueByPath("KanaInput", "False");
-        config.setValueByPath("RomajiTable", "my-table.tsv");
+        config.setValueByPath("RomajiTable", "~/aster/my-table.tsv");
         aster->setConfig(config);
         expect("かい");
         typeString(f, u, "kq");
@@ -583,6 +591,7 @@ int main() {
     }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
+    setenv("HOME", tmp.c_str(), 1); // for ~/ in the settings
 
     // The system data directory provides the emoji dictionaries.
     setupTestingEnvironmentPath(ASTER_TEST_BINARY_DIR, {"addon-lib"},

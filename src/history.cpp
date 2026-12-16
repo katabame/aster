@@ -36,13 +36,18 @@ bool UserHistory::forget(const std::string &reading, const std::string &text) {
     return entries_.size() != before;
 }
 
-std::string UserHistory::readingOf(const std::string &text) const {
+std::string UserHistory::readingOf(const std::string &text, const std::string &whole) const {
+    auto goesOn = [](const std::string &longer, const std::string &reading) {
+        return longer.size() > reading.size() && longer.compare(0, reading.size(), reading) == 0;
+    };
+    std::string found;
     for (const auto &entry : entries_) {
-        if (entry.text == text) {
-            return entry.reading;
+        if (entry.text == text && !goesOn(whole, entry.reading) &&
+            (found.empty() || goesOn(entry.reading, found))) {
+            found = entry.reading;
         }
     }
-    return {};
+    return found;
 }
 
 std::vector<std::string> UserHistory::lookup(const std::string &reading) const {
@@ -110,7 +115,7 @@ bool UserHistory::load(const std::string &path) {
 bool UserHistory::save(const std::string &path) const {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path target = pathFromUtf8(path);
+    const fs::path target = linkTarget(pathFromUtf8(path));
     fs::create_directories(target.parent_path(), ec);
     fs::path tmp = target;
     tmp += ".tmp";

@@ -337,6 +337,12 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
 
 namespace {
 
+// A path of the settings: ~/ is the home directory.
+std::string expandHome(const std::string &path) {
+    const char *home = std::getenv("HOME");
+    return home && path.compare(0, 2, "~/") == 0 ? home + path.substr(1) : path;
+}
+
 std::string updateStatePath() {
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
         return std::string(xdg) + "/aster/update-notified";
@@ -427,7 +433,7 @@ std::string AsterEngine::resolveDataFile(const std::string &configured, const ch
                                          const std::string &fileName) const {
     namespace fs = std::filesystem;
     if (!configured.empty()) {
-        return configured;
+        return expandHome(configured);
     }
     if (const char *value = std::getenv(env); value && *value) {
         return value;
@@ -521,7 +527,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.romajiTable = nullptr;
     if (const std::string &name = *config_.romajiTable; !name.empty()) {
         // "azik", or a file (a name alone: next to the other data).
-        const std::string path = name.find('/') != std::string::npos ? name
+        const std::string path = name.find('/') != std::string::npos ? expandHome(name)
                                  : name == "azik" ? resolveDataFile("", "ASTER_AZIK", "romaji-azik.tsv")
                                                   : resolveDataFile("", "", name);
         sessionConfig_.romajiTable = RomajiTable::load(path);
@@ -656,6 +662,11 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     key.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
     if (key.sym == Key::Sym::Char && (key.ctrl || key.alt)) {
         // The normalized key drops Shift from Control+Shift+K.
+        key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
+    }
+    if (sessionConfig_.kanaInput && (key.sym == Key::Sym::Char || key.sym == Key::Sym::Other)) {
+        // It also drops Shift from a key that types a character with it (#),
+        // and the small kana go by Shift.
         key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
     }
     if (keyEvent.rawKey().check(FcitxKey_KP_Enter)) {

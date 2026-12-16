@@ -30,6 +30,17 @@ inline std::filesystem::path pathFromUtf8(const std::string &utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
+// The file to write for `path`: what it links to, so that replacing the file
+// keeps a symbolic link (of a directory with the user's settings, say).
+inline std::filesystem::path linkTarget(const std::filesystem::path &path) {
+    std::error_code ec;
+    if (!std::filesystem::is_symlink(path, ec)) {
+        return path;
+    }
+    auto target = std::filesystem::canonical(path, ec);
+    return ec ? path : target;
+}
+
 // The UTF-8 form of a filesystem path.
 inline std::string toU8Path(const std::filesystem::path &path) {
     const std::u8string s = path.u8string();

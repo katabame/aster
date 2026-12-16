@@ -193,7 +193,7 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 - `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます。Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます（0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください）
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
-- `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます（Windows では設定画面の「学習」で消去します）
+- `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、Fcitx5 を終了してから削除すると学習を消去できます（Windows では設定画面の「学習」で消去します）
   候補を 1 つだけ忘れさせるには、変換中にその候補を選んで Ctrl+Delete を押します。一時的に止める方法は下の「学習を止める」を参照
 - `NoLearningApps`: 学習しないアプリの名前（カンマ区切り。例: `keepassxc, foot`）。学習した候補も表示しません
 - `OffApps`: 最初はオフで始めるアプリの名前（カンマ区切り）。あとから手でオンにできます。詳しくは下の「アプリごとの設定」を参照
@@ -290,7 +290,7 @@ aster-cli --import-dictionary 書き出したファイル.txt
 
 ## アプリごとの設定
 
-`OffApps` と `NoLearningApps` には、アプリの名前をカンマか空白で区切って書きます。大文字と小文字、`.exe` の有無は区別しません。
+`OffApps` と `NoLearningApps` には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
 
 - Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
 - Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。

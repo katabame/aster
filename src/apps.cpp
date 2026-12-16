@@ -28,6 +28,20 @@ bool listsApp(std::string_view list, std::string_view program) {
     if (name.empty()) {
         return false;
     }
+    // Between commas: a name with spaces in it.
+    for (std::string_view rest = list; !rest.empty();) {
+        const size_t end = rest.find(',');
+        std::string_view item = rest.substr(0, end);
+        rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        const size_t first = item.find_first_not_of(" \t");
+        if (first == std::string_view::npos) {
+            continue;
+        }
+        item = item.substr(first, item.find_last_not_of(" \t") - first + 1);
+        if (normalize(item) == name) {
+            return true;
+        }
+    }
     while (!list.empty()) {
         const size_t end = list.find_first_of(", \t");
         const std::string item = normalize(list.substr(0, end));

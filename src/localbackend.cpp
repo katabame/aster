@@ -144,7 +144,9 @@ void LocalBackend::deliver(ConversionResult result) {
         if (result.kind == RequestKind::Reading) {
             // A text chosen before: its reading is known.
             if (result.id == latestId_ && latestUseHistory_) {
-                if (std::string reading = history_.readingOf(toU8(result.kana));
+                if (std::string reading = history_.readingOf(
+                        toU8(result.kana),
+                        result.candidates.empty() ? std::string() : result.candidates.front());
                     !reading.empty()) {
                     result.candidates = {std::move(reading)};
                 }

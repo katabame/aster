@@ -203,7 +203,8 @@ std::optional<std::string> readText(const std::filesystem::path &path) {
     return text;
 }
 
-bool writeText(const std::filesystem::path &target, const std::string &text) {
+bool writeText(const std::filesystem::path &path, const std::string &text) {
+    const std::filesystem::path target = linkTarget(path);
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);
     std::filesystem::path tmp = target;

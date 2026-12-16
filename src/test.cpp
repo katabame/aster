@@ -1371,6 +1371,42 @@ void userDictionaryTests() {
     fs::remove_all(dir);
     const std::string path = (dir / "user-dictionary.tsv").string();
     {
+        // A prediction is learned for the kana typed so far: not how it reads.
+        aster::UserHistory history;
+        history.record("きょう", "今日");
+        history.record("きょ", "今日");
+        history.record("めあど", "メールアドレス");
+        expect("reading-learned", history.readingOf("今日"), "きょう");
+        history.forget("きょう", "今日");
+        expect("reading-learned-part", history.readingOf("今日", "きょう"), "");
+        expect("reading-learned-short", history.readingOf("メールアドレス", "めーるあどれす"),
+               "めあど");
+    }
+#ifndef _WIN32
+    {
+        // Files that are symbolic links stay so.
+        fs::create_directories(dir / "dotfiles");
+        std::ofstream(dir / "dotfiles" / "words") << "いぬ\t犬\n";
+        std::ofstream(dir / "dotfiles" / "history") << "いぬ\t犬\n";
+        const std::string words = (dir / "words").string(), learned = (dir / "learned").string();
+        fs::create_symlink("dotfiles/words", words);
+        fs::create_symlink("dotfiles/history", learned);
+        aster::addUserWords(words, {{"ねこ", "猫", "", ""}});
+        aster::UserHistory history;
+        history.load(learned);
+        history.record("ねこ", "猫");
+        history.save(learned);
+        aster::UserDictionary dictionary;
+        dictionary.load((dir / "dotfiles" / "words").string());
+        aster::UserHistory linked;
+        linked.load((dir / "dotfiles" / "history").string());
+        expect("keeps-links",
+               std::to_string(fs::is_symlink(words)) + std::to_string(fs::is_symlink(learned)) +
+                   std::to_string(dictionary.contains("ねこ", "猫")) + linked.readingOf("猫"),
+               "111ねこ");
+    }
+#endif
+    {
         expect("userdict-add", std::to_string(aster::addUserWords(
                                    path, {{"アスタ", "Aster", "", ""},
                                           {"あすた", "Aster", "", ""},
@@ -1984,6 +2020,9 @@ void reconversionTests() {
           {"fox", "org.mozilla.firefox", "n"},
           {"", "firefox", "n"},
           {" , ", "firefox", "n"},
+          {"Code.exe, Adobe Premiere Pro.exe ,foot", "C:\\Adobe\\Adobe Premiere Pro.exe", "y"},
+          {"Adobe Premiere Pro.exe", "Adobe Premiere Rush.exe", "n"},
+          {"firefox foot", "foot", "y"},
           {"firefox", "", "n"}}) {
         expect(std::string("app ") + list + " " + program, aster::listsApp(list, program) ? "y" : "n",
                want);

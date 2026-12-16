@@ -4,7 +4,8 @@
 
 namespace aster {
 
-// Whether a list of applications (names separated by commas or spaces) has
+// Whether a list of applications (names separated by commas or spaces; a
+// name that has spaces itself stands between commas) has
 // the program, given by its name or path. Case and ".exe" do not matter, and
 // the last part of a name such as org.mozilla.firefox will do.
 bool listsApp(std::string_view list, std::string_view program);
