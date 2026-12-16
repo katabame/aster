@@ -93,7 +93,7 @@ fcitx5 -rd                      # Fcitx5 を再起動
 Visual Studio 2022 以降、CMake、Python、Inno Setup を用意して Git Bash で実行します。
 
 ```sh
-bash packaging/windows/build-installer.sh 0.10.0 dist   # ビルド、テスト、インストーラ作成
+bash packaging/windows/build-installer.sh 0.11.0 dist   # ビルド、テスト、インストーラ作成
 ```
 
 開発中は `cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON` でビルドし、管理者権限で `regsvr32 build\Release\aster.dll` を実行して登録します。`aster-tip-test.exe` は登録した IME で RichEdit に実際に入力して確認するテストです。
@@ -104,7 +104,7 @@ GitHub で Release を公開すると、`.github/workflows/release.yml` が各�
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
-  sh packaging/build-package.sh fedora 0.10.0 dist   # ubuntu:26.04 / archlinux:latest も同様
+  sh packaging/build-package.sh fedora 0.11.0 dist   # ubuntu:26.04 / archlinux:latest も同様
 ```
 
 ## キー操作
