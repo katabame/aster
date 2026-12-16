@@ -111,6 +111,9 @@ void capture(HWND window, const std::filesystem::path &path) {
     HGDIOBJ old = SelectObject(memory, bitmap);
     BitBlt(memory, 0, 0, rc.right, rc.bottom, screen, 0, 0, SRCCOPY);
     GdiFlush();
+    for (LONG i = 0; i < rc.right * rc.bottom; ++i) {
+        static_cast<DWORD *>(bits)[i] |= 0xff000000; // GDI leaves text transparent
+    }
     BITMAPFILEHEADER header{};
     const DWORD size = static_cast<DWORD>(rc.right) * static_cast<DWORD>(rc.bottom) * 4;
     header.bfType = 0x4D42;
@@ -180,6 +183,19 @@ int wmain(int argc, wchar_t **argv) {
         if (!run.window) {
             std::cerr << "FAIL the settings window did not open\n";
             return 1;
+        }
+        {
+            // A label has the background of the page around it.
+            HWND label = GetDlgItem(run.window, kIdFirstLabel);
+            RECT rc{};
+            GetWindowRect(label, &rc);
+            MapWindowPoints(nullptr, run.window, reinterpret_cast<POINT *>(&rc), 2);
+            Sleep(500);
+            HDC dc = GetDC(run.window);
+            const COLORREF inside = GetPixel(dc, rc.right - 3, rc.bottom - 3);
+            const COLORREF around = GetPixel(dc, rc.right + 3, rc.bottom - 3);
+            ReleaseDC(run.window, dc);
+            expect("label-background", std::to_string(inside), std::to_string(around));
         }
         if (argc > 1) {
             HWND tabs = GetDlgItem(run.window, kIdTabs);

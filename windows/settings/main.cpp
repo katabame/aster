@@ -326,7 +326,12 @@ public:
         return true;
     }
 
-    ~SettingsWindow() { DeleteObject(font_); }
+    ~SettingsWindow() {
+        DeleteObject(font_);
+        if (pageBrush_) {
+            DeleteObject(pageBrush_);
+        }
+    }
 
     HWND hwnd() const { return hwnd_; }
 
@@ -923,6 +928,38 @@ private:
 
     // ---------------------------------------------------------------------------
 
+    // The background of the controls on a page: the theme draws the tabs in
+    // a color of its own.
+    HBRUSH pageBrush(HDC dc) {
+        if (!pageBrush_) {
+            HWND tabs = item(kIdTabs);
+            RECT rc{};
+            GetClientRect(tabs, &rc);
+            HDC memory = CreateCompatibleDC(dc);
+            HBITMAP bitmap = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+            HGDIOBJ old = SelectObject(memory, bitmap);
+            FillRect(memory, &rc, GetSysColorBrush(COLOR_BTNFACE));
+            SendMessageW(tabs, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(memory), PRF_CLIENT);
+            const COLORREF color = GetPixel(memory, rc.right / 2, rc.bottom / 2);
+            SelectObject(memory, old);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            pageColor_ = color == CLR_INVALID ? GetSysColor(COLOR_BTNFACE) : color;
+            pageBrush_ = CreateSolidBrush(pageColor_);
+        }
+        SetBkColor(dc, pageColor_);
+        return pageBrush_;
+    }
+
+    bool onPage(HWND control) const {
+        for (const auto &page : pages_) {
+            if (std::find(page.begin(), page.end(), control) != page.end()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void command(int id, int code) {
         switch (id) {
         case IDOK:
@@ -991,6 +1028,20 @@ private:
                 self->notify(*reinterpret_cast<const NMHDR *>(lParam));
             }
             return 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (self && self->onPage(reinterpret_cast<HWND>(lParam))) {
+                return reinterpret_cast<LRESULT>(self->pageBrush(reinterpret_cast<HDC>(wParam)));
+            }
+            return DefWindowProcW(hwnd, message, wParam, lParam);
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            if (self && self->pageBrush_) {
+                DeleteObject(self->pageBrush_);
+                self->pageBrush_ = nullptr;
+            }
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return DefWindowProcW(hwnd, message, wParam, lParam);
         case WM_DESTROY: PostQuitMessage(0); return 0;
         default: return DefWindowProcW(hwnd, message, wParam, lParam);
         }
@@ -999,6 +1050,8 @@ private:
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     int dpi_ = 96;
+    HBRUSH pageBrush_ = nullptr;
+    COLORREF pageColor_ = 0;
     std::vector<HWND> pages_[kPageCount];
     std::string loaded_[kFieldCount]; // as in config.ini
     std::vector<KeyRow> keys_;
