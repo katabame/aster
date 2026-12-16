@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.28)
 # Not a cached default: a build directory would keep the version of its
 # first configure, and the update check would then tell of a release that
 # is already installed.
-set(ASTER_SOURCE_VERSION "0.8.0")
+set(ASTER_SOURCE_VERSION "0.9.0")
 get_property(aster_version_help CACHE ASTER_VERSION PROPERTY HELPSTRING)
 if(aster_version_help STREQUAL "Version of Aster (set from the release tag)")
   unset(ASTER_VERSION CACHE) # the default an older CMakeLists.txt cached
