@@ -133,6 +133,74 @@ void clear(HWND edit) {
     pump(50);
 }
 
+// What TSF tells is left of the caret, in UTF-16 units: an application may
+// keep line breaks in a way of its own.
+class LeftOfCaret final : public ITfEditSession {
+public:
+    explicit LeftOfCaret(ITfContext *context) : context_(context) {}
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ITfEditSession))) {
+            *ppv = this;
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; } // lives on the stack
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (FAILED(context_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+            fetched != 1) {
+            found = "no selection";
+            return S_OK;
+        }
+        BOOL empty = FALSE;
+        selection.range->IsEmpty(ec, &empty);
+        LONG moved = 0;
+        const HRESULT shifted = selection.range->ShiftStart(ec, -20, &moved, nullptr);
+        wchar_t buffer[32] = {};
+        ULONG read = 0;
+        const HRESULT got = selection.range->GetText(ec, 0, buffer, 32, &read);
+        selection.range->Release();
+        char text[96];
+        std::snprintf(text, sizeof(text), "empty %d, shift 0x%08lx by %ld, text 0x%08lx:", empty,
+                      static_cast<unsigned long>(shifted), static_cast<long>(moved),
+                      static_cast<unsigned long>(got));
+        found = text;
+        for (ULONG i = 0; i < read; ++i) {
+            std::snprintf(text, sizeof(text), " %04x", static_cast<unsigned>(buffer[i]));
+            found += text;
+        }
+        return S_OK;
+    }
+    std::string found = "no edit session";
+
+private:
+    ITfContext *context_;
+};
+
+void tellLeftOfCaret(ITfThreadMgr *threadMgr, TfClientId clientId, HWND edit) {
+    DWORD start = 0, end = 0;
+    SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    std::cout << "     selection " << start << "-" << end;
+    ITfDocumentMgr *document = nullptr;
+    ITfContext *context = nullptr;
+    if (SUCCEEDED(threadMgr->GetFocus(&document)) && document &&
+        SUCCEEDED(document->GetTop(&context)) && context) {
+        LeftOfCaret read(context);
+        HRESULT result = E_FAIL;
+        context->RequestEditSession(clientId, &read, TF_ES_SYNC | TF_ES_READ, &result);
+        std::cout << "; " << read.found;
+        context->Release();
+    }
+    if (document) {
+        document->Release();
+    }
+    std::cout << std::endl;
+}
+
 using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
 
 } // namespace
@@ -472,7 +540,8 @@ int main() {
         typist.key(VK_SPACE);
         typist.key(VK_RETURN);
         check("phrase with a line break", edit, L"一行目\r\n二行目");
-        typist.control(VK_BACK);
+        tellLeftOfCaret(threadMgr, clientId, edit);
+        std::cout << "     undo taken: " << typist.control(VK_BACK) << std::endl;
         typist.key(VK_F7);
         typist.key(VK_RETURN);
         check("undo of a phrase", edit, L"テイケイブン", 5000);
