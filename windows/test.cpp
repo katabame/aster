@@ -183,15 +183,17 @@ void serverTests(const std::wstring &server) {
                                        result.candidates[0] == "弓水橋",
                join(result.candidates));
 
-        // How a text is read.
+        // How a text is read (by a word of the user's: there may be no other
+        // dictionary here).
         {
-            auto ask = request(22, U"今日は");
+            auto ask = request(22, U"弓水橋は");
             ask.kind = RequestKind::Reading;
             backend.submit(ask);
-            expect("server-reading", results.waitFor(22, result, 30) &&
+            const bool answered = results.waitFor(22, result, 30);
+            expect("server-reading", answered &&
                                          result.kind == RequestKind::Reading &&
                                          result.candidates.size() == 1 &&
-                                         result.candidates[0] == "きょうは",
+                                         result.candidates[0] == "ゆみずばしは",
                    join(result.candidates));
         }
 
