@@ -88,6 +88,7 @@ private:
 
     Toggle toggleKey(WPARAM vk) const;
     std::optional<Key> translateKey(WPARAM vk, LPARAM lParam) const;
+    Key releasedKey(WPARAM vk, LPARAM lParam) const;
     void loadConfig();
     // Reads config.ini again if it changed (the settings window).
     void refreshConfig();

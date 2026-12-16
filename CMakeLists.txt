@@ -127,6 +127,7 @@ add_library(aster-input STATIC
   src/reading.cpp
   src/apps.cpp
   src/typo.cpp
+  src/thumbshift.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES

@@ -480,6 +480,12 @@ void TextService::loadConfig() {
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
     config_.kanaInput = s.getBool("KanaInput", false);
+    config_.thumbShift = s.getBool("ThumbShift", false);
+    config_.thumbShiftTime = s.getInt("ThumbShiftTime", 100, 20, 500);
+    config_.thumbLeft = parseKeyBinding(s.get("ThumbLeftKey", "Muhenkan"))
+                            .value_or(KeyBinding{Key::Sym::Muhenkan});
+    config_.thumbRight =
+        parseKeyBinding(s.get("ThumbRightKey", "Henkan")).value_or(KeyBinding{Key::Sym::Henkan});
     config_.romajiTable = nullptr;
     if (const std::string name = s.get("RomajiTable"); !name.empty()) {
         // "azik", or a file (a name alone: next to config.ini).
@@ -616,6 +622,7 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     }
     Key key;
     key.native = vk;
+    key.time = static_cast<uint32_t>(GetMessageTime());
     key.nativeState = static_cast<uint64_t>(lParam);
     key.shift = keyDown(state, VK_SHIFT);
     key.ctrl = keyDown(state, VK_CONTROL);
@@ -662,6 +669,7 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     case VK_TAB: key.sym = S::Tab; return key;
     case VK_ESCAPE: key.sym = S::Escape; return key;
     case VK_CONVERT: key.sym = S::Henkan; return key;
+    case VK_NONCONVERT: key.sym = S::Muhenkan; return key;
     case VK_F6: key.sym = S::F6; return key;
     case VK_F7: key.sym = S::F7; return key;
     case VK_F8: key.sym = S::F8; return key;
@@ -761,30 +769,29 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     return S_OK;
 }
 
-namespace {
-
-// The letter key that went up (chorded input types a chord on a release).
-Key releasedKey(WPARAM vk) {
+// The key that went up (chorded input types a chord on a release, and a thumb
+// key pressed alone does what it does otherwise).
+Key TextService::releasedKey(WPARAM vk, LPARAM lParam) const {
+    Key key = translateKey(vk, lParam).value_or(Key());
     if (vk >= 'A' && vk <= 'Z') {
-        return Key::character(static_cast<char>('a' + (vk - 'A')));
+        key.sym = Key::Sym::Char;
+        key.ch = static_cast<char>('a' + (vk - 'A'));
     }
-    return {};
+    return key;
 }
 
-} // namespace
-
-STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM, BOOL *eaten) {
+STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
     }
     *eaten = toggleKey(wParam) != Toggle::None ||
-                     (session_ && open_ && session_->wantsRelease(releasedKey(wParam)))
+                     (session_ && open_ && session_->wantsRelease(releasedKey(wParam, lParam)))
                  ? TRUE
                  : FALSE;
     return S_OK;
 }
 
-STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM, BOOL *eaten) {
+STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
     }
@@ -795,7 +802,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM, BO
     if (!composition_ && context) {
         focusContext_ = ComPtr<ITfContext>(context);
     }
-    if (session_->releaseKey(releasedKey(wParam))) {
+    if (session_->releaseKey(releasedKey(wParam, lParam))) {
         *eaten = TRUE;
         requestEdit();
     }

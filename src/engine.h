@@ -153,6 +153,14 @@ FCITX_CONFIGURATION(
         this, "RomajiTable", "Romaji table (empty: standard, azik, or a file)", ""};
     fcitx::Option<bool> kanaInput{
         this, "KanaInput", "Type kana by the JIS kana keyboard instead of romaji", false};
+    fcitx::Option<bool> thumbShift{
+        this, "ThumbShift", "Type kana by thumb-shift (NICOLA) instead of romaji", false};
+    fcitx::Option<std::string> thumbLeftKey{this, "ThumbLeftKey", "Left thumb key", "Muhenkan"};
+    fcitx::Option<std::string> thumbRightKey{
+        this, "ThumbRightKey", "Right thumb key (space on US keyboards)", "Henkan"};
+    fcitx::Option<int, fcitx::IntConstrain> thumbShiftTime{
+        this, "ThumbShiftTime", "Thumb-shift: keys pressed within this time go together (ms)", 100,
+        fcitx::IntConstrain(20, 500)};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
     fcitx::Option<bool> showMeaningList{

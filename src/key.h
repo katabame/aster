@@ -23,7 +23,8 @@ struct Key {
         PageDown,
         Tab,
         Escape,
-        Henkan, // 変換
+        Henkan,   // 変換
+        Muhenkan, // 無変換
         F6,
         F7,
         F8,
@@ -35,6 +36,8 @@ struct Key {
     // Which key it is, whatever the layout makes of it: the key codes of
     // Linux (evdev; 2 is the 1 key). 0: not known. Kana input goes by it.
     unsigned code = 0;
+    uint32_t time = 0;  // when, in milliseconds from some point (0: not known)
+    char32_t kana = 0;  // what it types in thumb-shift input, once that is known
     bool shift = false;
     bool ctrl = false;
     bool alt = false; // Alt or another modifier (Super, ...)

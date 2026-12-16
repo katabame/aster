@@ -33,7 +33,7 @@ enum Page { kInput, kConversion, kKeys, kWords, kLearning, kOther, kPageCount };
 constexpr const wchar_t *kPageNames[kPageCount] = {L"入力",         L"変換", L"キー",
                                                    L"ユーザー辞書", L"学習", L"その他"};
 
-enum class Kind { Check, Number, Text, KanaInput, RomajiTable };
+enum class Kind { Check, Number, Text, Short, KanaInput, RomajiTable }; // Short: on one line
 
 struct Field {
     Page page;
@@ -49,6 +49,10 @@ constexpr Field kFields[] = {
     {kInput, Kind::KanaInput, "KanaInput", L"入力方式", "false"},
     {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
     {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
+    {kInput, Kind::Check, "ThumbShift", L"親指シフト（NICOLA）で入力する", "false"},
+    {kInput, Kind::Short, "ThumbLeftKey", L"左親指キー", "Muhenkan"},
+    {kInput, Kind::Short, "ThumbRightKey", L"右親指キー（US 配列では space など）", "Henkan"},
+    {kInput, Kind::Number, "ThumbShiftTime", L"親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500},
     {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
     {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
     {kInput, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
@@ -341,7 +345,7 @@ public:
 
 private:
     static constexpr int kWidth = 640;
-    static constexpr int kHeight = 560;
+    static constexpr int kHeight = 640;
     static constexpr int kLeft = 28;
     static constexpr int kTop = 56;
     static constexpr int kInner = 584;
@@ -447,6 +451,12 @@ private:
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
                 add(field.page, L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
                     kLeft + 280, top, 60, 24, id);
+                top += 30;
+                break;
+            case Kind::Short:
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
+                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 280, top, 140,
+                    24, id);
                 top += 30;
                 break;
             case Kind::Text:
@@ -566,7 +576,8 @@ private:
                                                                field.min, field.max)).c_str());
                 break;
             case Kind::Text:
-                SetWindowTextW(control, widen(settings.get(field.key)).c_str());
+            case Kind::Short:
+                SetWindowTextW(control, widen(settings.get(field.key, field.fallback)).c_str());
                 break;
             case Kind::RomajiTable: {
                 const std::string name = settings.get(field.key);
@@ -664,6 +675,10 @@ private:
                                  std::to_wstring(field.max) + L" までの数にしてください。");
                     return false;
                 }
+            }
+            if (field.kind == Kind::Short && !now.empty() && !parseKeyBinding(now)) {
+                complain(field.page, control, L"「" + widen(now) + L"」というキーはありません。");
+                return false;
             }
             if (field.kind == Kind::RomajiTable && !now.empty() && now != "azik" &&
                 !RomajiTable::load(romajiPath(now))) {

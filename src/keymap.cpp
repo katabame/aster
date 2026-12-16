@@ -32,7 +32,8 @@ constexpr NamedSym kSymNames[] = {
     {"pageup", S::PageUp},       {"prior", S::PageUp},        {"page_down", S::PageDown},
     {"pagedown", S::PageDown},   {"next", S::PageDown},       {"tab", S::Tab},
     {"iso_left_tab", S::Tab, true}, {"escape", S::Escape},    {"esc", S::Escape},
-    {"henkan", S::Henkan},       {"henkan_mode", S::Henkan},  {"f6", S::F6},
+    {"henkan", S::Henkan},       {"henkan_mode", S::Henkan},  {"muhenkan", S::Muhenkan},
+    {"f6", S::F6},
     {"f7", S::F7},               {"f8", S::F8},               {"f9", S::F9},
 };
 

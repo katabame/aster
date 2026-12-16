@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <iterator>
 
 namespace aster {
@@ -84,6 +85,9 @@ bool Session::wantsKey(const Key &key) const {
     if (hasModifier(key)) {
         return false;
     }
+    if (thumbShiftActive(key)) {
+        return true;
+    }
     if (key.sym == Key::Sym::Space) {
         return !key.shift && config_.fullWidthSpace;
     }
@@ -92,8 +96,11 @@ bool Session::wantsKey(const Key &key) const {
 
 // The kana the key types in kana input (0: none).
 char32_t Session::kanaOf(const Key &key) const {
+    if (key.kana != 0) {
+        return key.kana; // thumb-shift input
+    }
     // (A key may type a kana where the layout has no character: Shift+0.)
-    if (!config_.kanaInput || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
+    if (!config_.kanaInput || config_.thumbShift || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
         (key.sym != Key::Sym::Char && key.sym != Key::Sym::Other)) {
         return 0;
     }
@@ -102,6 +109,9 @@ char32_t Session::kanaOf(const Key &key) const {
 
 // Types the character or the kana of a key. False: it has none.
 bool Session::typeKey(const Key &key) {
+    if (config_.thumbShift) {
+        beforeThumbTyped_ = composer_;
+    }
     if (const char32_t kana = kanaOf(key)) {
         typed_.clear();
         composer_.insertKana(kana);
@@ -117,7 +127,7 @@ bool Session::typeKey(const Key &key) {
 
 bool Session::isChordKey(const Key &key) const {
     // Letters that make romaji (not those of an English word or a shortcode).
-    return config_.chordInput && !config_.kanaInput && !config_.romajiTable && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
+    return config_.chordInput && !config_.thumbShift && !config_.kanaInput && !config_.romajiTable && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
            key.ch >= 'a' && key.ch <= 'z' && !composer_.alphaMode() && !shortcodeMode_;
 }
 
@@ -133,7 +143,104 @@ char releasedLetter(const Key &key) {
 
 } // namespace
 
+// Which thumb key it is (Plain: none).
+ThumbFace Session::thumbOf(const Key &key) const {
+    if (!config_.thumbShift || key.sym == Key::Sym::Other) {
+        return ThumbFace::Plain;
+    }
+    const KeyBinding pressed = bindingOf(key);
+    return pressed == config_.thumbLeft    ? ThumbFace::Left
+           : pressed == config_.thumbRight ? ThumbFace::Right
+                                           : ThumbFace::Plain;
+}
+
+// Whether the key is for thumb-shift input: a thumb key or a key with kana.
+// Shift+letter starts an English word, where the keys are what they are.
+bool Session::thumbShiftActive(const Key &key) const {
+    if (!config_.thumbShift || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
+        completionSelected_ >= 0) {
+        return false;
+    }
+    return thumbOf(key) != ThumbFace::Plain ||
+           (!key.shift && (key.sym == Key::Sym::Char || key.sym == Key::Sym::Other) &&
+            thumbKana(key.code, ThumbFace::Left) + thumbKana(key.code, ThumbFace::Right) != 0);
+}
+
+namespace {
+
+uint32_t timeOf(const Key &key) {
+    if (key.time != 0) {
+        return key.time;
+    }
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
+} // namespace
+
+bool Session::processThumbShift(const Key &key) {
+    const auto limit = static_cast<uint32_t>(std::max(config_.thumbShiftTime, 0));
+    if (!thumbShiftActive(key)) {
+        if (key.sym != Key::Sym::Other && thumbs_.interrupt()) {
+            pressedAlone(thumbKey_);
+        }
+        return feedKey(key);
+    }
+    if (const ThumbFace face = thumbOf(key); face != ThumbFace::Plain) {
+        if (!thumbs_.holds(face) && thumbs_.interruptOther(face)) {
+            pressedAlone(thumbKey_);
+        }
+        if (thumbs_.pressThumb(face, timeOf(key), limit)) {
+            retypeLast(thumbKana(thumbTyped_.code, face));
+        }
+        thumbKey_ = key;
+        return true;
+    }
+    const auto typed = thumbs_.pressKey(key.code, timeOf(key), limit);
+    if (typed.takeBack) {
+        retypeLast(thumbKana(thumbTyped_.code, ThumbFace::Plain));
+    }
+    Key meant = key;
+    meant.kana = thumbKana(key.code, typed.face);
+    const bool choosing = meant.kana == 0 && (mode_ == Mode::Conversion || pendingId_ != 0);
+    const bool handled = feedKey(meant);
+    thumbTyped_ = meant;
+    if (choosing || !handled) {
+        thumbs_.forgetKey(); // a digit that selected a candidate: typed nothing
+    }
+    return handled;
+}
+
+// Types the last key again as another kana (0: the digit it is).
+void Session::retypeLast(char32_t kana) {
+    if (!queuedKeys_.empty() && queuedKeys_.back().code == thumbTyped_.code) {
+        queuedKeys_.back().kana = kana; // it waits for a conversion
+    } else if (mode_ == Mode::Input && pendingId_ == 0) {
+        composer_ = beforeThumbTyped_;
+        if (kana != 0) {
+            composer_.insertKana(kana);
+            updateUI();
+        } else if (thumbTyped_.ch != 0) {
+            insertChar(thumbTyped_.ch);
+        }
+    }
+}
+
+// A thumb key pressed alone does what it does otherwise.
+void Session::pressedAlone(const Key &key) {
+    if (!feedKey(key) && key.sym == Key::Sym::Space) {
+        commitText(" "); // it was kept from the application
+        updateUI();
+    }
+}
+
 bool Session::wantsRelease(const Key &key) const {
+    if (config_.thumbShift &&
+        ((thumbOf(key) != ThumbFace::Plain && thumbs_.holds(thumbOf(key))) ||
+         thumbs_.holdsKey(key.code))) {
+        return true;
+    }
     const char letter = releasedLetter(key);
     return letter != 0 && chord_.holds(letter);
 }
@@ -141,6 +248,14 @@ bool Session::wantsRelease(const Key &key) const {
 bool Session::releaseKey(const Key &key) {
     if (!wantsRelease(key)) {
         return false;
+    }
+    if (config_.thumbShift) {
+        thumbs_.releaseKey(key.code);
+        if (const ThumbFace face = thumbOf(key);
+            face != ThumbFace::Plain && thumbs_.releaseThumb(face)) {
+            pressedAlone(thumbKey_);
+        }
+        return true;
     }
     typeChord(chord_.release(releasedLetter(key)));
     return true;
@@ -159,6 +274,9 @@ bool Session::processKey(const Key &key) {
     }
     // Another key ends the chord being pressed: the chord goes first.
     typeChord(chord_.take());
+    if (config_.thumbShift) {
+        return processThumbShift(key);
+    }
     return feedKey(key);
 }
 
@@ -225,12 +343,14 @@ void Session::replayQueuedKeys() {
 
 void Session::reset() {
     chord_.clear();
+    thumbs_.clear();
     commitAll();
     queuedKeys_.clear();
 }
 
 void Session::abandon() {
     chord_.clear();
+    thumbs_.clear();
     clear();
     queuedKeys_.clear();
     updateUI();
@@ -1294,6 +1414,7 @@ void Session::selectVariant(int variant) {
 }
 
 void Session::selectCandidate(int index) {
+    thumbs_.forgetKey();
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(completions_.size())) {
         acceptCompletion(index);

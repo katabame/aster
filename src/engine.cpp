@@ -20,6 +20,7 @@
 #include <fcitx/userinterfacemanager.h>
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 #include <cstdlib>
 #include <filesystem>
@@ -82,6 +83,7 @@ Key toKey(const fcitx::Key &fkey) {
     case FcitxKey_ISO_Left_Tab: key.sym = S::Tab; key.shift = true; break;
     case FcitxKey_Escape: key.sym = S::Escape; break;
     case FcitxKey_Henkan: key.sym = S::Henkan; break;
+    case FcitxKey_Muhenkan: key.sym = S::Muhenkan; break;
     case FcitxKey_F6: key.sym = S::F6; break;
     case FcitxKey_F7: key.sym = S::F7; break;
     case FcitxKey_F8: key.sym = S::F8; break;
@@ -531,6 +533,17 @@ void AsterEngine::applyConfig() {
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
     sessionConfig_.kanaInput = *config_.kanaInput;
+    sessionConfig_.thumbShift = *config_.thumbShift;
+    sessionConfig_.thumbShiftTime = *config_.thumbShiftTime;
+    for (const auto &[option, binding, fallback] :
+         {std::tuple{&*config_.thumbLeftKey, &sessionConfig_.thumbLeft, Key::Sym::Muhenkan},
+          std::tuple{&*config_.thumbRightKey, &sessionConfig_.thumbRight, Key::Sym::Henkan}}) {
+        const auto parsed = parseKeyBinding(*option);
+        if (!parsed) {
+            FCITX_WARN() << "aster: unknown thumb key " << *option;
+        }
+        *binding = parsed.value_or(KeyBinding{fallback});
+    }
     sessionConfig_.romajiTable = nullptr;
     if (const std::string &name = *config_.romajiTable; !name.empty()) {
         // "azik", or a file (a name alone: next to the other data).
@@ -665,8 +678,12 @@ void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 
 void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &keyEvent) {
     if (keyEvent.isRelease()) {
-        // Chorded input types a chord when one of its keys goes up.
-        if (state(keyEvent.inputContext())->session.releaseKey(toKey(keyEvent.key()))) {
+        // Chorded input types a chord when one of its keys goes up, and a
+        // thumb key pressed alone does what it does otherwise.
+        Key released = toKey(keyEvent.key());
+        const int code = keyEvent.rawKey().code();
+        released.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
+        if (state(keyEvent.inputContext())->session.releaseKey(released)) {
             keyEvent.filterAndAccept();
         }
         return;
@@ -675,11 +692,13 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     // Which key it is: XKB's key codes are those of Linux and 8.
     const int code = keyEvent.rawKey().code();
     key.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
+    key.time = static_cast<uint32_t>(keyEvent.time());
     if (key.sym == Key::Sym::Char && (key.ctrl || key.alt)) {
         // The normalized key drops Shift from Control+Shift+K.
         key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
     }
-    if (sessionConfig_.kanaInput && (key.sym == Key::Sym::Char || key.sym == Key::Sym::Other)) {
+    if ((sessionConfig_.kanaInput || sessionConfig_.thumbShift) &&
+        (key.sym == Key::Sym::Char || key.sym == Key::Sym::Other)) {
         // It also drops Shift from a key that types a character with it (#),
         // and the small kana go by Shift.
         key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);

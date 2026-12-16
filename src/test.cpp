@@ -1637,6 +1637,95 @@ static void addWordTests() {
            "山田/技術,山田/技術,営業 部,,(none)");
 }
 
+// Thumb-shift input: which thumb key a key goes with.
+static void thumbShiftTests() {
+    using S = aster::Key::Sym;
+    using aster::Key;
+    FakeBackend backend;
+    FakeHost host;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.thumbShift = true;
+    aster::Session session(backend, host, config);
+    const std::string letters = "1234567890----qwertyuiop@[--asdfghjkl;----zxcvbnm,./";
+    // "aa^" presses a key and releases it; < and > are the thumb keys. A
+    // number is the time to wait before the next one.
+    auto type = [&, now = uint32_t{1000}](const std::string &keys) mutable {
+        for (size_t i = 0; i < keys.size(); ++i) {
+            const char c = keys[i];
+            if (c == ' ') {
+                now += static_cast<uint32_t>(std::stoi(keys.substr(i + 1)));
+                i = keys.find_first_not_of("0123456789", i + 1) - 1;
+                continue;
+            }
+            Key key = c == '<' ? Key::special(S::Muhenkan)
+                      : c == '>' ? Key::special(config.thumbRight.sym)
+                                 : Key::character(c);
+            key.code = c == '<' ? 94 : c == '>' ? 92 : static_cast<unsigned>(letters.find(c) + 2);
+            key.time = now;
+            if (i + 1 < keys.size() && keys[i + 1] == '^') {
+                ++i;
+                if (session.wantsRelease(key)) session.releaseKey(key);
+            } else if (session.wantsKey(key)) {
+                session.processKey(key);
+            }
+        }
+    };
+    auto typed = [&](const std::string &keys) {
+        type(keys + " 500;");
+        std::string text = host.view.preeditText();
+        session.abandon();
+        return text.substr(0, text.size() - std::min<size_t>(text.size(), 3)); // without ん
+    };
+    expect("thumb-plain", typed("hh^ 50kk^ 50jj^"), "はきと");
+    expect("thumb-before", typed("> 20h 50h^>^"), "み");
+    expect("thumb-after", typed("h 30> 50h^>^"), "み");
+    expect("thumb-cross", typed("h 30< 50h^<^"), "ば");
+    expect("thumb-late", typed("h 150> 20h^ 20h 10h^>^"), "はみ");
+    expect("thumb-released", typed("h 20h^ 20> 20j 10j^>^"), "はお");
+    expect("thumb-nearer-first", typed("h 20> 60j 20h^>^j^"), "みと");
+    expect("thumb-nearer-second", typed("h 60> 20j 20h^>^j^"), "はお");
+    expect("thumb-held", typed("> 20hh^ 200jj^ 200kk^>^"), "みおの");
+    expect("thumb-no-kana", typed("< 10; 10;^<^"), "ん");
+    expect("thumb-voiced", typed("ww^ 200[[^ 200hh^ 200> 10[>^"), "がぱ");
+    expect("thumb-voiced-again", typed("h 200h^[ 20> 50>^"), "ぱ");
+    expect("thumb-digit", typed("11^3 20< 20<^3^"), "1～");
+
+    // Alone, a thumb key does what it does otherwise, when it goes up.
+    type("hh^ 200> 20");
+    expect("thumb-alone-down", std::to_string(backend.submitted.size()), "0");
+    type(">^ 10");
+    expect("thumb-alone-up", std::to_string(backend.submitted.size()), "1");
+    // Keys typed ahead wait for the conversion; the thumb still joins them.
+    type("j 20> 20>^j^");
+    auto result = resultFor(backend.submitted.back(), {"歯"});
+    session.onResult(result);
+    expect("thumb-ahead", host.committed + "," + host.view.preeditText(), "歯,お");
+    session.abandon();
+    // Return right after 変換 does not overtake it.
+    host.committed.clear();
+    type("hh^ 200> 20");
+    session.processKey(Key::special(S::Return));
+    type(">^ 10");
+    result = resultFor(backend.submitted.back(), {"葉"});
+    session.onResult(result);
+    expect("thumb-return", host.committed, "葉");
+
+    // Space as a thumb key, with nothing composed.
+    config.thumbRight = {S::Space};
+    config.fullWidthSpace = false;
+    host.committed.clear();
+    type("> 20>^ 10");
+    expect("thumb-space", host.committed, " ");
+    expect("thumb-space-key", typed("> 20h 20h^>^"), "み");
+    // English words as in romaji input.
+    Key upper = Key::character('A', true);
+    upper.code = 30;
+    session.processKey(upper);
+    type("ss^ 200");
+    expect("thumb-english", host.view.preeditText(), "As");
+}
+
 // Slips of the fingers.
 static void typoTests() {
     auto fixes = [](const char *typed, const char32_t *meant) {
@@ -3104,6 +3193,7 @@ int main() {
     addWordTests();
     phraseTests();
     typoTests();
+    thumbShiftTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

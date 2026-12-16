@@ -6,6 +6,7 @@
 #include "extras.h"
 #include "key.h"
 #include "keymap.h"
+#include "thumbshift.h"
 #include "request.h"
 
 #include <cstdint>
@@ -45,6 +46,10 @@ struct SessionConfig {
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
     bool kanaInput = false;              // type kana by the JIS kana keyboard
+    bool thumbShift = false;             // type kana by thumb-shift (NICOLA)
+    KeyBinding thumbLeft{Key::Sym::Muhenkan};
+    KeyBinding thumbRight{Key::Sym::Henkan};
+    int thumbShiftTime = 100;            // ms within which two keys go together
     bool liveConversion = false;         // show the conversion while typing
     bool fullWidthSpace = true;
     Keymap keymap;                       // which key does what while composing
@@ -196,6 +201,11 @@ private:
     size_t shortcodeLength() const;
     void endShortcode();
     void insertChar(char ch);
+    ThumbFace thumbOf(const Key &key) const;
+    bool thumbShiftActive(const Key &key) const;
+    bool processThumbShift(const Key &key);
+    void pressedAlone(const Key &key);
+    void retypeLast(char32_t kana);
     char32_t kanaOf(const Key &key) const;
     bool typeKey(const Key &key);
     // Replaces the composition with what it was meant to be when the keys
@@ -293,6 +303,10 @@ private:
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it
+    ThumbShift thumbs_;          // keys held down in thumb-shift input
+    Key thumbKey_;               // the thumb key pressed last
+    Key thumbTyped_;             // the key typed last, and
+    Composer beforeThumbTyped_;  // the composition before it
     Chord chord_;                // keys held down in chorded input
 
     // Live conversion: the composition converted while typing.
