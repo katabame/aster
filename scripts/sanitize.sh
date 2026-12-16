@@ -15,7 +15,7 @@ for kind in address,undefined thread; do
     # shellcheck disable=SC2086
     ${CXX:-g++} -std=c++20 -g -O1 -fsanitize="$kind" -fno-sanitize-recover=undefined \
         -Isrc -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
-        $sources src/worker.cpp src/zenz.cpp src/localbackend.cpp src/test.cpp \
+        $sources src/worker.cpp src/zenz.cpp src/localbackend.cpp src/evaluation.cpp src/test.cpp \
         -o "$program" -Wl,--unresolved-symbols=ignore-all -pthread
     echo "== $kind"
     "$program" || failed=1

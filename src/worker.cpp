@@ -8,56 +8,53 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <unordered_map>
 
 namespace aster {
 
 namespace {
 
-// Conversions taken from the lattice, and dictionary words of the reading,
-// to be scored by zenz.
-constexpr size_t kLatticePaths = 6;
+// Dictionary words of the reading to be scored by zenz.
 constexpr size_t kMaxDictionaryWords = 16;
+// Conversions offered when the lattice converts alone.
+constexpr size_t kLatticeOnlyPaths = 6;
 
-// How much Mozc's cost of a conversion counts beside the zenz probability
-// (Mozc's costs are about 500 a nat), and how far behind the lattice's best a
-// conversion can be; conversions the lattice did not find count as that far.
-// Tuned on a set of sentences: zenz decides, the lattice tips close calls
-// (宿題を忘れた over 宿代を忘れた).
-constexpr float kLatticeWeight = 0.25f;
-constexpr float kLatticeCap = 8.0f;
-
-// How far (in nats) the conversion `text` is behind the lattice's best.
-float latticeBehind(const std::string &text, const std::vector<LatticePath> &paths) {
-    for (const auto &path : paths) {
-        if (path.text() == text) {
-            return std::min(kLatticeCap,
-                            static_cast<float>(path.cost - paths.front().cost) / 500.0f);
+// The lattice's conversions within reach of its best, and how far (in nats)
+// each is behind it: zenz decides, but the lattice tips close calls.
+class LatticePrior {
+public:
+    LatticePrior() = default;
+    LatticePrior(const ConversionData &data, std::u32string_view reading, size_t boundary = 0)
+        : ranking_(data.ranking) {
+        paths_ = data.lattice->convert(reading, static_cast<size_t>(ranking_.latticePaths),
+                                       boundary, data.user);
+        for (size_t i = 0; i < paths_.size(); ++i) {
+            const float behind = static_cast<float>(paths_[i].cost - paths_[0].cost) / 500.0f;
+            if (behind > ranking_.latticeCap) {
+                paths_.resize(i);
+                break;
+            }
+            behind_.emplace(paths_[i].text(), behind);
         }
     }
-    return kLatticeCap;
-}
 
-// The lattice's conversions within reach of its best.
-std::vector<LatticePath> latticePaths(const LatticeConverter &lattice, std::u32string_view reading,
-                                      const UserDictionary *user, size_t boundary = 0) {
-    auto paths = lattice.convert(reading, kLatticePaths, boundary, user);
-    if (!paths.empty()) {
-        const int limit = paths.front().cost + static_cast<int>(kLatticeCap * 500.0f);
-        paths.erase(std::remove_if(paths.begin(), paths.end(),
-                                   [limit](const LatticePath &p) { return p.cost > limit; }),
-                    paths.end());
-    }
-    return paths;
-}
+    const std::vector<LatticePath> &paths() const { return paths_; }
 
-void addLatticePrior(std::vector<ZenzCandidate> &ranked, const std::vector<LatticePath> &paths) {
-    if (paths.empty()) {
-        return;
+    // What to take off the log probability of `text`.
+    float penalty(const std::string &text) const {
+        if (paths_.empty()) {
+            return 0.0f;
+        }
+        const auto found = behind_.find(text);
+        return ranking_.latticeWeight *
+               (found == behind_.end() ? ranking_.latticeCap : found->second);
     }
-    for (auto &c : ranked) {
-        c.logProb -= kLatticeWeight * latticeBehind(c.text, paths);
-    }
-}
+
+private:
+    Ranking ranking_;
+    std::vector<LatticePath> paths_;
+    std::unordered_map<std::string, float> behind_;
+};
 
 } // namespace
 
@@ -283,7 +280,7 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
     const Dictionary *dictionary = data.dictionary;
     const KanjiReadings *readings = data.readings;
     std::vector<ZenzCandidate> ranked = zenz.convert(reading, condition, numCandidates, cancelled);
-    std::vector<LatticePath> paths;
+    LatticePrior prior;
     if (!(cancelled && cancelled())) {
         // The small model does not know every word (e.g. おうと → 嘔吐) and
         // sometimes goes astray, so the lattice's conversions and the
@@ -298,14 +295,17 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
             }
         };
         if (data.lattice) {
-            paths = latticePaths(*data.lattice, toU32(reading), data.user);
+            prior = LatticePrior(data, toU32(reading));
+            const auto &paths = prior.paths();
             // Scoring takes time: the lattice's conversions join only when
             // zenz missed its best one (else its costs just re-rank).
+            const size_t scored =
+                std::min(paths.size(), static_cast<size_t>(data.ranking.scoredPaths));
             const std::string best = paths.empty() ? std::string() : paths.front().text();
-            if (!best.empty() && std::none_of(ranked.begin(), ranked.end(),
-                                              [&best](const auto &c) { return c.text == best; })) {
-                for (const auto &path : paths) {
-                    addWord(path.text());
+            if (std::none_of(ranked.begin(), ranked.end(),
+                             [&best](const auto &c) { return c.text == best; })) {
+                for (size_t i = 0; i < scored; ++i) {
+                    addWord(paths[i].text());
                 }
             }
         }
@@ -325,12 +325,14 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
                 ranked.push_back({words[i], scores[i]});
             }
         }
-        addLatticePrior(ranked, paths);
+        for (auto &c : ranked) {
+            c.logProb -= prior.penalty(c.text);
+        }
     }
+    const auto &paths = prior.paths();
     if (readings && !readings->empty()) {
         // The model sometimes writes more than the reading says (返還可 for
         // へんかん): such results go down, unless the model is very sure.
-        constexpr float kUnexplainedPenalty = 4.0f;
         const std::u32string reading32 = toU32(reading);
         for (auto &c : ranked) {
             if (std::any_of(paths.begin(), paths.end(), [&c](const LatticePath &p) {
@@ -339,7 +341,7 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
                 continue; // the user says how it reads
             }
             if (!readings->explains(toU32(c.text), reading32, dictionary)) {
-                c.logProb -= kUnexplainedPenalty;
+                c.logProb -= data.ranking.misfitPenalty;
             }
         }
     }
@@ -375,7 +377,10 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
     auto latticeOnly = [&] {
         if (data.lattice) {
             const size_t boundary = length < request.kana.size() ? length : 0;
-            for (const auto &path : latticePaths(*data.lattice, request.kana, data.user, boundary)) {
+            ConversionData few = data;
+            few.ranking.latticePaths = kLatticeOnlyPaths;
+            const LatticePrior prior(few, request.kana, boundary);
+            for (const auto &path : prior.paths()) {
                 std::string head;
                 for (const auto &word : path.words) {
                     if (word.end <= length) {
@@ -399,10 +404,11 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
         std::vector<ZenzCandidate> heads;
         const auto whole = zenz->convert(toU8(request.kana), request.condition,
                                          request.numCandidates, cancelled);
-        std::vector<LatticePath> paths;
+        LatticePrior prior;
         if (data.lattice) {
-            paths = latticePaths(*data.lattice, request.kana, data.user, length);
+            prior = LatticePrior(data, request.kana, length);
         }
+        const auto &paths = prior.paths();
         for (const auto &cand : whole) {
             const auto text = toU32(cand.text);
             for (size_t k = 1; k < text.size(); ++k) {
@@ -415,17 +421,16 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                     (!readings || readings->empty() ||
                      (readings->explains(head, reading, dictionary) &&
                       readings->explains(tail, rest, dictionary)))) {
-                    heads.push_back({toU8(head), cand.logProb - (paths.empty()
-                                                     ? 0.0f
-                                                     : kLatticeWeight *
-                                                           latticeBehind(cand.text, paths))});
+                    heads.push_back({toU8(head), cand.logProb - prior.penalty(cand.text)});
                 }
             }
         }
         if (!paths.empty() && !(cancelled && cancelled())) {
             std::vector<std::string> texts, latticeHeads;
-            std::vector<float> behind;
-            for (const auto &path : paths) {
+            const size_t scored =
+                std::min(paths.size(), static_cast<size_t>(data.ranking.scoredPaths));
+            for (size_t i = 0; i < scored; ++i) {
+                const auto &path = paths[i];
                 std::string text = path.text();
                 if (std::any_of(whole.begin(), whole.end(),
                                 [&text](const auto &c) { return c.text == text; })) {
@@ -437,7 +442,6 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                         head += word.text;
                     }
                 }
-                behind.push_back(latticeBehind(text, paths));
                 texts.push_back(std::move(text));
                 latticeHeads.push_back(std::move(head));
             }
@@ -445,7 +449,7 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 zenz->score(toU8(request.kana), request.condition, texts, cancelled);
             for (size_t i = 0; i < texts.size(); ++i) {
                 if (std::isfinite(scores[i])) {
-                    heads.push_back({latticeHeads[i], scores[i] - kLatticeWeight * behind[i]});
+                    heads.push_back({latticeHeads[i], scores[i] - prior.penalty(texts[i])});
                 }
             }
         }

@@ -148,6 +148,7 @@ if(NOT ASTER_TIP_ONLY)
     src/zenz.cpp
     src/worker.cpp
     src/localbackend.cpp
+    src/evaluation.cpp
   )
   target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
   target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})

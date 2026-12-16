@@ -20,8 +20,8 @@ case $version in
 *[!0-9.]* | "" | .* | *.) echo "invalid version: $version" >&2; exit 2 ;;
 esac
 
-model_url=https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/ddf6e44b2e05ab7ea9a3e31559c5e7948761365c/ggml-model-Q5_K_M.gguf
-model_sha256=4de930c06bef8c263aa1aa40684af206db4ce1b96375b3b8ed0ea508e0b14f6c
+model_url=https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf
+model_sha256=29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673
 
 src=$(pwd)
 work=${ASTER_WORK:-$src/build-windows}
@@ -30,7 +30,7 @@ stage=$work/stage
 mkdir -p "$work" "$cache" "$outdir"
 outdir=$(cd "$outdir" && pwd) # ISCC resolves relative paths against the script
 
-model=$cache/zenz-v3.1-small.gguf
+model=$cache/zenz-v3.2-small.gguf
 if ! echo "$model_sha256  $model" | sha256sum -c --status 2>/dev/null; then
     echo "Downloading the model..."
     curl -fL --retry 3 -o "$model.part" "$model_url"
@@ -61,7 +61,7 @@ done
 for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done
-cp "$model" "$stage/data/zenz-v3.1-small.gguf"
+cp "$model" "$stage/data/zenz-v3.2-small.gguf"
 cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" \
     "$work/x64/Release/aster-settings.exe" "$stage/"
 cp "$work/x86/Release/aster.dll" "$stage/x86/"

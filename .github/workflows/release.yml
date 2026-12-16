@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/aster-model
-          key: zenz-v3.1-small-Q5_K_M-windows
+          key: zenz-v3.2-small-Q5_K_M-windows
 
       - name: Install Inno Setup
         shell: pwsh

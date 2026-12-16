@@ -166,6 +166,9 @@ std::string Zenz::buildPrompt(const std::string &reading,
     return toU8(prompt);
 }
 
+// With `addSpecial`, starts with the BOS token only if the model says so. zenz
+// was trained without one, and its "BOS" is the padding token: forcing it on
+// the prompt makes the output much worse (宿代を忘れた for しゅくだいをわすれた).
 std::vector<int> Zenz::tokenize(const std::string &text, bool addSpecial) const {
     std::vector<llama_token> tokens(text.size() + 8);
     int n = llama_tokenize(vocab_, text.data(), static_cast<int32_t>(text.size()),
@@ -230,11 +233,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     }
 
     const std::string prompt = buildPrompt(reading, condition);
-    std::vector<int> promptTokens = tokenize(prompt, true);
-    const llama_token bos = llama_vocab_bos(vocab_);
-    if (bos != LLAMA_TOKEN_NULL && (promptTokens.empty() || promptTokens.front() != bos)) {
-        promptTokens.insert(promptTokens.begin(), bos);
-    }
+    const std::vector<int> promptTokens = tokenize(prompt, true);
 
     const std::u32string readingKana = toU32(reading);
     const int readingLength = static_cast<int>(readingKana.size());
@@ -442,10 +441,6 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
         return {};
     }
     std::vector<int> tokens = tokenize(buildPrompt(reading, condition, false), true);
-    const llama_token bos = llama_vocab_bos(vocab_);
-    if (bos != LLAMA_TOKEN_NULL && (tokens.empty() || tokens.front() != bos)) {
-        tokens.insert(tokens.begin(), bos);
-    }
     if (static_cast<int>(tokens.size()) + maxChars >= options_.nCtx) {
         return {};
     }
@@ -524,11 +519,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     if (!ctx_ || candidates.empty()) {
         return scores;
     }
-    std::vector<int> prompt = tokenize(buildPrompt(reading, condition), true);
-    const llama_token bos = llama_vocab_bos(vocab_);
-    if (bos != LLAMA_TOKEN_NULL && (prompt.empty() || prompt.front() != bos)) {
-        prompt.insert(prompt.begin(), bos);
-    }
+    const std::vector<int> prompt = tokenize(buildPrompt(reading, condition), true);
     const int promptLength = static_cast<int>(prompt.size());
     if (promptLength >= options_.nCtx) {
         return scores;

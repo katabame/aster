@@ -15,7 +15,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `aster-fcitx-test` の環境ではユーザーの設定ファイルを読まないので、設定を変えて試すときは `setConfig`（`RawConfig`）で渡します（`src/fcitxtest.cpp`）。
 - メモリとスレッドの検査は `scripts/sanitize.sh <llama.cpp のソース>`（`libasan`、`libubsan`、`libtsan` が必要。llama.cpp はヘッダーだけを使い、リンクしない）。CI の Sanitizers ジョブでも毎回実行します。
 - Fcitx5 のアドオンは `build/addon-lib/aster.so` にできます（`build/aster.so` があれば、以前のビルドの残りです）。
-- `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
+- `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`-T`（打ち間違いの補正とコスト）、`-R`（文字列の読み）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
+- 変換の精度は `scripts/build-eval.py <出力先>` で評価データを作り、`aster-cli -U --eval <TSV>` で測ります。順位付けの重み（`Ranking`、`src/worker.h`）は `--rank 名前=値` で試せます。調整には `mozc.tsv` と `wikipedia.tsv` を使い、`ajimee.tsv`（AJIMEE-Bench）は最後の確認だけに使います。2026-12-17 の値（zenz-v3.2-small）は、AJIMEE 173/200、Mozc 471/538、Wikipedia 850/1218 です。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
 
 ## 構成
@@ -23,7 +24,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/session.*`: 入力の状態遷移（キー処理、変換、予測、学習）。プラットフォームに依存しません。プラットフォーム側は `SessionHost`、変換は `Backend`（`src/request.h`）を通して呼びます。ライブ変換（設定 `LiveConversion`）は、入力が変わるたびに読み全体の変換を求め（`requestLive`）、届いてから予測を求めます（`Backend` は最新の要求だけを処理するため）。Enter は変換が届くまで待ってから確定します（`waitForLive`）。
 - `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
 - `src/composer.*`・`src/romaji.*`・`src/kana.*`: 入力中の文字列（かなと未確定のローマ字）、ローマ字 → かな、かなの変換と候補が読みに合うかの照合（`alignsWithReading`）。`src/extras.*`: `mozc-extras.tsv` の記号・顔文字・単漢字・異体字・誤読の候補。
-- `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。出力の終わりは EOS だけでなく EOG のトークンすべてで数えます（zenz-v3 はトークン 3 で終える。EOS だけだと辞書語のスコアが大きく下がる）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
+- `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。出力の終わりは EOS だけでなく EOG のトークンすべてで数えます（zenz-v3 はトークン 3 で終える。EOS だけだと辞書語のスコアが大きく下がる）。プロンプトに BOS を付けてはいけません（zenz は BOS なしで学習していて、BOS の番号は `[PAD]`。付けると精度が大きく下がる）。モデルのファイル名は `kModelFileNames`（v3.2 がなければ、0.12 以前の v3.1 を使う）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
 - `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。部分変換は読み全体を変換してから区切ります。
 - `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
@@ -35,15 +36,15 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/latin.*`: 英単語のつづりと読みの大まかな照合（子音の並びを比べる。大文字の語はアルファベットの名前でも読む）。モデルが文脈から写した語（へんこう → Linux）を `alignsWithReading`（`src/kana.cpp`）で除きます。数字は数の読みのときだけ使えます（`isNumberReading`）。
 - `src/chord.*`: 同時押し入力（設定 `ChordInput`）。Session は押したローマ字のキーを `Chord` に集め、そのどれかが離されたら、集めたキーを子音・母音の順のつづり（`chordRomaji`）にして通常のキーとして流します。キーを離したイベントは Fcitx5 が `keyEvent` の release、Windows が `OnKeyUp` から `Session::releaseKey` に渡します。
 - `src/userdictionary.*`: ユーザー辞書（`user-dictionary.tsv`。Mozc の書き出しと同じ形式、UTF-16 も可）。`LocalBackend` が更新日時を見て読み直し、読みが一致する語を `ConversionResult::candidates` の先頭に入れます（`learned` は学習した候補だけ。Ctrl+Delete で消せるものと区別するため）。文の途中の語は `LatticeConverter` に低いコストで加え、最良の経路に入れば `preferUserWord` で先頭にします。
-- `src/computed.*`: 計算して出す候補（日付・時刻、`=` で終わる式、数字の書き方、郵便番号の読み取り）。時刻は `SessionHost::now` から渡します。`Session::insertComputed` が、読み全体の変換のときだけ、日付は 4 番目、ほかは 2 番目から入れます（きょう のように候補の多い読みでは、後ろに足すと見つからないため）。`computed_` に入れた候補は学習しません。
-- 確定の取り消し（`Session::undoCommit`）: 確定のたびに、文字列・読み・候補を `undo_` に残します（パスワード欄を除く）。次のキーとフォーカスの移動で忘れ、カーソルの左が確定した文字列と一致するときだけ（`SessionHost::textBeforeCaret`）キーを受け取ります。分けて確定したときは `committed_` にためて、全体を変換し直します。
+- `src/computed.*`: 計算して出す候補（日付・時刻、`=` で終わる式、数字の書き方、郵便番号の読み取り、相対の日付、和暦と西暦、単位の換算）。時刻は `SessionHost::now` から渡します。`Session::insertComputed` が、読み全体の変換のときだけ、きょう などの日付は 4 番目、ほか（相対の日付を含む）は 2 番目から入れます（きょう のように候補の多い読みでは、後ろに足すと見つからないため）。`computed_` に入れた候補は学習しません。
+- 確定の取り消し（`Session::undoCommit`）: 確定のたびに、文字列・読み・候補を `undo_` に残します（パスワード欄を除く）。次のキーとフォーカスの移動で忘れ、カーソルの左が確定した文字列と一致するときだけ（`SessionHost::textBeforeCaret`）キーを受け取ります。分けて確定したときは `committed_` にためて、全体を変換し直します。変換中の状態（`corrected_`、`templates_` など）を Session に足したら、`Undo` にも足します（取り消した後と、確定の直後の辞書登録で使うため）。
 - 再変換（`Session::requestReading`）: 選択した文字列の読みを `RequestKind::Reading` で求め（`src/reading.*`: 辞書全体を 1 回走査し、接続コストで最良の区切りを選ぶ。学習履歴にあればその読み。予測を選ぶと打ったところまでの読み（きょ → 今日）で学習するので、`UserHistory::readingOf` が途中までの読みを除く）、選択を消して通常の変換を始めます。0.10.0 より前のサーバーは `Reading` を知らず変換の結果を返すので、`kind` が違う結果は捨てます。読みは `aster-cli -R 文字列` で試せます。
 - `src/history.*`: 学習履歴。`history.tsv` の列は、読み、語、時刻、回数、文脈（直前の文字列。10 文字まで、3 件まで）。0.11 以前の 2 列のファイルも読みます（0.11 以前は新しい形式を読めません）。文脈は、確定した読みと先頭が合う最新の要求の `leftContext` から取ります（サーバーは `Client` ごとに最新の要求を覚える）。
 - 文脈が合わない学習（弱い候補）は、先頭にせずモデルの順位のままにします。`Result` の形を変えずに伝えるため、**弱い候補は `candidates` に 2 回入れます**（`learned` にも入る）。Session は 2 回あるものを先頭に動かしません。古い DLL は今までどおり先頭に出します。
 - `src/typo.*`: 打ち間違いの補正（設定 `CorrectTypos`）。`RequestKind::Correction` で打ったキーを送り、1 か所だけ直した読みのうち Mozc 方式のコストが 6000 以上安いものを 1 つ選びます。Session は変換結果が届いた後に要求します。古いサーバーは変換として答えるので、`Reading` と同じく `kind` が違う結果は捨てます。`aster-cli -T` で試せます。しきい値は、正しい入力での誤検出が 1% 未満になるように決めました。変えるときは測り直します。
-- `src/thumbshift.*`: 親指シフト（NICOLA。設定 `ThumbShift`）。タイマーは使わず、文字キーはすぐ単独のかなを入れ、時間内に親指キーが来たら打ち直します（`Session::retypeLast`）。`Key::time` は Fcitx5 が `KeyEvent::time()`、Windows が `GetMessageTime()`。親指キーの元の働きは、離したときに行います。
-- `src/sync.*`: 学習とユーザー辞書の共有（設定 `SyncFolder`）。`LocalBackend` の専用スレッドが、端末ごとのファイル（全状態を持つ）を書き、すべてのファイルを読んで、（読み、語）ごとに新しい時刻を採ります。併合の順序で結果が変わってはいけません。削除の印と前回の辞書の控えは、履歴と同じディレクトリの `sync-state.tsv` にあります。辞書に書けなかった語を控えに入れると、次に「削除された」と誤解するので、書いた後に読み直したものだけを控えにします。共有フォルダは作りません（マウントされていないだけかもしれないため）。
-- 辞書登録（`KeyAction::AddWord`）: `Backend::addWord` → Windows では `protocol::Type::AddWord`。定型文の印（`{date}` など）は `computed.*` の `expandTemplate` で展開し、学習・削除・登録には `Session::asStored` で元の語に戻したものを使います。
+- `src/thumbshift.*`: 親指シフト（NICOLA。設定 `ThumbShift`）。タイマーは使わず、文字キーはすぐ単独のかなを入れ、時間内に親指キーが来たら打ち直します（`Session::retypeLast`）。`Key::time` は Fcitx5 が `KeyEvent::time()`、Windows が `GetMessageTime()`。親指キーの元の働きは、離したときに行います。離したキーは修飾キーを無視して照合し（`isHeldThumb`。押している間に Shift が押されることがある）、フォーカスの移動で忘れます（`forgetCommit`）。
+- `src/sync.*`: 学習とユーザー辞書の共有（設定 `SyncFolder`）。`LocalBackend` の専用スレッドが、端末ごとのファイル（全状態を持つ）を書き、すべてのファイルを読んで、（読み、語）ごとに新しい時刻を採ります。併合の順序で結果が変わってはいけません。削除の印と前回の辞書の控えは、履歴と同じディレクトリの `sync-state.tsv` にあります。辞書に書けなかった語を控えに入れると、次に「削除された」と誤解するので、書いた後に読み直したものだけを控えにします。共有フォルダは作りません（マウントされていないだけかもしれないため）。処理中は `LocalBackend` の `mutex_` を持ち、変換の要求を待たせるので、変わったものだけを処理します（10 万語の辞書の読み書きは約 250 ms）。書かれて 5 秒以内のファイルは、更新日時とサイズが同じでも読み直します。学習の全消去は、`history.tsv` を空にすると伝わり、ファイルを削除しただけでは伝わりません。
+- 辞書登録（`KeyAction::AddWord`）: `Backend::addWord` → Windows では `protocol::Type::AddWord`。定型文の印（`{date}` など）は `computed.*` の `expandTemplate` で展開し、学習・削除・登録には元の語に戻したもの（`Session::asStored`、`templates_`）を使います。「もしかして」の候補は、打った読みではなく `correctedReading_` で学習・登録します。
 - `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`、`AppProfiles`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
@@ -58,7 +59,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
-- zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は zenz-v3.1-small では変換を壊すので（慎重に検討する → 慎院医療）、設定にしません。
+- zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。v3.2 の右文脈（U+EE07）はまだ使っていません。
 - 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。
 
 ## データ
@@ -75,6 +76,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - MinGW でのクロスビルドと Wine でのテストができます。ただし Wine では TSF の登録が動かないので、TSF は GitHub Actions の Windows ジョブ（`aster-tip-test`）で確かめます。
 - MinGW のビルド（Fedora の `mingw64-*`・`mingw32-*` パッケージ）: 64bit は `cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=/usr/share/mingw/toolchain-mingw64.cmake -DASTER_BUNDLED_LLAMA=ON -DCMAKE_BUILD_TYPE=Release`、32bit の DLL は `toolchain-mingw32.cmake` と `-DASTER_TIP_ONLY=ON` を使います。
 - MinGW に足りない TSF の宣言は `windows/tsfcompat.h` で補っています。
+- RichEdit は、確定で改行を入れても、その位置の文字を TSF には変換中に表示していた `⏎` のまま返します。カーソルの前の文字列を確定した文字列と比べるときは `⏎` も改行として扱います（`Session::canUndo`、`TextService::eraseBeforeCaret`）。TSF から見える文字列は `aster-tip-test` の `tellLeftOfCaret` で出力できます。
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
@@ -88,6 +90,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
 - CI（`ci.yml`）: Fedora 45 のコンテナと windows-latest。リリース（`release.yml`）: Fedora、Ubuntu、Arch のパッケージと、Windows のインストーラ。
   - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。
+  - Sanitizers ジョブは、ThreadSanitizer が ASLR を切れるように、コンテナの seccomp を外しています。
   - Windows ジョブの「Check for updates」は参考用（`continue-on-error`）です。GitHub の API の回数制限で失敗することがあり、そのときの「exit code 1」の注記は無視してかまいません。
   - `.md` だけを変えた push では CI は動きません。`actions/cache` は `..` を含むパスを保存しないので、キャッシュは作業ディレクトリの `.cache/` に置きます。
 - モデル（`*.gguf`）と `build*/` はコミットしないでください。モデルは CC-BY-SA-4.0、辞書は Mozc（IPAdic）由来です。Windows のインストーラだけが両方を同梱します。

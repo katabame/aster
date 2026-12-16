@@ -118,8 +118,8 @@ void setup(TestRunner &t) {
 
     // 1. Plain hiragana commit with Return.
     t.steps.push_back(step([=] {
-        expect("にほんご");
-        typeString(f, u, "nihongo");
+        expect("おはよう");
+        typeString(f, u, "ohayou");
         key(f, u, "Return");
     }));
     // 2. Zenzai conversion; Return is typed ahead while the conversion runs
@@ -159,13 +159,15 @@ void setup(TestRunner &t) {
         expect("あい");
         key(f, u, "Return");
     }));
-    // 6. Number key selects a candidate (2nd candidate of "あいす").
+    // 6. Number key selects a candidate (the 2nd one, whichever the model says).
     t.steps.push_back(step([=] {
         typeString(f, u, "aisu");
         key(f, u, "space");
     }));
-    t.steps.push_back(step([=] {
-        expect("あいす");
+    t.steps.push_back(step([=, ic = t.ic] {
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->size() >= 2);
+        expect(list->candidate(1).text().toString().c_str());
         key(f, u, "2");
     }));
     // 7. Shift+letter starts an English word; Space ends it, and the English
@@ -195,8 +197,11 @@ void setup(TestRunner &t) {
     //    selects them.
     t.steps.push_back(step([=] { typeString(f, u, "arigato"); }));
     t.steps.push_back([ic = t.ic] { return ic->inputPanel().candidateList() != nullptr; });
-    t.steps.push_back(step([=] {
-        expect("ありがとうございます");
+    t.steps.push_back(step([=, ic = t.ic] {
+        const std::string first =
+            ic->inputPanel().candidateList()->candidate(0).text().toString();
+        FCITX_ASSERT(first.rfind("ありがと", 0) == 0) << "prediction: " << first;
+        expect(first.c_str());
         key(f, u, "Tab");
         key(f, u, "Return");
     }));
@@ -620,8 +625,13 @@ int main() {
     std::filesystem::create_directories(tmp);
     if (!std::getenv("ASTER_MODEL")) {
         if (const char *home = std::getenv("HOME")) {
-            const std::string model = std::string(home) + "/.local/share/aster/zenz-v3.1-small.gguf";
-            setenv("ASTER_MODEL", model.c_str(), 1);
+            const std::string data = std::string(home) + "/.local/share/aster/";
+            for (const char *name : {"zenz-v3.2-small.gguf", "zenz-v3.1-small.gguf"}) {
+                if (std::filesystem::exists(data + name)) {
+                    setenv("ASTER_MODEL", (data + name).c_str(), 1);
+                    break;
+                }
+            }
         }
     }
     // A tiny word dictionary: the model alone does not produce 嘔吐 for おうと.

@@ -31,7 +31,6 @@ namespace aster {
 namespace {
 
 constexpr const char *kConfigFile = "conf/aster.conf";
-constexpr const char *kModelFileName = "zenz-v3.1-small.gguf";
 constexpr size_t kContextLength = 40;
 // Key::code for the keys of the keypad, which type no kana.
 constexpr unsigned kKeypadCode = 0x100;
@@ -610,7 +609,12 @@ void AsterEngine::applyConfig() {
     }
 
     ZenzOptions options;
-    options.modelPath = resolveDataFile(*config_.modelPath, "ASTER_MODEL", kModelFileName);
+    for (const char *name : kModelFileNames) {
+        options.modelPath = resolveDataFile(*config_.modelPath, "ASTER_MODEL", name);
+        if (!options.modelPath.empty()) {
+            break;
+        }
+    }
     options.dictionaryPath =
         resolveDataFile(*config_.dictionaryPath, "ASTER_DICTIONARY", "dictionary.tsv");
     options.extrasPath = extrasPath;

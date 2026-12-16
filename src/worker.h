@@ -20,6 +20,22 @@
 
 namespace aster {
 
+// How candidates are ranked: by their zenz log probability, less these (in
+// nats). Tuned with aster-cli --eval.
+struct Ranking {
+    // How much Mozc's cost of a conversion counts (Mozc's costs are about 500
+    // a nat), and how far behind the lattice's best a conversion can be:
+    // those the lattice did not find count as that far.
+    float latticeWeight = 0.4f;
+    float latticeCap = 24.0f;
+    // Conversions asked of the lattice, to know the cost of what zenz writes,
+    // and how many of them zenz scores (which takes much longer).
+    int latticePaths = 300;
+    int scoredPaths = 4;
+    // For what cannot be read as the reading.
+    float misfitPenalty = 4.0f;
+};
+
 // What conversion uses besides the model; each may be null.
 struct ConversionData {
     const Dictionary *dictionary = nullptr;
@@ -27,6 +43,7 @@ struct ConversionData {
     const LatticeConverter *lattice = nullptr;
     const UserDictionary *user = nullptr;
     const Connection *connection = nullptr;
+    Ranking ranking = {};
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new

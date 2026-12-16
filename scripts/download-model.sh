@@ -1,7 +1,7 @@
 #!/bin/sh
 # Downloads the data Aster uses into ${XDG_DATA_HOME:-~/.local/share}/aster:
 #
-#   zenz-v3.1-small.gguf  conversion model (CC-BY-SA-4.0, by Miwa-Keita)
+#   zenz-v3.2-small.gguf  conversion model (CC-BY-SA-4.0, by Miwa-Keita)
 #   dictionary.tsv        word dictionary built from the Mozc open-source
 #                         dictionary (IPAdic based; see dictionary-LICENSE.txt)
 #   mozc-connection.txt   Mozc's costs of connecting parts of speech, and
@@ -27,11 +27,14 @@ done
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/aster"
 mkdir -p "$dest"
 
-model_url="https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/main/ggml-model-Q5_K_M.gguf"
+model_url="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf"
 echo "Downloading the zenz model..."
-curl -fL --progress-bar -o "$dest/zenz-v3.1-small.gguf.part" "$model_url"
-mv "$dest/zenz-v3.1-small.gguf.part" "$dest/zenz-v3.1-small.gguf"
-echo "saved: $dest/zenz-v3.1-small.gguf"
+curl -fL --progress-bar -o "$dest/zenz-v3.2-small.gguf.part" "$model_url"
+mv "$dest/zenz-v3.2-small.gguf.part" "$dest/zenz-v3.2-small.gguf"
+echo "saved: $dest/zenz-v3.2-small.gguf"
+if [ -e "$dest/zenz-v3.1-small.gguf" ]; then
+    echo "no longer used (unless ModelPath names it): $dest/zenz-v3.1-small.gguf"
+fi
 
 [ "$with_dictionary" = 1 ] || exit 0
 

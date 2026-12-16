@@ -59,6 +59,10 @@ Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; The model of 0.12 and before.
+Type: files; Name: "{app}\data\zenz-v3.1-small.gguf"
+
 [Icons]
 Name: "{autoprograms}\{cm:SettingsName}"; Filename: "{app}\aster-settings.exe"
 

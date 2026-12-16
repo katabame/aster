@@ -14,6 +14,10 @@ struct llama_vocab;
 
 namespace aster {
 
+// File names of the model, best first: the data directory may still have the
+// one of Aster 0.12 and before.
+inline constexpr const char *kModelFileNames[] = {"zenz-v3.2-small.gguf", "zenz-v3.1-small.gguf"};
+
 struct ZenzOptions {
     std::string modelPath;
     std::string dictionaryPath; // optional word dictionary (used by the worker)

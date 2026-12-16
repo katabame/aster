@@ -1,6 +1,7 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
 #include "composer.h"
 #include "dictionary.h"
+#include "evaluation.h"
 #include "worker.h"
 #include "kanjireadings.h"
 #include "keyshift.h"
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <iostream>
 #include <thread>
@@ -27,10 +29,12 @@ std::string defaultModelPath() {
         return env;
     }
     std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    for (const std::string &p : {home + "/.local/share/aster/zenz-v3.1-small.gguf",
-                                 std::string("/usr/share/aster/zenz-v3.1-small.gguf")}) {
-        if (std::filesystem::exists(p)) {
-            return p;
+    for (const std::string name : aster::kModelFileNames) {
+        for (const std::string &p : {home + "/.local/share/aster/" + name,
+                                     "/usr/share/aster/" + name}) {
+            if (std::filesystem::exists(p)) {
+                return p;
+            }
         }
     }
     return {};
@@ -103,11 +107,86 @@ void usage() {
                  "  -L  do not use the lattice\n"
                  "  -R  show how the given texts are read (as reconversion does)\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
+                 "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
+                 "               the misses as reading, first candidate and answer\n"
+                 "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
                  "  --check-update  show the latest release on GitHub\n"
                  "  readings are read from stdin when none are given\n";
+}
+
+// name=value, to try other weights than the default.
+bool setRanking(const std::string &setting, aster::Ranking &ranking) {
+    const size_t equals = setting.find('=');
+    if (equals == std::string::npos) {
+        return false;
+    }
+    const std::string name = setting.substr(0, equals);
+    const float value = std::strtof(setting.c_str() + equals + 1, nullptr);
+    if (name == "latticeWeight") ranking.latticeWeight = value;
+    else if (name == "latticeCap") ranking.latticeCap = value;
+    else if (name == "latticePaths") ranking.latticePaths = static_cast<int>(value);
+    else if (name == "misfitPenalty") ranking.misfitPenalty = value;
+    else if (name == "scoredPaths") ranking.scoredPaths = static_cast<int>(value);
+    else return false;
+    return true;
+}
+
+int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::ConversionData &data,
+                 aster::ZenzCondition condition, int numCandidates) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<aster::EvalItem> items;
+    size_t badLine = 0;
+    if (!in || !aster::readEvalItems(in, items, &badLine) || items.empty()) {
+        std::cerr << "cannot read " << path;
+        if (badLine > 0) {
+            std::cerr << " (line " << badLine << ")";
+        }
+        std::cerr << "\n";
+        return 1;
+    }
+    size_t correct = 0, folded = 0, expected = 0, found = 0, errors = 0, length = 0;
+    std::vector<double> times;
+    for (const auto &item : items) {
+        aster::ConversionRequest request;
+        request.kana = aster::toU32(item.reading);
+        request.length = request.kana.size();
+        request.condition = condition;
+        request.condition.leftContext = item.leftContext;
+        request.numCandidates = numCandidates;
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto candidates = aster::ConversionWorker::convert(&zenz, data, request);
+        times.push_back(std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t0).count());
+        const auto outcome = aster::evaluate(item, candidates);
+        correct += outcome.correct;
+        folded += outcome.correctFolded;
+        if (item.kind == aster::EvalItem::Kind::Expect) {
+            ++expected;
+            found += outcome.found;
+            errors += outcome.errors;
+            length += outcome.length;
+        }
+        if (!outcome.correctFolded) {
+            std::cout << (outcome.found ? "low" : "miss") << "\t" << item.reading << "\t"
+                      << (candidates.empty() ? std::string() : candidates.front()) << "\t"
+                      << item.answers.front() << "\n";
+        }
+    }
+    std::sort(times.begin(), times.end());
+    auto percent = [](size_t part, size_t whole) {
+        return whole == 0 ? 0.0 : 100.0 * static_cast<double>(part) / static_cast<double>(whole);
+    };
+    std::cerr << items.size() << " items\ncorrect: " << correct << " (" << percent(correct, items.size())
+              << "%), ignoring the width of digits and letters: " << folded << " ("
+              << percent(folded, items.size()) << "%)\nanswer among the candidates: " << found
+              << " of " << expected << " (" << percent(found, expected)
+              << "%)\ncharacter error rate: " << percent(errors, length)
+              << "%\ntime: median " << times[times.size() / 2] << " ms, 95th percentile "
+              << times[times.size() * 95 / 100] << " ms\n";
+    return 0;
 }
 
 } // namespace
@@ -117,7 +196,9 @@ int main(int argc, char **argv) {
     options.threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 16u));
     options.modelPath = defaultModelPath();
     aster::ZenzCondition cond;
-    int n = 5;
+    int n = 0;
+    std::string evalPath;
+    aster::Ranking ranking;
     std::string dictionaryPath = defaultDictionaryPath();
     std::string extrasPath = defaultExtrasPath();
     std::string userPath = defaultUserDictionaryPath();
@@ -157,6 +238,13 @@ int main(int argc, char **argv) {
             }
             return addWords(userPath, imported.words());
         }
+        else if (a == "--rank") {
+            if (!setRanking(next(), ranking)) {
+                usage();
+                return 2;
+            }
+        }
+        else if (a == "--eval") evalPath = next();
         else if (a == "-n") n = std::atoi(next().c_str());
         else if (a == "-c") cond.leftContext = next();
         else if (a == "-p") cond.profile = next();
@@ -185,6 +273,9 @@ int main(int argc, char **argv) {
             return 0;
         }
         else inputs.push_back(a);
+    }
+    if (n <= 0) {
+        n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME
     }
     aster::Dictionary dictionary;
     if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {
@@ -297,6 +388,13 @@ int main(int argc, char **argv) {
         std::cerr << "failed to open " << extrasPath << "\n";
         return 1;
     }
+    const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
+                                     readings.empty() ? nullptr : &readings,
+                                     lattice.available() && !noLattice ? &lattice : nullptr,
+                                     user.empty() ? nullptr : &user, &connection, ranking};
+    if (!evalPath.empty()) {
+        return evaluateFile(evalPath, zenz, data, cond, n);
+    }
     // (Words of exactly the reading are put first by LocalBackend.)
     auto run = [&](const std::string &input) {
         std::string reading = input;
@@ -314,10 +412,6 @@ int main(int argc, char **argv) {
             reading += extension;
             t0 = std::chrono::steady_clock::now();
         }
-        const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
-                                         readings.empty() ? nullptr : &readings,
-                                         lattice.available() && !noLattice ? &lattice : nullptr,
-                                         user.empty() ? nullptr : &user};
         // As the IME converts (the whole reading, or its first `segment`).
         aster::ConversionRequest request;
         request.kana = aster::toU32(reading);

@@ -1,6 +1,7 @@
 // Minimal unit tests for the parts that do not need the model.
 #include "composer.h"
 #include "dictionary.h"
+#include "evaluation.h"
 #include "discord.h"
 #include "history.h"
 #include "extras.h"
@@ -45,6 +46,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 static int failures = 0;
@@ -946,6 +948,57 @@ void sessionTests() {
 }
 
 } // namespace
+
+void evaluationTests() {
+    std::istringstream in("# comment\n"
+                          "expect\t前。\tさんびゃくえん\t３００円\t三百円\n"
+                          "expect:2\t\tはし\t橋\r\n"
+                          "match\t\tでびあん\tデビアン.*\n"
+                          "not-match\t\tなか\t.*田中.*\n");
+    std::vector<aster::EvalItem> items;
+    expect("eval-read", aster::readEvalItems(in, items) ? std::to_string(items.size()) : "ng", "4");
+    if (items.size() != 4) {
+        return;
+    }
+    expect("eval-context", items[0].leftContext, "前。");
+    auto show = [](const aster::EvalOutcome &o) {
+        return std::string(o.correct ? "exact " : "") + (o.correctFolded ? "folded " : "") +
+               (o.found ? "found " : "") + std::to_string(o.errors) + "/" + std::to_string(o.length);
+    };
+    expect("eval-exact", show(aster::evaluate(items[0], {"三百円"})), "exact folded found 0/3");
+    expect("eval-width", show(aster::evaluate(items[0], {"300円"})), "folded found 0/4");
+    expect("eval-low", show(aster::evaluate(items[0], {"三百園", "三百円"})), "found 1/3");
+    expect("eval-none", show(aster::evaluate(items[0], {})), "3/3");
+    expect("eval-within", show(aster::evaluate(items[1], {"箸", "橋"})), "exact folded found 1/1");
+    expect("eval-not-within", show(aster::evaluate(items[1], {"箸", "端", "橋"})), "found 1/1");
+    expect("eval-match", show(aster::evaluate(items[2], {"デビアンを"})), "exact folded 0/0");
+    expect("eval-match-no", show(aster::evaluate(items[2], {"でびあん"})), "0/0");
+    expect("eval-not-match", show(aster::evaluate(items[3], {"中"})), "exact folded 0/0");
+    expect("eval-not-match-no", show(aster::evaluate(items[3], {"田中"})), "0/0");
+    size_t line = 0;
+    std::istringstream bad("expect\t\tはし\t橋\nexpect:x\t\tはし\t橋\n");
+    expect("eval-bad-line", aster::readEvalItems(bad, items, &line) ? "ok" : std::to_string(line), "2");
+}
+
+// With the model of $ASTER_MODEL (as in CI), if there is one.
+void modelTests() {
+    const char *path = std::getenv("ASTER_MODEL");
+    if (!path || !*path) {
+        std::cout << "no ASTER_MODEL: the model is not tested\n";
+        return;
+    }
+    aster::ZenzOptions options;
+    options.modelPath = path;
+    aster::Zenz zenz;
+    std::string error;
+    expect("model-load", zenz.load(options, &error) ? "ok" : error, "ok");
+    // A BOS token on the prompt, which zenz was not trained with, makes this
+    // 宿代を忘れた or worse.
+    const auto found = zenz.convert("しゅくだいをわすれた", {}, 3);
+    expect("model-convert", found.empty() ? "" : found.front().text, "宿題を忘れた");
+    const auto scores = zenz.score("しゅくだいをわすれた", {}, {"宿題を忘れた", "宿代を忘れた"});
+    expect("model-score", scores[0] > -0.5f && scores[0] > scores[1] + 2.0f ? "ok" : "ng", "ok");
+}
 
 void chordTests() {
     using aster::Key;
@@ -3489,6 +3542,8 @@ int main() {
         expect("load", loaded.lookup("はし").front() + loaded.lookup("あ").front(), "橋亜");
         std::filesystem::remove(path);
     }
+    evaluationTests();
+    modelTests();
     historyContextTests();
     addWordTests();
     phraseTests();

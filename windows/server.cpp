@@ -35,7 +35,6 @@ namespace aster::win {
 namespace {
 
 constexpr wchar_t kLogName[] = L"server";
-constexpr char kModelFileName[] = "zenz-v3.1-small.gguf";
 
 std::string findDataFile(const Settings &settings, const char *key, const char *env,
                          const std::string &fileName) {
@@ -121,7 +120,12 @@ private:
     void configure() {
         const Settings settings = Settings::load();
         ZenzOptions options;
-        options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", kModelFileName);
+        for (const char *name : kModelFileNames) {
+            options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", name);
+            if (!options.modelPath.empty()) {
+                break;
+            }
+        }
         options.dictionaryPath =
             findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
         options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");

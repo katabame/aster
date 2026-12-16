@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MODEL_URL: https://huggingface.co/Miwa-Keita/zenz-v3.1-small-gguf/resolve/ddf6e44b2e05ab7ea9a3e31559c5e7948761365c/ggml-model-Q5_K_M.gguf
-  MODEL_PATH: /tmp/aster-model/zenz-v3.1-small.gguf
+  MODEL_URL: https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf
+  MODEL_PATH: /tmp/aster-model/zenz-v3.2-small.gguf
 
 jobs:
   build:
@@ -66,7 +66,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/aster-model
-          key: zenz-v3.1-small-Q5_K_M
+          key: zenz-v3.2-small-Q5_K_M
 
       - name: Download zenz model
         run: |
@@ -181,12 +181,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ env.WIN_MODEL_DIR }}
-          key: zenz-v3.1-small-Q5_K_M-windows
+          key: zenz-v3.2-small-Q5_K_M-windows
 
       - name: Download zenz model
         run: |
           mkdir -p "$WIN_MODEL_DIR"
-          model="$WIN_MODEL_DIR/zenz-v3.1-small.gguf"
+          model="$WIN_MODEL_DIR/zenz-v3.2-small.gguf"
           [ -s "$model" ] || curl -fL --retry 3 -o "$model" "$MODEL_URL"
           ls -l "$model"
           echo "ASTER_MODEL=$(cygpath -w "$model")" >> "$GITHUB_ENV"
