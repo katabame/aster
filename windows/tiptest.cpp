@@ -123,7 +123,14 @@ int main() {
     const auto history = std::filesystem::temp_directory_path() / "aster-tip-test-history.tsv";
     std::filesystem::remove(history);
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
-    SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", L"aster-tip-test-no-words.tsv");
+    // A word to convert again: there may be no other dictionary here to tell
+    // how it is read.
+    const auto words = std::filesystem::temp_directory_path() / "aster-tip-test-words.tsv";
+    {
+        std::ofstream out(words, std::ios::binary);
+        out << "おうと\t嘔吐\t名詞\n";
+    }
+    SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
 
     // Aster starts off in this program (OffApps).
     const auto settings = std::filesystem::temp_directory_path() / "aster-tip-test-config.ini";
@@ -414,6 +421,7 @@ int main() {
     }
     std::filesystem::remove(history);
     std::filesystem::remove(settings);
+    std::filesystem::remove(words);
 
     if (failures == 0) {
         std::cout << "all tests passed\n";

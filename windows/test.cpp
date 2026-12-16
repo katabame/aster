@@ -142,7 +142,7 @@ void serverTests(const std::wstring &server) {
     const auto words = std::filesystem::temp_directory_path() / "aster-win-test-words.tsv";
     {
         std::ofstream out(words, std::ios::binary);
-        out << "ゆみずばし\t弓水橋\t地名\n";
+        out << "ゆみずばし\t弓水橋\t地名\nおうと\t嘔吐\t名詞\n";
     }
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
 
@@ -186,14 +186,14 @@ void serverTests(const std::wstring &server) {
         // How a text is read (by a word of the user's: there may be no other
         // dictionary here).
         {
-            auto ask = request(22, U"弓水橋は");
+            auto ask = request(22, U"嘔吐");
             ask.kind = RequestKind::Reading;
             backend.submit(ask);
             const bool answered = results.waitFor(22, result, 30);
             expect("server-reading", answered &&
                                          result.kind == RequestKind::Reading &&
                                          result.candidates.size() == 1 &&
-                                         result.candidates[0] == "ゆみずばしは",
+                                         result.candidates[0] == "おうと",
                    join(result.candidates));
         }
 
