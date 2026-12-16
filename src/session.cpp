@@ -1520,7 +1520,14 @@ bool Session::canUndo() {
         return false;
     }
     const auto before = host_.textBeforeCaret(toU32(undo_->text).size());
-    return before && *before == undo_->text;
+    // (RichEdit still tells the sign shown while composing where the commit
+    // put a line break.)
+    auto plain = [](const std::string &text) {
+        std::u32string out = toU32(text);
+        std::replace(out.begin(), out.end(), U'⏎', U'\n');
+        return out;
+    };
+    return before && plain(*before) == plain(undo_->text);
 }
 
 // Puts the selected candidate, or else what was just committed as a whole

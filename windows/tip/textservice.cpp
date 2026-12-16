@@ -1096,9 +1096,10 @@ void TextService::eraseBeforeCaret(TfEditCookie ec, ITfContext *context,
     ComPtr<ITfRange> before;
     before.attach(selection.range);
     before->Collapse(ec, TF_ANCHOR_START);
-    // Applications keep the line breaks of a phrase in different ways.
+    // Applications keep the line breaks of a phrase in different ways, and
+    // RichEdit tells the sign that stood for them in the composition.
     ComPtr<ITfRange> range;
-    for (const wchar_t *lineBreak : {L"\r\n", L"\r", L"\n"}) {
+    for (const wchar_t *lineBreak : {L"\r\n", L"\r", L"\n", L"\u23CE"}) {
         std::wstring want;
         for (const wchar_t c : text) {
             want += c == L'\n' ? std::wstring(lineBreak) : std::wstring(1, c);

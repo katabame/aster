@@ -104,9 +104,11 @@ struct FakeHost : aster::SessionHost {
     bool tells = false;
     std::string selected;
     int deletedSelections = 0;
+    bool tellsSigns = false; // ⏎ for line breaks, as RichEdit does
     std::optional<std::string> textBeforeCaret(size_t length) override {
         if (!tells) return std::nullopt;
-        const auto text = aster::toU32(committed);
+        auto text = aster::toU32(committed);
+        if (tellsSigns) std::replace(text.begin(), text.end(), U'\n', U'⏎');
         return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
     }
     void deleteBeforeCaret(const std::string &text) override {
@@ -2160,6 +2162,13 @@ static void phraseTests() {
         session.processKey(add);
         expect("template-add-word", backend.added.empty() ? "-" : backend.added.back().second,
                "{date} 日報{br}以上");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        host.tells = host.tellsSigns = true;
+        session.processKey(undo);
+        expect("template-undo", host.committed + host.view.preeditText(), "2026/12/16 日報⏎以上");
+        host.tells = host.tellsSigns = false;
+        session.processKey(Key::special(S::Return));
     }
     host.committed.clear();
     convert("nippou", {"日報"}, {"{date} 日報{br}以上"});
