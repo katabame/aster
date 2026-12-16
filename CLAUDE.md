@@ -51,6 +51,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
+- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。
 
 ## データ
 
@@ -58,6 +59,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`romaji-azik.tsv`、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
+- リポジトリに入れるデータを足すときは、`CMakeLists.txt` の install と `packaging/windows/build-installer.sh` の一覧にも足します。
 
 ## Windows
 
@@ -68,6 +70,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
 - 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。逆に、古い DLL は新しいサーバーの `Result` を読むので、既存のメッセージに項目を足してはいけません（`protocol-result-bytes` のテストで確かめます）。
 - Wine では `aster-win-test.exe` をサーバーの引数なしで実行します。サーバーのテストも行うには、引数に `aster-server.exe` を渡し、`ASTER_MODEL` と `ASTER_DICTIONARY` でモデルと辞書を指定します（例: `Z:\m\dictionary.tsv`）。テストでは、`ASTER_CONFIG` で別の `config.ini` を読ませることができます。
+- Wine で `aster-test.exe` を実行するときは、ビルドしたときと同じパスにソースを置きます（`ASTER_SOURCE_DIR` から `data/` を読むため。ないと `postal-data` と `azik-load` が失敗します）。
+- `aster-tip-test` の注意: CI の Windows には単語の辞書（`dictionary.tsv`）がないので、辞書の語が必要なテストは、テスト用のユーザー辞書（`ASTER_USER_DICTIONARY`）に語を入れて使います。`data/` のファイルが必要なテストを足すときは、`ci.yml` で `build\data` にコピーします。キーボードは US 配列なので、かな入力のようにキーの位置で決まるものは `keyAt`（スキャンコード）で押します。
 
 ## リポジトリ
 
