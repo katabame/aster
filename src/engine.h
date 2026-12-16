@@ -141,6 +141,10 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> chordInput{
         this, "ChordInput", "Chorded romaji: press the keys of a syllable together (K+O → こ)",
         false};
+    fcitx::Option<std::string> romajiTable{
+        this, "RomajiTable", "Romaji table (empty: standard, azik, or a file)", ""};
+    fcitx::Option<bool> kanaInput{
+        this, "KanaInput", "Type kana by the JIS kana keyboard instead of romaji", false};
     fcitx::Option<bool> showMeanings{this, "ShowMeanings",
                                      "Show the meaning of the selected candidate", true};
     fcitx::Option<bool> discordPresence{

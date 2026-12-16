@@ -8,6 +8,7 @@
 
 #include "common.h"
 #include "discord.h"
+#include "pipe.h"
 #include "pipebackend.h"
 #include "utf8.h"
 
@@ -63,6 +64,25 @@ void settingsTests() {
     expect("settings-false", !s.getBool("EnableEmoji", true));
     expect("settings-true", s.getBool("UseContext", false));
     expect("settings-default", s.getBool("EnableLearning", true));
+
+    // Writing: what is there stays.
+    using Changes = std::map<std::string, std::string>;
+    auto change = [](const char *text, const Changes &changes) {
+        return Settings::change(text, changes);
+    };
+    expect("settings-write-new", change("", {{"A", "1"}}) == "[Aster]\r\nA=1\r\n");
+    expect("settings-write-nothing", change("[Aster]\nx=1\n", {{"y", ""}}) == "[Aster]\nx=1\n");
+    const std::string written =
+        change("\xEF\xBB\xBF; A=0\r\n[Aster]\r\n A = 1\r\nB=2\r\nA=3\r\n\r\n[Other]\r\nA=4",
+               {{"A", "9"}, {"B", ""}, {"C", "東京"}, {"D", ""}});
+    expect("settings-write",
+           written == "\xEF\xBB\xBF; A=0\r\n[Aster]\r\nA=9\r\nC=東京\r\n\r\n[Other]\r\nA=4",
+           written);
+    expect("settings-write-first-line",
+           change("\xEF\xBB\xBF" "A=1\n", {{"A", "2"}}).substr(0, 8) == "\xEF\xBB\xBF" "A=2\r\n");
+    const std::string other = change("[Other]\nA=4", {{"A", "1"}});
+    expect("settings-write-other-section", other == "[Other]\nA=4\r\n[Aster]\r\nA=1\r\n", other);
+    expect("settings-write-read", Settings::parse(other).get("A") == "1");
 
     // On/off keys.
     std::vector<std::string> unknown;
@@ -225,6 +245,27 @@ void serverTests(const std::wstring &server) {
             expect("server-other-not-cancelled", results.waitFor(12, result, 30),
                    "another application's cancel stopped the conversion");
         }
+
+        // All that was learned goes (the settings window asks).
+        backend.record("きしゃ", "喜捨");
+        {
+            PipeConnection settings(connectToServer(2000));
+            // (Another connection: wait until the first was read.)
+            for (int i = 0; i < 100 && std::filesystem::file_size(history) == 0; ++i) {
+                Sleep(50);
+            }
+            protocol::Message message;
+            message.type = protocol::Type::ClearHistory;
+            expect("server-clear-send", settings.send(message));
+        }
+        for (int i = 0; i < 100 && std::filesystem::file_size(history) != 0; ++i) {
+            Sleep(50);
+        }
+        expect("server-clear-file", std::filesystem::file_size(history) == 0);
+        backend.submit(request(13, U"きしゃ"));
+        expect("server-clear", results.waitFor(13, result, 30) && result.learned.empty(),
+               join(result.learned));
+        backend.record("きしゃ", "記者");
 
         // The server goes away: the backend notices, starts it again and the
         // next request is answered.

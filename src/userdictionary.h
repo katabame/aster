@@ -61,4 +61,11 @@ std::string normalizeUserReading(std::string_view reading);
 // Returns how many were added, or -1 when it cannot be written.
 int addUserWords(const std::string &path, const std::vector<UserWord> &words);
 
+// Takes words (their reading and text) out of the file; the other lines stay
+// as they are. Returns how many lines went, or -1 when it cannot be written.
+int removeUserWords(const std::string &path, const std::vector<UserWord> &words);
+// Puts `now` in the place of `old`. False if the file cannot be written, `now`
+// has no reading or text, or it is another word of the file already.
+bool replaceUserWord(const std::string &path, const UserWord &old, const UserWord &now);
+
 } // namespace aster

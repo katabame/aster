@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <ctime>
 #include <optional>
 #include <string>
@@ -39,6 +40,9 @@ struct SessionConfig {
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
+    // Another romaji table (null: the standard one).
+    std::shared_ptr<const RomajiTable> romajiTable;
+    bool kanaInput = false;              // type kana by the JIS kana keyboard
     bool liveConversion = false;         // show the conversion while typing
     bool fullWidthSpace = true;
     Keymap keymap;                       // which key does what while composing
@@ -186,6 +190,8 @@ private:
     size_t shortcodeLength() const;
     void endShortcode();
     void insertChar(char ch);
+    char32_t kanaOf(const Key &key) const;
+    bool typeKey(const Key &key);
     // Replaces the composition with what it was meant to be when the keys
     // were typed one key off to the side (before converting all of it).
     void tryCorrectKeyShift();

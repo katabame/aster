@@ -23,6 +23,8 @@ enum class Type : uint8_t {
                  // before 0.7.0 close the connection on an unknown message)
     Forget = 7,  // client → server: reading, text (servers before 0.8.0 close
                  // the connection; the client connects again)
+    ClearHistory = 8, // client → server (the settings window, which comes
+                      // with the server)
 };
 
 struct Message {

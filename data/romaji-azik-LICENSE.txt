@@ -1,0 +1,8 @@
+romaji-azik.tsv is the romaji table of AZIK, an extension of romaji input
+devised by 木村清 (Kimura Kiyoshi), built by scripts/build-azik.py from
+https://github.com/toriwasa/azik-roman-table, whose author dedicated it to the
+public domain (CC0 1.0 Universal,
+https://creativecommons.org/publicdomain/zero/1.0/).
+
+The specification of AZIK: https://note.com/actbemu/n/n74f1c04c9a2e
+This table is not an official distribution of AZIK.

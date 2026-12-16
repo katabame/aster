@@ -1,0 +1,271 @@
+// aster-settings-test: works the settings window and checks what it writes.
+//
+//   aster-settings-test [directory for screenshots]
+//
+// Needs aster-settings.exe next to it and a desktop. Uses files of its own,
+// not the user's.
+
+#include "common.h"
+#include "settings/ids.h"
+#include "userdictionary.h"
+
+#include <windows.h>
+#include <commctrl.h>
+
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <string>
+
+using namespace aster;
+using namespace aster::win;
+
+namespace {
+
+int failures = 0;
+
+void expect(const std::string &name, const std::string &got, const std::string &want) {
+    if (got != want) {
+        std::cerr << "FAIL " << name << ": got '" << got << "' want '" << want << "'\n";
+        ++failures;
+    } else {
+        std::cout << "ok   " << name << "\n";
+    }
+}
+
+std::string contents(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+void write(const std::filesystem::path &path, const std::string &text) {
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+HWND waitFor(const std::function<HWND()> &find) {
+    for (int i = 0; i < 200; ++i) {
+        if (HWND found = find()) {
+            return found;
+        }
+        Sleep(50);
+    }
+    return nullptr;
+}
+
+HWND windowOf(const wchar_t *type, DWORD process) {
+    for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, type, nullptr)) != nullptr;) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(w, &owner);
+        if (owner == process && IsWindowVisible(w)) {
+            return w;
+        }
+    }
+    return nullptr;
+}
+
+void press(HWND window, int id) { // without waiting (a dialog may open)
+    PostMessageW(window, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED),
+                 reinterpret_cast<LPARAM>(GetDlgItem(window, id)));
+}
+
+void setText(HWND window, int id, const wchar_t *text) {
+    SendMessageW(GetDlgItem(window, id), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+}
+
+// The field with this label (a check box, or what follows its label).
+HWND field(HWND window, const std::wstring &label) {
+    for (int i = 0; i < 100; ++i) {
+        for (const int base : {static_cast<int>(kIdFirstField), static_cast<int>(kIdFirstLabel)}) {
+            HWND control = GetDlgItem(window, base + i);
+            wchar_t text[200] = {};
+            if (control) {
+                SendMessageW(control, WM_GETTEXT, 200, reinterpret_cast<LPARAM>(text));
+            }
+            if (std::wstring(text).rfind(label, 0) == 0) {
+                return GetDlgItem(window, kIdFirstField + i);
+            }
+        }
+    }
+    std::cerr << "FAIL no field " << narrow(label) << "\n";
+    ++failures;
+    return nullptr;
+}
+
+void capture(HWND window, const std::filesystem::path &path) {
+    RECT rc{};
+    GetClientRect(window, &rc);
+    UpdateWindow(window);
+    Sleep(300);
+    HDC screen = GetDC(window);
+    HDC memory = CreateCompatibleDC(screen);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = rc.right;
+    info.bmiHeader.biHeight = -rc.bottom;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    BitBlt(memory, 0, 0, rc.right, rc.bottom, screen, 0, 0, SRCCOPY);
+    GdiFlush();
+    BITMAPFILEHEADER header{};
+    const DWORD size = static_cast<DWORD>(rc.right) * static_cast<DWORD>(rc.bottom) * 4;
+    header.bfType = 0x4D42;
+    header.bfOffBits = sizeof(header) + sizeof(info.bmiHeader);
+    header.bfSize = header.bfOffBits + size;
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(&header), sizeof(header));
+    out.write(reinterpret_cast<const char *>(&info.bmiHeader), sizeof(info.bmiHeader));
+    out.write(static_cast<const char *>(bits), size);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(window, screen);
+}
+
+struct Run {
+    PROCESS_INFORMATION process{};
+    HWND window = nullptr;
+
+    explicit Run(const std::wstring &program) {
+        STARTUPINFOW si{sizeof(si)};
+        std::wstring commandLine = L"\"" + program + L"\"";
+        if (CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0,
+                           nullptr, nullptr, &si, &process)) {
+            window = waitFor([this] { return windowOf(kSettingsClass, process.dwProcessId); });
+        }
+    }
+    // Waits until it has ended (after OK).
+    bool ended() {
+        const bool done = WaitForSingleObject(process.hProcess, 10000) == WAIT_OBJECT_0;
+        if (!done) {
+            TerminateProcess(process.hProcess, 1);
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return done;
+    }
+    // The message box that is open, or the window of a word.
+    HWND dialog(const wchar_t *type = L"#32770") {
+        return waitFor([this, type] { return windowOf(type, process.dwProcessId); });
+    }
+};
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "aster-settings-test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto config = dir / "config.ini", words = dir / "words.tsv", history = dir / "history.tsv";
+    SetEnvironmentVariableW(L"ASTER_INSTANCE",
+                            (L"settingstest" + std::to_wstring(GetCurrentProcessId())).c_str());
+    SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+    write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
+                  "NumCandidates=8\r\nKeyCommit=Return\r\n");
+    write(words, "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\nやめる\t辞める\t抑制単語\n");
+    write(history, "にほんご\t日本語\nきょう\t今日\n");
+
+    const std::wstring program = moduleDirectory(reinterpret_cast<const void *>(&expect)) +
+                                 L"\\aster-settings.exe";
+    {
+        // Nothing changed: the file stays as it is.
+        const std::string before = contents(config);
+        Run run(program);
+        if (!run.window) {
+            std::cerr << "FAIL the settings window did not open\n";
+            return 1;
+        }
+        if (argc > 1) {
+            HWND tabs = GetDlgItem(run.window, kIdTabs);
+            for (int page = 0; page < static_cast<int>(SendMessageW(tabs, TCM_GETITEMCOUNT, 0, 0));
+                 ++page) {
+                SendMessageW(tabs, TCM_SETCURFOCUS, static_cast<WPARAM>(page), 0);
+                capture(run.window, std::filesystem::path(argv[1]) /
+                                        ("settings-" + std::to_string(page) + ".bmp"));
+            }
+        }
+        press(run.window, IDOK);
+        expect("ok-closes", run.ended() ? "y" : "n", "y");
+        expect("unchanged", contents(config), before);
+    }
+    {
+        Run run(program);
+        SendMessageW(field(run.window, L"絵文字を候補に出す"), BM_CLICK, 0, 0);
+        SendMessageW(field(run.window, L"ライブ変換"), BM_CLICK, 0, 0);
+        SendMessageW(field(run.window, L"入力方式"), CB_SETCURSEL, 1, 0);
+        SendMessageW(field(run.window, L"ローマ字表"), WM_SETTEXT, 0,
+                     reinterpret_cast<LPARAM>(L"AZIK"));
+        // A number out of range is told about, and nothing is written.
+        HWND number = field(run.window, L"モデルが出す候補の数");
+        SendMessageW(number, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"99"));
+        const std::string before = contents(config);
+        press(run.window, kIdApply);
+        HWND box = run.dialog();
+        expect("out-of-range", box ? "told" : "", "told");
+        if (box) {
+            press(box, IDOK);
+            PostMessageW(box, WM_CLOSE, 0, 0);
+        }
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        expect("out-of-range-unchanged", contents(config), before);
+        SendMessageW(number, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"5"));
+        // The key of an action (the fourth row: 変換).
+        LVITEMW state{};
+        state.stateMask = state.state = LVIS_SELECTED | LVIS_FOCUSED;
+        void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(state), MEM_COMMIT,
+                                      PAGE_READWRITE);
+        WriteProcessMemory(run.process.hProcess, remote, &state, sizeof(state), nullptr);
+        SendMessageW(GetDlgItem(run.window, kIdKeyList), LVM_SETITEMSTATE, 3,
+                     reinterpret_cast<LPARAM>(remote));
+        setText(run.window, kIdKeyEdit, L"space Control+k");
+        // (Not assigned by its button: OK takes it too.)
+        press(run.window, IDOK);
+        expect("save-closes", run.ended() ? "y" : "n", "y");
+        expect("saved", contents(config),
+               "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\n"
+               "NumCandidates=5\r\nKeyCommit=Return\r\nKanaInput=true\r\n"
+               "KeyConvert=space Control+k\r\nLiveConversion=true\r\nRomajiTable=azik\r\n");
+    }
+    {
+        // The user's words: a new one; then the learned history goes.
+        Run run(program);
+        press(run.window, kIdWordAdd);
+        HWND word = run.dialog(kWordClass);
+        expect("word-window", word ? "y" : "n", "y");
+        setText(word, kIdReading, L"カタバメ");
+        setText(word, kIdText, L"片喰");
+        setText(word, kIdComment, L"花");
+        if (argc > 1) {
+            capture(word, std::filesystem::path(argv[1]) / "settings-word.bmp");
+        }
+        press(word, IDOK);
+        waitFor([&] { return IsWindow(word) ? nullptr : run.window; });
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        Sleep(300);
+        expect("word-added", contents(words),
+               "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\n"
+               "やめる\t辞める\t抑制単語\nかたばめ\t片喰\t名詞\t花\n");
+        press(run.window, kIdClearHistory);
+        HWND box = run.dialog();
+        if (box) {
+            press(box, IDOK);
+        }
+        waitFor([&] {
+            return contents(history).empty() ? run.window : nullptr;
+        });
+        expect("history-cleared", contents(history), "");
+        press(run.window, IDCANCEL);
+        expect("cancel-closes", run.ended() ? "y" : "n", "y");
+    }
+    std::filesystem::remove_all(dir);
+    if (failures == 0) {
+        std::cout << "all tests passed\n";
+    }
+    return failures == 0 ? 0 : 1;
+}

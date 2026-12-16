@@ -405,6 +405,29 @@ int main() {
         }
     }
 
+    // config.ini changed (the settings window): read again when the text box
+    // gets the focus. Kana input goes by the key.
+    {
+        auto refocus = [&](const char *config) {
+            std::ofstream(settings, std::ios::binary) << config;
+            SetFocus(window);
+            pump(200);
+            SetFocus(edit);
+            pump(300);
+            clear(edit);
+        };
+        refocus("[Aster]\r\nKanaInput=true\r\n");
+        typist.type("t");
+        typist.key(VK_OEM_3); // @ on a JIS keyboard: ゛
+        typist.type("3");
+        typist.key(VK_RETURN);
+        check("settings: kana input", edit, L"があ", 5000);
+        refocus("[Aster]\r\nRomajiTable=azik\r\n");
+        typist.type("kzji");
+        typist.key(VK_RETURN);
+        check("settings: romaji table", edit, L"かんじ", 5000);
+    }
+
     keystrokes->Release();
     threadMgr->Deactivate();
     threadMgr->Release();

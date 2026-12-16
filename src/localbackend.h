@@ -40,6 +40,8 @@ public:
     void preload() override;
     void record(const std::string &reading, const std::string &text) override;
     void forget(const std::string &reading, const std::string &text) override;
+    // Forgets all that was learned.
+    void clearHistory();
     void noteUsage(size_t characters, size_t conversions) override;
     // Where noteUsage goes (set before use).
     void setUsageCallback(UsageCallback onUsage) { onUsage_ = std::move(onUsage); }

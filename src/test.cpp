@@ -7,6 +7,7 @@
 #include "kana.h"
 #include "kanjireadings.h"
 #include "keymap.h"
+#include "kanalayout.h"
 #include "chord.h"
 #include "keyshift.h"
 #include "latin.h"
@@ -1384,6 +1385,44 @@ void userDictionaryTests() {
                "Aster,a b,");
     }
     {
+        // Editing: the other lines stay as they are.
+        const std::string file = path + ".edit";
+        auto write = [&file](const std::string &text) {
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        auto readEdited = [&file] {
+            std::ifstream in(file, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+        };
+        write("# 私の辞書\nアスタ\tAster\t人名\tx\ty\nいぬ\t犬\r\nあすた\tAster\n"
+              "いぬ\t戌\nねこ\t猫\t抑制単語\n");
+        expect("userdict-replace",
+               aster::replaceUserWord(file, {"あすた", "Aster", "", ""},
+                                      {"あすたー", "ASTER", "組織", ""}) ? "y" : "n", "y");
+        expect("userdict-replaced", readEdited(),
+               "# 私の辞書\nあすたー\tASTER\t組織\nいぬ\t犬\r\nいぬ\t戌\nねこ\t猫\t抑制単語\n");
+        expect("userdict-replace-duplicate",
+               aster::replaceUserWord(file, {"いぬ", "戌", "", ""}, {"いぬ", "犬", "", ""}) ? "y" : "n",
+               "n");
+        expect("userdict-replace-empty",
+               aster::replaceUserWord(file, {"いぬ", "戌", "", ""}, {"いぬ", " ", "", ""}) ? "y" : "n",
+               "n");
+        expect("userdict-remove",
+               std::to_string(aster::removeUserWords(
+                   file, {{"いぬ", "犬", "", ""}, {"ねこ", "猫", "", ""}, {"とり", "鳥", "", ""}})),
+               "1");
+        expect("userdict-removed", readEdited(),
+               "# 私の辞書\nあすたー\tASTER\t組織\nいぬ\t戌\nねこ\t猫\t抑制単語\n");
+        // A file that cannot be read is left alone.
+        write("\x82\xA0\t\x82\xA0\n");
+        expect("userdict-not-utf8",
+               std::to_string(aster::removeUserWords(file, {{"あ", "あ", "", ""}})) + "/" +
+                   std::to_string(aster::addUserWords(file, {{"あ", "亜", "", ""}})) + "/" +
+                   (readEdited() == "\x82\xA0\t\x82\xA0\n" ? "same" : "changed"),
+               "-1/-1/same");
+    }
+    {
         // Without a model: the words of the reading, and a changed file.
         std::mutex mutex;
         std::condition_variable arrived;
@@ -1422,6 +1461,9 @@ void userDictionaryTests() {
         expect("userdict-backend-reload", convert(4, U"あすた", K::Conversion, true),
                "明日他,/Aster,ASTER,");
         backend.forget("あすた", "明日他");
+        backend.record("あすた", "明日太");
+        backend.clearHistory();
+        expect("history-clear", convert(7, U"あすた", K::Conversion, true), "/Aster,ASTER,");
         expect("history-forget", convert(5, U"あすた", K::Conversion, true), "/Aster,ASTER,");
         fs::remove(path);
         expect("userdict-backend-removed", convert(6, U"あすた", K::Conversion, true), "/");
@@ -2284,6 +2326,12 @@ void protocolTests() {
     pr::Message m;
     const std::string frame = pr::encode(result);
     const std::string payload = frame.substr(4);
+    {
+        pr::Message clear, got;
+        clear.type = pr::Type::ClearHistory;
+        expect("protocol-clear", pr::decode(pr::encode(clear).substr(4), got) &&
+                                         got.type == pr::Type::ClearHistory ? "y" : "n", "y");
+    }
     expect("protocol-truncated", pr::decode(payload.substr(0, payload.size() - 1), m) ? "ok" : "ng",
            "ng");
     expect("protocol-trailing", pr::decode(payload + "x", m) ? "ok" : "ng", "ng");
@@ -2297,6 +2345,164 @@ void protocolTests() {
     bool error = false;
     big.next(out, error);
     expect("protocol-frame-limit", error ? "error" : "ok", "error");
+}
+
+// Other romaji tables: additions to the standard one, and whole ones.
+static void romajiTableTests() {
+    auto type = [](const std::shared_ptr<const aster::RomajiTable> &table, const std::string &keys) {
+        aster::Composer c;
+        c.setTable(table);
+        for (char ch : keys) c.insert(ch);
+        return aster::toU8(c.kana());
+    };
+    const auto added = aster::RomajiTable::parse("\xEF\xBB\xBF# a comment\r\n"
+                                                 "kq\tかい\r\nvu\tヴ\r\nwtt\tっ\twt\r\n");
+    expect("table-added", type(added, "kqsha"), "かいしゃ");
+    expect("table-added-implicit", type(added, "kakkonnkan"), "かっこんかん");
+    expect("table-vu", type(added, "vu"), "ゔ");
+    expect("table-next", type(added, "wtt"), "っwt");
+    // Nothing to read, rules that cannot be, and rules that would not end.
+    expect("table-empty", aster::RomajiTable::parse("# nothing\n") ? "y" : "n", "n");
+    expect("table-endless", aster::RomajiTable::parse("a\tあ\ta\n") ? "y" : "n", "n");
+    expect("table-not-utf8", aster::RomajiTable::parse("a\t\x82\xA0\n") ? "y" : "n", "n");
+    expect("table-missing", aster::RomajiTable::load("/nonexistent") ? "y" : "n", "n");
+
+    // A whole table (Mozc's format): only its own rules.
+    const auto whole = aster::RomajiTable::parse(
+        "a\tあ\ni\tい\nu\tう\ne\tえ\no\tお\nka\tか\nkk\tっ\tk\nn\tん\nna\tな\nsh\tすう\n");
+    expect("table-whole", type(whole, "kakkasha"), "かっかすうあ");
+    expect("table-whole-n", type(whole, "nkana"), "んかな");
+    expect("table-whole-n-end", type(whole, "kan"), "かん");
+    expect("table-whole-no-implicit", type(whole, "ssha"), "sすうあ");
+
+    const auto azik =
+        aster::RomajiTable::load(std::string(ASTER_SOURCE_DIR) + "/data/romaji-azik.tsv");
+    expect("azik-load", azik ? "y" : "n", "y");
+    if (!azik) {
+        return;
+    }
+    expect("azik-sentence", type(azik, "nihlgonyhryoku"), "にほんごにゅうりょく");
+    expect("azik-hatsuon", type(azik, "kzjiheqkz"), "かんじへんかん");
+    expect("azik-vowels", type(azik, "kpkpsw"), "こうこうせい");
+    expect("azik-special", type(azik, "srmsds"), "するますです");
+    expect("azik-sokuon", type(azik, "ga;kp"), "がっこう");
+    expect("azik-double", type(azik, "agga"), "あっが");
+    expect("azik-colon", type(azik, "ra:men"), "らーめん");
+    expect("azik-wait", type(azik, "lwa"), "ゎ");
+
+    using aster::Key;
+    using S = Key::Sym;
+    aster::SessionConfig config;
+    config.romajiTable = azik;
+    config.chordInput = true; // only with the standard table
+    FakeBackend backend;
+    FakeHost host;
+    aster::Session session(backend, host, config);
+    for (char ch : std::string("ra:mq")) session.processKey(Key::character(ch));
+    expect("azik-session", host.view.preeditText(), "らーまい");
+    // The correction of shifted hands is for the standard table.
+    session.processKey(Key::special(S::Escape));
+    for (char ch : std::string("lupijs")) session.processKey(Key::character(ch));
+    const std::string typed = host.view.preeditText();
+    session.processKey(Key::special(S::Space));
+    expect("azik-no-key-shift", backend.submitted.empty()
+                                    ? "" : aster::toU8(backend.submitted.back().kana), typed);
+}
+
+static void kanaInputTests() {
+    using aster::Key;
+    using S = Key::Sym;
+    aster::SessionConfig config;
+    config.kanaInput = true;
+    FakeBackend backend;
+    FakeHost host;
+    aster::Session session(backend, host, config);
+    auto press = [&](unsigned code, char ch, bool shift = false) {
+        Key key = Key::character(ch, shift);
+        key.code = code;
+        if (ch == 0) {
+            key.sym = S::Other;
+        }
+        return session.processKey(key);
+    };
+    auto escape = [&] { session.processKey(Key::special(S::Escape)); };
+
+    // か゛っこう, with the marks joining the kana before.
+    press(20, 't');
+    press(26, '@');
+    press(44, 'Z', true);
+    press(48, 'b');
+    press(5, '4');
+    expect("kana-type", host.view.preeditText(), "がっこう");
+    escape();
+    // ろ and ー type the same character; Shift+0 types none.
+    press(89, '\\');
+    press(124, '\\');
+    press(11, 0, true);
+    expect("kana-keys", host.view.preeditText(), "ろーを");
+    escape();
+    expect("kana-first-no-character", press(11, 0, true) ? "y" : "n", "y");
+    escape();
+    press(33, 'f');
+    press(27, '[');
+    press(27, '[');
+    expect("kana-half-voiced", host.view.preeditText(), "ぱ゜");
+    escape();
+    // Caps Lock changes the character, not the key; a US layout neither.
+    press(30, 'A');
+    press(26, '[');
+    expect("kana-caps", host.view.preeditText(), "ぢ");
+    escape();
+    // Without key codes, by the characters of a JIS keyboard.
+    for (char ch : std::string("3$\\|")) session.processKey(Key::character(ch));
+    expect("kana-characters", host.view.preeditText(), "あぅろー");
+    // The keypad types digits.
+    press(0x100, '1');
+    expect("kana-keypad", host.view.preeditText(), "あぅろー1");
+    escape();
+    // Not ours: shortcuts, and keys without a character or a kana.
+    Key shortcut = Key::character('c');
+    shortcut.ctrl = true;
+    shortcut.code = 46;
+    expect("kana-shortcut", session.wantsKey(shortcut) ? "y" : "n", "n");
+    expect("kana-other", press(99, 0) ? "y" : "n", "n");
+
+    // While converting, the digits of the main keys type; the keypad's choose.
+    auto convert = [&] {
+        press(4, '3');
+        session.processKey(Key::special(S::Space));
+        aster::ConversionResult result;
+        result.id = backend.submitted.back().id;
+        result.kana = backend.submitted.back().kana;
+        result.length = result.kana.size();
+        result.candidates = {"亜", "阿", "吾"};
+        result.modelAvailable = true;
+        session.onResult(result);
+        host.committed.clear();
+    };
+    convert();
+    press(3, '2');
+    expect("kana-digit-types", host.committed + "/" + host.view.preeditText(), "亜/ふ");
+    escape();
+    convert();
+    press(0x100, '2');
+    expect("kana-keypad-chooses", host.committed + "/" + host.view.preeditText(), "阿/");
+
+    // The layout: every key once, and each mark where it belongs.
+    expect("kana-marks", aster::toU8(std::u32string{aster::addVoicedMark(U'う', U'゛'),
+                                                    aster::addVoicedMark(U'は', U'゛'),
+                                                    aster::addVoicedMark(U'ほ', U'゜')}),
+           "ゔばぽ");
+    expect("kana-no-mark", aster::addVoicedMark(U'あ', U'゛') || aster::addVoicedMark(U'か', U'゜')
+                               ? "y" : "n", "n");
+    std::u32string all;
+    for (unsigned code = 0; code < 256; ++code) {
+        if (const char32_t kana = aster::kanaOfKey(code, false)) {
+            expect("kana-layout-once", all.find(kana) == std::u32string::npos ? "y" : "n", "y");
+            all += kana;
+        }
+    }
+    expect("kana-layout", std::to_string(all.size()), "48");
 }
 
 int main() {
@@ -2348,6 +2554,9 @@ int main() {
         c.clear();
         expect("alpha-reset", c.alphaMode() ? "on" : "off", "off");
     }
+
+    romajiTableTests();
+    kanaInputTests();
 
     expect("kata", aster::toU8(aster::hiraganaToKatakana(U"きょうはいいてんき")), "キョウハイイテンキ");
     expect("half", aster::toU8(aster::toHalfWidth(U"がっこう")), "ｶﾞｯｺｳ");

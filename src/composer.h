@@ -1,6 +1,10 @@
 #pragma once
 
+#include "romaji.h"
+
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace aster {
 
@@ -9,6 +13,10 @@ class Composer {
 public:
     // Inserts a typed ASCII character.
     void insert(char c);
+    // Inserts a kana typed with a kana keyboard: ゛ and ゜ join the kana before.
+    void insertKana(char32_t kana);
+    // The romaji table (null: the standard one), for what is typed from now.
+    void setTable(std::shared_ptr<const RomajiTable> table) { table_ = std::move(table); }
     // Inserts text verbatim (no romaji conversion).
     void insertLiteral(std::u32string_view text);
     // Replaces the `n` characters left of the caret with `text`.
@@ -42,6 +50,9 @@ public:
     void eraseFront(size_t n);
 
 private:
+    const RomajiTable &table() const { return table_ ? *table_ : RomajiTable::standard(); }
+
+    std::shared_ptr<const RomajiTable> table_;
     std::u32string kana_;
     size_t cursor_ = 0;
     std::string pending_;

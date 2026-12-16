@@ -195,14 +195,114 @@ Settings Settings::parse(std::string_view text) {
     return settings;
 }
 
-Settings Settings::load() {
-    std::wstring path = roamingDirectory() + L"\\config.ini";
-    wchar_t other[MAX_PATH] = {}; // for tests
-    if (const DWORD n = GetEnvironmentVariableW(L"ASTER_CONFIG", other, MAX_PATH);
-        n > 0 && n < MAX_PATH) {
-        path = other;
+// The file the environment variable names, or else `name` of the user's.
+static std::wstring userFile(const wchar_t *variable, const wchar_t *name) {
+    wchar_t other[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(variable, other, MAX_PATH);
+    return n > 0 && n < MAX_PATH ? std::wstring(other) : roamingDirectory() + L"\\" + name;
+}
+
+std::wstring historyPath() { return userFile(L"ASTER_HISTORY", L"history.tsv"); }
+
+std::wstring userDictionaryPath() {
+    return userFile(L"ASTER_USER_DICTIONARY", L"user-dictionary.tsv");
+}
+
+std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }
+
+std::string Settings::change(std::string_view text,
+                             const std::map<std::string, std::string> &changes) {
+    auto todo = changes;
+    std::string out;
+    size_t end = std::string::npos; // after the last line of the section [Aster]
+    bool inSection = true;          // as parse() has it
+    bool named = false;
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        const size_t length = newline == std::string_view::npos ? text.size() : newline + 1;
+        std::string_view raw = text.substr(0, length);
+        text.remove_prefix(length);
+        std::string_view content = raw;
+        if (out.empty() && content.substr(0, 3) == "\xEF\xBB\xBF") {
+            content.remove_prefix(3);
+        }
+        std::string line = trim(content.substr(0, content.find('\n')));
+        if (!line.empty() && line.front() == '[') {
+            std::string name = trim(std::string_view(line).substr(1, line.find(']') - 1));
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            inSection = name == "aster";
+            named = named || inSection;
+        } else if (const auto eq = line.find('=');
+                   inSection && !line.empty() && line[0] != ';' && line[0] != '#' &&
+                   eq != std::string::npos) {
+            const std::string key = trim(std::string_view(line).substr(0, eq));
+            if (const auto it = changes.find(key); it != changes.end()) {
+                out += raw.substr(0, raw.size() - content.size()); // the byte order mark
+                if (const auto first = todo.find(key); first != todo.end()) {
+                    if (!it->second.empty()) {
+                        out += key + "=" + it->second + "\r\n";
+                        end = out.size();
+                    }
+                    todo.erase(first);
+                }
+                continue; // (a setting given twice is written once)
+            }
+        }
+        out += raw;
+        if (inSection && !line.empty()) {
+            if (out.back() != '\n') {
+                out += "\r\n";
+            }
+            end = out.size();
+        }
     }
-    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    std::string added;
+    for (const auto &[key, value] : todo) {
+        if (!value.empty()) {
+            added += key + "=" + value + "\r\n";
+        }
+    }
+    if (added.empty()) {
+        return out;
+    }
+    if (named) {
+        return out.insert(end, added);
+    }
+    if (!out.empty() && out.back() != '\n') {
+        out += "\r\n";
+    }
+    return out + "[Aster]\r\n" + added;
+}
+
+bool Settings::save(const std::map<std::string, std::string> &changes) {
+    const std::filesystem::path target(path());
+    std::error_code ec;
+    std::string text;
+    if (std::filesystem::exists(target, ec)) {
+        std::ifstream in(target, std::ios::binary);
+        if (!in) {
+            return false; // do not lose what is there
+        }
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    text = change(text, changes);
+    std::filesystem::create_directories(target.parent_path(), ec);
+    std::filesystem::path tmp = target;
+    tmp += L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())) ||
+            !out.flush()) {
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, target, ec);
+    return !ec;
+}
+
+Settings Settings::load() {
+    std::ifstream in(std::filesystem::path(path()), std::ios::binary);
     if (!in) {
         return {};
     }

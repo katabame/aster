@@ -1,0 +1,38 @@
+#pragma once
+
+// Controls of the settings window (its test works them by these numbers).
+
+namespace aster::win {
+
+constexpr wchar_t kSettingsClass[] = L"AsterSettings";
+constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
+
+enum SettingsControl : int {
+    // (IDOK and IDCANCEL are 1 and 2.)
+    kIdTabs = 100,
+    kIdApply,
+    kIdKeyList,
+    kIdKeyEdit,
+    kIdKeySet,
+    kIdKeyDefault,
+    kIdBrowseRomaji,
+    kIdWordList,
+    kIdWordAdd,
+    kIdWordEdit,
+    kIdWordRemove,
+    kIdWordImport,
+    kIdWordStatus,
+    kIdClearHistory,
+    kIdHistoryStatus,
+    kIdOpenFolder,
+    // The window of one word.
+    kIdReading = 200,
+    kIdText,
+    kIdPos,
+    kIdComment,
+    // The settings, in the order of kFields (main.cpp).
+    kIdFirstField = 1000,
+    kIdFirstLabel = 2000,
+};
+
+} // namespace aster::win

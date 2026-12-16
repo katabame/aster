@@ -1,0 +1,1046 @@
+// aster-settings: the settings window.
+//
+// Writes config.ini and the user's dictionary. The text service reads
+// config.ini again when it gets the focus; the server when told to.
+
+#include "common.h"
+#include "ids.h"
+#include "keymap.h"
+#include "pipe.h"
+#include "romaji.h"
+#include "resource.h"
+#include "update.h"
+#include "userdictionary.h"
+#include "utf8.h"
+
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace aster::win {
+namespace {
+
+enum Page { kInput, kConversion, kKeys, kWords, kLearning, kOther, kPageCount };
+constexpr const wchar_t *kPageNames[kPageCount] = {L"入力",         L"変換", L"キー",
+                                                   L"ユーザー辞書", L"学習", L"その他"};
+
+enum class Kind { Check, Number, Text, KanaInput, RomajiTable };
+
+struct Field {
+    Page page;
+    Kind kind;
+    const char *key;
+    const wchar_t *label;
+    const char *fallback; // the default, as it is written in config.ini
+    int min = 0;
+    int max = 0;
+};
+
+constexpr Field kFields[] = {
+    {kInput, Kind::KanaInput, "KanaInput", L"入力方式", "false"},
+    {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
+    {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
+    {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
+    {kInput, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
+    {kInput, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
+    {kInput, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
+    {kInput, Kind::Check, "EnableEnglishCompletion", L"英単語を補完する（Shift+英字で始めた語）", "true"},
+    {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
+    {kInput, Kind::Check, "FullWidthSpace", L"Space で全角の空白を入れる", "true"},
+    {kInput, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
+
+    {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
+    {kConversion, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
+    {kConversion, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},
+    {kConversion, Kind::Check, "EnableSymbols", L"記号と顔文字を候補に出す", "true"},
+    {kConversion, Kind::Check, "EnableSingleKanji", L"単漢字と旧字体を候補に出す", "true"},
+    {kConversion, Kind::Check, "EnableDateTime", L"日付と時刻を候補に出す（きょう → 2026/12/16）", "true"},
+    {kConversion, Kind::Check, "EnableCalculator", L"計算の結果と数字の書き方を候補に出す（12*3= → 36）", "true"},
+    {kConversion, Kind::Check, "EnablePostalCode", L"郵便番号の住所を候補に出す", "true"},
+    {kConversion, Kind::Number, "NumCandidates", L"モデルが出す候補の数", "6", 1, 16},
+    {kConversion, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 9},
+    {kConversion, Kind::Number, "BeamWidth", L"探索の幅（大きいほど遅い）", "6", 1, 16},
+    {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
+    {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
+
+    {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
+    {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
+
+    {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
+    {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
+    {kOther, Kind::Check, "DiscordAlways", L"入力していないときも Discord に表示する", "false"},
+    {kOther, Kind::Text, "DiscordClientId", L"Discord の Application ID（空なら Aster のもの）", ""},
+};
+constexpr int kFieldCount = static_cast<int>(std::size(kFields));
+
+constexpr const wchar_t *kRomajiStandard = L"標準";
+constexpr const wchar_t *kRomajiAzik = L"AZIK";
+
+struct KeyRow {
+    std::string key; // in config.ini
+    std::string fallback;
+    std::wstring label;
+    std::string value; // "" : the default
+    bool hotkey = false; // turns the input method on or off
+};
+
+const wchar_t *keyLabel(KeyAction action) {
+    switch (action) {
+    case KeyAction::Convert: return L"変換";
+    case KeyAction::Predict: return L"予測候補・補完候補を選ぶ";
+    case KeyAction::Commit: return L"確定";
+    case KeyAction::Cancel: return L"取り消し";
+    case KeyAction::Backspace: return L"左の文字を削除";
+    case KeyAction::Delete: return L"右の文字を削除";
+    case KeyAction::Left: return L"カーソルを左へ";
+    case KeyAction::Right: return L"カーソルを右へ";
+    case KeyAction::Home: return L"カーソルを先頭へ";
+    case KeyAction::End: return L"カーソルを末尾へ";
+    case KeyAction::NextCandidate: return L"次の候補";
+    case KeyAction::PrevCandidate: return L"前の候補";
+    case KeyAction::NextPage: return L"次のページ";
+    case KeyAction::PrevPage: return L"前のページ";
+    case KeyAction::Shrink: return L"変換範囲を縮める";
+    case KeyAction::Expand: return L"変換範囲を伸ばす";
+    case KeyAction::Hiragana: return L"ひらがなにする";
+    case KeyAction::Katakana: return L"カタカナにする";
+    case KeyAction::HalfKatakana: return L"半角カナにする";
+    case KeyAction::FullAlpha: return L"全角英数にする";
+    case KeyAction::Forget: return L"選んでいる候補の学習を削除";
+    case KeyAction::PauseLearning: return L"学習を止める / 再開する";
+    case KeyAction::UndoCommit: return L"確定を取り消す";
+    case KeyAction::Reconvert: return L"選択した文字列を再変換";
+    }
+    return L"";
+}
+
+std::wstring windowText(HWND hwnd) {
+    std::wstring text(static_cast<size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
+    text.resize(static_cast<size_t>(
+        GetWindowTextW(hwnd, text.data(), static_cast<int>(text.size()))));
+    return text;
+}
+
+std::string trimmed(const std::wstring &text) {
+    const auto begin = text.find_first_not_of(L" \t\r\n　");
+    if (begin == std::wstring::npos) {
+        return {};
+    }
+    std::string out = narrow(text.substr(begin, text.find_last_not_of(L" \t\r\n　") - begin + 1));
+    std::replace_if(out.begin(), out.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
+    return out;
+}
+
+// Tells the running server (none running: there is nothing to tell).
+bool tellServer(protocol::Type type) {
+    const HANDLE pipe = connectToServer(1000);
+    if (!pipe) {
+        return false;
+    }
+    PipeConnection connection(pipe);
+    protocol::Message message;
+    message.type = type;
+    return connection.send(message);
+}
+
+// The window of one word, modal.
+class WordWindow {
+public:
+    // False: cancelled.
+    static bool ask(HWND owner, HFONT font, int dpi, UserWord &word, bool add) {
+        WordWindow w(font, dpi, word);
+        return w.run(owner, add);
+    }
+
+private:
+    WordWindow(HFONT font, int dpi, UserWord &word) : font_(font), dpi_(dpi), word_(word) {}
+
+    int px(int n) const { return MulDiv(n, dpi_, 96); }
+
+    HWND control(const wchar_t *type, const std::wstring &text, DWORD style, int x, int y, int w,
+                 int h, int id) {
+        const bool edit = lstrcmpW(type, L"EDIT") == 0;
+        HWND hwnd = CreateWindowExW(edit ? WS_EX_CLIENTEDGE : 0, type, text.c_str(),
+                                    WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h),
+                                    hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                    GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        return hwnd;
+    }
+
+    bool run(HWND owner, bool add) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.lpszClassName = kWordClass;
+        RegisterClassExW(&wc);
+        RECT rc{0, 0, px(380), px(190)};
+        constexpr DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+        AdjustWindowRectEx(&rc, style, FALSE, WS_EX_DLGMODALFRAME);
+        RECT over{};
+        GetWindowRect(owner, &over);
+        hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, kWordClass,
+                                add ? L"単語の追加" : L"単語の編集", style, over.left + px(60),
+                                over.top + px(90), rc.right - rc.left, rc.bottom - rc.top, owner,
+                                nullptr, wc.hInstance, this);
+        if (!hwnd_) {
+            return false;
+        }
+        control(L"STATIC", L"読み(&R)", 0, 12, 16, 70, 20, -1);
+        HWND reading = control(L"EDIT", widen(word_.reading), WS_TABSTOP | ES_AUTOHSCROLL, 90, 12,
+                               276, 24, kIdReading);
+        control(L"STATIC", L"語(&W)", 0, 12, 48, 70, 20, -1);
+        control(L"EDIT", widen(word_.text), WS_TABSTOP | ES_AUTOHSCROLL, 90, 44, 276, 24, kIdText);
+        control(L"STATIC", L"品詞(&P)", 0, 12, 80, 70, 20, -1);
+        HWND pos = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 90, 76,
+                           276, 300, kIdPos);
+        std::vector<std::wstring> names = {L"名詞",     L"固有名詞", L"人名",     L"姓",
+                                           L"名",       L"組織",     L"地名",     L"名詞サ変",
+                                           L"名詞形動", L"副詞",     L"数",       L"短縮よみ",
+                                           L"記号",     L"顔文字",   L"サジェストのみ"};
+        const std::wstring current = word_.pos.empty() ? L"名詞" : widen(word_.pos);
+        if (std::find(names.begin(), names.end(), current) == names.end()) {
+            names.push_back(current);
+        }
+        for (const auto &name : names) {
+            SendMessageW(pos, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        }
+        SendMessageW(pos, CB_SETCURSEL,
+                     static_cast<WPARAM>(std::find(names.begin(), names.end(), current) -
+                                         names.begin()),
+                     0);
+        control(L"STATIC", L"コメント(&C)", 0, 12, 112, 76, 20, -1);
+        control(L"EDIT", widen(word_.comment), WS_TABSTOP | ES_AUTOHSCROLL, 90, 108, 276, 24,
+                kIdComment);
+        control(L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 182, 150, 88, 28, IDOK);
+        control(L"BUTTON", L"キャンセル", WS_TABSTOP, 278, 150, 88, 28, IDCANCEL);
+
+        EnableWindow(owner, FALSE);
+        ShowWindow(hwnd_, SW_SHOW);
+        SetFocus(reading);
+        MSG msg;
+        while (!done_) {
+            const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+            if (got <= 0) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+                break;
+            }
+            if (!IsDialogMessageW(hwnd_, &msg)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        EnableWindow(owner, TRUE);
+        DestroyWindow(hwnd_);
+        SetForegroundWindow(owner);
+        return accepted_;
+    }
+
+    void accept() {
+        const std::string reading =
+            normalizeUserReading(trimmed(windowText(GetDlgItem(hwnd_, kIdReading))));
+        const std::string text = trimmed(windowText(GetDlgItem(hwnd_, kIdText)));
+        if (reading.empty() || text.empty() || reading[0] == '!' || reading[0] == '#') {
+            MessageBoxW(hwnd_, L"読みと語を入力してください。", L"Aster の設定",
+                        MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        word_ = {reading, text, narrow(windowText(GetDlgItem(hwnd_, kIdPos))),
+                 trimmed(windowText(GetDlgItem(hwnd_, kIdComment)))};
+        accepted_ = done_ = true;
+    }
+
+    static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_NCCREATE) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                              reinterpret_cast<LONG_PTR>(
+                                  reinterpret_cast<CREATESTRUCTW *>(lParam)->lpCreateParams));
+        }
+        auto *self = reinterpret_cast<WordWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self && message == WM_COMMAND && LOWORD(wParam) == IDOK) {
+            self->accept();
+            return 0;
+        }
+        if (self && (message == WM_CLOSE ||
+                     (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL))) {
+            self->done_ = true;
+            return 0;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    HFONT font_;
+    int dpi_;
+    UserWord &word_;
+    HWND hwnd_ = nullptr;
+    bool done_ = false;
+    bool accepted_ = false;
+};
+
+class SettingsWindow {
+public:
+    bool create() {
+        HDC screen = GetDC(nullptr);
+        dpi_ = GetDeviceCaps(screen, LOGPIXELSY);
+        ReleaseDC(nullptr, screen);
+        NONCLIENTMETRICSW metrics{};
+        metrics.cbSize = sizeof(metrics);
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+        font_ = CreateFontIndirectW(&metrics.lfMessageFont);
+
+        const HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = instance;
+        wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_ASTER));
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.lpszClassName = kSettingsClass;
+        RegisterClassExW(&wc);
+        RECT rc{0, 0, px(kWidth), px(kHeight)};
+        constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        AdjustWindowRect(&rc, style, FALSE);
+        hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSettingsClass, L"Aster の設定", style,
+                                CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
+                                rc.bottom - rc.top, nullptr, nullptr, instance, this);
+        if (!hwnd_) {
+            return false;
+        }
+        createControls();
+        load();
+        loadWords();
+        showHistory();
+        showPage(0);
+        ShowWindow(hwnd_, SW_SHOWDEFAULT);
+        return true;
+    }
+
+    ~SettingsWindow() { DeleteObject(font_); }
+
+    HWND hwnd() const { return hwnd_; }
+
+private:
+    static constexpr int kWidth = 640;
+    static constexpr int kHeight = 560;
+    static constexpr int kLeft = 28;
+    static constexpr int kTop = 56;
+    static constexpr int kInner = 584;
+
+    int px(int n) const { return MulDiv(n, dpi_, 96); }
+
+    HWND add(int page, const wchar_t *type, const std::wstring &text, DWORD style, int x, int y,
+             int w, int h, int id) {
+        const bool sunken = lstrcmpW(type, L"EDIT") == 0 || lstrcmpW(type, WC_LISTVIEWW) == 0;
+        HWND hwnd = CreateWindowExW(sunken ? WS_EX_CLIENTEDGE : 0, type, text.c_str(),
+                                    WS_CHILD | style | (page < 0 ? WS_VISIBLE : 0), px(x), px(y),
+                                    px(w), px(h), hwnd_,
+                                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                    GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        if (page >= 0) {
+            pages_[page].push_back(hwnd);
+        }
+        return hwnd;
+    }
+
+    HWND item(int id) const { return GetDlgItem(hwnd_, id); }
+
+    void addColumns(HWND list, const std::vector<std::pair<const wchar_t *, int>> &columns) {
+        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT);
+        for (size_t i = 0; i < columns.size(); ++i) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+            column.pszText = const_cast<wchar_t *>(columns[i].first);
+            column.cx = px(columns[i].second);
+            column.iSubItem = static_cast<int>(i);
+            SendMessageW(list, LVM_INSERTCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
+        }
+    }
+
+    static void setCell(HWND list, int row, int column, const std::wstring &text) {
+        LVITEMW cell{};
+        cell.iSubItem = column;
+        cell.pszText = const_cast<wchar_t *>(text.c_str());
+        SendMessageW(list, LVM_SETITEMTEXTW, static_cast<WPARAM>(row),
+                     reinterpret_cast<LPARAM>(&cell));
+    }
+
+    static void addRow(HWND list, int row, const std::vector<std::wstring> &cells) {
+        LVITEMW first{};
+        first.mask = LVIF_TEXT;
+        first.iItem = row;
+        first.pszText = const_cast<wchar_t *>(cells[0].c_str());
+        SendMessageW(list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&first));
+        for (size_t i = 1; i < cells.size(); ++i) {
+            setCell(list, row, static_cast<int>(i), cells[i]);
+        }
+    }
+
+    static std::vector<int> selectedRows(HWND list) {
+        std::vector<int> rows;
+        for (LRESULT row = -1;
+             (row = SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(row),
+                                 MAKELPARAM(LVNI_SELECTED, 0))) >= 0;) {
+            rows.push_back(static_cast<int>(row));
+        }
+        return rows;
+    }
+
+    static void selectRow(HWND list, int row) {
+        LVITEMW state{};
+        state.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+        SendMessageW(list, LVM_SETITEMSTATE, static_cast<WPARAM>(-1),
+                     reinterpret_cast<LPARAM>(&state));
+        state.state = LVIS_SELECTED | LVIS_FOCUSED;
+        SendMessageW(list, LVM_SETITEMSTATE, static_cast<WPARAM>(row),
+                     reinterpret_cast<LPARAM>(&state));
+        SendMessageW(list, LVM_ENSUREVISIBLE, static_cast<WPARAM>(row), FALSE);
+    }
+
+    void createControls() {
+        // The tabs come first in the tab order; siblings above them are drawn
+        // over their page.
+        HWND tabs = add(-1, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, 10, 10, kWidth - 20,
+                        kHeight - 60, kIdTabs);
+        for (int i = 0; i < kPageCount; ++i) {
+            TCITEMW tab{};
+            tab.mask = TCIF_TEXT;
+            tab.pszText = const_cast<wchar_t *>(kPageNames[i]);
+            SendMessageW(tabs, TCM_INSERTITEMW, static_cast<WPARAM>(i),
+                         reinterpret_cast<LPARAM>(&tab));
+        }
+
+        int y[kPageCount];
+        std::fill(std::begin(y), std::end(y), kTop);
+        for (int i = 0; i < kFieldCount; ++i) {
+            const Field &field = kFields[i];
+            int &top = y[field.page];
+            const int id = kIdFirstField + i;
+            const int label = kIdFirstLabel + i;
+            switch (field.kind) {
+            case Kind::Check:
+                add(field.page, L"BUTTON", field.label, WS_TABSTOP | BS_AUTOCHECKBOX, kLeft, top,
+                    kInner, 24, id);
+                top += 28;
+                break;
+            case Kind::Number:
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
+                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
+                    kLeft + 280, top, 60, 24, id);
+                top += 30;
+                break;
+            case Kind::Text:
+                add(field.page, L"STATIC", field.label, 0, kLeft, top + 6, kInner, 20, label);
+                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, top + 28, kInner,
+                    24, id);
+                top += 62;
+                break;
+            case Kind::KanaInput: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + 100, top, 240, 120, id);
+                for (const wchar_t *name : {L"ローマ字入力", L"かな入力（JIS 配列）"}) {
+                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+                }
+                top += 32;
+                break;
+            }
+            case Kind::RomajiTable: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"",
+                                 WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL, kLeft + 100, top, 360,
+                                 120, id);
+                for (const wchar_t *name : {kRomajiStandard, kRomajiAzik}) {
+                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+                }
+                add(field.page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 470, top - 1, 100,
+                    26, kIdBrowseRomaji);
+                top += 34;
+                break;
+            }
+            }
+        }
+
+        // Keys.
+        HWND keys = add(kKeys, WC_LISTVIEWW, L"",
+                        WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                            LVS_NOSORTHEADER,
+                        kLeft, kTop, kInner, 330, kIdKeyList);
+        addColumns(keys, {{L"操作", 240}, {L"キー", 310}});
+        add(kKeys, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, kTop + 342, 340, 24, kIdKeyEdit);
+        add(kKeys, L"BUTTON", L"割り当てる", WS_TABSTOP, kLeft + 350, kTop + 341, 110, 26, kIdKeySet);
+        add(kKeys, L"BUTTON", L"既定に戻す", WS_TABSTOP, kLeft + 470, kTop + 341, 110, 26,
+            kIdKeyDefault);
+        add(kKeys, L"STATIC",
+            L"操作を選び、キーを空白で区切って書きます（例: space Control+j F7）。none でキーなしにします。",
+            0, kLeft, kTop + 376, kInner, 40, -1);
+
+        // The user's words.
+        HWND words = add(kWords, WC_LISTVIEWW, L"",
+                         WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
+                         kTop, kInner, 340, kIdWordList);
+        addColumns(words, {{L"読み", 150}, {L"語", 180}, {L"品詞", 90}, {L"コメント", 135}});
+        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 350, 100, 28, kIdWordAdd);
+        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 350, 100, 28, kIdWordEdit);
+        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 350, 100, 28, kIdWordRemove);
+        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 350, 180,
+            28, kIdWordImport);
+        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 388, kInner, 40, kIdWordStatus);
+
+        // Learning.
+        add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 14, kInner, 20, kIdHistoryStatus);
+        add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
+            28, kIdClearHistory);
+
+        // Other.
+        add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
+            240, 28, kIdOpenFolder);
+        add(kOther, L"STATIC", L"Aster " + widen(update::currentVersion()), 0, kLeft,
+            y[kOther] + 56, kInner, 20, -1);
+
+        add(-1, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, kWidth - 304, kHeight - 40, 92, 28,
+            IDOK);
+        add(-1, L"BUTTON", L"キャンセル", WS_TABSTOP, kWidth - 206, kHeight - 40, 92, 28, IDCANCEL);
+        add(-1, L"BUTTON", L"適用", WS_TABSTOP, kWidth - 108, kHeight - 40, 92, 28, kIdApply);
+    }
+
+    void showPage(int page) {
+        SendMessageW(item(kIdTabs), TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
+        for (int i = 0; i < kPageCount; ++i) {
+            for (const HWND control : pages_[i]) {
+                ShowWindow(control, i == page ? SW_SHOW : SW_HIDE);
+                if (i == page) {
+                    SetWindowPos(control, HWND_TOP, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
+        // (The buttons after the page in the tab order.)
+        for (const int id : {IDOK, IDCANCEL, static_cast<int>(kIdApply)}) {
+            SetWindowPos(item(id), HWND_BOTTOM, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        SetWindowPos(item(kIdTabs), HWND_BOTTOM, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    // Settings ----------------------------------------------------------------
+
+    void load() {
+        const Settings settings = Settings::load();
+        for (int i = 0; i < kFieldCount; ++i) {
+            const Field &field = kFields[i];
+            HWND control = item(kIdFirstField + i);
+            switch (field.kind) {
+            case Kind::Check:
+                SendMessageW(control, BM_SETCHECK,
+                             settings.getBool(field.key, std::string(field.fallback) == "true")
+                                 ? BST_CHECKED : BST_UNCHECKED, 0);
+                break;
+            case Kind::KanaInput:
+                SendMessageW(control, CB_SETCURSEL, settings.getBool(field.key, false) ? 1 : 0, 0);
+                break;
+            case Kind::Number:
+                SetWindowTextW(control,
+                               std::to_wstring(settings.getInt(field.key, std::atoi(field.fallback),
+                                                               field.min, field.max)).c_str());
+                break;
+            case Kind::Text:
+                SetWindowTextW(control, widen(settings.get(field.key)).c_str());
+                break;
+            case Kind::RomajiTable: {
+                const std::string name = settings.get(field.key);
+                SetWindowTextW(control, name.empty()     ? kRomajiStandard
+                                        : name == "azik" ? kRomajiAzik
+                                                         : widen(name).c_str());
+                break;
+            }
+            }
+            loaded_[i] = value(i);
+        }
+
+        keys_.clear();
+        auto addKey = [&](const char *key, const char *fallback, const wchar_t *label, bool hotkey) {
+            keys_.push_back({key, fallback, label, settings.get(key), hotkey});
+            loadedKeys_[key] = keys_.back().value;
+        };
+        addKey("KeyToggle", "Zenkaku_Hankaku Alt+grave", L"Aster のオン / オフ", true);
+        addKey("KeyOn", "Ime_On", L"Aster をオンにする", true);
+        addKey("KeyOff", "Ime_Off", L"Aster をオフにする", true);
+        for (const auto &action : keyActions()) {
+            addKey((std::string("Key") + action.name).c_str(), action.defaults,
+                   keyLabel(action.action), false);
+        }
+        HWND list = item(kIdKeyList);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t i = 0; i < keys_.size(); ++i) {
+            addRow(list, static_cast<int>(i), {keys_[i].label, shownKeys(keys_[i])});
+        }
+        selectRow(list, 0);
+    }
+
+    static std::wstring shownKeys(const KeyRow &row) {
+        const std::string &keys = row.value.empty() ? row.fallback : row.value;
+        return keys.empty() || keys == "none" ? L"（なし）" : widen(keys);
+    }
+
+    // What is set in the window, as config.ini has it ("": the default).
+    std::string value(int i) const {
+        const Field &field = kFields[i];
+        HWND control = item(kIdFirstField + i);
+        std::string now;
+        switch (field.kind) {
+        case Kind::Check:
+            now = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED ? "true" : "false";
+            break;
+        case Kind::KanaInput:
+            now = SendMessageW(control, CB_GETCURSEL, 0, 0) == 1 ? "true" : "false";
+            break;
+        case Kind::RomajiTable:
+            now = trimmed(windowText(control));
+            if (now == narrow(kRomajiStandard)) {
+                now.clear();
+            } else if (now == narrow(kRomajiAzik)) {
+                now = "azik";
+            }
+            break;
+        default:
+            now = trimmed(windowText(control));
+            break;
+        }
+        return now == field.fallback ? std::string() : now;
+    }
+
+    void complain(int page, HWND control, const std::wstring &text) {
+        showPage(page);
+        MessageBoxW(hwnd_, text.c_str(), L"Aster の設定", MB_OK | MB_ICONWARNING);
+        SetFocus(control);
+    }
+
+    // Writes what changed. False: something is wrong, and was told.
+    bool apply() {
+        // (Keys written but not yet assigned.)
+        if (const int row = keyRow(); row >= 0) {
+            const KeyRow &key = keys_[static_cast<size_t>(row)];
+            const std::string text = trimmed(windowText(item(kIdKeyEdit)));
+            if (text != (key.value.empty() ? key.fallback : key.value) && !setKey(text)) {
+                return false;
+            }
+        }
+        std::map<std::string, std::string> changes;
+        for (int i = 0; i < kFieldCount; ++i) {
+            const Field &field = kFields[i];
+            const std::string now = value(i);
+            if (now == loaded_[i]) {
+                continue;
+            }
+            HWND control = item(kIdFirstField + i);
+            if (field.kind == Kind::Number && !now.empty()) {
+                const long n = now.size() > 4 ? -1 : std::strtol(now.c_str(), nullptr, 10);
+                if (n < field.min || n > field.max) {
+                    complain(field.page, control,
+                             L"「" + std::wstring(field.label) + L"」は " +
+                                 std::to_wstring(field.min) + L" から " +
+                                 std::to_wstring(field.max) + L" までの数にしてください。");
+                    return false;
+                }
+            }
+            if (field.kind == Kind::RomajiTable && !now.empty() && now != "azik" &&
+                !RomajiTable::load(romajiPath(now))) {
+                complain(field.page, control, L"ローマ字表のファイルを読み込めません。");
+                return false;
+            }
+            changes[field.key] = now;
+        }
+        for (const auto &row : keys_) {
+            if (row.value != loadedKeys_[row.key]) {
+                changes[row.key] = row.value;
+            }
+        }
+        if (changes.empty()) {
+            return true;
+        }
+        if (!Settings::save(changes)) {
+            MessageBoxW(hwnd_, (L"設定を保存できません。\n" + Settings::path()).c_str(),
+                        L"Aster の設定", MB_OK | MB_ICONERROR);
+            return false;
+        }
+        for (int i = 0; i < kFieldCount; ++i) {
+            loaded_[i] = value(i);
+        }
+        for (const auto &row : keys_) {
+            loadedKeys_[row.key] = row.value;
+        }
+        tellServer(protocol::Type::Preload); // reads the settings again
+        return true;
+    }
+
+    // As the text service finds it.
+    static std::string romajiPath(const std::string &name) {
+        std::filesystem::path path(widen(name));
+        if (path.is_relative()) {
+            path = std::filesystem::path(roamingDirectory()) / path;
+        }
+        return narrow(path.wstring());
+    }
+
+    std::wstring chooseFile(const wchar_t *title) {
+        wchar_t path[MAX_PATH] = {};
+        OPENFILENAMEW open{};
+        open.lStructSize = sizeof(open);
+        open.hwndOwner = hwnd_;
+        open.lpstrFilter = L"テキスト (*.txt;*.tsv)\0*.txt;*.tsv\0すべてのファイル\0*.*\0";
+        open.lpstrFile = path;
+        open.nMaxFile = MAX_PATH;
+        open.lpstrTitle = title;
+        open.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+        return GetOpenFileNameW(&open) ? path : L"";
+    }
+
+    // Keys ----------------------------------------------------------------------
+
+    int keyRow() const {
+        const auto rows = selectedRows(item(kIdKeyList));
+        return rows.empty() || rows[0] >= static_cast<int>(keys_.size()) ? -1 : rows[0];
+    }
+
+    void showKey() {
+        const int i = keyRow();
+        if (i >= 0) {
+            const KeyRow &row = keys_[static_cast<size_t>(i)];
+            SetWindowTextW(item(kIdKeyEdit),
+                           widen(row.value.empty() ? row.fallback : row.value).c_str());
+        }
+    }
+
+    bool setKey(const std::string &text) {
+        const int i = keyRow();
+        if (i < 0) {
+            return true;
+        }
+        KeyRow &row = keys_[static_cast<size_t>(i)];
+        std::vector<std::string> unknown;
+        if (row.hotkey) {
+            parseHotkeys(text, &unknown);
+        } else {
+            parseKeyBindings(text, &unknown);
+        }
+        if (!unknown.empty()) {
+            complain(kKeys, item(kIdKeyEdit), L"「" + widen(unknown[0]) + L"」というキーはありません。");
+            return false;
+        }
+        row.value = text == row.fallback ? std::string() : text;
+        setCell(item(kIdKeyList), i, 1, shownKeys(row));
+        showKey();
+        return true;
+    }
+
+    // The user's words ------------------------------------------------------------
+
+    void loadWords() {
+        UserDictionary dictionary;
+        std::error_code ec;
+        const std::wstring path = userDictionaryPath();
+        readable_ = !std::filesystem::exists(path, ec) || dictionary.load(narrow(path));
+        words_ = dictionary.words();
+        HWND list = item(kIdWordList);
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t i = 0; i < words_.size(); ++i) {
+            addRow(list, static_cast<int>(i),
+                   {widen(words_[i].reading), widen(words_[i].text), widen(words_[i].pos),
+                    widen(words_[i].comment)});
+        }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        for (const int id : {kIdWordAdd, kIdWordImport}) {
+            EnableWindow(item(id), readable_);
+        }
+        status(readable_ ? std::to_wstring(words_.size()) +
+                               L" 語。ここでの変更はすぐに保存され、次の変換から使われます。"
+                         : L"辞書のファイルを読み込めません（文字コードは UTF-8 か UTF-16 です）: " + path);
+        showWordButtons();
+    }
+
+    void showWordButtons() {
+        const size_t count = selectedRows(item(kIdWordList)).size();
+        EnableWindow(item(kIdWordEdit), count == 1);
+        EnableWindow(item(kIdWordRemove), count > 0);
+    }
+
+    void status(const std::wstring &text) { SetWindowTextW(item(kIdWordStatus), text.c_str()); }
+
+    void selectWord(const UserWord &word) {
+        for (size_t i = 0; i < words_.size(); ++i) {
+            if (words_[i].reading == word.reading && words_[i].text == word.text) {
+                selectRow(item(kIdWordList), static_cast<int>(i));
+                return;
+            }
+        }
+    }
+
+    void cannotSave() {
+        MessageBoxW(hwnd_, (L"辞書を保存できません。\n" + userDictionaryPath()).c_str(),
+                    L"Aster の設定", MB_OK | MB_ICONERROR);
+    }
+
+    void alreadyThere() {
+        MessageBoxW(hwnd_, L"同じ読みと語がもう登録されています。", L"Aster の設定",
+                    MB_OK | MB_ICONINFORMATION);
+    }
+
+    void addWord() {
+        UserWord word;
+        if (!WordWindow::ask(hwnd_, font_, dpi_, word, true)) {
+            return;
+        }
+        const int added = addUserWords(narrow(userDictionaryPath()), {word});
+        if (added < 0) {
+            cannotSave();
+        } else if (added == 0) {
+            alreadyThere();
+        }
+        loadWords();
+        selectWord(word);
+    }
+
+    void editWord() {
+        const auto rows = selectedRows(item(kIdWordList));
+        if (rows.size() != 1) {
+            return;
+        }
+        const UserWord old = words_[static_cast<size_t>(rows[0])];
+        UserWord word = old;
+        if (!WordWindow::ask(hwnd_, font_, dpi_, word, false) || word == old) {
+            return;
+        }
+        UserDictionary dictionary;
+        dictionary.load(narrow(userDictionaryPath()));
+        if ((word.reading != old.reading || word.text != old.text) &&
+            dictionary.contains(word.reading, word.text)) {
+            alreadyThere();
+        } else if (!replaceUserWord(narrow(userDictionaryPath()), old, word)) {
+            cannotSave();
+        }
+        loadWords();
+        selectWord(word);
+    }
+
+    void removeWords() {
+        std::vector<UserWord> words;
+        for (const int row : selectedRows(item(kIdWordList))) {
+            words.push_back(words_[static_cast<size_t>(row)]);
+        }
+        if (words.empty()) {
+            return;
+        }
+        const std::wstring question =
+            words.size() == 1 ? L"「" + widen(words[0].text) + L"」を削除しますか？"
+                              : std::to_wstring(words.size()) + L" 語を削除しますか？";
+        if (MessageBoxW(hwnd_, question.c_str(), L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) !=
+            IDOK) {
+            return;
+        }
+        if (removeUserWords(narrow(userDictionaryPath()), words) < 0) {
+            cannotSave();
+        }
+        loadWords();
+    }
+
+    void importWords() {
+        const std::wstring path =
+            chooseFile(L"取り込むファイル（Mozc、Google 日本語入力、MS-IME の書き出し）");
+        if (path.empty()) {
+            return;
+        }
+        UserDictionary dictionary;
+        if (!dictionary.load(narrow(path)) || dictionary.empty()) {
+            MessageBoxW(hwnd_,
+                        L"単語が見つかりません。読み、語、品詞をタブで区切った UTF-8 か UTF-16 の"
+                        L"ファイルを選んでください。",
+                        L"Aster の設定", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        const int added = addUserWords(narrow(userDictionaryPath()), dictionary.words());
+        if (added < 0) {
+            cannotSave();
+        }
+        loadWords();
+        if (added >= 0) {
+            status(std::to_wstring(added) + L" 語を取り込みました（登録済みの語を除く）。");
+        }
+    }
+
+    // Learning --------------------------------------------------------------------
+
+    void showHistory() {
+        std::ifstream in(std::filesystem::path(historyPath()), std::ios::binary);
+        size_t count = 0;
+        for (std::string line; std::getline(in, line);) {
+            ++count;
+        }
+        SetWindowTextW(item(kIdHistoryStatus),
+                       (L"学習した候補: " + std::to_wstring(count) + L" 件").c_str());
+        EnableWindow(item(kIdClearHistory), count > 0);
+    }
+
+    void clearHistory() {
+        if (MessageBoxW(hwnd_, L"学習した候補をすべて消去しますか？元に戻せません。",
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
+            return;
+        }
+        const std::filesystem::path path(historyPath());
+        auto gone = [&path] {
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(path, ec);
+            return ec ? !std::filesystem::exists(path, ec) : size == 0;
+        };
+        // The server has it in memory, and would write it again.
+        if (tellServer(protocol::Type::ClearHistory)) {
+            for (int i = 0; i < 30 && !gone(); ++i) {
+                Sleep(100);
+            }
+        } else {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+        if (!gone()) {
+            MessageBoxW(hwnd_, L"学習を消去できませんでした。", L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+        }
+        showHistory();
+    }
+
+    // ---------------------------------------------------------------------------
+
+    void command(int id, int code) {
+        switch (id) {
+        case IDOK:
+            if (apply()) {
+                DestroyWindow(hwnd_);
+            }
+            break;
+        case IDCANCEL: DestroyWindow(hwnd_); break;
+        case kIdApply: apply(); break;
+        case kIdKeySet: setKey(trimmed(windowText(item(kIdKeyEdit)))); break;
+        case kIdKeyDefault: setKey(""); break;
+        case kIdBrowseRomaji:
+            if (const std::wstring path = chooseFile(L"ローマ字表"); !path.empty()) {
+                for (int i = 0; i < kFieldCount; ++i) {
+                    if (kFields[i].kind == Kind::RomajiTable) {
+                        SetWindowTextW(item(kIdFirstField + i), path.c_str());
+                    }
+                }
+            }
+            break;
+        case kIdWordAdd: addWord(); break;
+        case kIdWordEdit: editWord(); break;
+        case kIdWordRemove: removeWords(); break;
+        case kIdWordImport: importWords(); break;
+        case kIdClearHistory: clearHistory(); break;
+        case kIdOpenFolder: {
+            const std::wstring folder = roamingDirectory();
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            ShellExecuteW(hwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        default: break;
+        }
+        (void)code;
+    }
+
+    void notify(const NMHDR &header) {
+        if (header.idFrom == kIdTabs && header.code == TCN_SELCHANGE) {
+            showPage(static_cast<int>(SendMessageW(header.hwndFrom, TCM_GETCURSEL, 0, 0)));
+        } else if (header.idFrom == kIdKeyList && header.code == LVN_ITEMCHANGED) {
+            showKey();
+        } else if (header.idFrom == kIdWordList && header.code == LVN_ITEMCHANGED) {
+            showWordButtons();
+        } else if (header.idFrom == kIdWordList && header.code == NM_DBLCLK) {
+            editWord();
+        }
+    }
+
+    static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_NCCREATE) {
+            auto *self = static_cast<SettingsWindow *>(
+                reinterpret_cast<CREATESTRUCTW *>(lParam)->lpCreateParams);
+            self->hwnd_ = hwnd;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+        auto *self = reinterpret_cast<SettingsWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        switch (message) {
+        case WM_COMMAND:
+            if (self) {
+                self->command(LOWORD(wParam), HIWORD(wParam));
+            }
+            return 0;
+        case WM_NOTIFY:
+            if (self) {
+                self->notify(*reinterpret_cast<const NMHDR *>(lParam));
+            }
+            return 0;
+        case WM_DESTROY: PostQuitMessage(0); return 0;
+        default: return DefWindowProcW(hwnd, message, wParam, lParam);
+        }
+    }
+
+    HWND hwnd_ = nullptr;
+    HFONT font_ = nullptr;
+    int dpi_ = 96;
+    std::vector<HWND> pages_[kPageCount];
+    std::string loaded_[kFieldCount]; // as in config.ini
+    std::vector<KeyRow> keys_;
+    std::map<std::string, std::string> loadedKeys_;
+    std::vector<UserWord> words_; // as listed
+    bool readable_ = true;
+};
+
+int run() {
+    // One window: bring the one that is open to the front.
+    if (instanceSuffix().empty()) {
+        if (HWND open = FindWindowW(kSettingsClass, nullptr)) {
+            if (IsIconic(open)) {
+                ShowWindow(open, SW_RESTORE);
+            }
+            SetForegroundWindow(open);
+            return 0;
+        }
+    }
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES |
+                                                        ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&controls);
+    SettingsWindow window;
+    if (!window.create()) {
+        return 1;
+    }
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(window.hwnd(), &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    return 0;
+}
+
+} // namespace
+} // namespace aster::win
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const int r = aster::win::run();
+    CoUninitialize();
+    return r;
+}

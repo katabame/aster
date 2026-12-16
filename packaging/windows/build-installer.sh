@@ -54,7 +54,7 @@ mkdir -p "$stage/x86" "$stage/data" "$stage/licenses"
 python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc"
 mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
 mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
-for name in emoji-shortcodes mozc-extras postal-codes wiktionary-meanings; do
+for name in emoji-shortcodes mozc-extras postal-codes romaji-azik wiktionary-meanings; do
     cp "$src/data/$name.tsv" "$stage/data/"
     cp "$src/data/$name-LICENSE.txt" "$stage/licenses/"
 done
@@ -62,7 +62,8 @@ for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done
 cp "$model" "$stage/data/zenz-v3.1-small.gguf"
-cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" "$stage/"
+cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" \
+    "$work/x64/Release/aster-settings.exe" "$stage/"
 cp "$work/x86/Release/aster.dll" "$stage/x86/"
 cp "$src/LICENSE" "$stage/licenses/Aster-LICENSE.txt"
 cp "$work/x64/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"

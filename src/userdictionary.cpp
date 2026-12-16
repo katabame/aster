@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace aster {
 
@@ -180,60 +182,163 @@ std::vector<const UserWord *> UserDictionary::inSentence(const std::string &read
     return out;
 }
 
-int addUserWords(const std::string &path, const std::vector<UserWord> &words) {
-    namespace fs = std::filesystem;
-    const fs::path target = pathFromUtf8(path);
+namespace {
+
+// What is in a file as UTF-8, ending in a line break ("" if there is none).
+// nullopt: it cannot be read.
+std::optional<std::string> readText(const std::filesystem::path &path) {
     std::error_code ec;
-    UserDictionary existing;
-    const bool exists = fs::exists(target, ec);
-    if (exists && !existing.load(path)) {
-        return -1;
+    if (!std::filesystem::exists(path, ec)) {
+        return ec ? std::nullopt : std::optional<std::string>("");
     }
-    // What is there stays as it is, comments too (in UTF-8 from now on).
-    std::string text;
-    if (exists) {
-        std::ifstream in(target, std::ios::binary);
-        const std::string bytes((std::istreambuf_iterator<char>(in)),
-                                std::istreambuf_iterator<char>());
-        text = decode(bytes).value_or("");
-        if (!text.empty() && text.back() != '\n') {
-            text += '\n';
-        }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
     }
-    int added = 0;
-    std::vector<std::pair<std::string, std::string>> done;
-    for (const auto &word : words) {
-        const std::string reading = normalizeUserReading(word.reading);
-        const std::string surface = field(word.text);
-        const std::pair<std::string, std::string> key{reading, surface};
-        if (reading.empty() || surface.empty() || reading[0] == '!' || reading[0] == '#' ||
-            existing.contains(reading, surface) ||
-            std::find(done.begin(), done.end(), key) != done.end()) {
-            continue;
-        }
-        done.push_back(key);
-        text += reading + '\t' + surface + '\t' + field(word.pos.empty() ? "名詞" : word.pos);
-        if (!word.comment.empty()) {
-            text += '\t' + field(word.comment);
-        }
-        text += '\n';
-        ++added;
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto text = decode(bytes);
+    if (text && !text->empty() && text->back() != '\n') {
+        *text += '\n';
     }
-    if (added == 0) {
-        return 0;
-    }
-    fs::create_directories(target.parent_path(), ec);
-    fs::path tmp = target;
+    return text;
+}
+
+bool writeText(const std::filesystem::path &target, const std::string &text) {
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    std::filesystem::path tmp = target;
     tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
         if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())) ||
             !out.flush()) {
-            return -1;
+            return false;
         }
     }
-    fs::rename(tmp, target, ec);
-    return ec ? -1 : added;
+    std::filesystem::rename(tmp, target, ec);
+    return !ec;
+}
+
+// The line of a word. Empty when it has no reading or text.
+std::string lineOf(const UserWord &word) {
+    const std::string reading = normalizeUserReading(word.reading);
+    const std::string surface(trim(field(word.text)));
+    if (reading.empty() || surface.empty() || reading[0] == '!' || reading[0] == '#') {
+        return {};
+    }
+    std::string line = reading + '\t' + surface + '\t' + field(word.pos.empty() ? "名詞" : word.pos);
+    if (!word.comment.empty()) {
+        line += '\t' + field(word.comment);
+    }
+    return line + '\n';
+}
+
+using WordKey = std::pair<std::string, std::string>; // reading, text
+
+WordKey keyOf(const UserWord &word) {
+    return {normalizeUserReading(word.reading), std::string(trim(field(word.text)))};
+}
+
+// The word a line is about (empty: none, such as a comment).
+WordKey keyOfLine(std::string_view line) {
+    if (line.empty() || line[0] == '!' || line[0] == '#') {
+        return {};
+    }
+    const size_t tab = line.find('\t');
+    if (tab == std::string_view::npos) {
+        return {};
+    }
+    std::string_view rest = line.substr(tab + 1);
+    const size_t second = rest.find('\t');
+    if (second != std::string_view::npos &&
+        trim(rest.substr(second + 1, rest.find('\t', second + 1) - second - 1)) == "抑制単語") {
+        return {}; // not a word of the dictionary
+    }
+    return {normalizeUserReading(line.substr(0, tab)), std::string(trim(rest.substr(0, second)))};
+}
+
+// Replaces the lines of `words` in `text`: the first one found with
+// `replacement`, the others with nothing. Returns how many there were.
+int replaceLines(std::string &text, const std::set<WordKey> &words, const std::string &replacement) {
+    std::string out;
+    int found = 0;
+    std::string_view rest = text;
+    while (!rest.empty()) {
+        const size_t end = rest.find('\n');
+        const std::string_view line = rest.substr(0, end);
+        const size_t length = end == std::string_view::npos ? rest.size() : end + 1;
+        if (const WordKey key = keyOfLine(line); !key.first.empty() && words.count(key)) {
+            if (found++ == 0) {
+                out += replacement;
+            }
+        } else {
+            out += rest.substr(0, length);
+        }
+        rest.remove_prefix(length);
+    }
+    text = std::move(out);
+    return found;
+}
+
+} // namespace
+
+int addUserWords(const std::string &path, const std::vector<UserWord> &words) {
+    const auto target = pathFromUtf8(path);
+    auto text = readText(target); // what is there stays, comments too
+    UserDictionary existing;
+    if (!text || !existing.assign(*text)) {
+        return -1;
+    }
+    int added = 0;
+    std::set<WordKey> done;
+    for (const auto &word : words) {
+        const std::string line = lineOf(word);
+        const WordKey key = keyOf(word);
+        if (line.empty() || existing.contains(key.first, key.second) || !done.insert(key).second) {
+            continue;
+        }
+        *text += line;
+        ++added;
+    }
+    if (added == 0) {
+        return 0;
+    }
+    return writeText(target, *text) ? added : -1;
+}
+
+int removeUserWords(const std::string &path, const std::vector<UserWord> &words) {
+    const auto target = pathFromUtf8(path);
+    auto text = readText(target);
+    if (!text) {
+        return -1;
+    }
+    std::set<WordKey> keys;
+    for (const auto &word : words) {
+        keys.insert(keyOf(word));
+    }
+    const int removed = replaceLines(*text, keys, "");
+    if (removed == 0) {
+        return 0;
+    }
+    return writeText(target, *text) ? removed : -1;
+}
+
+bool replaceUserWord(const std::string &path, const UserWord &old, const UserWord &now) {
+    const auto target = pathFromUtf8(path);
+    auto text = readText(target);
+    const std::string line = lineOf(now);
+    UserDictionary existing;
+    if (!text || line.empty() || !existing.assign(*text)) {
+        return false;
+    }
+    const WordKey before = keyOf(old), after = keyOf(now);
+    if (before != after && existing.contains(after.first, after.second)) {
+        return false;
+    }
+    if (replaceLines(*text, {before}, line) == 0) {
+        *text += line; // gone meanwhile
+    }
+    return writeText(target, *text);
 }
 
 } // namespace aster

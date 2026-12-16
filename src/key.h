@@ -32,6 +32,9 @@ struct Key {
 
     Sym sym = Sym::Other;
     char ch = 0; // for Sym::Char; with Ctrl, the letter (e.g. 'h' for Ctrl+H)
+    // Which key it is, whatever the layout makes of it: the key codes of
+    // Linux (evdev; 2 is the 1 key). 0: not known. Kana input goes by it.
+    unsigned code = 0;
     bool shift = false;
     bool ctrl = false;
     bool alt = false; // Alt or another modifier (Super, ...)

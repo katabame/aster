@@ -47,14 +47,20 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 japanese.EnableKeyboard=Aster をキーボードの一覧に追加しています...
 english.EnableKeyboard=Adding Aster to your keyboards...
+japanese.SettingsName=Aster の設定
+english.SettingsName=Aster Settings
 
 [Files]
 Source: "{#SourceDir}\aster.dll"; DestDir: "{app}"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete
 Source: "{#SourceDir}\x86\aster.dll"; DestDir: "{app}\x86"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
 Source: "{#SourceDir}\aster-server.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#SourceDir}\aster-settings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{cm:SettingsName}"; Filename: "{app}\aster-settings.exe"
 
 [Registry]
 ; The conversion server starts at logon (the text service also starts it on demand).

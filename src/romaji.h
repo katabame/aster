@@ -1,23 +1,52 @@
 #pragma once
 
+#include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace aster {
 
-// Incremental romaji → hiragana converter.
+// A romaji table: which keys make which kana.
 //
 // The caller keeps the unresolved romaji in `pending`. Each call to feed()
 // appends one ASCII character and returns the kana that became fixed.
-class Romaji {
+class RomajiTable {
 public:
+    // Aster's own table.
+    static const RomajiTable &standard();
+    // Reads a table in the format of Mozc and Google Japanese Input, a rule a
+    // line: keys<TAB>kana<TAB>keys left to go on with (may be missing), such
+    // as "tt<TAB>っ<TAB>t". A table with all the vowels stands on its own;
+    // any other is added to the standard one. nullptr if it cannot be read or
+    // has no rule.
+    static std::shared_ptr<const RomajiTable> load(const std::string &path);
+    static std::shared_ptr<const RomajiTable> parse(std::string_view text);
+
     // Feeds one character. Returns the newly determined kana.
-    static std::u32string feed(std::string &pending, char c);
+    std::u32string feed(std::string &pending, char c) const;
     // Resolves whatever is left in `pending` (e.g. trailing "n" → "ん").
-    static std::u32string flush(std::string &pending);
+    std::u32string flush(std::string &pending) const;
     // Whether `c` may start or continue a romaji sequence / maps to a symbol.
-    static bool accepts(char c);
+    bool accepts(char c) const;
     // Whether `pending` + `c` is a (prefix of a) romaji sequence.
-    static bool continues(const std::string &pending, char c);
+    bool continues(const std::string &pending, char c) const;
+
+private:
+    struct Rule {
+        std::u32string kana;
+        std::string next; // shorter than the keys, so that resolving ends
+    };
+    void add(const std::string &keys, std::u32string kana, std::string next = {});
+    // Takes the longest rule at the start of `pending`. False: there is none.
+    bool takeLongest(std::string &pending, std::u32string &out) const;
+
+    std::unordered_map<std::string, Rule> rules_;
+    std::unordered_set<std::string> prefixes_; // proper prefixes of keys
+    // A doubled consonant is っ and n before a consonant is ん (a table that
+    // stands on its own says so itself).
+    bool implicitRules_ = true;
 };
 
 } // namespace aster

@@ -139,6 +139,7 @@ std::string encode(const Message &message) {
         break;
     case Type::Cancel:
     case Type::Preload:
+    case Type::ClearHistory:
         break;
     }
     return w.frame();
@@ -201,6 +202,9 @@ bool decode(std::string_view payload, Message &message) {
         break;
     case static_cast<uint8_t>(Type::Preload):
         message.type = Type::Preload;
+        break;
+    case static_cast<uint8_t>(Type::ClearHistory):
+        message.type = Type::ClearHistory;
         break;
     default:
         return false;

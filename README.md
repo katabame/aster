@@ -186,13 +186,14 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 
 ## 設定
 
-Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Windows では `%APPDATA%\Aster\config.ini` で設定します。
+- Linux: `fcitx5-configtool`、または `~/.config/fcitx5/conf/aster.conf`
+- Windows: 設定画面。スタートメニューの「Aster の設定」か、タスクバーの「あ」の右クリックメニューの「設定...」で開きます。ユーザー辞書の編集と取り込み、学習の消去もここでできます。設定は `%APPDATA%\Aster\config.ini` に保存され、直接書き換えることもできます（設定画面は、コメントや知らない項目をそのまま残します）。変更は、入力欄に次に移ったときから使われます。
 
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
 - `DictionaryPath`: 単語辞書のパス。空なら `$ASTER_DICTIONARY` → `~/.local/share/aster/dictionary.tsv` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します。辞書がなくても動きます。Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます（0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください）
 - `Profile`: zenz-v3 のプロファイル（例: `山田/エンジニア`）
 - `UseContext`: 左文脈を使うか
-- `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます
+- `EnableLearning`: 選んだ候補を学習するか。学習履歴は `~/.local/share/aster/history.tsv`（読みと確定文字列のタブ区切り、新しい順、最大 2000 件）で、削除すると学習を消去できます（Windows では設定画面の「学習」で消去します）
   候補を 1 つだけ忘れさせるには、変換中にその候補を選んで Ctrl+Delete を押します。一時的に止める方法は下の「学習を止める」を参照
 - `NoLearningApps`: 学習しないアプリの名前（カンマ区切り。例: `keepassxc, foot`）。学習した候補も表示しません
 - `OffApps`: 最初はオフで始めるアプリの名前（カンマ区切り）。あとから手でオンにできます。詳しくは下の「アプリごとの設定」を参照
@@ -205,6 +206,8 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnableEmojiShortcodes`: `:+1:` のような絵文字コード入力を使うか
 - `CorrectKeyShift`: 手が 1 キー横にずれたまま打った入力を、変換するときに補正するか（例: lupijs → きょうは）
 - `LiveConversion`: ライブ変換を使うか（既定で無効。有効にすると入力のたびにモデルで変換するので、CPU をより多く使います）
+- `RomajiTable`: ローマ字表。空なら標準、`azik` なら AZIK、ほかはファイルのパス。下の「ローマ字表とかな入力」を参照
+- `KanaInput`: ローマ字の代わりに JIS 配列のかなで入力するか（既定で無効）
 - `ChordInput`: 同時押し入力を使うか（既定で無効。有効にするとローマ字を 1 キーずつ打つ入力はできなくなり、キーのずれの補正も行いません）
 - `DiscordPresence`: Discord のプロフィールに Aster を使っていることを表示するか（既定で無効）。下の「Discord への表示」を参照
 - `CheckForUpdates`: 新しいリリースを確認して通知するか（既定で有効）。下の「更新の確認」を参照
@@ -213,6 +216,32 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
 - キーの割り当て: 上の「キーの割り当て」を参照
+
+## ローマ字表とかな入力
+
+### ローマ字表
+
+`RomajiTable` に `azik` と書くと、[AZIK](https://note.com/actbemu/n/n74f1c04c9a2e)（拡張ローマ字入力）で入力できます。例: `kz` → かん、`kp` → こう、`;` → っ、`q` → ん、`sr` → する。
+
+自分の表を使うには、ファイルのパスを書きます。形式は Mozc や Google 日本語入力のローマ字テーブルと同じで、書き出したファイルをそのまま使えます。1 行に「入力」「出力」「次の入力」（省けます）をタブで区切って書きます。文字コードは UTF-8 です。
+
+```
+kq	かい
+tt	っ	t
+```
+
+- a、i、u、e、o がすべてある表は、それだけで使います（標準の表は使いません）。それ以外の表は、標準の表への追加と変更として扱います。
+- ファイル名だけを書くと、Linux は `~/.local/share/aster/`、Windows は `%APPDATA%\Aster\` から探します。
+- 標準以外の表では、同時押し入力とキーのずれの補正は使えません。AZIK では `sh`（すう）や `ch`（ちゅう）に別の意味があるので、`sha` や `chi` の代わりに `sya` や `ti` と打ちます。
+
+### かな入力
+
+`KanaInput` を有効にすると、JIS 配列のキーボードに印刷されたかなで入力します。キーの位置で決まるので、OS のキーボード配列の設定には左右されません。
+
+- 濁点と半濁点は直前のかなに付きます（か、゛ → が）。小さいかなと「を」「、」「。」「・」「「」「」」は Shift を押しながら打ちます。
+- 数字はテンキーで入力します（何か入力しているとき）。変換中に数字で候補を選ぶのも、テンキーで行います（上の段の数字キーはかなを入力します）。
+- 英単語モードと絵文字コードは、始めるためのキーがかなになるので使えません。
+- 親指シフトには対応していません。
 
 ## 日付・計算・郵便番号
 
@@ -245,7 +274,7 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 ```
 
 - 品詞は Mozc と同じ名前です。`固有名詞`、`人名`、`姓`、`名`、`組織`、`地名`、`名詞サ変`、`名詞形動`、`副詞`、`数` のほかは名詞として扱います（動詞などの活用はしません）。`短縮よみ`、`記号`、`顔文字` は読み全体が一致したときだけ、`サジェストのみ` は予測にだけ使います。`抑制単語` は読み飛ばします。
-- Mozc、Google 日本語入力、MS-IME から書き出したファイルはそのまま置けます。Linux では `aster-cli` で今の辞書に追加することもできます。
+- Mozc、Google 日本語入力、MS-IME から書き出したファイルはそのまま置けます。Windows では設定画面の「ユーザー辞書」で、今の辞書に取り込めます。Linux では `aster-cli` で追加できます。
 
 ```sh
 aster-cli --add-word あすた Aster
@@ -314,4 +343,4 @@ Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/kat
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。郵便番号の住所（`data/postal-codes.tsv`）は[日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分。日本郵便は著作権を主張せず、自由に配布できるとしています。`data/postal-codes-LICENSE.txt`）から `scripts/build-postal.py` で作っています。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。郵便番号の住所（`data/postal-codes.tsv`）は[日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分。日本郵便は著作権を主張せず、自由に配布できるとしています。`data/postal-codes-LICENSE.txt`）から `scripts/build-postal.py` で作っています。AZIK のローマ字表（`data/romaji-azik.tsv`）は [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（CC0 1.0）から `scripts/build-azik.py` で作っています（`data/romaji-azik-LICENSE.txt`。AZIK の公式の配布物ではありません）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。

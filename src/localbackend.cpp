@@ -109,6 +109,20 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
     }
 }
 
+void LocalBackend::clearHistory() {
+    std::string error;
+    {
+        std::lock_guard lock(mutex_);
+        history_.clear();
+        if (!historyPath_.empty() && !history_.save(historyPath_)) {
+            error = "failed to save " + historyPath_;
+        }
+    }
+    if (!error.empty()) {
+        onError_(error);
+    }
+}
+
 void LocalBackend::record(const std::string &reading, const std::string &text) {
     std::string error;
     {

@@ -103,6 +103,7 @@ endif()
 add_library(aster-input STATIC
   src/utf8.cpp
   src/romaji.cpp
+  src/kanalayout.cpp
   src/kana.cpp
   src/composer.cpp
   src/history.cpp
@@ -167,6 +168,7 @@ if(ASTER_BUILD_WINDOWS)
     set(ASTER_RC_FILETYPE ${type})
     set(ASTER_RC_DESCRIPTION ${description})
     set(ASTER_RC_NAME ${name})
+    set(ASTER_RC_EXTRA "${ARGN}")
     configure_file(windows/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc @ONLY)
     target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc)
     target_include_directories(${target} PRIVATE windows/tip)
@@ -202,6 +204,23 @@ if(ASTER_BUILD_WINDOWS)
     aster_version_resource(aster-server VFT_APP "Aster conversion server" aster-server.exe)
     target_link_libraries(aster-server PRIVATE aster-core aster-win)
     target_compile_options(aster-server PRIVATE ${ASTER_WARNINGS})
+
+    # The settings window.
+    add_executable(aster-settings WIN32 windows/settings/main.cpp)
+    aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
+      "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
+    target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32)
+    target_compile_options(aster-settings PRIVATE ${ASTER_WARNINGS})
+    if(MSVC)
+      target_link_options(aster-settings PRIVATE /MANIFEST:NO) # it has its own
+    endif()
+
+    # Works the settings window (needs a desktop: run explicitly).
+    add_executable(aster-settings-test windows/settingstest.cpp)
+    target_link_libraries(aster-settings-test PRIVATE aster-win gdi32)
+    if(MINGW)
+      target_link_options(aster-settings-test PRIVATE -municode) # wmain
+    endif()
 
     # Talks to a running aster-server through the pipe.
     add_executable(aster-win-test windows/test.cpp)
@@ -269,6 +288,7 @@ if(NOT WIN32)
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
+                data/romaji-azik.tsv data/romaji-azik-LICENSE.txt
                 data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()

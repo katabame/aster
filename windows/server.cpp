@@ -135,20 +135,8 @@ private:
         presence_.configure(settings.getBool("DiscordPresence", false),
                             settings.get("DiscordClientId"),
                             settings.getBool("DiscordAlways", false));
-        std::wstring history = roamingDirectory() + L"\\history.tsv";
-        wchar_t historyOverride[MAX_PATH] = {};
-        if (const DWORD n = GetEnvironmentVariableW(L"ASTER_HISTORY", historyOverride, MAX_PATH);
-            n > 0 && n < MAX_PATH) {
-            history = historyOverride;
-        }
-        backend_.setHistoryPath(narrow(history));
-        std::wstring words = roamingDirectory() + L"\\user-dictionary.tsv";
-        if (const DWORD n = GetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", historyOverride,
-                                                    MAX_PATH);
-            n > 0 && n < MAX_PATH) {
-            words = historyOverride;
-        }
-        backend_.setUserDictionaryPath(narrow(words));
+        backend_.setHistoryPath(narrow(historyPath()));
+        backend_.setUserDictionaryPath(narrow(userDictionaryPath()));
     }
 
     void startClient(HANDLE pipe) {
@@ -235,6 +223,9 @@ private:
                 break;
             case protocol::Type::Forget:
                 backend_.forget(message.reading, message.text);
+                break;
+            case protocol::Type::ClearHistory:
+                backend_.clearHistory();
                 break;
             case protocol::Type::Usage:
                 presence_.note(message.characters, message.conversions);

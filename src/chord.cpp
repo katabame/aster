@@ -15,10 +15,10 @@ bool makesKana(std::string &romaji) {
     std::string pending;
     std::u32string kana;
     for (char c : romaji) {
-        kana += Romaji::feed(pending, c);
+        kana += RomajiTable::standard().feed(pending, c);
     }
     if (pending == "n") {
-        kana += Romaji::feed(pending, 'n');
+        kana += RomajiTable::standard().feed(pending, 'n');
         romaji += 'n';
     }
     if (!pending.empty() || kana.empty()) {

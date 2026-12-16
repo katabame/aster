@@ -511,7 +511,30 @@ void setup(TestRunner &t) {
         instance->setCurrentInputMethod(ic, "aster", false);
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
     }));
-    // 27. Keys pass through when nothing is being composed.
+    // 27. Kana input goes by the key, not by what the layout makes of it, and
+    //     a romaji table of the user's.
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->focusIn();
+        instance->activate();
+        RawConfig config;
+        config.setValueByPath("KanaInput", "True");
+        aster->setConfig(config);
+        expect("がろ");
+        for (const auto &k : {Key(FcitxKey_t, KeyStates(), 28), Key(FcitxKey_at, KeyStates(), 34),
+                              Key(FcitxKey_backslash, KeyStates(), 97)}) {
+            FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, k, false));
+        }
+        key(f, u, "Return");
+        config.setValueByPath("KanaInput", "False");
+        config.setValueByPath("RomajiTable", "my-table.tsv");
+        aster->setConfig(config);
+        expect("かい");
+        typeString(f, u, "kq");
+        key(f, u, "Return");
+        config.setValueByPath("RomajiTable", "");
+        aster->setConfig(config);
+    }));
+    // 28. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -539,6 +562,8 @@ int main() {
     // English words and meanings, found in $XDG_DATA_HOME/aster.
     std::filesystem::create_directories(tmp / "aster");
     {
+        std::ofstream table(tmp / "aster" / "my-table.tsv");
+        table << "kq\tかい\n";
         std::ofstream words(tmp / "aster" / "english.txt");
         words << "help\nhello\n";
         std::ofstream meanings(tmp / "aster" / "meanings.tsv");

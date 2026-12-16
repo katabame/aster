@@ -54,6 +54,11 @@ std::wstring installDirectory(const void *moduleAddress);
 std::wstring roamingDirectory();
 std::wstring localDirectory();
 
+// The learned history and the user's own words, in roamingDirectory()
+// ($ASTER_HISTORY and $ASTER_USER_DICTIONARY name others, for tests).
+std::wstring historyPath();
+std::wstring userDictionaryPath();
+
 // The current user's SID as a string (S-1-5-21-...).
 std::wstring userSidString();
 // $ASTER_INSTANCE, appended to the names below: tests run a server of their
@@ -77,6 +82,16 @@ public:
     int getInt(const std::string &key, int fallback, int min, int max) const;
     bool getBool(const std::string &key, bool fallback) const;
     static Settings parse(std::string_view text); // exposed for tests
+
+    // The file (%ASTER_CONFIG% names another one, for tests).
+    static std::wstring path();
+    // Writes values into the file ("": takes the setting out, so that its
+    // default is used). Comments and the other settings stay. False if the
+    // file cannot be written.
+    static bool save(const std::map<std::string, std::string> &changes);
+    // `text` with the changes made (exposed for tests).
+    static std::string change(std::string_view text,
+                              const std::map<std::string, std::string> &changes);
 
 private:
     std::map<std::string, std::string> values_;

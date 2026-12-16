@@ -27,6 +27,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。日本語の語は `data/wiktionary-meanings.tsv`（同じ形式。ウィクショナリー日本語版のダンプから `scripts/build-wiktionary.py` で作ってリポジトリに入れる。CC BY-SA 4.0）を優先します。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
+- ローマ字表: `RomajiTable`（`src/romaji.*`）。標準の表はコードに、AZIK は `data/romaji-azik.tsv`（`scripts/build-azik.py` で作る。CC0 の表が元）にあります。ファイルは Mozc のローマ字テーブルと同じ形式で、母音が 5 つそろっていれば単独の表、そうでなければ標準の表への追加です（単独の表では、子音の重ね打ち → っ などの暗黙の規則を使わない）。`SessionConfig::romajiTable` が空でないときは、同時押しとキーのずれの補正を使いません。
+- `src/kanalayout.*`: JIS かな入力（設定 `KanaInput`）。`Key::code`（evdev の番号。Fcitx5 は XKB のコード − 8、Windows はスキャンコードから作る）でかなを決めます。番号が 0（不明）のときだけ文字から推測します。テンキーは範囲外の番号にして、数字の入力と候補の選択に使います。
 - `src/shortcodes.*`: 絵文字コード（`:+1:`）。データ `data/emoji-shortcodes.tsv` は `scripts/build-shortcodes.py` で、Mozc の記号・顔文字・単漢字・異体字・誤読の `data/mozc-extras.tsv`（キー、文字列、順位、種類、注釈）は `scripts/build-mozc-extras.py` で作ってリポジトリに入れ、パッケージとインストーラに含めます。Session の補完（英単語・絵文字コード）は `completions_` にまとめています。
 - `src/keyshift.*`: キーのずれの補正（手が 1 キー横にずれた入力 `lupijs` → きょうは）。Session が打ったキーを `typed_` に記録し、変換を始めるときに、入力どおりの読みがローマ字にならず、左右の一方だけが読みになるなら置き換えます。
 - `src/latin.*`: 英単語のつづりと読みの大まかな照合（子音の並びを比べる。大文字の語はアルファベットの名前でも読む）。モデルが文脈から写した語（へんこう → Linux）を `alignsWithReading`（`src/kana.cpp`）で除きます。数字は数の読みのときだけ使えます（`isNumberReading`）。
@@ -45,6 +47,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `windows/`: Windows 版。
   - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。
   - `server.cpp`: `aster-server.exe`。ユーザーセッションごとに 1 つ動き、モデルと学習履歴を持ちます。
+  - `settings/`: 設定画面 `aster-settings.exe`（Win32。項目は `main.cpp` の `kFields`）。設定を足すときは、ここにも足します。`config.ini` は `Settings::save` で、コメントと知らない項目を残して書き換えます。DLL はフォーカスを得たときに更新日時を見て読み直し（`refreshConfig`）、サーバーは `Preload` で読み直します。学習の消去は `protocol::Type::ClearHistory` でサーバーに頼みます。テストは `aster-settings-test.exe`（画面が必要。引数のディレクトリに画面の画像を保存する。CI で実行し、画像を成果物に残す）。
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
@@ -52,7 +55,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ## データ
 
 - 取得するもの（Linux は `aster-download-model` が `~/.local/share/aster/` に、Windows は `packaging/windows/build-data.py` がインストーラの `data\` に作る）: `dictionary.tsv`、`mozc-connection.txt`、`mozc-pos.txt`、`english.txt`、`meanings.tsv`、モデル。2 つのスクリプトは同じファイルを作ります。片方を変えたらもう片方も変え、両方を実行して出力が一致することを確かめてください（Mozc などの取得元はリビジョンを固定しています）。
-- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
+- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`romaji-azik.tsv`、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
 

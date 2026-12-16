@@ -1,6 +1,6 @@
 #include "composer.h"
 
-#include "romaji.h"
+#include "kanalayout.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -10,14 +10,25 @@ namespace aster {
 
 void Composer::insert(char c) {
     const bool upper = std::isupper(static_cast<unsigned char>(c));
-    if (alphaMode_ || upper || (!Romaji::accepts(c) && !Romaji::continues(pending_, c))) {
+    if (alphaMode_ || upper || (!table().accepts(c) && !table().continues(pending_, c))) {
         flush();
         insertLiteral(std::u32string(1, static_cast<char32_t>(c)));
         return;
     }
-    auto out = Romaji::feed(pending_, c);
+    auto out = table().feed(pending_, c);
     kana_.insert(cursor_, out);
     cursor_ += out.size();
+}
+
+void Composer::insertKana(char32_t kana) {
+    flush();
+    if (cursor_ > 0) {
+        if (const char32_t marked = addVoicedMark(kana_[cursor_ - 1], kana)) {
+            kana_[cursor_ - 1] = marked;
+            return;
+        }
+    }
+    insertLiteral(std::u32string(1, kana));
 }
 
 void Composer::setAlphaMode(bool on) {
@@ -45,7 +56,7 @@ void Composer::flush() {
     if (pending_.empty()) {
         return;
     }
-    auto out = Romaji::flush(pending_);
+    auto out = table().flush(pending_);
     kana_.insert(cursor_, out);
     cursor_ += out.size();
 }
@@ -111,7 +122,7 @@ size_t Composer::displayCursor() const { return cursor_ + pending_.size(); }
 std::u32string Composer::kana() const {
     std::string pending = pending_;
     std::u32string s = kana_.substr(0, cursor_);
-    s += Romaji::flush(pending);
+    s += table().flush(pending);
     s += kana_.substr(cursor_);
     return s;
 }

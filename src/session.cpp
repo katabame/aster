@@ -1,5 +1,7 @@
 #include "session.h"
 
+#include "kanalayout.h"
+
 #include "kana.h"
 #include "keyshift.h"
 #include "utf8.h"
@@ -83,12 +85,37 @@ bool Session::wantsKey(const Key &key) const {
     if (key.sym == Key::Sym::Space) {
         return !key.shift && config_.fullWidthSpace;
     }
-    return key.sym == Key::Sym::Char;
+    return key.sym == Key::Sym::Char || kanaOf(key) != 0;
+}
+
+// The kana the key types in kana input (0: none).
+char32_t Session::kanaOf(const Key &key) const {
+    // (A key may type a kana where the layout has no character: Shift+0.)
+    if (!config_.kanaInput || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
+        (key.sym != Key::Sym::Char && key.sym != Key::Sym::Other)) {
+        return 0;
+    }
+    return key.code != 0 ? kanaOfKey(key.code, key.shift) : kanaOfCharacter(key.ch);
+}
+
+// Types the character or the kana of a key. False: it has none.
+bool Session::typeKey(const Key &key) {
+    if (const char32_t kana = kanaOf(key)) {
+        typed_.clear();
+        composer_.insertKana(kana);
+        updateUI();
+        return true;
+    }
+    if (const char ch = printableAscii(key)) {
+        insertChar(ch);
+        return true;
+    }
+    return false;
 }
 
 bool Session::isChordKey(const Key &key) const {
     // Letters that make romaji (not those of an English word or a shortcode).
-    return config_.chordInput && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
+    return config_.chordInput && !config_.kanaInput && !config_.romajiTable && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
            key.ch >= 'a' && key.ch <= 'z' && !composer_.alphaMode() && !shortcodeMode_;
 }
 
@@ -762,7 +789,15 @@ bool Session::handleCompletionSelectKey(const Key &key) {
 }
 
 void Session::insertChar(char ch) {
-    if (ch == ':' && config_.enableEmojiShortcodes) {
+    if (composer_.empty()) {
+        typed_.clear();
+        composer_.setTable(config_.romajiTable);
+    }
+    // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
+    // comes after another.)
+    const bool colonIsKana = config_.romajiTable && config_.romajiTable->accepts(':') &&
+                             !composer_.empty() && !composer_.alphaMode();
+    if (ch == ':' && config_.enableEmojiShortcodes && !colonIsKana) {
         if (shortcodeMode_) {
             // The closing ":": an exact code becomes its emoji.
             const size_t length = shortcodeLength();
@@ -800,9 +835,6 @@ void Session::insertChar(char ch) {
     if (std::isupper(static_cast<unsigned char>(ch))) {
         composer_.setAlphaMode(true);
     }
-    if (composer_.empty()) {
-        typed_.clear();
-    }
     typed_ += ch;
     composer_.insert(ch);
     updateUI();
@@ -810,7 +842,8 @@ void Session::insertChar(char ch) {
 
 void Session::tryCorrectKeyShift() {
     keyShiftTyped_.clear();
-    if (!config_.correctKeyShift || config_.chordInput || typed_.empty() ||
+    if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput || config_.romajiTable ||
+        typed_.empty() ||
         composer_.alphaMode()) {
         return;
     }
@@ -844,11 +877,7 @@ bool Session::handleInputKey(const Key &key) {
             updateUI();
             return true;
         }
-        if (char ch = printableAscii(key)) {
-            insertChar(ch);
-            return true;
-        }
-        return false;
+        return typeKey(key);
     }
 
     if (c.alphaMode() && key.sym == S::Space && !hasModifier(key)) {
@@ -865,9 +894,7 @@ bool Session::handleInputKey(const Key &key) {
     using A = KeyAction;
     const auto action = config_.keymap.lookup(key, KeyState::Input);
     if (!action) {
-        if (char ch = printableAscii(key)) {
-            insertChar(ch);
-        }
+        typeKey(key);
         return true; // swallow other keys while composing
     }
     switch (*action) {
@@ -932,7 +959,8 @@ bool Session::handleConversionKey(const Key &key) {
     const int pageSize = std::max(config_.pageSize, 1);
     const size_t kanaLength = composer_.kana().size();
 
-    if (const char ch = printableAscii(key); ch >= '1' && ch <= '9') {
+    // (In kana input the digits of the main keyboard type kana.)
+    if (const char ch = printableAscii(key); ch >= '1' && ch <= '9' && kanaOf(key) == 0) {
         const int digit = ch - '1';
         const int index = (selected_ / pageSize) * pageSize + digit;
         if (index < total && digit < pageSize) {
@@ -944,10 +972,10 @@ bool Session::handleConversionKey(const Key &key) {
     using A = KeyAction;
     const auto action = config_.keymap.lookup(key, KeyState::Conversion);
     if (!action) {
-        if (char ch = printableAscii(key)) {
+        if (printableAscii(key) != 0 || kanaOf(key) != 0) {
             // Typing during conversion: commit everything, then start new input.
             commitAll();
-            insertChar(ch);
+            typeKey(key);
         }
         return true;
     }

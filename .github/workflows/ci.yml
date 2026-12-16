@@ -232,6 +232,20 @@ jobs:
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 
+      # Works the settings window and checks what it writes.
+      - name: Test the settings window
+        run: |
+          mkdir -p settings-window
+          ./build/aster-settings-test.exe settings-window
+
+      - name: Upload the settings window
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: settings-window
+          path: settings-window
+          if-no-files-found: ignore
+
       # Draws the candidate window with an emoji: is it in color?
       - name: Test the candidate window
         run: ./build/aster-candidate-test.exe candidate-window.bmp

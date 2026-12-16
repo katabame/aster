@@ -13,6 +13,7 @@
 
 #include "tsfcompat.h"
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -88,6 +89,9 @@ private:
     Toggle toggleKey(WPARAM vk) const;
     std::optional<Key> translateKey(WPARAM vk, LPARAM lParam) const;
     void loadConfig();
+    // Reads config.ini again if it changed (the settings window).
+    void refreshConfig();
+    void openSettings();
 
     ComPtr<ITfCompartment> compartment(const GUID &guid) const;
     bool readOpen() const;
@@ -139,6 +143,7 @@ private:
     RECT anchor_{};
 
     SessionConfig config_;
+    std::filesystem::file_time_type configTime_{}; // of config.ini when it was read
     std::vector<Hotkey> toggleKeys_; // turn on or off (半角/全角)
     std::vector<Hotkey> onKeys_;
     std::vector<Hotkey> offKeys_;

@@ -412,7 +412,39 @@ STDMETHODIMP TextService::Deactivate() {
     return S_OK;
 }
 
+static std::filesystem::file_time_type configFileTime() {
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(Settings::path(), ec);
+    return ec ? std::filesystem::file_time_type{} : time;
+}
+
+void TextService::refreshConfig() {
+    if (!session_ || session_->composing() || session_->busy() ||
+        configFileTime() == configTime_) {
+        return;
+    }
+    loadConfig();
+    backend_->setUsageEnabled(discordPresence_);
+}
+
+void TextService::openSettings() {
+    const std::wstring path =
+        installDirectory(reinterpret_cast<const void *>(&dllAddRef)) + L"\\aster-settings.exe";
+    std::wstring commandLine = L"\"" + path + L"\"";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                       nullptr, &si, &pi)) {
+        AllowSetForegroundWindow(pi.dwProcessId);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        log(L"tip", "cannot start aster-settings.exe");
+    }
+}
+
 void TextService::loadConfig() {
+    configTime_ = configFileTime();
     const Settings s = Settings::load();
     config_.profile = s.get("Profile");
     config_.useContext = s.getBool("UseContext", true);
@@ -434,6 +466,22 @@ void TextService::loadConfig() {
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
+    config_.kanaInput = s.getBool("KanaInput", false);
+    config_.romajiTable = nullptr;
+    if (const std::string name = s.get("RomajiTable"); !name.empty()) {
+        // "azik", or a file (a name alone: next to config.ini).
+        std::filesystem::path path(widen(name));
+        if (name == "azik") {
+            path = installDirectory(reinterpret_cast<const void *>(&dllAddRef)) +
+                   L"\\data\\romaji-azik.tsv";
+        } else if (path.is_relative()) {
+            path = std::filesystem::path(roamingDirectory()) / path;
+        }
+        config_.romajiTable = RomajiTable::load(narrow(path.wstring()));
+        if (!config_.romajiTable) {
+            log(L"tip", "failed to load the romaji table " + name);
+        }
+    }
     discordPresence_ = s.getBool("DiscordPresence", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);
@@ -545,6 +593,16 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     key.ctrl = keyDown(state, VK_CONTROL);
     key.alt = keyDown(state, VK_MENU) || keyDown(state, VK_LWIN) || keyDown(state, VK_RWIN);
 
+    // Which key it is. The scan codes of the main keys are those of Linux but
+    // for the keys of ろ and ー; the extended ones (the keypad's /) are not
+    // main keys.
+    const unsigned scanCode = static_cast<unsigned>((lParam >> 16) & 0xff);
+    const bool extended = (lParam & (1 << 24)) != 0;
+    key.code = extended ? 0x100 + scanCode
+               : scanCode == 0x73 ? 89
+               : scanCode == 0x7D ? 124
+                                  : scanCode;
+
     switch (vk) {
     case VK_SHIFT:
     case VK_LSHIFT:
@@ -606,6 +664,9 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
     if (!foreground && candidateWindow_) {
         candidateWindow_->hide();
+    }
+    if (foreground) {
+        refreshConfig();
     }
     return S_OK;
 }
@@ -793,7 +854,7 @@ void TextService::setLearningPaused(bool paused) {
 }
 
 void TextService::showMenu(POINT pt) {
-    enum : UINT { kOpen = 1, kPauseLearning };
+    enum : UINT { kOpen = 1, kPauseLearning, kSettings };
     HMENU menu = CreatePopupMenu();
     if (!menu) {
         return;
@@ -802,6 +863,10 @@ void TextService::showMenu(POINT pt) {
     if (config_.enableLearning) {
         AppendMenuW(menu, MF_STRING | (learningPaused() ? MF_CHECKED : 0), kPauseLearning,
                     L"学習を止める");
+    }
+    if (!inAppContainer()) { // a sandboxed application cannot start a program
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kSettings, L"設定...");
     }
     // The menu runs a message loop: the input method may go away meanwhile.
     ComPtr<TextService> self(this);
@@ -820,6 +885,8 @@ void TextService::showMenu(POINT pt) {
         setOpen(!open_);
     } else if (chosen == kPauseLearning) {
         setLearningPaused(!learningPaused());
+    } else if (chosen == kSettings) {
+        openSettings();
     }
 }
 
@@ -876,6 +943,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     if (candidateWindow_) {
         candidateWindow_->hide();
     }
+    refreshConfig();
     return S_OK;
 }
 

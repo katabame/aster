@@ -32,6 +32,8 @@ namespace {
 constexpr const char *kConfigFile = "conf/aster.conf";
 constexpr const char *kModelFileName = "zenz-v3.1-small.gguf";
 constexpr size_t kContextLength = 40;
+// Key::code for the keys of the keypad, which type no kana.
+constexpr unsigned kKeypadCode = 0x100;
 
 class AsterCandidateWord : public fcitx::CandidateWord {
 public:
@@ -515,6 +517,18 @@ void AsterEngine::applyConfig() {
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
+    sessionConfig_.kanaInput = *config_.kanaInput;
+    sessionConfig_.romajiTable = nullptr;
+    if (const std::string &name = *config_.romajiTable; !name.empty()) {
+        // "azik", or a file (a name alone: next to the other data).
+        const std::string path = name.find('/') != std::string::npos ? name
+                                 : name == "azik" ? resolveDataFile("", "ASTER_AZIK", "romaji-azik.tsv")
+                                                  : resolveDataFile("", "", name);
+        sessionConfig_.romajiTable = RomajiTable::load(path);
+        if (!sessionConfig_.romajiTable) {
+            FCITX_WARN() << "aster: failed to load the romaji table " << name;
+        }
+    }
     applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");
@@ -637,6 +651,9 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         return;
     }
     Key key = toKey(keyEvent.key());
+    // Which key it is: XKB's key codes are those of Linux and 8.
+    const int code = keyEvent.rawKey().code();
+    key.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
     if (key.sym == Key::Sym::Char && (key.ctrl || key.alt)) {
         // The normalized key drops Shift from Control+Shift+K.
         key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
@@ -649,6 +666,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         // keys are the application's).
         if (const auto sym = keypadSym(keyEvent.key().sym()); sym != FcitxKey_None) {
             key = toKey(fcitx::Key(sym, keyEvent.key().states()));
+            key.code = kKeypadCode;
         }
     }
     if (state(keyEvent.inputContext())->session.processKey(key)) {
