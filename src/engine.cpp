@@ -210,6 +210,10 @@ void FcitxHost::deleteSelection() {
 
 bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_->program()); }
 
+std::optional<std::string> FcitxHost::profile() const { return engine_->profileOf(ic_->program()); }
+
+void FcitxHost::notify(const std::string &text) { engine_->showNotice(text, ic_); }
+
 bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
 
 void FcitxHost::setLearningPaused(bool paused) { engine_->setLearningPaused(paused, ic_); }
@@ -482,6 +486,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::PauseLearning, &keys.pauseLearning},
         {KeyAction::UndoCommit, &keys.undoCommit},
         {KeyAction::Reconvert, &keys.reconvert},
+        {KeyAction::AddWord, &keys.addWord},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -614,6 +619,14 @@ void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
 
 bool AsterEngine::learningDisabled(const std::string &program) const {
     return listsApp(*config_.noLearningApps, program);
+}
+
+std::optional<std::string> AsterEngine::profileOf(const std::string &program) const {
+    return profileFor(*config_.appProfiles, program);
+}
+
+void AsterEngine::showNotice(const std::string &text, fcitx::InputContext *ic) {
+    instance_->showCustomInputMethodInformation(ic, text);
 }
 
 void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {

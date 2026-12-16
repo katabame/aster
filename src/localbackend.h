@@ -45,6 +45,7 @@ public:
     void record(const std::string &reading, const std::string &text,
                 const ConversionRequest &request);
     void forget(const std::string &reading, const std::string &text) override;
+    void addWord(const std::string &reading, const std::string &text) override;
     // Forgets all that was learned.
     void clearHistory();
     void noteUsage(size_t characters, size_t conversions) override;

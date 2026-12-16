@@ -86,6 +86,10 @@ public:
     // Gives a key back to the application (a key that was queued while a
     // conversion was running, and turned out not to be for the input method).
     virtual void forwardKey(const Key &key) = 0;
+    // Tells the user something while nothing is composed.
+    virtual void notify(const std::string & /*text*/) {}
+    // The zenz-v3 profile for this application, if it has its own.
+    virtual std::optional<std::string> profile() const { return std::nullopt; }
     // Text left of the caret, if the application tells.
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
     // Password or other sensitive field: nothing is learned.
@@ -232,6 +236,7 @@ private:
     std::optional<Undo> undoFor(const std::string &text);
     bool canUndo();
     bool undoCommit();
+    bool addWord();
     std::string reconvertible();
     bool requestReading();
     void onReading(const ConversionResult &result);

@@ -71,6 +71,7 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Number, "BeamWidth", L"探索の幅（大きいほど遅い）", "6", 1, 16},
     {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
     {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
+    {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
 
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
@@ -119,6 +120,7 @@ const wchar_t *keyLabel(KeyAction action) {
     case KeyAction::PauseLearning: return L"学習を止める / 再開する";
     case KeyAction::UndoCommit: return L"確定を取り消す";
     case KeyAction::Reconvert: return L"選択した文字列を再変換";
+    case KeyAction::AddWord: return L"ユーザー辞書に登録";
     }
     return L"";
 }

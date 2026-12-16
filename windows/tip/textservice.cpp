@@ -20,6 +20,8 @@ namespace {
 constexpr UINT kResultMessage = WM_APP + 1;
 constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
 constexpr LONG kContextLength = 40;
+constexpr UINT_PTR kNoticeTimer = 1;
+constexpr UINT kNoticeMs = 2500;
 
 // Conversion mode reported to the system while the input method is on
 // (hiragana, full width, romaji input) and off.
@@ -99,6 +101,15 @@ public:
     }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
     bool sensitive() const override { return service_->sensitive_; }
+    std::optional<std::string> profile() const override { return service_->appProfile_; }
+    void notify(const std::string &text) override {
+        Op op;
+        op.view.aux = text; // without a composition: next to the caret, for a while
+        service_->ops_.push_back(std::move(op));
+        if (service_->messageWindow_) {
+            SetTimer(service_->messageWindow_, kNoticeTimer, kNoticeMs, nullptr);
+        }
+    }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool learningDisabled() const override { return service_->learningDisabled_; }
     std::optional<std::string> textBeforeCaret(size_t length) override {
@@ -487,6 +498,7 @@ void TextService::loadConfig() {
     GetModuleFileNameW(nullptr, program, MAX_PATH);
     startOff_ = listsApp(s.get("OffApps"), narrow(program));
     learningDisabled_ = listsApp(s.get("NoLearningApps"), narrow(program));
+    appProfile_ = profileFor(s.get("AppProfiles"), narrow(program));
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;
@@ -545,7 +557,21 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
         }
         return 0;
     }
+    if (message == WM_TIMER && wParam == kNoticeTimer) {
+        KillTimer(hwnd, kNoticeTimer);
+        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            self->hideNotice();
+        }
+        return 0;
+    }
     return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void TextService::hideNotice() {
+    if (candidateWindow_ && shownView_.preedit.empty()) {
+        shownView_ = SessionView();
+        candidateWindow_->hide();
+    }
 }
 
 void TextService::onResult(ConversionResult &result) {
@@ -727,6 +753,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     if (!composition_ && context) {
         focusContext_ = ComPtr<ITfContext>(context);
     }
+    hideNotice();
     *eaten = session_->processKey(*key) ? TRUE : FALSE;
     requestEdit();
     return S_OK;
@@ -1209,7 +1236,17 @@ void TextService::updateCandidateWindow(TfEditCookie ec, ITfContext *context) {
     RECT rect{};
     bool found = false;
     ComPtr<ITfRange> range;
-    if (composition_ && SUCCEEDED(composition_->GetRange(range.put()))) {
+    if (composition_) {
+        composition_->GetRange(range.put());
+    } else { // a notice
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
+            fetched == 1) {
+            range.attach(selection.range);
+        }
+    }
+    if (range) {
         ComPtr<ITfContextView> view;
         BOOL clipped = FALSE;
         if (SUCCEEDED(context->GetActiveView(view.put())) &&

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace aster {
@@ -9,5 +11,10 @@ namespace aster {
 // the program, given by its name or path. Case and ".exe" do not matter, and
 // the last part of a name such as org.mozilla.firefox will do.
 bool listsApp(std::string_view list, std::string_view program);
+
+// The profile given to a program in a list such as
+// "foot, code = 山田/エンジニア; thunderbird = 山田/営業" (empty: none there).
+// nullopt when the program is not in it.
+std::optional<std::string> profileFor(std::string_view list, std::string_view program);
 
 } // namespace aster

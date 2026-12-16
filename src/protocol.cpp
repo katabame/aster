@@ -130,6 +130,7 @@ std::string encode(const Message &message) {
     }
     case Type::Record:
     case Type::Forget:
+    case Type::AddWord:
         w.str(message.reading);
         w.str(message.text);
         break;
@@ -188,6 +189,7 @@ bool decode(std::string_view payload, Message &message) {
     }
     case static_cast<uint8_t>(Type::Record):
     case static_cast<uint8_t>(Type::Forget):
+    case static_cast<uint8_t>(Type::AddWord):
         message.type = static_cast<Type>(type);
         message.reading = r.str();
         message.text = r.str();

@@ -105,6 +105,7 @@ private:
 
     void onResult(ConversionResult &result);
     void onCandidateClicked(int index);
+    void hideNotice();
 
     // Applies the queued commits and composition updates in an edit session.
     void requestEdit();
@@ -178,6 +179,7 @@ private:
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps
     bool startOff_ = false;         // in OffApps
+    std::optional<std::string> appProfile_; // in AppProfiles
     bool open_ = false;
     ULONGLONG lastOpenChange_ = 0;
 };

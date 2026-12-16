@@ -25,14 +25,16 @@ enum class Type : uint8_t {
                  // the connection; the client connects again)
     ClearHistory = 8, // client → server (the settings window, which comes
                       // with the server)
+    AddWord = 9, // client → server: reading, text, for the user's dictionary
+                 // (servers before 0.12.0 close the connection)
 };
 
 struct Message {
     Type type = Type::Cancel;
     ConversionRequest request; // Submit
     ConversionResult result;   // Result
-    std::string reading;       // Record, Forget
-    std::string text;          // Record, Forget
+    std::string reading;       // Record, Forget, AddWord
+    std::string text;          // Record, Forget, AddWord
     uint32_t characters = 0;   // Usage
     uint32_t conversions = 0;  // Usage
 };

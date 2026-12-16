@@ -77,6 +77,7 @@ bool Session::wantsKey(const Key &key) const {
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
     if (action == KeyAction::PauseLearning ||
         (action == KeyAction::UndoCommit && self.canUndo()) ||
+        (action == KeyAction::AddWord && undo_) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
         return true;
     }
@@ -194,6 +195,9 @@ bool Session::dispatchKey(const Key &key) {
         return true;
     }
     if (action == KeyAction::UndoCommit && undoCommit()) {
+        return true;
+    }
+    if (action == KeyAction::AddWord && addWord()) {
         return true;
     }
     if (key.sym != Key::Sym::Other) {
@@ -509,7 +513,7 @@ void Session::clearPrediction() {
 
 ZenzCondition Session::condition() {
     ZenzCondition condition;
-    condition.profile = config_.profile;
+    condition.profile = host_.profile().value_or(config_.profile);
     if (config_.useContext) {
         condition.leftContext = leftContext();
     }
@@ -1286,6 +1290,34 @@ bool Session::canUndo() {
     }
     const auto before = host_.textBeforeCaret(toU32(undo_->text).size());
     return before && *before == undo_->text;
+}
+
+// Puts the selected candidate, or else what was just committed as a whole
+// (a name converted piece by piece), into the user's dictionary.
+bool Session::addWord() {
+    const bool converting = mode_ == Mode::Conversion && !candidates_.empty();
+    if ((!converting && !undo_) || host_.sensitive()) {
+        return converting;
+    }
+    const std::string text = converting ? candidates_[selected_] : undo_->text;
+    const std::string reading =
+        toU8(converting ? composer_.kana().substr(0, convLength_) : undo_->kana);
+    std::string told;
+    if (converting ? computed_.count(text) > 0 : undo_->computed.count(text) > 0) {
+        told = "日付や計算の結果は登録できません";
+    } else if (text == reading) {
+        told = "読みと同じなので登録しません";
+    } else {
+        backend_.addWord(reading, text);
+        told = "ユーザー辞書に登録しました: " + reading + " → " + text;
+    }
+    if (converting) {
+        notice_ = told;
+        updateUI();
+    } else {
+        host_.notify(told);
+    }
+    return true;
 }
 
 bool Session::undoCommit() {

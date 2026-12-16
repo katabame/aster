@@ -73,6 +73,10 @@ struct FakeBackend : aster::Backend {
     void forget(const std::string &reading, const std::string &text) override {
         forgotten.emplace_back(reading, text);
     }
+    std::vector<std::pair<std::string, std::string>> added;
+    void addWord(const std::string &reading, const std::string &text) override {
+        added.emplace_back(reading, text);
+    }
     size_t characters = 0, conversions = 0;
     void noteUsage(size_t c, size_t v) override {
         characters += c;
@@ -107,6 +111,10 @@ struct FakeHost : aster::SessionHost {
         selected.clear();
         ++deletedSelections;
     }
+    std::string notified;
+    void notify(const std::string &text) override { notified = text; }
+    std::optional<std::string> appProfile;
+    std::optional<std::string> profile() const override { return appProfile; }
     bool noLearning = false;
     bool learningDisabled() const override { return noLearning; }
     bool paused = false;
@@ -1537,6 +1545,91 @@ void userDictionaryTests() {
     }
 }
 
+// Adding words to the user's dictionary while converting and after it, and
+// profiles by application.
+static void addWordTests() {
+    using S = aster::Key::Sym;
+    using aster::Key;
+    FakeBackend backend;
+    FakeHost host;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.profile = "山田";
+    aster::Session session(backend, host, config);
+    Key add = Key::character('d', true);
+    add.ctrl = true;
+    auto type = [&](const char *keys) {
+        for (const char *c = keys; *c; ++c) session.processKey(Key::character(*c));
+    };
+    auto last = [&] {
+        return backend.added.empty() ? std::string("-")
+                                     : backend.added.back().first + "=" + backend.added.back().second;
+    };
+    expect("addword-idle", session.wantsKey(add) ? "y" : "n", "n");
+    type("yumizu");
+    session.processKey(Key::special(S::Space));
+    expect("app-profile-none", backend.submitted.back().condition.profile, "山田");
+    auto result = resultFor(backend.submitted.back(), {"弓水"});
+    session.onResult(result);
+    session.processKey(add);
+    expect("addword-converting", last(), "ゆみず=弓水");
+    expect("addword-notice", host.view.aux.find("登録しました") != std::string::npos ? "y" : "n", "y");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+
+    // A name made of two pieces, added whole after the commit.
+    host.appProfile = "営業";
+    type("yumihasi");
+    session.processKey(Key::special(S::Space));
+    expect("app-profile", backend.submitted.back().condition.profile, "営業");
+    result = resultFor(backend.submitted.back(), {"弓箸"});
+    session.onResult(result);
+    session.processKey(Key::special(S::Left, true));
+    result = resultFor(backend.submitted.back(), {"弓は"});
+    session.onResult(result);
+    session.processKey(Key::special(S::Left, true));
+    result = resultFor(backend.submitted.back(), {"弓"});
+    session.onResult(result);
+    session.processKey(Key::special(S::Return));
+    result = resultFor(backend.submitted.back(), {"端", "橋"});
+    session.onResult(result);
+    session.processKey(Key::special(S::Space));
+    session.processKey(Key::special(S::Return));
+    expect("addword-wanted", session.wantsKey(add) ? "y" : "n", "y");
+    session.processKey(add);
+    expect("addword-committed", host.committed + " " + last(), "弓橋 ゆみはし=弓橋");
+    expect("addword-notified", host.notified.empty() ? "n" : "y", "y");
+
+    // Not a date, nor anything of a password field.
+    const size_t count = backend.added.size();
+    type("kyou");
+    session.processKey(Key::special(S::Space));
+    result = resultFor(backend.submitted.back(), {});
+    session.onResult(result);
+    while (host.view.candidates[host.view.selected].text != "2026/12/16") {
+        session.processKey(Key::special(S::Space));
+    }
+    session.processKey(add);
+    session.processKey(Key::special(S::Return));
+    session.processKey(add);
+    host.isSensitive = true;
+    type("neko");
+    session.processKey(Key::special(S::Space));
+    result = resultFor(backend.submitted.back(), {"猫"});
+    session.onResult(result);
+    session.processKey(add);
+    expect("addword-not", std::to_string(backend.added.size() - count), "0");
+
+    auto profile = [](const char *program) {
+        return aster::profileFor("foot, Visual Studio Code.exe = 山田/技術; thunderbird=営業 部;x=",
+                                 program).value_or("(none)");
+    };
+    expect("profile-for", profile("/usr/bin/foot") + "," + profile("C:\\a\\Visual Studio Code.exe") +
+                              "," + profile("org.mozilla.Thunderbird") + "," + profile("X") + "," +
+                              profile("firefox"),
+           "山田/技術,山田/技術,営業 部,,(none)");
+}
+
 // What was chosen after some text comes first after that text only.
 static void historyContextTests() {
     auto show = [](const std::vector<aster::UserHistory::Found> &found) {
@@ -2417,6 +2510,13 @@ void protocolTests() {
         expect("protocol-forget-bytes", hex(pr::encode(forget)), "0b000000" "07" "0100000061"
                                                                   "0100000062");
         pr::Message got;
+        forget.type = pr::Type::AddWord;
+        expect("protocol-addword", pr::decode(pr::encode(forget).substr(4), got) &&
+                                           got.type == pr::Type::AddWord && got.reading == "a"
+                                       ? "y"
+                                       : "n",
+               "y");
+        forget.type = pr::Type::Forget;
         expect("protocol-forget", pr::decode(pr::encode(forget).substr(4), got) &&
                                           got.type == pr::Type::Forget && got.text == "b"
                                       ? "y"
@@ -2827,6 +2927,7 @@ int main() {
         std::filesystem::remove(path);
     }
     historyContextTests();
+    addWordTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

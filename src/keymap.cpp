@@ -101,6 +101,9 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          false, false, true),
     info(A::Reconvert, "Reconvert", "Henkan_Mode", "Convert the selected text again", false,
          false, true),
+    info(A::AddWord, "AddWord", "Control+Shift+d",
+         "Add the candidate, or what was just committed, to the user dictionary", false, true,
+         true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -115,7 +118,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::Reconvert) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::AddWord) + 1 == kKeyActionCount);
     return kActions;
 }
 

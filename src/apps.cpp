@@ -61,4 +61,23 @@ bool listsApp(std::string_view list, std::string_view program) {
     return false;
 }
 
+std::optional<std::string> profileFor(std::string_view list, std::string_view program) {
+    while (!list.empty()) {
+        const size_t end = list.find(';');
+        const std::string_view item = list.substr(0, end);
+        list.remove_prefix(end == std::string_view::npos ? list.size() : end + 1);
+        const size_t equals = item.find('=');
+        if (equals == std::string_view::npos || !listsApp(item.substr(0, equals), program)) {
+            continue;
+        }
+        const std::string_view profile = item.substr(equals + 1);
+        const size_t first = profile.find_first_not_of(" \t");
+        if (first == std::string_view::npos) {
+            return std::string();
+        }
+        return std::string(profile.substr(first, profile.find_last_not_of(" \t") - first + 1));
+    }
+    return std::nullopt;
+}
+
 } // namespace aster

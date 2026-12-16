@@ -126,6 +126,22 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
     }
 }
 
+void LocalBackend::addWord(const std::string &reading, const std::string &text) {
+    std::vector<UserWord> words(1);
+    words[0].reading = reading;
+    words[0].text = text;
+    std::string error;
+    {
+        std::lock_guard lock(mutex_);
+        if (!userDictionaryPath_.empty() && addUserWords(userDictionaryPath_, words) < 0) {
+            error = "failed to save " + userDictionaryPath_;
+        }
+    }
+    if (!error.empty()) {
+        onError_(error);
+    }
+}
+
 void LocalBackend::clearHistory() {
     std::string error;
     {

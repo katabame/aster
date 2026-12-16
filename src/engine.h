@@ -91,7 +91,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption undoCommit{this, "UndoCommit", keyActionDescription(KeyAction::UndoCommit),
                               defaultKeys(KeyAction::UndoCommit), keyConstrain()};
     fcitx::KeyListOption reconvert{this, "Reconvert", keyActionDescription(KeyAction::Reconvert),
-                              defaultKeys(KeyAction::Reconvert), keyConstrain()};);
+                              defaultKeys(KeyAction::Reconvert), keyConstrain()};
+    fcitx::KeyListOption addWord{this, "AddWord", keyActionDescription(KeyAction::AddWord),
+                              defaultKeys(KeyAction::AddWord), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -101,6 +103,9 @@ FCITX_CONFIGURATION(
         this, "DictionaryPath", "Word dictionary path (empty: auto-detect)", ""};
     fcitx::Option<std::string> profile{
         this, "Profile", "Profile passed to zenz-v3 (e.g. name/occupation)", ""};
+    fcitx::Option<std::string> appProfiles{
+        this, "AppProfiles", "Profiles by application (foot, code = name/engineer; thunderbird = ...)",
+        ""};
     fcitx::Option<bool> useContext{this, "UseContext",
                                    "Use the text left of the cursor as context", true};
     fcitx::Option<int, fcitx::IntConstrain> numCandidates{
@@ -179,6 +184,8 @@ public:
     bool learningPaused() const override;
     void setLearningPaused(bool paused) override;
     bool learningDisabled() const override;
+    std::optional<std::string> profile() const override;
+    void notify(const std::string &text) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     std::string selectedText() override;
@@ -235,6 +242,8 @@ public:
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
+    std::optional<std::string> profileOf(const std::string &program) const;
+    void showNotice(const std::string &text, fcitx::InputContext *ic);
 
 private:
     void onResult(ConversionResult result);

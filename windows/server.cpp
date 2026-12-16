@@ -229,6 +229,9 @@ private:
             case protocol::Type::Forget:
                 backend_.forget(message.reading, message.text);
                 break;
+            case protocol::Type::AddWord:
+                backend_.addWord(message.reading, message.text);
+                break;
             case protocol::Type::ClearHistory:
                 backend_.clearHistory();
                 break;
