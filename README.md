@@ -269,7 +269,7 @@ tt	っ	t
 
 ```
 あすた	Aster	固有名詞
-かたばめ	katabame	人名
+かたばみ	katabame	人名
 めあど	me@example.com	短縮よみ
 ```
 
