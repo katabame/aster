@@ -41,7 +41,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryW(string path);'
 if ([W.K]::LoadLibraryW($Dll) -eq [IntPtr]::Zero) { throw "cannot load $Dll" }
 $file = [IO.File]::Open($Data, 'Open', 'Read', 'Read')
-$map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($file, $null, 0, 'Read', $null, 'None', $true)
+$map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($file, [NullString]::Value, 0, 'Read', $null, 'None', $true)
 $view = $map.CreateViewAccessor(0, 0, 'Read')
 $file.Dispose()
 Set-Content $Ready 'ready'
