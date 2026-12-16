@@ -55,6 +55,9 @@ public:
 
     void clear() { entries_.clear(); }
     size_t size() const { return entries_.size(); }
+    const std::list<Entry> &entries() const { return entries_; }
+    // Replaces everything (most recent first). False: it was the same.
+    bool assign(std::vector<Entry> entries);
 
     // TSV: reading, text, time, count and the contexts of an entry a line,
     // most recent first (only reading and text before 0.12.0).

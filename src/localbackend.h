@@ -2,14 +2,18 @@
 
 #include "history.h"
 #include "request.h"
+#include "sync.h"
 #include "worker.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace aster {
 
@@ -35,6 +39,11 @@ public:
     // The user's words; read again whenever the file changes.
     void setUserDictionaryPath(const std::string &path);
 
+    // Shares the history and the user's words with other devices through the
+    // files of this folder (empty: not), every `interval` and after changes.
+    void setSyncFolder(const std::string &folder,
+                       std::chrono::milliseconds interval = std::chrono::seconds(30));
+
     void submit(ConversionRequest request) override;
     void cancel() override;
     void preload() override;
@@ -54,6 +63,9 @@ public:
 
 private:
     void refreshUserDictionary(); // with mutex_ held
+    Sync *sync();                 // with mutex_ held; null: no sync
+    void syncSoon();              // with mutex_ held
+    void syncLoop();
     void deliver(ConversionResult result); // worker thread
 
     ResultCallback onResult_;
@@ -72,6 +84,14 @@ private:
     uint64_t latestId_ = 0;
     ConversionRequest latest_;
     ConversionRequest contextRequest_; // the latest one with a context
+
+    std::string syncFolder_;
+    std::chrono::milliseconds syncInterval_{};
+    std::unique_ptr<Sync> sync_;
+    bool syncDue_ = false;
+    bool stopping_ = false;
+    std::condition_variable syncWake_;
+    std::thread syncThread_; // made when a folder is set
 
     ConversionWorker worker_; // last: its thread uses the members above
 };

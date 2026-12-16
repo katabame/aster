@@ -80,6 +80,7 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
 
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
+    {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
 
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},

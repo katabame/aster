@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string_view>
 
 namespace aster {
@@ -112,6 +113,18 @@ bool UserHistory::forget(const std::string &reading, const std::string &text) {
         return e.text == text && e.reading.compare(0, reading.size(), reading) == 0;
     });
     return entries_.size() != before;
+}
+
+bool UserHistory::assign(std::vector<Entry> entries) {
+    if (entries.size() > capacity_) {
+        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(capacity_), entries.end());
+    }
+    if (std::equal(entries.begin(), entries.end(), entries_.begin(), entries_.end())) {
+        return false;
+    }
+    entries_.assign(std::make_move_iterator(entries.begin()),
+                    std::make_move_iterator(entries.end()));
+    return true;
 }
 
 std::string UserHistory::readingOf(const std::string &text, const std::string &whole) const {

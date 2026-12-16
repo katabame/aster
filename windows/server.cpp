@@ -135,8 +135,9 @@ private:
         presence_.configure(settings.getBool("DiscordPresence", false),
                             settings.get("DiscordClientId"),
                             settings.getBool("DiscordAlways", false));
-        backend_.setHistoryPath(narrow(historyPath()));
         backend_.setUserDictionaryPath(narrow(userDictionaryPath()));
+        backend_.setHistoryPath(narrow(historyPath()));
+        backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 
     void startClient(HANDLE pipe) {

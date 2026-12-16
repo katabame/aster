@@ -27,7 +27,110 @@ LocalBackend::LocalBackend(ResultCallback onResult, ErrorCallback onError)
       worker_([this](ConversionResult result) { deliver(std::move(result)); },
               [this](const std::string &error) { onError_(error); }) {}
 
-LocalBackend::~LocalBackend() = default;
+LocalBackend::~LocalBackend() {
+    {
+        std::lock_guard lock(mutex_);
+        stopping_ = true;
+    }
+    syncWake_.notify_all();
+    if (syncThread_.joinable()) {
+        syncThread_.join();
+    }
+}
+
+void LocalBackend::setSyncFolder(const std::string &folder, std::chrono::milliseconds interval) {
+    std::lock_guard lock(mutex_);
+    if (folder == syncFolder_) {
+        return;
+    }
+    syncFolder_ = folder;
+    syncInterval_ = interval;
+    if (folder.empty()) {
+        sync_.reset();
+        return;
+    }
+    if (!syncThread_.joinable()) {
+        syncThread_ = std::thread([this] { syncLoop(); });
+    }
+    syncSoon();
+}
+
+Sync *LocalBackend::sync() {
+    if (syncFolder_.empty() || historyPath_.empty()) {
+        return nullptr;
+    }
+    if (!sync_) {
+        const auto path = pathFromUtf8(historyPath_);
+        sync_ = std::make_unique<Sync>(toU8Path(path.parent_path() / "sync-state.tsv"));
+        // Emptying the file is how to clear the history by hand.
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) == 0 && !ec &&
+            history_.size() == 0) {
+            sync_->foundEmpty(nowSeconds());
+        }
+    }
+    return sync_.get();
+}
+
+void LocalBackend::syncSoon() {
+    syncDue_ = true;
+    syncWake_.notify_all();
+}
+
+void LocalBackend::syncLoop() {
+    SyncFolder files;
+    std::string complained; // the folder an error was told about
+    std::unique_lock lock(mutex_);
+    while (!stopping_) {
+        syncDue_ = false;
+        const std::string folder = syncFolder_;
+        std::string error;
+        if (sync()) {
+            // The folder may be slow: conversions do not wait for it.
+            lock.unlock();
+            const auto others = files.read(pathFromUtf8(folder));
+            lock.lock();
+            if (stopping_) {
+                break;
+            }
+            Sync *sync = this->sync();
+            if (!sync || folder != syncFolder_) {
+                continue;
+            }
+            if (!others) {
+                error = "no sync folder " + folder;
+            } else {
+                if (sync->update(history_, userDictionaryPath_, *others, nowSeconds()) &&
+                    !history_.save(historyPath_)) {
+                    error = "failed to save " + historyPath_;
+                }
+                // Without the state, deletions made here would be lost.
+                if (!sync->save()) {
+                    error = "failed to save the state of the sync";
+                }
+                const std::string contents = sync->contents();
+                const auto path = pathFromUtf8(folder) / sync->fileName();
+                lock.unlock();
+                if (!SyncFolder::write(path, contents)) {
+                    error = "failed to write to the sync folder " + folder;
+                }
+                lock.lock();
+            }
+        }
+        if (error.empty()) {
+            complained.clear();
+        } else if (complained != folder) {
+            complained = folder;
+            lock.unlock();
+            onError_(error);
+            lock.lock();
+        }
+        syncWake_.wait_for(lock, syncInterval_, [this] { return stopping_ || syncDue_; });
+        // Changes come in groups (a sentence at a time).
+        syncWake_.wait_for(lock, std::min(syncInterval_, std::chrono::milliseconds(2000)),
+                           [this] { return stopping_; });
+    }
+}
 
 void LocalBackend::setOptions(const ZenzOptions &options) {
     {
@@ -51,6 +154,8 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     if (!path.empty()) {
         history_.load(path);
     }
+    sync_.reset();
+    syncSoon();
 }
 
 void LocalBackend::setUserDictionaryPath(const std::string &path) {
@@ -61,6 +166,7 @@ void LocalBackend::setUserDictionaryPath(const std::string &path) {
         userDictionarySize_ = 0;
         userDictionary_.reset();
         worker_.setUserDictionary(nullptr);
+        syncSoon();
     }
 }
 
@@ -116,6 +222,15 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
     std::string error;
     {
         std::lock_guard lock(mutex_);
+        if (Sync *sync = this->sync()) {
+            for (const auto &entry : history_.entries()) {
+                if (entry.text == text && entry.reading.compare(0, reading.size(), reading) == 0) {
+                    sync->forgot(entry, nowSeconds());
+                }
+            }
+            sync->save();
+            syncSoon();
+        }
         if (history_.forget(reading, text) && !historyPath_.empty() &&
             !history_.save(historyPath_)) {
             error = "failed to save " + historyPath_;
@@ -136,6 +251,7 @@ void LocalBackend::addWord(const std::string &reading, const std::string &text) 
         if (!userDictionaryPath_.empty() && addUserWords(userDictionaryPath_, words) < 0) {
             error = "failed to save " + userDictionaryPath_;
         }
+        syncSoon();
     }
     if (!error.empty()) {
         onError_(error);
@@ -146,6 +262,11 @@ void LocalBackend::clearHistory() {
     std::string error;
     {
         std::lock_guard lock(mutex_);
+        if (Sync *sync = this->sync()) {
+            sync->clearedAll(history_, nowSeconds());
+            sync->save();
+            syncSoon();
+        }
         history_.clear();
         if (!historyPath_.empty() && !history_.save(historyPath_)) {
             error = "failed to save " + historyPath_;
@@ -171,8 +292,12 @@ void LocalBackend::record(const std::string &reading, const std::string &text,
     {
         std::lock_guard lock(mutex_);
         const bool same = hasContext(request) && toU8(request.kana).compare(0, reading.size(), reading) == 0;
-        history_.record(reading, text, same ? request.condition.leftContext : std::string(),
-                        nowSeconds());
+        int64_t time = nowSeconds();
+        if (Sync *sync = this->sync()) {
+            time = sync->timeFor(reading, text, time);
+            syncSoon();
+        }
+        history_.record(reading, text, same ? request.condition.leftContext : std::string(), time);
         if (!historyPath_.empty() && !history_.save(historyPath_)) {
             error = "failed to save " + historyPath_;
         }

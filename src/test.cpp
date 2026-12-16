@@ -29,6 +29,8 @@
 #include "zenz.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #ifndef _WIN32
 #include <poll.h>
@@ -41,6 +43,9 @@
 #include <tuple>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <memory>
+#include <thread>
 
 static int failures = 0;
 
@@ -1637,6 +1642,201 @@ static void addWordTests() {
            "山田/技術,山田/技術,営業 部,,(none)");
 }
 
+// Two devices that share a folder.
+static void syncTests() {
+    namespace fs = std::filesystem;
+    using aster::SyncData;
+    using aster::UserHistory;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-sync";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "shared");
+    struct Device {
+        fs::path dir, shared;
+        UserHistory history;
+        aster::Sync sync;
+        aster::SyncFolder folder;
+        Device(const fs::path &root, const std::string &name)
+            : dir(root / name), shared(root / "shared"),
+              sync((fs::create_directories(dir), aster::toU8Path(dir / "sync-state.tsv"))) {}
+        std::string words() const { return aster::toU8Path(dir / "user-dictionary.tsv"); }
+        void learn(const std::string &reading, const std::string &text, int64_t now,
+                   const std::string &context = {}) {
+            history.record(reading, text, context, sync.timeFor(reading, text, now));
+        }
+        void forget(const std::string &reading, const std::string &text, int64_t now) {
+            for (const auto &e : history.entries()) {
+                if (e.reading == reading && e.text == text) sync.forgot(e, now);
+            }
+            history.forget(reading, text);
+        }
+        void clear(int64_t now) {
+            sync.clearedAll(history, now);
+            history.clear();
+        }
+        bool run(int64_t now) {
+            const bool changed = sync.update(history, words(), *folder.read(shared), now);
+            return sync.save() && aster::SyncFolder::write(shared / sync.fileName(), sync.contents()) &&
+                   changed;
+        }
+        std::string learned() const {
+            std::string out;
+            for (const auto &e : history.entries()) out += e.text + ";";
+            return out;
+        }
+        std::string dictionary() const {
+            aster::UserDictionary d;
+            d.load(words());
+            std::string out;
+            for (const auto &w : d.words()) out += w.text + "/" + w.comment + ";";
+            return out;
+        }
+    };
+    auto word = [](const std::string &reading, const std::string &text,
+                   const std::string &comment = {}) {
+        return std::vector<aster::UserWord>{{reading, text, "", comment}};
+    };
+    {
+        Device a(dir, "a"), b(dir, "b");
+        a.learn("はし", "橋", 100, "川の");
+        a.learn("はし", "橋", 101, "長い");
+        b.learn("はし", "箸", 200);
+        b.learn("はし", "橋", 90, "石の");
+        aster::addUserWords(a.words(), word("あすた", "Aster", "ime"));
+        aster::addUserWords(b.words(), word("べえ", "B"));
+        a.run(300);
+        b.run(301);
+        a.run(302);
+        expect("sync-learned", a.learned() + " " + b.learned(), "箸;橋; 箸;橋;");
+        expect("sync-merged", std::to_string(a.history.entries().back().count) + "," +
+                                  std::to_string(a.history.entries().back().contexts.size()),
+               "2,3");
+        expect("sync-words", a.dictionary() + " " + b.dictionary(), "Aster/ime;B/; Aster/ime;B/;");
+        expect("sync-settled", a.run(303) || b.run(304) || a.run(305) ? "changed" : "same", "same");
+        expect("sync-same-file", a.sync.contents() == b.sync.contents() ? "y" : "n", "y");
+
+        // Deletions stay, and what is learned again comes back.
+        a.forget("はし", "箸", 400);
+        a.run(400);
+        b.run(401);
+        a.run(402);
+        expect("sync-forget", a.learned() + " " + b.learned(), "橋; 橋;");
+        b.learn("はし", "箸", 350); // the clock of b is behind
+        b.run(403);
+        a.run(404);
+        expect("sync-again", a.learned(), "箸;橋;");
+
+        // Words: changed here, deleted there, comments of the file kept.
+        std::ofstream(a.words(), std::ios::app | std::ios::binary) << "# mine\n";
+        aster::removeUserWords(b.words(), word("あすた", "Aster"));
+        b.run(500);
+        a.run(501);
+        expect("sync-word-removed", a.dictionary(), "B/;");
+        {
+            std::ifstream in(a.words());
+            const std::string text((std::istreambuf_iterator<char>(in)), {});
+            expect("sync-comment", text.find("# mine\n") != std::string::npos ? "y" : "n", "y");
+        }
+        aster::replaceUserWord(a.words(), word("べえ", "B")[0], word("べえ", "B", "new")[0]);
+        a.run(510);
+        b.run(511);
+        a.run(512);
+        expect("sync-word-changed", a.dictionary() + b.dictionary(), "B/new;B/new;");
+        // A dictionary that is gone is not a deletion; one that cannot be
+        // read is left alone.
+        fs::remove(b.words());
+        b.run(520);
+        a.run(521);
+        expect("sync-word-file-gone", a.dictionary() + b.dictionary(), "B/new;B/new;");
+        std::ofstream(b.words(), std::ios::binary | std::ios::trunc) << "\x82\xA0\tA\n";
+        b.run(530);
+        a.run(531);
+        expect("sync-word-unreadable",
+               a.dictionary() + std::to_string(fs::file_size(b.words())), "B/new;5");
+
+        // Clearing: on every device that took part, not on a new one.
+        a.clear(600);
+        a.run(600);
+        Device c(dir, "c");
+        c.learn("あ", "亜", 50);
+        c.run(601);
+        b.run(602);
+        a.run(603);
+        expect("sync-clear", a.learned() + b.learned() + c.learned(), "亜;亜;亜;");
+        b.learn("い", "位", 610);
+        b.run(610);
+        expect("sync-after-clear", b.learned(), "位;亜;");
+        expect("sync-cleared-text",
+               a.sync.contents().find("箸") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // The state is kept; emptying the file clears, its absence does not.
+        Device a(dir, "a");
+        a.run(700);
+        expect("sync-file-gone", a.learned(), "位;亜;");
+        Device again(dir, "a");
+        expect("sync-id", again.sync.id() == a.sync.id() ? "y" : "n", "y");
+        again.sync.foundEmpty(710);
+        again.run(710);
+        Device once(dir, "a");
+        once.sync.foundEmpty(720); // still empty: not cleared again
+        Device b(dir, "b");
+        b.learn("う", "鵜", 715);
+        b.run(716);
+        once.run(720);
+        expect("sync-emptied", once.learned() + b.learned(), "鵜;鵜;");
+    }
+    // Files that are broken, or not meant for this.
+    expect("sync-parse-other", SyncData::parse("はし\t橋\n") ? "y" : "n", "n");
+    expect("sync-parse-encoding", SyncData::parse("# aster-sync 1\nlearned\t\x82\t") ? "y" : "n",
+           "n");
+    const auto parsed = SyncData::parse("# aster-sync 1\nlearned\tあ\t亜\t5\t-3\nfuture\t1\n"
+                                        "learned\t\t亜\t5\t1\nword\tあ\tA\t1\t抑制単語\t\n"
+                                        "word\tア\tA\t1\t名詞\t\nlearned\tい\t位\t5");
+    expect("sync-parse", std::to_string(parsed->learned.size()) + std::to_string(parsed->words.size()),
+           "10");
+
+    // The whole, with its thread.
+    {
+        fs::remove_all(dir);
+        fs::create_directories(dir / "shared");
+        std::atomic<int> errors = 0;
+        auto make = [&](const std::string &name) {
+            auto backend = std::make_unique<aster::LocalBackend>(
+                [](aster::ConversionResult) {}, [&](const std::string &) { ++errors; });
+            backend->setUserDictionaryPath(aster::toU8Path(dir / name / "user-dictionary.tsv"));
+            backend->setHistoryPath(aster::toU8Path(dir / name / "history.tsv"));
+            backend->setSyncFolder(aster::toU8Path(dir / "shared"), std::chrono::milliseconds(20));
+            return backend;
+        };
+        auto waitFor = [&](const std::string &name, const std::string &text, bool there) {
+            for (int i = 0; i < 250; ++i) {
+                UserHistory h;
+                h.load(aster::toU8Path(dir / name / "history.tsv"));
+                if ((h.readingOf(text) != "") == there) return "y";
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return "n";
+        };
+        auto a = make("a"), b = make("b");
+        a->record("はし", "橋");
+        expect("sync-backend", waitFor("b", "橋", true), "y");
+        b->forget("はし", "橋");
+        expect("sync-backend-forget", waitFor("a", "橋", false), "y");
+        b->record("はし", "箸");
+        expect("sync-backend-again", waitFor("a", "箸", true), "y");
+        a->clearHistory();
+        expect("sync-backend-clear", waitFor("b", "箸", false), "y");
+        expect("sync-backend-errors", std::to_string(errors), "0");
+        // A folder that is not there is told about once, and not made.
+        a->setSyncFolder(aster::toU8Path(dir / "none"), std::chrono::milliseconds(20));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        a.reset();
+        expect("sync-no-folder", std::to_string(errors) + (fs::exists(dir / "none") ? "y" : "n"),
+               "1n");
+    }
+    fs::remove_all(dir);
+}
+
 // Thumb-shift input: which thumb key a key goes with.
 static void thumbShiftTests() {
     using S = aster::Key::Sym;
@@ -3194,6 +3394,7 @@ int main() {
     phraseTests();
     typoTests();
     thumbShiftTests();
+    syncTests();
 
     {
         const std::string path = (std::filesystem::temp_directory_path() / "aster-dict-test.tsv").string();

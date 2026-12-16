@@ -331,12 +331,12 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
     reloadConfig();
 
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-        backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
         backend_->setUserDictionaryPath(std::string(xdg) + "/aster/user-dictionary.tsv");
+        backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
     } else if (const char *home = std::getenv("HOME")) {
-        backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
         backend_->setUserDictionaryPath(std::string(home) +
                                         "/.local/share/aster/user-dictionary.tsv");
+        backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }
@@ -621,6 +621,7 @@ void AsterEngine::applyConfig() {
     }
     options.beamWidth = *config_.beamWidth;
     backend_->setOptions(options);
+    backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 
 void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
