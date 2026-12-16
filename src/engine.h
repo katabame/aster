@@ -123,6 +123,13 @@ FCITX_CONFIGURATION(
                                       "Offer symbols and emoticons (ひだり → ←)", true};
     fcitx::Option<bool> enableSingleKanji{
         this, "EnableSingleKanji", "Offer single kanji and old forms (あい → 藍)", true};
+    fcitx::Option<bool> enableDateTime{
+        this, "EnableDateTime", "Offer dates and times (きょう → 2026/12/16)", true};
+    fcitx::Option<bool> enableCalculator{
+        this, "EnableCalculator", "Calculate and rewrite numbers (12*3= → 36, 1234 → 1,234)", true};
+    fcitx::Option<bool> enablePostalCode{
+        this, "EnablePostalCode", "Offer the address of a postal code (1000001 → 東京都千代田区千代田)",
+        true};
     fcitx::Option<bool> correctKeyShift{
         this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
     fcitx::Option<bool> liveConversion{
@@ -163,6 +170,7 @@ public:
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
+    std::vector<std::string> lookupPostalCode(const std::string &code) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
 
@@ -201,6 +209,7 @@ public:
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Extras &extras() const { return *extras_; }
+    const Dictionary &postalCodes() const { return *postalCodes_; }
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
@@ -228,6 +237,8 @@ private:
     Shortcodes shortcodes_;
     std::unique_ptr<Extras> extras_ = std::make_unique<Extras>(); // not movable
     std::string extrasPath_;
+    std::unique_ptr<Dictionary> postalCodes_ = std::make_unique<Dictionary>(); // not movable
+    std::string postalCodesPath_;
     std::string shortcodesPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<discord::Presence> presence_;

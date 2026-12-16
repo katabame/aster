@@ -291,6 +291,8 @@ bool Session::onResult(ConversionResult &result) {
             }
         }
     }
+    insertComputed(merged, result.kana.substr(0, result.length),
+                   result.length == result.kana.size());
     if (config_.enableEmoji) {
         std::vector<std::string> keys = merged;
         keys.insert(keys.end(), candidates_.begin(), candidates_.end());
@@ -356,12 +358,53 @@ bool Session::onResult(ConversionResult &result) {
     return true;
 }
 
-bool Session::canLearn() const { 
+// Dates, results and addresses for the reading, near the top: a common
+// reading has too many candidates to find them after.
+void Session::insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
+                             bool whole) {
+    if (!whole) {
+        return; // the start of a longer reading: きょう in きょうと
+    }
+    auto insert = [&](size_t at, const std::vector<Computed> &list) {
+        at = std::min(at, candidates.size());
+        for (const auto &item : list) {
+            if (std::find(candidates.begin(), candidates.end(), item.text) != candidates.end()) {
+                continue;
+            }
+            candidates.insert(candidates.begin() + static_cast<std::ptrdiff_t>(at++), item.text);
+            candidateComments_[item.text] = item.comment;
+            noMeaning_.insert(item.text);
+            computed_.insert(item.text);
+        }
+        return at;
+    };
+    if (config_.enableDateTime) {
+        insert(3, dateCandidates(reading, host_.now()));
+    }
+    size_t at = 1;
+    if (config_.enablePostalCode) {
+        if (const std::string code = postalCode(reading); !code.empty()) {
+            std::vector<Computed> addresses;
+            for (auto &address : host_.lookupPostalCode(code)) {
+                addresses.push_back({std::move(address),
+                                     "〒" + code.substr(0, 3) + "-" + code.substr(3)});
+            }
+            at = insert(at, addresses);
+        }
+    }
+    if (config_.enableCalculator) {
+        at = insert(at, calculatorCandidates(reading));
+        insert(at, numberCandidates(reading));
+    }
+}
+
+bool Session::canLearn() const {
     return config_.enableLearning && !host_.sensitive() && !host_.learningPaused();
 }
 
 void Session::learn(size_t length, const std::string &text) {
-    if (!canLearn() || pendingId_ != 0) {
+    // (A date would be wrong tomorrow.)
+    if (!canLearn() || pendingId_ != 0 || computed_.count(text)) {
         return;
     }
     backend_.record(toU8(composer_.kana().substr(0, length)), text);
@@ -526,6 +569,7 @@ void Session::selectSuggestions() {
     candidates_ = std::move(candidates);
     candidateComments_.clear();
     noMeaning_.clear();
+    computed_.clear();
     selected_ = 0;
     convLength_ = kana.size();
     updateUI();
@@ -982,6 +1026,7 @@ void Session::startConversion(size_t length, bool useModel) {
         candidateComments_[keyShiftTyped_] = "入力どおり";
     }
     noMeaning_.clear();
+    computed_.clear();
     selected_ = 0;
     convLength_ = length;
 
@@ -1144,6 +1189,7 @@ void Session::clear() {
     clearLive();
     candidateComments_.clear();
     noMeaning_.clear();
+    computed_.clear();
     composer_.clear();
     candidates_.clear();
     learned_.clear();

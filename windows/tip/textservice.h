@@ -154,6 +154,9 @@ private:
     Extras extras_; // mapped on first use
     std::string extrasPath_;
     bool extrasLoaded_ = false;
+    Dictionary postalCodes_; // mapped on first use
+    std::string postalCodesPath_;
+    bool postalCodesLoaded_ = false;
     Shortcodes shortcodes_; // read on first use
     std::string shortcodesPath_;
     bool shortcodesLoaded_ = false;

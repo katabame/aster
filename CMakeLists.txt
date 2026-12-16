@@ -122,6 +122,7 @@ add_library(aster-input STATIC
   src/latin.cpp
   src/discord.cpp
   src/userdictionary.cpp
+  src/computed.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
@@ -153,6 +154,7 @@ if(NOT ASTER_TIP_ONLY)
   # Unit tests ---------------------------------------------------------------
   add_executable(aster-test src/test.cpp)
   target_link_libraries(aster-test PRIVATE aster-core)
+  target_compile_definitions(aster-test PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-test COMMAND aster-test)
 endif()
 
@@ -264,6 +266,7 @@ if(NOT WIN32)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
+                data/postal-codes.tsv data/postal-codes-LICENSE.txt
                 data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)
 endif()

@@ -423,7 +423,15 @@ void setup(TestRunner &t) {
         }
         FCITX_ASSERT(found) << "no action to stop learning";
     }));
-    // 23. Keys pass through when nothing is being composed.
+    // 23. The address of a postal code, right after the number.
+    t.steps.push_back(step([=] {
+        expect("東京都千代田区千代田");
+        typeString(f, u, "100-0001");
+        key(f, u, "space");
+        key(f, u, "space");
+        key(f, u, "Return");
+    }));
+    // 24. Keys pass through when nothing is being composed.
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
@@ -463,6 +471,8 @@ int main() {
         shortcodes << "+1\t👍\nthumbsup\t👍\n";
         std::ofstream user(tmp / "aster" / "user-dictionary.tsv");
         user << "ゆみずばし\t弓水橋\t地名\n";
+        std::ofstream postal(tmp / "aster" / "postal-codes.tsv");
+        postal << "1000001\t東京都千代田区千代田\t0\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");
         extras << "ひだり\t←\t1\tsymbol\t矢印 左\n";
     }

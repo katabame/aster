@@ -168,6 +168,14 @@ std::vector<Extra> FcitxHost::lookupExtras(const std::string &key) {
     return engine_->extras().lookup(key);
 }
 
+std::vector<std::string> FcitxHost::lookupPostalCode(const std::string &code) {
+    std::vector<std::string> out;
+    for (auto &entry : engine_->postalCodes().lookup(code, 100)) {
+        out.push_back(std::move(entry.word));
+    }
+    return out;
+}
+
 std::vector<std::pair<std::string, std::string>>
 FcitxHost::lookupShortcodes(const std::string &prefix, size_t limit) {
     return engine_->shortcodes().complete(prefix, limit);
@@ -447,6 +455,9 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmojiShortcodes = *config_.enableEmojiShortcodes;
     sessionConfig_.enableSymbols = *config_.enableSymbols;
     sessionConfig_.enableSingleKanji = *config_.enableSingleKanji;
+    sessionConfig_.enableDateTime = *config_.enableDateTime;
+    sessionConfig_.enableCalculator = *config_.enableCalculator;
+    sessionConfig_.enablePostalCode = *config_.enablePostalCode;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
@@ -459,6 +470,16 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load " << extrasPath;
         }
         extrasPath_ = extrasPath;
+    }
+
+    const std::string postalCodesPath =
+        resolveDataFile("", "ASTER_POSTAL_CODES", "postal-codes.tsv");
+    if (postalCodesPath != postalCodesPath_) {
+        postalCodes_ = std::make_unique<Dictionary>();
+        if (!postalCodesPath.empty() && !postalCodes_->load(postalCodesPath)) {
+            FCITX_WARN() << "aster: failed to load " << postalCodesPath;
+        }
+        postalCodesPath_ = postalCodesPath;
     }
 
     const std::string shortcodesPath =

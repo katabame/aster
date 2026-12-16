@@ -2,6 +2,7 @@
 
 #include "chord.h"
 #include "composer.h"
+#include "computed.h"
 #include "extras.h"
 #include "key.h"
 #include "keymap.h"
@@ -9,6 +10,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -32,6 +34,9 @@ struct SessionConfig {
     bool showMeanings = true;            // meaning of the selected candidate
     bool enableSymbols = true;           // symbols and emoticons (ひだり → ←)
     bool enableSingleKanji = true;       // single kanji and old forms (あい → 藍)
+    bool enableDateTime = true;          // きょう → 2026/12/16
+    bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
+    bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
     bool liveConversion = false;         // show the conversion while typing
@@ -90,6 +95,10 @@ public:
     // Corrections, symbols, emoticons and single kanji for a reading, or the
     // variants of a kanji (Mozc's data), best first.
     virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
+    // Addresses with this postal code (seven digits).
+    virtual std::vector<std::string> lookupPostalCode(const std::string & /*code*/) { return {}; }
+    // The local time.
+    virtual std::tm now() { return localTime(); }
     // The meaning of a word in Japanese, in one line (empty: unknown).
     virtual std::string describe(const std::string & /*text*/) { return {}; }
     // Emoji shortcodes starting with `prefix` (code without colons, emoji):
@@ -173,6 +182,8 @@ private:
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
     void forgetSelected();
+    void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
+                        bool whole);
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
     void commitAll();
@@ -194,6 +205,7 @@ private:
     // Comments shown next to candidates (絵文字, 矢印 左, もしかして: ...).
     std::unordered_map<std::string, std::string> candidateComments_;
     std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
+    std::unordered_set<std::string> computed_;  // dates, results: never learned
     // The candidates learned, and the order of all without what was learned.
     std::vector<std::string> learned_;
     std::vector<std::string> unlearned_;

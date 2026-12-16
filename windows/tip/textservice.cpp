@@ -123,6 +123,19 @@ public:
         }
         return service_->extras_.lookup(key);
     }
+    std::vector<std::string> lookupPostalCode(const std::string &code) override {
+        if (!service_->postalCodesLoaded_) {
+            service_->postalCodesLoaded_ = true;
+            if (!service_->postalCodes_.load(service_->postalCodesPath_)) {
+                log(L"tip", "no postal codes: " + service_->postalCodesPath_);
+            }
+        }
+        std::vector<std::string> found;
+        for (auto &entry : service_->postalCodes_.lookup(code, 100)) {
+            found.push_back(std::move(entry.word));
+        }
+        return found;
+    }
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override {
         if (!service_->shortcodesLoaded_) {
@@ -254,6 +267,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     japaneseMeaningsPath_ = narrow(installDir + L"\\data\\wiktionary-meanings.tsv");
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
+    postalCodesPath_ = narrow(installDir + L"\\data\\postal-codes.tsv");
     host_ = std::make_unique<Host>(this);
     backend_->setUsageEnabled(discordPresence_);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
@@ -344,6 +358,9 @@ void TextService::loadConfig() {
     config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
     config_.enableSymbols = s.getBool("EnableSymbols", true);
     config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
+    config_.enableDateTime = s.getBool("EnableDateTime", true);
+    config_.enableCalculator = s.getBool("EnableCalculator", true);
+    config_.enablePostalCode = s.getBool("EnablePostalCode", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);

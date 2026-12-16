@@ -18,6 +18,7 @@
 #include "shortcodes.h"
 #include "wordlist.h"
 #include "update.h"
+#include "computed.h"
 #include "localbackend.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -97,6 +98,16 @@ struct FakeHost : aster::SessionHost {
     std::vector<aster::Extra> lookupExtras(const std::string &key) override {
         auto it = extras.find(key);
         return it == extras.end() ? std::vector<aster::Extra>{} : it->second;
+    }
+    std::map<std::string, std::vector<std::string>> postalCodes;
+    std::vector<std::string> lookupPostalCode(const std::string &code) override {
+        auto it = postalCodes.find(code);
+        return it == postalCodes.end() ? std::vector<std::string>{} : it->second;
+    }
+    std::tm now() override { // Wednesday
+        std::tm t{};
+        t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 16, t.tm_hour = 14, t.tm_min = 5;
+        return t;
     }
     aster::Shortcodes shortcodes;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
@@ -1493,6 +1504,177 @@ void learningTests() {
     }
 }
 
+void computedTests() {
+    auto join = [](const std::vector<aster::Computed> &list) {
+        std::string out;
+        for (const auto &c : list) out += c.text + ",";
+        return out;
+    };
+    auto at = [](int y, int m, int d, int hour = 0, int minute = 0) {
+        std::tm t{};
+        t.tm_year = y - 1900, t.tm_mon = m - 1, t.tm_mday = d;
+        t.tm_hour = hour, t.tm_min = minute;
+        return t;
+    };
+    auto date = [&](const std::u32string &reading, const std::tm &now) {
+        return join(aster::dateCandidates(reading, now));
+    };
+    const std::tm now = at(2026, 12, 16, 14, 5);
+    expect("date-today", date(U"きょう", now),
+           "2026/12/16,2026-12-16,12月16日（水）,2026年12月16日,令和8年12月16日,");
+    expect("date-katakana", date(U"キョウ", now).substr(0, 10), "2026/12/16");
+    expect("date-other", date(U"きょうと", now), "");
+    expect("date-month-end", date(U"あした", at(2026, 4, 30)).substr(0, 10), "2026/05/01");
+    expect("date-year-end", date(U"あさって", at(2026, 12, 31)).substr(0, 10), "2027/01/02");
+    expect("date-leap", date(U"あした", at(2028, 2, 28)).substr(0, 10), "2028/02/29");
+    expect("date-no-leap", date(U"きのう", at(2027, 3, 1)).substr(0, 10), "2027/02/28");
+    expect("date-century", date(U"あした", at(2100, 2, 28)).substr(0, 10), "2100/03/01");
+    expect("date-era-first", date(U"きょう", at(2019, 5, 1)),
+           "2019/05/01,2019-05-01,5月1日（水）,2019年5月1日,令和元年5月1日,");
+    expect("date-era-before", date(U"きのう", at(2019, 5, 1)),
+           "2019/04/30,2019-04-30,4月30日（火）,2019年4月30日,平成31年4月30日,");
+    expect("date-weekday-today", date(U"すいようび", now).substr(0, 10), "2026/12/16");
+    expect("date-weekday-next", date(U"かようび", now).substr(0, 10), "2026/12/22");
+    expect("date-month", date(U"らいげつ", now), "2027年1月,2027/01,1月,令和9年1月,");
+    expect("date-month-before", date(U"せんせんげつ", at(2027, 1, 31)),
+           "2026年11月,2026/11,11月,令和8年11月,");
+    expect("date-year", date(U"おととし", now), "2024年,令和6年,");
+    expect("date-time", date(U"いま", now), "14:05,14時5分,午後2時5分,");
+    expect("date-midnight", date(U"いま", at(2026, 1, 1, 0, 0)), "00:00,0時0分,午前0時0分,");
+    expect("date-noon", date(U"いま", at(2026, 1, 1, 12, 30)), "12:30,12時30分,午後0時30分,");
+
+    auto calc = [&](const std::u32string &reading) {
+        return join(aster::calculatorCandidates(reading));
+    };
+    expect("calc", calc(U"12*3="), "36,12*3=36,");
+    expect("calc-typed", calc(U"10ー4・2="), "8,10-4/2=8,"); // - and / in romaji
+    expect("calc-wide", calc(U"（１＋２）×３＝"), "9,(1+2)*3=9,");
+    expect("calc-negative", calc(U"3ー5="), "-2,3-5=-2,");
+    expect("calc-sign", calc(U"ー3*ー2="), "6,-3*-2=6,");
+    expect("calc-fraction", calc(U"0。1+0。2="), "0.3,0.1+0.2=0.3,");
+    expect("calc-third", calc(U"10・3=").substr(0, 14), "3.33333333333,");
+    expect("calc-group", calc(U"1、200*1000="), "1200000,1,200,000,1,200*1000=1200000,");
+    expect("calc-group-negative", calc(U"0ー1234。5="), "-1234.5,-1,234.5,0-1234.5=-1234.5,");
+    for (const auto *bad : {U"1・0=", U"1・(2ー2)=", U"12=", U"=", U"1+=", U"(1+2=", U"1+2)=",
+                            U"1+2", U"1++2*=", U"1。2。3+1=", U"あ+1=", U"1。+2=",
+                            U"999999999*999999999=", U"1・99999999999999="}) {
+        expect("calc-bad " + aster::toU8(bad), calc(bad), "");
+    }
+    expect("calc-long", calc(std::u32string(100, U'(') + U"1+1="), "");
+
+    auto number = [&](const std::u32string &reading) {
+        return join(aster::numberCandidates(reading));
+    };
+    expect("number", number(U"1234"), "1,234,千二百三十四,一二三四,１２３４,");
+    expect("number-short", number(U"110"), "百十,一一〇,１１０,");
+    expect("number-zero", number(U"0"), "〇,〇,０,");
+    expect("number-leading-zero", number(U"0120"), "〇一二〇,０１２０,");
+    expect("number-large", number(U"10000000"), "10,000,000,一千万,一〇〇〇〇〇〇〇,１０００００００,");
+    expect("number-gap", number(U"100000001").substr(0, 22), "100,000,001,一億一,");
+    expect("number-max", number(std::u32string(21, U'1')).find("京") == std::string::npos ? "y" : "n",
+           "y");
+    expect("number-decimal", number(U"3。14"), "3.14,３．１４,");
+    expect("number-bad", number(U"3。") + number(U"。5") + number(U"12ー3") + number(U""), "");
+
+    expect("postal-code", aster::postalCode(U"1000001") + aster::postalCode(U"100ー0001") +
+                              aster::postalCode(U"１００－０００１"),
+           "100000110000011000001");
+    expect("postal-code-bad", aster::postalCode(U"100000") + aster::postalCode(U"10ー00001") +
+                                  aster::postalCode(U"10000012") + aster::postalCode(U"100ー000"),
+           "");
+
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto convert = [](aster::Session &session, FakeBackend &backend, const std::string &keys,
+                      std::vector<std::string> candidates) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), std::move(candidates));
+        session.onResult(result);
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.postalCodes["1000001"] = {"東京都千代田区千代田"};
+        aster::Session session(backend, host, config);
+        convert(session, backend, "kyou", {"今日", "強", "京", "教"});
+        expect("computed-date", candidateTexts(host.view).substr(0, 37),
+               "今日,強,京,2026/12/16,2026-12-16,");
+        expect("computed-comment", host.view.candidates[3].comment, "今日");
+        for (int i = 0; i < 3; ++i) session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("computed-commit", host.committed, "2026/12/16");
+        expect("computed-not-learned", std::to_string(backend.recorded.size()), "0");
+        convert(session, backend, "kyou", {"今日"});
+        session.processKey(Key::special(S::Return));
+        expect("computed-model-learned", std::to_string(backend.recorded.size()), "1");
+
+        // As the keys arrive: - is ー and / is ・ by then.
+        host.committed.clear();
+        convert(session, backend, "10-4/2=", {"10ー4・2="});
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("computed-calc", host.committed, "8");
+        host.committed.clear();
+        convert(session, backend, "100-0001", {"100ー0001"});
+        expect("computed-postal", host.view.candidates[1].text + host.view.candidates[1].comment,
+               "東京都千代田区千代田〒100-0001");
+        session.processKey(Key::special(S::Escape));
+    }
+    {
+        // The start of a longer reading is not today.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        convert(session, backend, "kyouto", {"京都"});
+        Key shorter = Key::special(S::Left);
+        shorter.shift = true;
+        session.processKey(shorter);
+        const auto &request = backend.submitted.back();
+        expect("computed-partial-length", std::to_string(request.length), "3");
+        auto result = resultFor(request, {"今日"});
+        session.onResult(result);
+        expect("computed-partial",
+               candidateTexts(host.view).find("2026") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        aster::SessionConfig off = config;
+        off.enableDateTime = off.enableCalculator = off.enablePostalCode = false;
+        FakeBackend backend;
+        FakeHost host;
+        host.postalCodes["1000001"] = {"東京都千代田区千代田"};
+        aster::Session session(backend, host, off);
+        for (const auto &[keys, text] : {std::pair<std::string, std::string>{"kyou", "今日"},
+                                         {"1+2=", "1+2="},
+                                         {"1000001", "1000001"}}) {
+            convert(session, backend, keys, {text});
+            const std::string all = candidateTexts(host.view);
+            expect("computed-off " + keys,
+                   all.find("2026") == std::string::npos && all.find("=3") == std::string::npos &&
+                           all.find("東京都") == std::string::npos &&
+                           all.find("百万") == std::string::npos
+                       ? "y"
+                       : "n",
+                   "y");
+            session.processKey(Key::special(S::Return));
+        }
+    }
+    {
+        // The data in the repository.
+        aster::Dictionary postal;
+        auto first = [&](const std::string &code) {
+            const auto found = postal.lookup(code, 100);
+            return found.empty() ? std::string() : found[0].word;
+        };
+        expect("postal-data", postal.load(std::string(ASTER_SOURCE_DIR) + "/data/postal-codes.tsv")
+                                  ? first("1000001") + "," + first("7660001") + "," + first("9998531")
+                                  : "-",
+               "東京都千代田区千代田,香川県仲多度郡琴平町,山形県飽海郡遊佐町菅里");
+    }
+}
+
 // Cases found by reading through the session code.
 void sessionStateTests() {
     using aster::Key;
@@ -1780,6 +1962,7 @@ int main() {
     sessionStateTests();
     userDictionaryTests();
     learningTests();
+    computedTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
     expect("n-cons", romaji("kanji"), "かんじ");

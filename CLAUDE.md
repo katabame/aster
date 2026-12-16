@@ -32,6 +32,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/latin.*`: 英単語のつづりと読みの大まかな照合（子音の並びを比べる。大文字の語はアルファベットの名前でも読む）。モデルが文脈から写した語（へんこう → Linux）を `alignsWithReading`（`src/kana.cpp`）で除きます。数字は数の読みのときだけ使えます（`isNumberReading`）。
 - `src/chord.*`: 同時押し入力（設定 `ChordInput`）。Session は押したローマ字のキーを `Chord` に集め、そのどれかが離されたら、集めたキーを子音・母音の順のつづり（`chordRomaji`）にして通常のキーとして流します。キーを離したイベントは Fcitx5 が `keyEvent` の release、Windows が `OnKeyUp` から `Session::releaseKey` に渡します。
 - `src/userdictionary.*`: ユーザー辞書（`user-dictionary.tsv`。Mozc の書き出しと同じ形式、UTF-16 も可）。`LocalBackend` が更新日時を見て読み直し、読みが一致する語を `ConversionResult::candidates` の先頭に入れます（`learned` は学習した候補だけ。Ctrl+Delete で消せるものと区別するため）。文の途中の語は `LatticeConverter` に低いコストで加え、最良の経路に入れば `preferUserWord` で先頭にします。
+- `src/computed.*`: 計算して出す候補（日付・時刻、`=` で終わる式、数字の書き方、郵便番号の読み取り）。時刻は `SessionHost::now` から渡します。`Session::insertComputed` が、読み全体の変換のときだけ、日付は 4 番目、ほかは 2 番目から入れます（きょう のように候補の多い読みでは、後ろに足すと見つからないため）。`computed_` に入れた候補は学習しません。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
@@ -48,7 +49,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ## データ
 
 - 取得するもの（Linux は `aster-download-model` が `~/.local/share/aster/` に、Windows は `packaging/windows/build-data.py` がインストーラの `data\` に作る）: `dictionary.tsv`、`mozc-connection.txt`、`mozc-pos.txt`、`english.txt`、`meanings.tsv`、モデル。2 つのスクリプトは同じファイルを作ります。片方を変えたらもう片方も変え、両方を実行して出力が一致することを確かめてください（Mozc などの取得元はリビジョンを固定しています）。
-- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
+- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
 

@@ -1,0 +1,7 @@
+postal-codes.tsv is built from the postal code data (utf_ken_all.csv) of
+Japan Post Co., Ltd.:
+https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
+
+Japan Post claims no copyright in the postal code data and lets anyone
+distribute it (郵便番号データに限っては日本郵便株式会社は著作権を主張しません。
+自由に配布していただいて結構です。).

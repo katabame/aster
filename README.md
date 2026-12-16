@@ -7,6 +7,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - ローマ字かな入力（促音・撥音・拗音・記号）
 - 入力中の予測変換（zenz-v3 の入力予測で読みの続きを推測して変換。例: ありがと → ありがとうございます）
 - 変換の学習（選んだ候補を次回から先頭に。入力途中の予測にも出る。パスワード欄では学習しない）
+- 日付・時刻（きょう → 2026/12/16）、計算（`12*3=` → 36）、郵便番号（1000001 → 東京都千代田区千代田）の候補
 - ユーザー辞書（登録した語を候補の先頭に。文の途中でも使われ、Mozc・Google 日本語入力・MS-IME から書き出した辞書も取り込めます）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
 - Mozc のデータによる追加の候補（説明つき）
@@ -190,6 +191,9 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnableEmoji`: 変換候補に絵文字を含めるか
 - `EnableSymbols`: 変換候補に記号と顔文字（ひだり → ←、にこにこ → (^^) など）を含めるか
 - `EnableSingleKanji`: 変換候補に単漢字と旧字体（あい → 藍、学校 → 學校）を含めるか
+- `EnableDateTime`: 変換候補に日付と時刻（きょう → 2026/12/16、いま → 14:05 など）を含めるか
+- `EnableCalculator`: 変換候補に計算結果（`12*3=` → 36）と数字の別の書き方（1234 → 1,234）を含めるか
+- `EnablePostalCode`: 変換候補に郵便番号の住所（1000001 → 東京都千代田区千代田）を含めるか
 - `EnableEmojiShortcodes`: `:+1:` のような絵文字コード入力を使うか
 - `CorrectKeyShift`: 手が 1 キー横にずれたまま打った入力を、変換するときに補正するか（例: lupijs → きょうは）
 - `LiveConversion`: ライブ変換を使うか（既定で無効。有効にすると入力のたびにモデルで変換するので、CPU をより多く使います）
@@ -201,6 +205,21 @@ Linux では `fcitx5-configtool` か `~/.config/fcitx5/conf/aster.conf` で、Wi
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
 - キーの割り当て: 上の「キーの割り当て」を参照
+
+## 日付・計算・郵便番号
+
+次の読みを変換すると、求めた結果が候補の上のほうに入ります。日付が変わると古くなるので、これらの候補は学習しません。
+
+| 入力 | 候補の例 |
+|---|---|
+| きょう、あした、あさって、きのう、おととい など | 2026/12/16、2026-12-16、12月16日（水）、2026年12月16日、令和8年12月16日 |
+| げつようび など | その曜日の、今日以降でいちばん近い日付 |
+| こんげつ、らいげつ、せんげつ など | 2026年12月、2026/12、12月、令和8年12月 |
+| ことし、らいねん、きょねん など | 2026年、令和8年 |
+| いま、じこく | 14:05、14時5分、午後2時5分 |
+| `12*3=`、`(1+2)/4=`（`+` `-` `*` `/` とかっこ。最後に `=`） | 36、12*3=36 |
+| `1234` | 1,234、千二百三十四、一二三四、１２３４ |
+| `1000001`、`100-0001` | 東京都千代田区千代田 |
 
 ## ユーザー辞書
 
@@ -271,4 +290,4 @@ Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/kat
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.1-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。郵便番号の住所（`data/postal-codes.tsv`）は[日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分。日本郵便は著作権を主張せず、自由に配布できるとしています。`data/postal-codes-LICENSE.txt`）から `scripts/build-postal.py` で作っています。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
