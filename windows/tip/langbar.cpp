@@ -24,6 +24,10 @@ HICON makeIcon(bool open) {
     void *bits = nullptr;
     HDC screen = GetDC(nullptr);
     HBITMAP color = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!color) { // the application is out of GDI objects
+        ReleaseDC(nullptr, screen);
+        return nullptr;
+    }
     HDC dc = CreateCompatibleDC(screen);
     ReleaseDC(nullptr, screen);
     HGDIOBJ oldBitmap = SelectObject(dc, color);

@@ -26,6 +26,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <thread>
 
 using namespace aster;
 using namespace aster::win;
@@ -197,6 +198,55 @@ void runServerCommand(const std::wstring &server, const wchar_t *argument) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
+}
+
+// What the user taught while there was no server reaches the next one.
+void keptTests() {
+    SetEnvironmentVariableW(L"ASTER_INSTANCE", (L"kept" + std::to_wstring(GetCurrentProcessId())).c_str());
+    PipeBackend backend(L"", [](ConversionResult) {});
+    backend.addWord("ゆみずばし", "弓水橋");
+    backend.record("きしゃ", "記者");
+    backend.forget("きしゃ", "汽車");
+    HANDLE pipe = createServerPipe(true);
+    expect("kept-pipe", pipe != nullptr);
+    if (!pipe) {
+        return;
+    }
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const bool connected = ConnectNamedPipe(pipe, &ov) || GetLastError() == ERROR_PIPE_CONNECTED ||
+                           WaitForSingleObject(ov.hEvent, 10000) == WAIT_OBJECT_0;
+    expect("kept-connect", connected);
+    if (connected) {
+        PipeConnection server(pipe);
+        // (Does not wait for ever when nothing comes.)
+        std::thread limit([&] {
+            for (int i = 0; i < 100 && !backend.connected(); ++i) {
+                Sleep(50);
+            }
+            Sleep(2000);
+            server.close();
+        });
+        std::string got;
+        protocol::Message message;
+        while (server.receive(message)) {
+            got += std::to_string(static_cast<int>(message.type)) + message.reading + "=" +
+                   message.text + " ";
+        }
+        limit.join();
+        const auto number = [](protocol::Type type) {
+            return std::to_string(static_cast<int>(type));
+        };
+        expect("kept-sent",
+               got == number(protocol::Type::AddWord) + "ゆみずばし=弓水橋 " +
+                          number(protocol::Type::Record) + "きしゃ=記者 " +
+                          number(protocol::Type::Forget) + "きしゃ=汽車 ",
+               got);
+    } else {
+        CancelIoEx(pipe, &ov);
+        CloseHandle(pipe);
+    }
+    CloseHandle(ov.hEvent);
 }
 
 void serverTests(const std::wstring &server) {
@@ -415,6 +465,7 @@ int main() {
     settingsTests();
     colorTests();
     discordTests();
+    keptTests();
     if (!server.empty()) {
         serverTests(server);
     }

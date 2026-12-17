@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -46,6 +47,9 @@ public:
 private:
     void run();
     bool send(const protocol::Message &message); // with mutex_ held
+    // Sends what must not get lost (words added, learned and forgotten), or
+    // keeps it until connected. With mutex_ held.
+    void sendOrKeep(protocol::Message message);
     void failOutstanding(std::unique_lock<std::mutex> &lock);
 
     std::wstring serverPath_;
@@ -59,6 +63,7 @@ private:
     bool outstandingSent_ = false;
     ULONGLONG outstandingDeadline_ = 0;
     bool preloadWanted_ = false;
+    std::deque<protocol::Message> kept_; // sent once connected
     ULONGLONG lastServerStart_ = 0;
     std::atomic<bool> usageEnabled_{false};
 

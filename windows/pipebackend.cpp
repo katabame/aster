@@ -9,6 +9,8 @@ namespace {
 // How long a request may wait for the server to come up before the session
 // gets an empty result (kana variants only) instead of hanging.
 constexpr ULONGLONG kConnectGraceMs = 3000;
+// What the user taught while there was no server: this much is kept.
+constexpr size_t kMaxKept = 100;
 
 ConversionResult failedResult(const ConversionRequest &request) {
     ConversionResult result;
@@ -52,6 +54,19 @@ bool PipeBackend::waitConnected(DWORD timeoutMs) const {
 
 bool PipeBackend::send(const protocol::Message &message) {
     return connection_ && connection_->send(message);
+}
+
+void PipeBackend::sendOrKeep(protocol::Message message) {
+    if (send(message)) {
+        return;
+    }
+    if (connection_) {
+        connection_->close(); // the reader notices and reconnects
+    }
+    if (kept_.size() >= kMaxKept) {
+        kept_.pop_front();
+    }
+    kept_.push_back(std::move(message));
 }
 
 void PipeBackend::failOutstanding(std::unique_lock<std::mutex> &lock) {
@@ -105,7 +120,7 @@ void PipeBackend::record(const std::string &reading, const std::string &text) {
     message.type = protocol::Type::Record;
     message.reading = reading;
     message.text = text;
-    send(message);
+    sendOrKeep(std::move(message));
 }
 
 void PipeBackend::forget(const std::string &reading, const std::string &text) {
@@ -114,7 +129,7 @@ void PipeBackend::forget(const std::string &reading, const std::string &text) {
     message.type = protocol::Type::Forget;
     message.reading = reading;
     message.text = text;
-    send(message);
+    sendOrKeep(std::move(message));
 }
 
 void PipeBackend::addWord(const std::string &reading, const std::string &text) {
@@ -123,7 +138,7 @@ void PipeBackend::addWord(const std::string &reading, const std::string &text) {
     message.type = protocol::Type::AddWord;
     message.reading = reading;
     message.text = text;
-    send(message);
+    sendOrKeep(std::move(message));
 }
 
 void PipeBackend::noteUsage(size_t characters, size_t conversions) {
@@ -173,6 +188,9 @@ void PipeBackend::run() {
                 message.type = protocol::Type::Preload;
                 send(message);
                 preloadWanted_ = false;
+            }
+            while (!kept_.empty() && send(kept_.front())) {
+                kept_.pop_front();
             }
             if (outstanding_ && !outstandingSent_) {
                 protocol::Message message;
