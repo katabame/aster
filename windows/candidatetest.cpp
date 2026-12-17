@@ -1,8 +1,8 @@
-// Shows the candidate window with an emoji and checks that the emoji is drawn
-// in color (DirectWrite): GDI would draw it in the text color. Saves what it
-// saw as a BMP for a look. Needs a desktop: run explicitly.
+// Shows the candidate window in each color scheme and checks its colors, and
+// that an emoji is drawn in color (DirectWrite): GDI would draw it in the text
+// color. Saves what it saw as BMPs for a look. Needs a desktop: run explicitly.
 //
-//     aster-candidate-test [out.bmp]
+//     aster-candidate-test [directory for screenshots]
 
 #include "tip/candidatewindow.h"
 #include "tip/dll.h"
@@ -116,41 +116,87 @@ aster::SessionView view(std::vector<std::string> texts) {
     return v;
 }
 
-} // namespace
+int failures = 0;
 
-int main(int argc, char **argv) {
+void expect(const std::string &name, bool ok) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", name.c_str());
+    failures += ok ? 0 : 1;
+}
+
+// How many pixels have exactly this color.
+int pixels(const Capture &c, COLORREF color) {
+    int n = 0;
+    for (size_t i = 0; i + 3 < c.bgra.size(); i += 4) {
+        n += RGB(c.bgra[i + 2], c.bgra[i + 1], c.bgra[i]) == color ? 1 : 0;
+    }
+    return n;
+}
+
+// Draws the window in these colors, with and without an emoji.
+void check(const std::string &name, const aster::win::ColorSettings &settings,
+           const std::string &directory) {
     aster::win::CandidateWindow window([](int) {});
+    window.setColors(settings);
     const RECT anchor{100, 100, 200, 120};
 
+    Capture plain, emoji;
     window.show(view({"林檎", "りんご", "リンゴ"}), anchor);
     pumpMessages(300);
-    Capture plain;
-    if (!capture(plain)) {
-        return 1;
-    }
+    bool ok = capture(plain);
     window.show(view({"林檎", "🍎", "りんご"}), anchor);
     pumpMessages(300);
-    Capture emoji;
-    if (!capture(emoji)) {
-        return 1;
+    ok = ok && capture(emoji);
+    expect(name + "-shown", ok);
+    if (!ok) {
+        return;
     }
-    if (argc > 1) {
-        saveBmp(emoji, argv[1]);
+    if (!directory.empty()) {
+        saveBmp(emoji, (directory + "/candidates-" + name + ".bmp").c_str());
     }
-    window.hide();
 
     const int without = redPixels(plain);
     const int with = redPixels(emoji);
     std::printf("red pixels: %d without the emoji, %d with it (%dx%d)\n", without, with,
                 emoji.width, emoji.height);
-    if (without > 5) {
-        std::printf("FAIL: red pixels without an emoji\n");
-        return 1;
-    }
-    if (with < 20) {
-        std::printf("FAIL: the emoji is not drawn in color\n");
-        return 1;
-    }
-    std::printf("ok: the emoji is drawn in color\n");
-    return 0;
+    expect(name + "-no-red", without <= 5);
+    expect(name + "-emoji-in-color", with >= 20);
+
+    // Most of three rows and the meaning is background, most of one selected.
+    const aster::win::CandidateColors colors = aster::win::currentColors(settings);
+    const int all = plain.width * plain.height;
+    expect(name + "-background", pixels(plain, colors.background) > all * 2 / 5);
+    expect(name + "-selected", pixels(plain, colors.selected) > all / 10);
+    expect(name + "-border",
+           pixels(plain, colors.border) >= 2 * (plain.width + plain.height) - 4);
+
+    // Colors changed while it is hidden are there when it appears again.
+    aster::win::ColorSettings other;
+    other.background = RGB(1, 2, 3);
+    other.scheme = aster::win::ColorScheme::Dark;
+    window.hide();
+    window.setColors(other);
+    window.show(view({"林檎"}), anchor);
+    pumpMessages(100);
+    expect(name + "-changed", capture(plain) && pixels(plain, RGB(1, 2, 3)) > 100);
+    window.hide();
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string directory = argc > 1 ? argv[1] : "";
+    using aster::win::ColorScheme;
+    aster::win::ColorSettings settings;
+    check("system", settings, directory);
+    settings.scheme = ColorScheme::Light;
+    check("light", settings, directory);
+    settings.scheme = ColorScheme::Dark;
+    check("dark", settings, directory);
+    settings.scheme = ColorScheme::System;
+    settings.background = RGB(0xe8, 0xf4, 0xff);
+    settings.selected = RGB(0x00, 0x3c, 0x78);
+    settings.selectedText = RGB(0xff, 0xff, 0xff);
+    settings.border = RGB(0x00, 0x3c, 0x79);
+    check("own", settings, directory);
+    return failures == 0 ? 0 : 1;
 }

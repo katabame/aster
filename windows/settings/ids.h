@@ -25,6 +25,8 @@ enum SettingsControl : int {
     kIdClearHistory,
     kIdHistoryStatus,
     kIdOpenFolder,
+    kIdColorPreview,
+    kIdColorReset,
     // The window of one word.
     kIdReading = 200,
     kIdText,
@@ -33,6 +35,7 @@ enum SettingsControl : int {
     // The settings, in the order of kFields (main.cpp).
     kIdFirstField = 1000,
     kIdFirstLabel = 2000,
+    kIdFirstColorButton = 3000, // chooses the color of the field
 };
 
 } // namespace aster::win

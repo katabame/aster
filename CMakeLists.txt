@@ -180,6 +180,7 @@ if(ASTER_BUILD_WINDOWS)
 
   add_library(aster-win STATIC
     windows/common.cpp
+    windows/colors.cpp
     windows/pipe.cpp
     windows/pipebackend.cpp
   )
@@ -237,8 +238,8 @@ if(ASTER_BUILD_WINDOWS)
     add_executable(aster-tip-test windows/tiptest.cpp)
     target_link_libraries(aster-tip-test PRIVATE aster-win)
 
-    # Draws the candidate window with an emoji and checks its colors (needs
-    # a desktop: run explicitly).
+    # Draws the candidate window in each color scheme, with an emoji, and
+    # checks its colors (needs a desktop: run explicitly).
     add_executable(aster-candidate-test windows/candidatetest.cpp
                    windows/tip/candidatewindow.cpp windows/tip/textrenderer.cpp)
     target_link_libraries(aster-candidate-test PRIVATE aster-win gdi32)

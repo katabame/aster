@@ -286,17 +286,19 @@ jobs:
           path: settings-window
           if-no-files-found: ignore
 
-      # Draws the candidate window with an emoji: is it in color?
+      # Draws the candidate window in each color scheme, with an emoji.
       - name: Test the candidate window
         if: ${{ !cancelled() }}
-        run: ./build/aster-candidate-test.exe candidate-window.bmp
+        run: |
+          mkdir -p candidate-window
+          ./build/aster-candidate-test.exe candidate-window
 
       - name: Upload the candidate window
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: candidate-window
-          path: candidate-window.bmp
+          path: candidate-window
           if-no-files-found: ignore
 
       - name: Show logs

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "colors.h"
 #include "session.h"
 #include "textrenderer.h"
 
@@ -20,6 +21,9 @@ public:
     ~CandidateWindow();
     CandidateWindow(const CandidateWindow &) = delete;
     CandidateWindow &operator=(const CandidateWindow &) = delete;
+
+    // Used from the next time the window appears.
+    void setColors(const ColorSettings &settings) { colorSettings_ = settings; }
 
     // Shows the view's candidates and status line next to `anchor` (screen
     // coordinates of the composition). Hides the window if there is nothing.
@@ -57,6 +61,8 @@ private:
     void drawGdi(HDC dc, const TextItem &item) const;
 
     SelectCallback onSelect_;
+    ColorSettings colorSettings_;
+    CandidateColors colors_ = resolveColors({}, false);
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     HFONT smallFont_ = nullptr;

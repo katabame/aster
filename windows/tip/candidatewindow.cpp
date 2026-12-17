@@ -10,11 +10,6 @@ namespace aster::win {
 namespace {
 
 constexpr wchar_t kClassName[] = L"AsterCandidateWindow";
-constexpr COLORREF kBackground = RGB(0xff, 0xff, 0xff);
-constexpr COLORREF kBorder = RGB(0xb4, 0xa8, 0xcc);
-constexpr COLORREF kSelected = RGB(0xe4, 0xda, 0xf6);
-constexpr COLORREF kText = RGB(0x1f, 0x1f, 0x1f);
-constexpr COLORREF kDim = RGB(0x76, 0x6e, 0x84);
 
 ATOM g_class = 0;
 
@@ -129,6 +124,9 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
     if (!ensureWindow()) {
         return;
     }
+    if (!visible()) {
+        colors_ = currentColors(colorSettings_); // Windows may have changed its mode
+    }
     aux_ = widen(view.aux);
     description_ = widen(view.description);
     rows_.clear();
@@ -227,10 +225,10 @@ void CandidateWindow::layout(SIZE &size) {
 void CandidateWindow::paint(HDC dc) {
     RECT client;
     GetClientRect(hwnd_, &client);
-    HBRUSH background = CreateSolidBrush(kBackground);
+    HBRUSH background = CreateSolidBrush(colors_.background);
     FillRect(dc, &client, background);
     DeleteObject(background);
-    HBRUSH border = CreateSolidBrush(kBorder);
+    HBRUSH border = CreateSolidBrush(colors_.border);
     FrameRect(dc, &client, border);
 
     // Backgrounds with GDI; the text after them, in one go.
@@ -238,25 +236,27 @@ void CandidateWindow::paint(HDC dc) {
     const int left = 1 + padding_;
     int y = 1 + padding_;
     if (!aux_.empty()) {
-        items.push_back({&aux_, true, {left, y, client.right - padding_, y + auxHeight_}, kDim,
-                         false, false});
+        items.push_back({&aux_, true, {left, y, client.right - padding_, y + auxHeight_},
+                         colors_.comment, false, false});
         y += auxHeight_;
     }
     for (const auto &row : rows_) {
         RECT line{1, y, client.right - 1, y + rowHeight_};
         if (row.selected) {
-            HBRUSH selected = CreateSolidBrush(kSelected);
+            HBRUSH selected = CreateSolidBrush(colors_.selected);
             FillRect(dc, &line, selected);
             DeleteObject(selected);
         }
+        const COLORREF comment = row.selected ? colors_.selectedComment : colors_.comment;
         if (!row.label.empty()) {
             items.push_back({&row.label, false, {left, y, left + labelWidth_, y + rowHeight_},
-                             kDim, false, false});
+                             comment, false, false});
         }
         const RECT text{left + labelWidth_, y, client.right - padding_, y + rowHeight_};
-        items.push_back({&row.text, false, text, kText, false, false});
+        items.push_back({&row.text, false, text,
+                         row.selected ? colors_.selectedText : colors_.text, false, false});
         if (!row.comment.empty()) {
-            items.push_back({&row.comment, true, text, kDim, true, false});
+            items.push_back({&row.comment, true, text, comment, true, false});
         }
         y += rowHeight_;
     }
@@ -268,7 +268,7 @@ void CandidateWindow::paint(HDC dc) {
         items.push_back({&description_, true,
                          {left, y + MulDiv(3, dpi, 96), client.right - padding_,
                           y + descriptionHeight_},
-                         kText, false, true});
+                         colors_.text, false, true});
     }
     DeleteObject(border);
 

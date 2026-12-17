@@ -3,6 +3,7 @@
 // Writes config.ini and the user's dictionary. The text service reads
 // config.ini again when it gets the focus; the server when told to.
 
+#include "colors.h"
 #include "common.h"
 #include "ids.h"
 #include "keymap.h"
@@ -29,11 +30,20 @@
 namespace aster::win {
 namespace {
 
-enum Page { kInput, kConversion, kKeys, kWords, kLearning, kOther, kPageCount };
-constexpr const wchar_t *kPageNames[kPageCount] = {L"入力",         L"変換", L"キー",
-                                                   L"ユーザー辞書", L"学習", L"その他"};
+enum Page { kInput, kConversion, kView, kKeys, kWords, kLearning, kOther, kPageCount };
+constexpr const wchar_t *kPageNames[kPageCount] = {
+    L"入力", L"変換", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
 
-enum class Kind { Check, Number, Text, Short, KanaInput, RomajiTable }; // Short: on one line
+enum class Kind {
+    Check,
+    Number,
+    Text,
+    Short, // a key, on one line
+    KanaInput,
+    RomajiTable,
+    ColorScheme,
+    Color, // "": as the scheme has it
+};
 
 struct Field {
     Page page;
@@ -79,6 +89,14 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
 
+    {kView, Kind::ColorScheme, "ColorScheme", L"配色", "system"},
+    {kView, Kind::Color, "ColorBackground", L"背景", ""},
+    {kView, Kind::Color, "ColorText", L"文字", ""},
+    {kView, Kind::Color, "ColorSelected", L"選んでいる候補の背景", ""},
+    {kView, Kind::Color, "ColorSelectedText", L"選んでいる候補の文字", ""},
+    {kView, Kind::Color, "ColorComment", L"番号と注釈", ""},
+    {kView, Kind::Color, "ColorBorder", L"枠", ""},
+
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
     {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
@@ -89,6 +107,10 @@ constexpr Field kFields[] = {
     {kOther, Kind::Text, "DiscordClientId", L"Discord の Application ID（空なら Aster のもの）", ""},
 };
 constexpr int kFieldCount = static_cast<int>(std::size(kFields));
+
+// In the order of the list (and of ColorScheme).
+constexpr const char *kSchemes[] = {"system", "light", "dark"};
+constexpr const wchar_t *kSchemeNames[] = {L"Windows に合わせる", L"ライト", L"ダーク"};
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
 constexpr const wchar_t *kRomajiAzik = L"AZIK";
@@ -489,8 +511,37 @@ private:
                 top += 34;
                 break;
             }
+            case Kind::ColorScheme: {
+                add(field.page, L"STATIC", L"候補ウィンドウの色", 0, kLeft, top, kInner, 20, -1);
+                top += 28;
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + 200, top, 200, 120, id);
+                for (const wchar_t *name : kSchemeNames) {
+                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+                }
+                top += 34;
+                break;
+            }
+            case Kind::Color:
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
+                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 200, top, 90, 24,
+                    id);
+                add(field.page, L"BUTTON", L"選択...", WS_TABSTOP | BS_OWNERDRAW, kLeft + 300,
+                    top - 1, 100, 26, kIdFirstColorButton + i);
+                top += 32;
+                break;
             }
         }
+
+        // Colors.
+        add(kView, L"STATIC",
+            L"#RRGGBB の形で書くか、ボタンで選びます。空の色は、配色に合わせて決まります。", 0,
+            kLeft, y[kView] + 6, kInner, 20, -1);
+        add(kView, L"BUTTON", L"色をすべて既定に戻す", WS_TABSTOP, kLeft, y[kView] + 34, 180, 28,
+            kIdColorReset);
+        add(kView, L"STATIC", L"見本", 0, kLeft, y[kView] + 80, kInner, 20, -1);
+        add(kView, L"STATIC", L"", SS_OWNERDRAW, kLeft, y[kView] + 104, 240, 132, kIdColorPreview);
 
         // Keys.
         HWND keys = add(kKeys, WC_LISTVIEWW, L"",
@@ -578,7 +629,15 @@ private:
                 break;
             case Kind::Text:
             case Kind::Short:
+            case Kind::Color:
                 SetWindowTextW(control, widen(settings.get(field.key, field.fallback)).c_str());
+                break;
+            case Kind::ColorScheme:
+                SendMessageW(control, CB_SETCURSEL,
+                             static_cast<WPARAM>(ColorSettings::read([&](const char *key) {
+                                                     return settings.get(key);
+                                                 }).scheme),
+                             0);
                 break;
             case Kind::RomajiTable: {
                 const std::string name = settings.get(field.key);
@@ -636,6 +695,15 @@ private:
                 now = "azik";
             }
             break;
+        case Kind::ColorScheme:
+            now = kSchemes[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0, 2)];
+            break;
+        case Kind::Color:
+            now = trimmed(windowText(control));
+            if (const auto color = parseColor(now)) {
+                now = formatColor(*color);
+            }
+            break;
         default:
             now = trimmed(windowText(control));
             break;
@@ -679,6 +747,12 @@ private:
             }
             if (field.kind == Kind::Short && !now.empty() && !parseKeyBinding(now)) {
                 complain(field.page, control, L"「" + widen(now) + L"」というキーはありません。");
+                return false;
+            }
+            if (field.kind == Kind::Color && !now.empty() && !parseColor(now)) {
+                complain(field.page, control,
+                         L"「" + std::wstring(field.label) +
+                             L"」の色は #RRGGBB の形で書いてください（例: #E4DAF6）。");
                 return false;
             }
             if (field.kind == Kind::RomajiTable && !now.empty() && now != "azik" &&
@@ -731,6 +805,128 @@ private:
         open.lpstrTitle = title;
         open.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
         return GetOpenFileNameW(&open) ? path : L"";
+    }
+
+    // Colors --------------------------------------------------------------------
+
+    // As the candidate window will have them.
+    CandidateColors colors() const {
+        return currentColors(ColorSettings::read([this](const char *key) {
+            for (int i = 0; i < kFieldCount; ++i) {
+                if (std::string(kFields[i].key) == key) {
+                    return value(i);
+                }
+            }
+            return std::string();
+        }));
+    }
+
+    static COLORREF colorOf(const CandidateColors &colors, const std::string &key) {
+        return key == "ColorBackground"     ? colors.background
+               : key == "ColorText"         ? colors.text
+               : key == "ColorSelected"     ? colors.selected
+               : key == "ColorSelectedText" ? colors.selectedText
+               : key == "ColorComment"      ? colors.comment
+                                            : colors.border;
+    }
+
+    void showColors() {
+        InvalidateRect(item(kIdColorPreview), nullptr, TRUE);
+        for (int i = 0; i < kFieldCount; ++i) {
+            if (kFields[i].kind == Kind::Color) {
+                InvalidateRect(item(kIdFirstColorButton + i), nullptr, TRUE);
+            }
+        }
+    }
+
+    void chooseColor(int i) {
+        CHOOSECOLORW choose{};
+        choose.lStructSize = sizeof(choose);
+        choose.hwndOwner = hwnd_;
+        choose.rgbResult = colorOf(colors(), kFields[i].key);
+        choose.lpCustColors = customColors_;
+        choose.Flags = CC_RGBINIT | CC_FULLOPEN;
+        if (ChooseColorW(&choose)) {
+            SetWindowTextW(item(kIdFirstField + i), widen(formatColor(choose.rgbResult)).c_str());
+        }
+    }
+
+    void resetColors() {
+        for (int i = 0; i < kFieldCount; ++i) {
+            if (kFields[i].kind == Kind::Color) {
+                SetWindowTextW(item(kIdFirstField + i), L"");
+            } else if (kFields[i].kind == Kind::ColorScheme) {
+                SendMessageW(item(kIdFirstField + i), CB_SETCURSEL, 0, 0);
+            }
+        }
+        showColors();
+    }
+
+    static void fill(HDC dc, const RECT &rc, COLORREF color) {
+        HBRUSH brush = CreateSolidBrush(color);
+        FillRect(dc, &rc, brush);
+        DeleteObject(brush);
+    }
+
+    static void frame(HDC dc, const RECT &rc, COLORREF color) {
+        HBRUSH brush = CreateSolidBrush(color);
+        FrameRect(dc, &rc, brush);
+        DeleteObject(brush);
+    }
+
+    static void drawText(HDC dc, const wchar_t *text, RECT rc, COLORREF color, UINT align) {
+        SetTextColor(dc, color);
+        DrawTextW(dc, text, -1, &rc, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
+    void drawItem(const DRAWITEMSTRUCT &draw) const {
+        const CandidateColors c = colors();
+        const int id = static_cast<int>(draw.CtlID);
+        RECT rc = draw.rcItem;
+        HGDIOBJ old = SelectObject(draw.hDC, font_);
+        SetBkMode(draw.hDC, TRANSPARENT);
+        if (id == kIdColorPreview) {
+            fill(draw.hDC, rc, c.background);
+            frame(draw.hDC, rc, c.border);
+            const struct {
+                const wchar_t *number, *text, *comment;
+            } rows[] = {{L"1.", L"橋", L"川に架ける"}, {L"2.", L"箸", L"食事に使う"},
+                        {L"3.", L"端", L"物のへり"}};
+            int top = rc.top + px(6);
+            for (const auto &row : rows) {
+                const bool selected = &row == rows;
+                const RECT line{rc.left + 1, top, rc.right - 1, top + px(28)};
+                if (selected) {
+                    fill(draw.hDC, line, c.selected);
+                }
+                const COLORREF comment = selected ? c.selectedComment : c.comment;
+                const RECT inside{line.left + px(6), line.top, line.right - px(6), line.bottom};
+                drawText(draw.hDC, row.number, inside, comment, DT_LEFT);
+                drawText(draw.hDC, row.text,
+                         {inside.left + px(22), inside.top, inside.right, inside.bottom},
+                         selected ? c.selectedText : c.text, DT_LEFT);
+                drawText(draw.hDC, row.comment, inside, comment, DT_RIGHT);
+                top += px(28);
+            }
+            fill(draw.hDC, {rc.left + px(6), top + px(3), rc.right - px(6), top + px(3) + 1},
+                 c.border);
+            drawText(draw.hDC, L"川や道の上に渡した通路",
+                     {rc.left + px(6), top + px(5), rc.right - px(6), rc.bottom - px(4)}, c.text,
+                     DT_LEFT);
+        } else if (id >= kIdFirstColorButton && id < kIdFirstColorButton + kFieldCount) {
+            const COLORREF color = colorOf(c, kFields[id - kIdFirstColorButton].key);
+            const bool light = GetRValue(color) * 299 + GetGValue(color) * 587 +
+                                   GetBValue(color) * 114 >= 128 * 1000;
+            fill(draw.hDC, rc, color);
+            frame(draw.hDC, rc, GetSysColor(COLOR_BTNSHADOW));
+            const COLORREF text = light ? RGB(0, 0, 0) : RGB(255, 255, 255);
+            drawText(draw.hDC, L"選択...", rc, text, DT_CENTER);
+            if (draw.itemState & ODS_FOCUS) {
+                InflateRect(&rc, -px(2), -px(2));
+                frame(draw.hDC, rc, text);
+            }
+        }
+        SelectObject(draw.hDC, old);
     }
 
     // Keys ----------------------------------------------------------------------
@@ -986,6 +1182,18 @@ private:
     }
 
     void command(int id, int code) {
+        if (id >= kIdFirstField && id < kIdFirstField + kFieldCount) {
+            const Kind kind = kFields[id - kIdFirstField].kind;
+            if ((kind == Kind::Color && code == EN_CHANGE) ||
+                (kind == Kind::ColorScheme && code == CBN_SELCHANGE)) {
+                showColors();
+            }
+            return;
+        }
+        if (id >= kIdFirstColorButton && id < kIdFirstColorButton + kFieldCount) {
+            chooseColor(id - kIdFirstColorButton);
+            return;
+        }
         switch (id) {
         case IDOK:
             if (apply()) {
@@ -1017,9 +1225,9 @@ private:
             ShellExecuteW(hwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             break;
         }
+        case kIdColorReset: resetColors(); break;
         default: break;
         }
-        (void)code;
     }
 
     void notify(const NMHDR &header) {
@@ -1053,6 +1261,16 @@ private:
                 self->notify(*reinterpret_cast<const NMHDR *>(lParam));
             }
             return 0;
+        case WM_DRAWITEM:
+            if (self) {
+                self->drawItem(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
+            }
+            return TRUE;
+        case WM_SETTINGCHANGE: // the mode of Windows, dark or light
+            if (self) {
+                self->showColors();
+            }
+            return DefWindowProcW(hwnd, message, wParam, lParam);
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
             if (self && self->onPage(reinterpret_cast<HWND>(lParam))) {
@@ -1077,6 +1295,7 @@ private:
     int dpi_ = 96;
     HBRUSH pageBrush_ = nullptr;
     COLORREF pageColor_ = 0;
+    COLORREF customColors_[16] = {}; // of the window that chooses a color
     std::vector<HWND> pages_[kPageCount];
     std::string loaded_[kFieldCount]; // as in config.ini
     std::vector<KeyRow> keys_;

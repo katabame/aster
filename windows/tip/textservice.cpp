@@ -525,6 +525,16 @@ void TextService::loadConfig() {
     for (const auto &name : unknown) {
         log(L"tip", "config.ini: unknown key " + name);
     }
+
+    unknown.clear();
+    const auto colors =
+        ColorSettings::read([&s](const char *key) { return s.get(key); }, &unknown);
+    for (const auto &setting : unknown) {
+        log(L"tip", "config.ini: unknown color " + setting);
+    }
+    if (candidateWindow_) {
+        candidateWindow_->setColors(colors);
+    }
 }
 
 // Results from the server ----------------------------------------------------

@@ -231,6 +231,27 @@ int wmain(int argc, wchar_t **argv) {
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
         expect("out-of-range-unchanged", contents(config), before);
         SendMessageW(number, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"5"));
+        // So is a color that is none.
+        setText(run.window, GetDlgCtrlID(field(run.window, L"背景")), L"blue");
+        press(run.window, kIdApply);
+        box = run.dialog();
+        expect("bad-color", box ? "told" : "", "told");
+        if (box) {
+            press(box, IDOK);
+            PostMessageW(box, WM_CLOSE, 0, 0);
+        }
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        expect("bad-color-unchanged", contents(config), before);
+        // (The button puts back what was chosen until then.)
+        setText(run.window, GetDlgCtrlID(field(run.window, L"枠")), L"#123456");
+        SendMessageW(GetDlgItem(run.window, kIdColorReset), BM_CLICK, 0, 0);
+        SendMessageW(field(run.window, L"配色"), CB_SETCURSEL, 2, 0);
+        setText(run.window, GetDlgCtrlID(field(run.window, L"選んでいる候補の背景")), L"0a3c78");
+        if (argc > 1) {
+            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 2, 0);
+            InvalidateRect(run.window, nullptr, TRUE);
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-colors.bmp");
+        }
         // The key of an action (the fourth row: 変換).
         LVITEMW state{};
         state.stateMask = state.state = LVIS_SELECTED | LVIS_FOCUSED;
@@ -245,7 +266,8 @@ int wmain(int argc, wchar_t **argv) {
         expect("save-closes", run.ended() ? "y" : "n", "y");
         expect("saved", contents(config),
                "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\n"
-               "NumCandidates=5\r\nKeyCommit=Return\r\nKanaInput=true\r\n"
+               "NumCandidates=5\r\nKeyCommit=Return\r\nColorScheme=dark\r\n"
+               "ColorSelected=#0A3C78\r\nKanaInput=true\r\n"
                "KeyConvert=space Control+k\r\nLiveConversion=true\r\nRomajiTable=azik\r\n");
     }
     {

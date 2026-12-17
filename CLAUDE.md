@@ -59,6 +59,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - `tip/`: TSF の DLL（`aster.dll`、64bit と 32bit）。アプリごとにロードされ、モデルは持ちません。
   - `server.cpp`: `aster-server.exe`。ユーザーセッションごとに 1 つ動き、モデルと学習履歴を持ちます。
   - `settings/`: 設定画面 `aster-settings.exe`（Win32。項目は `main.cpp` の `kFields`）。設定を足すときは、ここにも足します。`config.ini` は `Settings::save` で、コメントと知らない項目を残して書き換えます。DLL はフォーカスを得たときに更新日時を見て読み直し（`refreshConfig`）、サーバーは `Preload` で読み直します。学習の消去は `protocol::Type::ClearHistory` でサーバーに頼みます。テストは `aster-settings-test.exe`（画面が必要。引数のディレクトリに画面の画像を保存する。CI で実行し、画像を成果物に残す）。
+  - `colors.*`: 候補ウィンドウの色（設定 `ColorScheme` と `Color*`）。DLL と設定画面の見本が同じ `currentColors` を使います。Windows のダークモードとハイコントラストは、候補ウィンドウが現れるたびに調べます。描画は `aster-candidate-test` で確かめます（引数のディレクトリに画像を保存する）。
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。

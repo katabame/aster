@@ -230,6 +230,10 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
+- `ColorScheme`（Windows のみ）: 候補ウィンドウの配色。`system`（既定。Windows のアプリのモードに合わせる）、`light`、`dark`
+- `ColorBackground`（背景）、`ColorText`（文字）、`ColorSelected`（選んでいる候補の背景）、`ColorSelectedText`（選んでいる候補の文字）、`ColorComment`（番号と注釈）、`ColorBorder`（枠）（Windows のみ）: 候補ウィンドウの色を 1 つずつ変えます。`#E4DAF6` のように書き、空なら配色の色を使います。設定画面の「表示」では、見本を見ながら選べます
+  `ColorScheme` が `system` のときは、`ColorBackground` を変えると、残りの色はその背景の明るさに合わせて決まります。Windows のハイコントラストを使っている間は、Windows の色を使います
+  Linux では、候補ウィンドウの色は Fcitx5 のテーマで変えます
 - キーの割り当て: 上の「キーの割り当て」を参照
 
 ## ローマ字表とかな入力

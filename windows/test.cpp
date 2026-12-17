@@ -6,6 +6,7 @@
 // With a server path, starts a private server (it needs the model: data\ next
 // to the server, or $ASTER_MODEL) and converts through it.
 
+#include "colors.h"
 #include "common.h"
 #include "discord.h"
 #include "pipe.h"
@@ -46,6 +47,52 @@ std::string join(const std::vector<std::string> &list) {
         out += (out.empty() ? "" : ",") + s;
     }
     return out;
+}
+
+void colorTests() {
+    expect("color-parse", parseColor("#12aBfF") == RGB(0x12, 0xab, 0xff));
+    expect("color-parse-bare", parseColor("000001") == RGB(0, 0, 1));
+    for (const char *bad : {"", "#", "#fff", "#12345g", "#1234567", "red", "+12345", "##12345"}) {
+        expect(std::string("color-bad ") + bad, !parseColor(bad));
+    }
+    expect("color-format", formatColor(RGB(0x12, 0xab, 0)) == "#12AB00");
+
+    std::vector<std::string> unknown;
+    auto read = [&unknown](const char *text) {
+        unknown.clear();
+        const Settings s = Settings::parse(text);
+        return ColorSettings::read([&s](const char *key) { return s.get(key); }, &unknown);
+    };
+    const CandidateColors light = resolveColors(read(""), false);
+    const CandidateColors dark = resolveColors(read(""), true);
+    expect("color-light", light.background == RGB(0xff, 0xff, 0xff) &&
+                              light.selected == RGB(0xe4, 0xda, 0xf6) &&
+                              light.text == RGB(0x1f, 0x1f, 0x1f) && light.text == light.selectedText &&
+                              light.comment == light.selectedComment);
+    expect("color-scheme-light",
+           resolveColors(read("ColorScheme=light"), true).background == light.background);
+    expect("color-scheme-dark",
+           resolveColors(read("ColorScheme=Dark"), false).background == dark.background);
+    expect("color-dark", dark.background != light.background);
+
+    CandidateColors c = resolveColors(read("ColorSelected=#000080\nColorSelectedText=#FFFF00"), false);
+    expect("color-selected", c.selected == RGB(0, 0, 0x80) && c.selectedText == RGB(0xff, 0xff, 0) &&
+                                 c.selectedComment == c.selectedText && c.text == light.text &&
+                                 c.comment == light.comment);
+    c = resolveColors(read("ColorText=#010203\nColorComment=#040506"), true);
+    expect("color-selected-follows", c.selectedText == RGB(1, 2, 3) && c.selectedComment == RGB(4, 5, 6));
+    // The rest goes with a background of the user's...
+    c = resolveColors(read("ColorBackground=#FFFFE0"), true);
+    expect("color-on-light", c.background == RGB(0xff, 0xff, 0xe0) && c.text == light.text);
+    c = resolveColors(read("ColorBackground=#000000"), false);
+    expect("color-on-dark", c.text == dark.text);
+    // ...but not against a scheme the user chose.
+    c = resolveColors(read("ColorScheme=dark\nColorBackground=#FFFFE0"), false);
+    expect("color-scheme-chosen", c.text == dark.text);
+
+    c = resolveColors(read("ColorScheme=blue\nColorText=red"), false);
+    expect("color-unknown", c.text == light.text && join(unknown) == "ColorScheme=blue,ColorText=red",
+           join(unknown));
 }
 
 void settingsTests() {
@@ -366,6 +413,7 @@ int main() {
     LocalFree(argv);
 
     settingsTests();
+    colorTests();
     discordTests();
     if (!server.empty()) {
         serverTests(server);
