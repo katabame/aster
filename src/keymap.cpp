@@ -105,6 +105,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::AddWord, "AddWord", "Control+Shift+d",
          "Add the candidate, or what was just committed, to the user dictionary", false, true,
          true),
+    info(A::Block, "Block", "Control+Shift+Delete", "Never show the candidate again", false,
+         true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -119,7 +121,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::AddWord) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::Block) + 1 == kKeyActionCount);
     return kActions;
 }
 

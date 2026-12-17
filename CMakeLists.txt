@@ -111,6 +111,7 @@ add_library(aster-input STATIC
   src/dictionary.cpp
   src/protocol.cpp
   src/wordlist.cpp
+  src/blocklist.cpp
   src/meanings.cpp
   src/shortcodes.cpp
   src/extras.cpp

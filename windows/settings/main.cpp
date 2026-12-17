@@ -3,6 +3,7 @@
 // Writes config.ini and the user's dictionary. The text service reads
 // config.ini again when it gets the focus; the server when told to.
 
+#include "blocklist.h"
 #include "colors.h"
 #include "common.h"
 #include "ids.h"
@@ -157,6 +158,7 @@ const wchar_t *keyLabel(KeyAction action) {
     case KeyAction::UndoCommit: return L"確定を取り消す";
     case KeyAction::Reconvert: return L"選択した文字列を再変換";
     case KeyAction::AddWord: return L"ユーザー辞書に登録";
+    case KeyAction::Block: return L"選んでいる候補を今後出さない";
     }
     return L"";
 }
@@ -358,6 +360,7 @@ public:
         createControls();
         load();
         loadWords();
+        loadBlocked();
         showHistory();
         showPage(0);
         ShowWindow(hwnd_, SW_SHOWDEFAULT);
@@ -578,14 +581,25 @@ private:
         // The user's words.
         HWND words = add(kWords, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                         kTop, kInner, 340, kIdWordList);
+                         kTop, kInner, 220, kIdWordList);
         addColumns(words, {{L"読み", 150}, {L"語", 180}, {L"品詞", 90}, {L"コメント", 135}});
-        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 350, 100, 28, kIdWordAdd);
-        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 350, 100, 28, kIdWordEdit);
-        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 350, 100, 28, kIdWordRemove);
-        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 350, 180,
+        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 230, 100, 28, kIdWordAdd);
+        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 230, 100, 28, kIdWordEdit);
+        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 230, 100, 28, kIdWordRemove);
+        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 230, 180,
             28, kIdWordImport);
-        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 388, kInner, 40, kIdWordStatus);
+        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 266, kInner, 36, kIdWordStatus);
+        // The candidates not to show.
+        add(kWords, L"STATIC", L"候補に出さない語（変換中に Ctrl+Shift+Delete で加えます）", 0,
+            kLeft, kTop + 310, kInner, 20, -1);
+        HWND blocked = add(kWords, WC_LISTVIEWW, L"",
+                           WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
+                           kTop + 334, kInner, 120, kIdBlockedList);
+        addColumns(blocked, {{L"読み", 200}, {L"語", 355}});
+        add(kWords, L"BUTTON", L"出すようにする", WS_TABSTOP, kLeft, kTop + 462, 140, 28,
+            kIdBlockedRemove);
+        add(kWords, L"STATIC", L"", SS_CENTERIMAGE, kLeft + 152, kTop + 462, kInner - 152, 28,
+            kIdBlockedStatus);
 
         // Learning.
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 14, kInner, 20, kIdHistoryStatus);
@@ -605,6 +619,9 @@ private:
     }
 
     void showPage(int page) {
+        if (page == kWords) {
+            loadBlocked(); // (blocked while the window was open)
+        }
         SendMessageW(item(kIdTabs), TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
         for (int i = 0; i < kPageCount; ++i) {
             for (const HWND control : pages_[i]) {
@@ -1026,6 +1043,42 @@ private:
         showWordButtons();
     }
 
+    void loadBlocked() {
+        BlockList list;
+        list.setPath(narrow(blockedPath()));
+        list.refresh();
+        blocked_.assign(list.entries().begin(), list.entries().end());
+        HWND rows = item(kIdBlockedList);
+        SendMessageW(rows, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(rows, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t i = 0; i < blocked_.size(); ++i) {
+            addRow(rows, static_cast<int>(i),
+                   {blocked_[i].first.empty() ? L"（すべての読み）" : widen(blocked_[i].first),
+                    widen(blocked_[i].second)});
+        }
+        SendMessageW(rows, WM_SETREDRAW, TRUE, 0);
+        SetWindowTextW(item(kIdBlockedStatus), (std::to_wstring(blocked_.size()) + L" 語").c_str());
+        showBlockedButton();
+    }
+
+    void showBlockedButton() {
+        EnableWindow(item(kIdBlockedRemove), !selectedRows(item(kIdBlockedList)).empty());
+    }
+
+    void unblock() {
+        BlockList list;
+        list.setPath(narrow(blockedPath()));
+        for (const int row : selectedRows(item(kIdBlockedList))) {
+            const auto &[reading, text] = blocked_[static_cast<size_t>(row)];
+            if (!list.remove(reading, text)) {
+                MessageBoxW(hwnd_, (L"保存できません。\n" + blockedPath()).c_str(), L"Aster の設定",
+                            MB_OK | MB_ICONERROR);
+                break;
+            }
+        }
+        loadBlocked();
+    }
+
     void showWordButtons() {
         const size_t count = selectedRows(item(kIdWordList)).size();
         EnableWindow(item(kIdWordEdit), count == 1);
@@ -1250,6 +1303,7 @@ private:
         case kIdWordEdit: editWord(); break;
         case kIdWordRemove: removeWords(); break;
         case kIdWordImport: importWords(); break;
+        case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdOpenFolder: {
             const std::wstring folder = roamingDirectory();
@@ -1272,6 +1326,8 @@ private:
             showWordButtons();
         } else if (header.idFrom == kIdWordList && header.code == NM_DBLCLK) {
             editWord();
+        } else if (header.idFrom == kIdBlockedList && header.code == LVN_ITEMCHANGED) {
+            showBlockedButton();
         }
     }
 
@@ -1334,6 +1390,7 @@ private:
     std::vector<KeyRow> keys_;
     std::map<std::string, std::string> loadedKeys_;
     std::vector<UserWord> words_; // as listed
+    std::vector<BlockList::Entry> blocked_; // as listed
     bool readable_ = true;
 };
 

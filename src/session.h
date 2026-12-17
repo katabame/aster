@@ -1,5 +1,6 @@
 #pragma once
 
+#include "blocklist.h"
 #include "chord.h"
 #include "composer.h"
 #include "computed.h"
@@ -148,6 +149,9 @@ public:
                                                      size_t /*limit*/) {
         return {};
     }
+    // The candidates the user does not want to see, read again if changed
+    // (null: none are left out).
+    virtual BlockList *blockList() { return nullptr; }
     // How frequent an English word is (0: the most), if it is one.
     virtual std::optional<size_t> englishRank(const std::string & /*word*/) { return std::nullopt; }
 };
@@ -234,6 +238,10 @@ private:
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
     void forgetSelected();
+    void blockSelected();
+    // Leaves out what the user blocked for `reading` (as text or as stored).
+    void removeBlocked(std::vector<std::string> &texts, const std::string &reading,
+                       bool prediction);
     std::vector<std::string> learnedFirst() const;
     void expandTemplates(ConversionResult &result);
     const std::string &asStored(const std::string &text) const;

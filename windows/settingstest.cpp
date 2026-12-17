@@ -163,16 +163,19 @@ int wmain(int argc, wchar_t **argv) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "aster-settings-test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
-    const auto config = dir / "config.ini", words = dir / "words.tsv", history = dir / "history.tsv";
+    const auto config = dir / "config.ini", words = dir / "words.tsv", history = dir / "history.tsv",
+               blocked = dir / "blocked.tsv";
     SetEnvironmentVariableW(L"ASTER_INSTANCE",
                             (L"settingstest" + std::to_wstring(GetCurrentProcessId())).c_str());
     SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_BLOCKED", blocked.wstring().c_str());
     write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
                   "NumCandidates=8\r\nKeyCommit=Return\r\n");
     write(words, "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\nやめる\t辞める\t抑制単語\n");
     write(history, "にほんご\t日本語\nきょう\t今日\n");
+    write(blocked, "ねこ\t🐈\n\t嘔吐\n");
 
     const std::wstring program = moduleDirectory(reinterpret_cast<const void *>(&expect)) +
                                  L"\\aster-settings.exe";
@@ -289,6 +292,25 @@ int wmain(int argc, wchar_t **argv) {
         expect("word-added", contents(words),
                "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\n"
                "やめる\t辞める\t抑制単語\nかたばめ\t片喰\t名詞\t花\n");
+        // A candidate not to show is shown again.
+        HWND list = GetDlgItem(run.window, kIdBlockedList);
+        expect("blocked-listed", std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), "2");
+        expect("blocked-unselected", IsWindowEnabled(GetDlgItem(run.window, kIdBlockedRemove)) ? "y" : "n",
+               "n");
+        LVITEMW state{};
+        state.stateMask = state.state = LVIS_SELECTED | LVIS_FOCUSED;
+        void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(state), MEM_COMMIT,
+                                      PAGE_READWRITE);
+        WriteProcessMemory(run.process.hProcess, remote, &state, sizeof(state), nullptr);
+        SendMessageW(list, LVM_SETITEMSTATE, 1, reinterpret_cast<LPARAM>(remote)); // ねこ 🐈
+        press(run.window, kIdBlockedRemove);
+        waitFor([&] { return SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) == 1 ? run.window : nullptr; });
+        const std::string left = contents(blocked);
+        expect("blocked-removed",
+               left.find("🐈") == std::string::npos && left.find("\t嘔吐\n") != std::string::npos
+                   ? "y"
+                   : "n",
+               "y");
         press(run.window, kIdClearHistory);
         HWND box = run.dialog();
         if (box) {

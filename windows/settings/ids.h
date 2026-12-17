@@ -27,6 +27,9 @@ enum SettingsControl : int {
     kIdOpenFolder,
     kIdColorPreview,
     kIdColorReset,
+    kIdBlockedList,
+    kIdBlockedRemove,
+    kIdBlockedStatus,
     // The window of one word.
     kIdReading = 200,
     kIdText,

@@ -58,6 +58,7 @@ std::wstring localDirectory();
 // ($ASTER_HISTORY and $ASTER_USER_DICTIONARY name others, for tests).
 std::wstring historyPath();
 std::wstring userDictionaryPath();
+std::wstring blockedPath(); // candidates not to show
 
 // The current user's SID as a string (S-1-5-21-...).
 std::wstring userSidString();

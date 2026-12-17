@@ -50,6 +50,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`、`AppProfiles`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
+- `src/blocklist.*`: 候補に出さない語（`blocked.tsv`。`KeyAction::Block`）。絵文字・記号・計算結果は Session が足すので、サーバーではなく Session が除きます（`SessionHost::blockList`。Fcitx5 はエンジン、Windows は DLL がファイルを読み、更新日時を見て読み直す）。プロトコルは変えていません。Windows の設定画面の「ユーザー辞書」で戻せます。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/evaluation.*`: `aster-cli --eval` の評価データの読み込みと採点。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。
@@ -66,7 +67,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。v3.2 の右文脈（U+EE07）はまだ使っていません。
 - zenz-v3.2 は、左文脈がひらがなだけだと、ひらがなのままの候補を出しやすくなります（きょうはいいてんき の後の しようを確認）。
 - モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README。先に `--eval` で比べます。
-- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目でほぼ埋まっているので、足すときは CI の画像で収まりを確かめます。
+- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14 で満杯）ので、足すときは CI の画像で収まりを確かめます。
 
 ## データ
 

@@ -97,7 +97,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption reconvert{this, "Reconvert", keyActionDescription(KeyAction::Reconvert),
                               defaultKeys(KeyAction::Reconvert), keyConstrain()};
     fcitx::KeyListOption addWord{this, "AddWord", keyActionDescription(KeyAction::AddWord),
-                              defaultKeys(KeyAction::AddWord), keyConstrain()};);
+                              defaultKeys(KeyAction::AddWord), keyConstrain()};
+    fcitx::KeyListOption block{this, "Block", keyActionDescription(KeyAction::Block),
+                              defaultKeys(KeyAction::Block), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -223,6 +225,7 @@ public:
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::optional<size_t> englishRank(const std::string &word) override;
+    BlockList *blockList() override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
@@ -265,6 +268,7 @@ public:
     const SessionConfig &sessionConfig() const { return sessionConfig_; }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     const WordList &englishWords() const { return englishWords_; }
+    BlockList &blockList() { return blockList_; }
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Extras &extras() const { return *extras_; }
@@ -293,6 +297,7 @@ private:
     AsterConfig config_;
     SessionConfig sessionConfig_;
     WordList englishWords_;
+    BlockList blockList_; // candidates not to show (blocked.tsv)
     std::string englishWordsPath_;
     std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable
     std::string meaningsPath_;

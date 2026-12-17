@@ -247,6 +247,13 @@ public:
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
         return englishWords().complete(prefix, limit);
     }
+    BlockList *blockList() override {
+        if (service_->blockList_.path().empty()) {
+            service_->blockList_.setPath(narrow(blockedPath()));
+        }
+        service_->blockList_.refresh();
+        return &service_->blockList_;
+    }
     std::optional<size_t> englishRank(const std::string &word) override {
         return englishWords().rank(word);
     }

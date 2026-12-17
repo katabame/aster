@@ -160,6 +160,11 @@ struct FakeHost : aster::SessionHost {
         return words.complete(prefix, limit);
     }
     std::optional<size_t> englishRank(const std::string &word) override { return words.rank(word); }
+    aster::BlockList blocked;
+    aster::BlockList *blockList() override {
+        blocked.refresh();
+        return &blocked;
+    }
 };
 
 void typeKeys(aster::Session &session, const std::string &text) {
@@ -3022,6 +3027,133 @@ void englishTests() {
     }
 }
 
+// Candidates the user does not want to see (Control+Shift+Delete).
+void blockTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const auto path = std::filesystem::temp_directory_path() / "aster-test-blocked.tsv";
+    std::filesystem::remove(path);
+    {
+        aster::BlockList list;
+        list.assign("# comment\nねこ\t🐱\n\t嘔吐\nきょ\t今日\n");
+        std::string got;
+        for (const auto &[reading, text, prefix] :
+             {std::tuple{"ねこ", "🐱", false}, {"いぬ", "🐱", false}, {"おうと", "嘔吐", false},
+              {"きょう", "今日", false}, {"きょう", "今日", true}, {"き", "今日", true},
+              {"あ", "今日", true}}) {
+            got += (prefix ? list.blocksPrefix(reading, text) : list.blocks(reading, text)) ? "y"
+                                                                                            : "n";
+        }
+        expect("block-match", got, "ynynyyn");
+        aster::BlockList file;
+        file.setPath(path.string());
+        file.refresh();
+        const bool added = file.add("ねこ", "🐱") && file.add("いぬ", "🐶");
+        aster::BlockList other;
+        other.setPath(path.string());
+        other.refresh();
+        const bool removed = other.remove("いぬ", "🐶");
+        file.refresh();
+        expect("block-file", std::string(added && removed ? "y" : "n") +
+                                 std::to_string(file.entries().size()) +
+                                 (file.blocks("ねこ", "🐱") ? "y" : "n"),
+               "y1y");
+        std::filesystem::remove(path);
+    }
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key block = Key::special(S::Delete);
+    block.ctrl = true;
+    block.shift = true;
+    auto convert = [](aster::Session &session, FakeBackend &backend, const std::string &keys,
+                      std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.blocked.setPath(path.string());
+        host.extras["ねこ"] = {{aster::Extra::Kind::Symbol, "🐈", ""}};
+        aster::Session session(backend, host, config);
+        convert(session, backend, "neko", {"猫", "寝子"}, {"寝子"});
+        // The learned one comes first: block it, and it is forgotten too.
+        expect("block-before", candidateTexts(host.view).rfind("寝子,猫,", 0) == 0 ? "y" : "n", "y");
+        session.processKey(block);
+        expect("block-gone", candidateTexts(host.view).find("寝子") == std::string::npos ? "y" : "n",
+               "y");
+        expect("block-forgotten", backend.forgotten.empty() ? "-" : backend.forgotten.back().second,
+               "寝子");
+        expect("block-notice", host.view.aux.find("今後出しません") != std::string::npos ? "y" : "n",
+               "y");
+        // The reading itself stays.
+        while (host.view.selected >= 0 &&
+               host.view.candidates[host.view.selected].text != "ねこ") {
+            session.processKey(Key::special(S::Space));
+        }
+        session.processKey(block);
+        expect("block-reading", candidateTexts(host.view).find("ねこ,") != std::string::npos ? "y" : "n",
+               "y");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        // Next time, and in another application (the same file).
+        FakeHost other;
+        other.blocked.setPath(path.string());
+        other.extras = host.extras;
+        aster::Session again(backend, other, config);
+        convert(again, backend, "neko", {"寝子", "猫"}, {"寝子"});
+        expect("block-stays", candidateTexts(other.view).find("寝子") == std::string::npos ? "y" : "n",
+               "y");
+        again.processKey(Key::special(S::Escape));
+        again.processKey(Key::special(S::Escape));
+        // Another reading still has it.
+        convert(again, backend, "neko", {"寝子"});
+        again.processKey(Key::special(S::Escape));
+        again.processKey(Key::special(S::Escape));
+        convert(again, backend, "nekko", {"寝子"});
+        expect("block-other-reading", candidateTexts(other.view).rfind("寝子,", 0) == 0 ? "y" : "n",
+               "y");
+        again.processKey(Key::special(S::Escape));
+        again.processKey(Key::special(S::Escape));
+        // A symbol the session adds itself.
+        while (true) {
+            convert(session, backend, "neko", {"猫"});
+            const auto &list = host.view.candidates;
+            const auto it = std::find_if(list.begin(), list.end(),
+                                         [](const auto &c) { return c.text == "🐈"; });
+            if (it == list.end()) {
+                expect("block-symbol", "missing", "found");
+                break;
+            }
+            while (host.view.selected >= 0 && host.view.candidates[host.view.selected].text != "🐈") {
+                session.processKey(Key::special(S::Space));
+            }
+            session.processKey(block);
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+            convert(session, backend, "neko", {"猫"});
+            expect("block-symbol", candidateTexts(host.view).find("🐈") == std::string::npos ? "y" : "n",
+                   "y");
+            break;
+        }
+    }
+    {
+        // Predictions leave it out too.
+        aster::SessionConfig typing;
+        FakeBackend backend;
+        FakeHost host;
+        host.blocked.assign("きょう\t今日\n");
+        aster::Session session(backend, host, typing);
+        typeKeys(session, "kyo");
+        auto result = resultFor(backend.submitted.back(), {"今日", "京都"});
+        session.onResult(result);
+        expect("block-prediction", candidateTexts(host.view), "京都,");
+    }
+    std::filesystem::remove(path);
+}
+
 // Converting the selected text again (変換).
 void reconversionTests() {
     using aster::Key;
@@ -3699,6 +3831,7 @@ int main() {
     undoTests();
     punctuationTests();
     englishTests();
+    blockTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");

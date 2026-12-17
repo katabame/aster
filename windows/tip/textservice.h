@@ -157,6 +157,7 @@ private:
     // English words for completion, read on first use (most applications
     // never need them).
     WordList englishWords_;
+    BlockList blockList_; // candidates not to show (blocked.tsv)
     std::string englishPath_;
     bool englishLoaded_ = false;
     Meanings meanings_; // mapped on first use

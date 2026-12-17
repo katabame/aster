@@ -250,6 +250,12 @@ std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, s
     return engine_->englishWords().complete(prefix, limit);
 }
 
+BlockList *FcitxHost::blockList() {
+    BlockList &list = engine_->blockList();
+    list.refresh();
+    return &list;
+}
+
 std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
     return engine_->englishWords().rank(word);
 }
@@ -338,10 +344,12 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
         backend_->setUserDictionaryPath(std::string(xdg) + "/aster/user-dictionary.tsv");
         backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
+        blockList_.setPath(std::string(xdg) + "/aster/blocked.tsv");
     } else if (const char *home = std::getenv("HOME")) {
         backend_->setUserDictionaryPath(std::string(home) +
                                         "/.local/share/aster/user-dictionary.tsv");
         backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
+        blockList_.setPath(std::string(home) + "/.local/share/aster/blocked.tsv");
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }
@@ -494,6 +502,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::UndoCommit, &keys.undoCommit},
         {KeyAction::Reconvert, &keys.reconvert},
         {KeyAction::AddWord, &keys.addWord},
+        {KeyAction::Block, &keys.block},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

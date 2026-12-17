@@ -208,6 +208,8 @@ std::wstring userDictionaryPath() {
     return userFile(L"ASTER_USER_DICTIONARY", L"user-dictionary.tsv");
 }
 
+std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
+
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }
 
 std::string Settings::change(std::string_view text,

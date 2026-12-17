@@ -441,6 +441,9 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (liveId_ != 0 && result.id == liveId_) {
         liveId_ = 0;
+        const std::string liveReading = toU8(result.kana.substr(0, result.length));
+        removeBlocked(result.candidates, liveReading, false);
+        removeBlocked(result.learned, liveReading, false);
         // The first candidate, as a conversion would list it (learned first).
         const auto elsewhere = learnedElsewhere(result);
         const auto learned =
@@ -470,6 +473,8 @@ bool Session::onResult(ConversionResult &result) {
             return false;
         }
         predictionId_ = 0;
+        removeBlocked(result.candidates, toU8(result.kana), true);
+        removeBlocked(result.learned, toU8(result.kana), true);
         // Texts learned for readings starting with this one come first.
         std::vector<std::string> suggestions;
         suggestionsLearned_ = result.learned;
@@ -592,6 +597,12 @@ bool Session::onResult(ConversionResult &result) {
         if (std::find(candidates_.begin(), candidates_.end(), cand) == candidates_.end()) {
             candidates_.push_back(std::move(cand));
         }
+    }
+    {
+        const std::string reading = toU8(result.kana.substr(0, result.length));
+        removeBlocked(candidates_, reading, false);
+        removeBlocked(learned_, reading, false);
+        removeBlocked(unlearned_, reading, false);
     }
     if (const auto english = std::find(candidates_.begin(), candidates_.end(), englishTyped_);
         !englishTyped_.empty() && english != candidates_.end()) {
@@ -1069,6 +1080,7 @@ bool Session::handleCompletionSelectKey(const Key &key) {
         acceptCompletion(completionSelected_);
         return true;
     case A::Forget:
+    case A::Block:
         return true; // completions are not learned
     case A::Cancel:
     case A::Backspace:
@@ -1332,6 +1344,7 @@ bool Session::handleConversionKey(const Key &key) {
         commitSelected(true);
         return true;
     case A::Forget: forgetSelected(); return true;
+    case A::Block: blockSelected(); return true;
     case A::Cancel:
     case A::Backspace:
         if (*action == A::Cancel && restoreReconverted()) {
@@ -1457,6 +1470,51 @@ void Session::forgetSelected() {
         clearLive(); // it may have been what was shown
     }
     notice_ = "学習を削除しました";
+    updateUI();
+}
+
+void Session::removeBlocked(std::vector<std::string> &texts, const std::string &reading,
+                            bool prediction) {
+    BlockList *list = host_.blockList();
+    if (!list || list->entries().empty()) {
+        return;
+    }
+    std::erase_if(texts, [&](const std::string &text) {
+        if (text == reading) {
+            return false; // (the reading itself is always there)
+        }
+        for (const std::string *form : {&text, &asStored(text)}) {
+            if (prediction ? list->blocksPrefix(reading, *form) : list->blocks(reading, *form)) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
+// Never shows the selected candidate again for this reading (the file is
+// shared by every application, and edited by the user to take it back).
+void Session::blockSelected() {
+    const std::string text = candidates_[selected_];
+    const std::string reading = toU8(composer_.kana().substr(0, convLength_));
+    BlockList *list = host_.blockList();
+    if (text == reading) {
+        notice_ = "読みと同じ候補は消せません";
+    } else if (!list || !list->add(reading, asStored(text))) {
+        notice_ = "候補を消せませんでした";
+    } else {
+        if (const auto it = std::find(learned_.begin(), learned_.end(), text); it != learned_.end()) {
+            backend_.forget(reading, asStored(text));
+            learned_.erase(it);
+        }
+        std::erase(unlearned_, text);
+        candidates_.erase(candidates_.begin() + selected_);
+        selected_ = std::min(selected_, static_cast<int>(candidates_.size()) - 1);
+        if (liveTextKana_ == composer_.kana()) {
+            clearLive(); // it may have been what was shown
+        }
+        notice_ = "この候補を今後出しません";
+    }
     updateUI();
 }
 

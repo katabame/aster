@@ -39,6 +39,7 @@ enum class KeyAction {
     UndoCommit,    // nothing composed: take back what was just committed
     Reconvert,     // nothing composed: convert the selected text again
     AddWord,       // converting, or just committed: add it to the user's dictionary
+    Block,         // converting: never show the candidate again for the reading
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -53,7 +54,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 25;
+constexpr size_t kKeyActionCount = 26;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();
