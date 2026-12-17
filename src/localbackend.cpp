@@ -138,14 +138,12 @@ void LocalBackend::syncLoop() {
 }
 
 void LocalBackend::setOptions(const ZenzOptions &options) {
-    {
-        std::lock_guard lock(mutex_);
-        if (optionsSet_ && options == options_) {
-            return; // keep the loaded model
-        }
-        options_ = options;
-        optionsSet_ = true;
+    std::lock_guard lock(mutex_); // (the worker gets the options last set, too)
+    if (optionsSet_ && options == options_) {
+        return; // keep the loaded model
     }
+    options_ = options;
+    optionsSet_ = true;
     worker_.setOptions(options);
 }
 

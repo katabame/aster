@@ -1686,6 +1686,68 @@ static void addWordTests() {
     expect("addword-committed", host.committed + " " + last(), "弓橋 ゆみはし=弓橋");
     expect("addword-notified", host.notified.empty() ? "n" : "y", "y");
 
+    // A prediction: with all of its reading, not only what was typed of it.
+    config.enablePrediction = true;
+    for (const bool click : {false, true}) {
+        const std::string name = click ? "-click" : "-tab";
+        type("kyo");
+        const auto choose = [&](std::vector<std::string> texts) {
+            auto predicted = resultFor(backend.submitted.back(), std::move(texts));
+            session.onResult(predicted);
+            if (click) {
+                session.selectCandidate(0);
+            } else {
+                session.processKey(Key::special(S::Tab));
+            }
+        };
+        choose({"今日"});
+        const size_t before = backend.added.size();
+        session.processKey(add);
+        const auto asked = backend.submitted.back();
+        expect("addword-predicted-asks" + name,
+               std::to_string(backend.added.size() - before) + aster::toU8(asked.kana) +
+                   (asked.kind == aster::RequestKind::Reading && !asked.useHistory ? "y" : "n"),
+               "0今日y");
+        session.processKey(Key::special(S::Return)); // waits
+        result = resultFor(asked, {"きょう"});
+        session.onResult(result);
+        expect("addword-predicted" + name, last(), "きょう=今日");
+        expect("addword-predicted-done" + name, host.view.preeditText(), "");
+        // The reading is not known, is another, or is the text itself.
+        for (const std::string reading : {"", "こんにち", "今日"}) {
+            type("kyo");
+            choose({"今日"});
+            session.processKey(add);
+            result = resultFor(backend.submitted.back(),
+                               reading.empty() ? std::vector<std::string>{}
+                                               : std::vector<std::string>{reading});
+            session.onResult(result);
+            expect("addword-predicted-typed" + name, last(), "きょ=今日");
+            session.processKey(Key::special(S::Return));
+        }
+        // Taken back, it is still a prediction.
+        host.tells = true;
+        type("kyo");
+        choose({"今日"});
+        if (!click) {
+            session.processKey(Key::special(S::Return));
+            Key undo = Key::special(S::BackSpace);
+            undo.ctrl = true;
+            session.processKey(undo);
+            session.processKey(add);
+            expect("addword-predicted-undo",
+                   backend.submitted.back().kind == aster::RequestKind::Reading ? "y" : "n", "y");
+            session.processKey(Key::special(S::Escape)); // gives it up
+            result = resultFor(backend.submitted.back(), {"きょう"});
+            const size_t given = backend.added.size();
+            session.onResult(result);
+            expect("addword-predicted-escape", std::to_string(backend.added.size() - given), "0");
+            session.processKey(Key::special(S::Escape));
+        }
+        host.tells = false;
+    }
+    config.enablePrediction = false;
+
     // Not a date, nor anything of a password field.
     const size_t count = backend.added.size();
     type("kyou");

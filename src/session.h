@@ -254,6 +254,7 @@ private:
         std::unordered_map<std::string, std::string> templates;
         std::string corrected;
         std::string correctedReading;
+        bool predicted = false; // (set without `converting` when clicked)
         int selected = 0;
         size_t length = 0;
     };
@@ -261,6 +262,9 @@ private:
     bool canUndo();
     bool undoCommit();
     bool addWord();
+    void tellAddWord(const std::string &told);
+    void saveWord(const std::string &reading);
+    void onWordReading(const ConversionResult &result);
     std::string reconvertible();
     bool requestReading();
     void onReading(const ConversionResult &result);
@@ -300,11 +304,22 @@ private:
     uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip
     std::string corrected_;         // the candidate for it
     std::string correctedReading_;  // and how it reads
+    bool predicted_ = false;        // the candidates are predictions: the
+                                    // reading may be only the start of theirs
     std::optional<Undo> undo_;      // the last commit, until another key
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
+    // A predicted word being added to the user's dictionary, once its whole
+    // reading is found.
+    struct NewWord {
+        std::string text;   // as shown
+        std::string stored; // as it goes into the dictionary
+        std::string typed;  // the reading, as far as typed
+    };
+    NewWord newWord_;
+    uint64_t newWordId_ = 0;        // the request
     std::string reconverted_;       // the text being converted again, as it was
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background

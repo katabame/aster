@@ -41,8 +41,10 @@ fi
 # Pinned Mozc revision.
 mozc_rev=777d74052f210f307ebab08d7ae052cdba36da19
 base="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_oss"
-work=$(mktemp -d)
+# Next to the data, so that moving a finished file there cannot stop halfway.
+work=$(mktemp -d "$dest/.download.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
 echo "Downloading the Mozc dictionary..."
 for i in 0 1 2 3 4 5 6 7 8 9; do
     curl -fsSL -o "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
@@ -60,7 +62,8 @@ curl -fsSL -o "$work/manual-places.tsv" "$manual/places.tsv"
 # lowest cost of each word and part of speech.
 echo "Building the dictionary..."
 # Words Mozc adds by hand ("reading<TAB>word<TAB>POS") get cost 7000 and the
-# part of speech their POS names.
+# part of speech their POS names. (Each step writes a file: in a pipe, sh
+# notices only a failure of the last command.)
 {
     LC_ALL=C awk -F '\t' 'NF >= 5 { print $1 "\t" $5 "\t" $4 "\t" $2 "\t" $3 }' "$work"/dictionary0*.txt
     LC_ALL=C awk -F '\t' '
@@ -82,9 +85,9 @@ echo "Building the dictionary..."
             else if ($3 == "副詞") pos = "副詞,一般,*,*,*,*,*"
             print $1 "\t" $2 "\t" 7000 "\t" id[pos] "\t" id[pos]
         }' "$work/id.def" "$work/manual-words.tsv" "$work/manual-places.tsv"
-} |
-    LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n |
-    LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2 "\t" $4 "\t" $5]++' > "$work/dictionary.tsv"
+} > "$work/entries"
+LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n -o "$work/sorted" "$work/entries"
+LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2 "\t" $4 "\t" $5]++' "$work/sorted" > "$work/dictionary.tsv"
 mv "$work/dictionary.tsv" "$dest/dictionary.tsv"
 mv "$work/connection.txt" "$dest/mozc-connection.txt"
 mv "$work/id.def" "$dest/mozc-pos.txt"
@@ -165,8 +168,9 @@ trim='function trim(s) { gsub(/^[ \t\v\f\r\n]+|[ \t\v\f\r\n]+$/, "", s); return 
             print $2 "\t" def[$1] "\t" count[$2]++
         }
     ' "$work/wnjpn-def.tab" "$work/wnjpn-ok.tab"
-} | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n |
-    LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2]++' > "$work/meanings.tsv"
+} > "$work/entries"
+LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k3,3n -o "$work/sorted" "$work/entries"
+LC_ALL=C awk -F '\t' '!seen[$1 "\t" $2]++' "$work/sorted" > "$work/meanings.tsv"
 mv "$work/meanings.tsv" "$dest/meanings.tsv"
 {
     echo "meanings.tsv: English words from EJDict-hand by kujirahand,"

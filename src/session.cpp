@@ -382,6 +382,8 @@ void Session::cancelPending() {
     }
     readingId_ = 0;
     readingText_.clear();
+    newWordId_ = 0;
+    newWord_ = {};
     pendingId_ = 0;
     mode_ = Mode::Input;
     candidates_.clear();
@@ -411,6 +413,10 @@ std::unordered_set<std::string> learnedElsewhere(ConversionResult &result) {
 bool Session::onResult(ConversionResult &result) {
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
+        return true;
+    }
+    if (newWordId_ != 0 && result.id == newWordId_) {
+        onWordReading(result);
         return true;
     }
     if (correctionId_ != 0 && result.id == correctionId_) {
@@ -885,6 +891,7 @@ void Session::selectSuggestions() {
     candidateComments_.clear();
     noMeaning_.clear();
     computed_.clear();
+    predicted_ = true;
     selected_ = 0;
     convLength_ = kana.size();
     updateUI();
@@ -1355,6 +1362,7 @@ void Session::startConversion(size_t length, bool useModel) {
     }
     noMeaning_.clear();
     computed_.clear();
+    predicted_ = false;
     selected_ = 0;
     convLength_ = length;
 
@@ -1436,6 +1444,9 @@ void Session::selectCandidate(int index) {
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         auto undo = undoFor(text);
+        if (undo) {
+            undo->predicted = true;
+        }
         learn(composer_.kana().size(), text); // as when chosen with Tab
         clear();
         commitText(text, true);
@@ -1509,6 +1520,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.templates = templates_;
         undo.corrected = corrected_;
         undo.correctedReading = correctedReading_;
+        undo.predicted = predicted_;
         undo.selected = selected_;
         undo.length = convLength_;
     }
@@ -1559,16 +1571,58 @@ bool Session::addWord() {
         for (size_t at = 0; (at = word.find('\n', at)) != std::string::npos;) {
             word.replace(at, 1, "{br}");
         }
-        backend_.addWord(reading, word);
-        told = "ユーザー辞書に登録しました: " + reading + " → " + text;
+        newWord_ = {text, std::move(word), reading};
+        const bool predicted = converting ? predicted_ : undo_->predicted;
+        if (!predicted || phrase != templates.end()) {
+            saveWord(reading);
+            return true;
+        }
+        // きょ → 今日: きょう is how it reads.
+        ConversionRequest request;
+        request.id = nextRequestId();
+        request.kind = RequestKind::Reading;
+        request.kana = toU32(text);
+        request.length = request.kana.size();
+        request.useHistory = false; // (learned as typed: きょ)
+        newWordId_ = pendingId_ = request.id; // keys typed meanwhile wait
+        backend_.submit(std::move(request));
+        return true;
     }
-    if (converting) {
+    tellAddWord(told);
+    return true;
+}
+
+void Session::tellAddWord(const std::string &told) {
+    if (mode_ == Mode::Conversion) {
         notice_ = told;
         updateUI();
     } else {
         host_.notify(told);
     }
-    return true;
+}
+
+// Adds newWord_ to the user's dictionary.
+void Session::saveWord(const std::string &reading) {
+    const NewWord word = std::move(newWord_);
+    newWord_ = {};
+    backend_.addWord(reading, word.stored);
+    tellAddWord("ユーザー辞書に登録しました: " + reading + " → " + word.text);
+}
+
+void Session::onWordReading(const ConversionResult &result) {
+    newWordId_ = 0;
+    pendingId_ = 0;
+    // What was typed, unless a reading that starts with it was found (one
+    // equal to the text, ありがとうございます, would be of no use).
+    std::string reading = newWord_.typed;
+    if (result.kind == RequestKind::Reading && !result.candidates.empty()) {
+        const std::string &whole = result.candidates.front();
+        if (whole.compare(0, reading.size(), reading) == 0 && whole != newWord_.text) {
+            reading = whole;
+        }
+    }
+    saveWord(reading);
+    replayQueuedKeys();
 }
 
 bool Session::undoCommit() {
@@ -1601,6 +1655,7 @@ bool Session::undoCommit() {
         templates_ = std::move(undo.templates);
         corrected_ = std::move(undo.corrected);
         correctedReading_ = std::move(undo.correctedReading);
+        predicted_ = undo.predicted;
         selected_ = undo.selected;
         convLength_ = undo.length;
     }
@@ -1727,6 +1782,7 @@ void Session::clear() {
     templates_.clear();
     correctionId_ = 0;
     corrected_.clear();
+    predicted_ = false;
     composer_.clear();
     candidates_.clear();
     learned_.clear();
