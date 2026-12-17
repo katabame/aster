@@ -242,6 +242,8 @@ private:
         std::string text;    // committed
         std::u32string kana; // the reading of all of it
         std::vector<Learned> learned;
+        // Phrases filled in, as they are in the dictionary.
+        std::unordered_map<std::string, std::string> templates;
         bool converting = false; // the members below are set
         bool pieces = false;     // committed piece by piece: converted again
         std::vector<std::string> candidates;
@@ -251,7 +253,6 @@ private:
         std::vector<std::string> learnedCandidates;
         std::vector<std::string> unlearned;
         std::unordered_set<std::string> elsewhere;
-        std::unordered_map<std::string, std::string> templates;
         std::string corrected;
         std::string correctedReading;
         bool predicted = false; // (set without `converting` when clicked)
@@ -335,6 +336,7 @@ private:
     std::u32string liveRequestedKana_;  // its reading
     std::string liveText_;              // the latest live conversion
     std::u32string liveTextKana_;       // the reading it is for
+    std::vector<std::string> liveLearned_; // the texts learned for it
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request

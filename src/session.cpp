@@ -442,6 +442,7 @@ bool Session::onResult(ConversionResult &result) {
         } else {
             liveText_.clear();
         }
+        liveLearned_ = std::move(result.learned);
         liveTextKana_ = std::move(result.kana);
         if (pendingId_ == result.id) {
             // Enter was pressed before the conversion arrived.
@@ -546,7 +547,8 @@ bool Session::onResult(ConversionResult &result) {
         add(std::move(variant), "", true);
     }
     if (config_.enableSingleKanji) {
-        if (!merged.empty()) {
+        // (Not of a phrase with today's date, which would be learned with it.)
+        if (!merged.empty() && !templates_.count(merged[0]) && !computed_.count(merged[0])) {
             // 学校 → 學校
             std::string old;
             bool changed = false;
@@ -718,12 +720,17 @@ void Session::learn(size_t length, const std::string &text) {
     if (!canLearn() || pendingId_ != 0 || computed_.count(text)) {
         return;
     }
-    const std::string reading = !corrected_.empty() && text == corrected_
+    const bool converting = mode_ == Mode::Conversion;
+    const std::string reading = converting && !corrected_.empty() && text == corrected_
                                     ? correctedReading_
                                     : toU8(composer_.kana().substr(0, length));
     backend_.record(reading, asStored(text));
-    if (mode_ == Mode::Conversion &&
-        std::find(learned_.begin(), learned_.end(), text) == learned_.end()) {
+    // (Without a conversion it is a prediction that was clicked, or the live
+    // conversion.)
+    const auto in = [&text](const std::vector<std::string> &list) {
+        return std::find(list.begin(), list.end(), text) != list.end();
+    };
+    if (converting ? !in(learned_) : !in(suggestionsLearned_) && !in(liveLearned_)) {
         learning_.push_back({reading, asStored(text)}); // new: forgotten if taken back
     }
 }
@@ -761,6 +768,7 @@ void Session::clearLive() {
     cancelLive();
     liveText_.clear();
     liveTextKana_.clear();
+    liveLearned_.clear();
 }
 
 bool Session::requestLive() {
@@ -1443,11 +1451,11 @@ void Session::selectCandidate(int index) {
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
+        learn(composer_.kana().size(), text); // as when chosen with Tab
         auto undo = undoFor(text);
         if (undo) {
             undo->predicted = true;
         }
-        learn(composer_.kana().size(), text); // as when chosen with Tab
         clear();
         commitText(text, true);
         undo_ = std::move(undo);
@@ -1508,6 +1516,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
     undo.text += text;
     undo.kana += composer_.kana();
     undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
+    undo.templates = templates_; // (also of a prediction or the live conversion)
     if (mode_ == Mode::Conversion && !undo.pieces) {
         undo.converting = true;
         undo.candidates = candidates_;
@@ -1517,7 +1526,6 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.learnedCandidates = learned_;
         undo.unlearned = unlearned_;
         undo.elsewhere = elsewhere_;
-        undo.templates = templates_;
         undo.corrected = corrected_;
         undo.correctedReading = correctedReading_;
         undo.predicted = predicted_;

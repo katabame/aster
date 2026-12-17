@@ -2195,6 +2195,29 @@ static void typoTests() {
                "ありがとう");
         host.tells = false;
     }
+    {
+        // The correction is of that conversion only: what is chosen after
+        // going back to typing is learned by what was typed.
+        aster::SessionConfig typing;
+        FakeBackend other;
+        FakeHost app;
+        aster::Session again(other, app, typing);
+        typeKeys(again, "arigatuo");
+        again.processKey(Key::special(S::Space));
+        auto result = resultFor(other.submitted.back(), {"有賀津尾"});
+        again.onResult(result);
+        result = resultFor(other.submitted.back(), {"有難う"});
+        result.kind = K::Correction;
+        result.kana = U"ありがとう";
+        again.onResult(result);
+        again.processKey(Key::special(S::Escape));
+        result = resultFor(other.submitted.back(), {"有難う"});
+        again.onResult(result);
+        again.selectCandidate(0);
+        expect("typo-forgotten", app.committed + " " +
+                                     (other.recorded.empty() ? "-" : other.recorded.back().first),
+               "有難う ありがつお");
+    }
     // Too late to go second: the user is choosing already.
     convert("arigatuo");
     session.processKey(Key::special(S::Space));
@@ -2307,6 +2330,13 @@ static void phraseTests() {
     host.committed.clear();
     convert("nippou", {"日報"}, {"{date} 日報{br}以上"});
     expect("template-recalled", host.view.preeditText(), "2026/12/16 日報⏎以上");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+    // No old form of a phrase: it would be learned with the date of today.
+    host.extras["学"] = {{aster::Extra::Kind::Variant, "學", "旧字体"}};
+    convert("gakkou", {"{date} 学校"});
+    expect("template-old-form", candidateTexts(host.view).find("學") == std::string::npos ? "n" : "y",
+           "n");
     session.processKey(Key::special(S::Escape));
     session.processKey(Key::special(S::Escape));
 
@@ -2755,6 +2785,58 @@ void undoTests() {
         expect("undo-pieces-deleted", host.committed, "");
         expect("undo-pieces-reading", aster::toU8(backend.submitted.back().kana), "きょうはあれ");
         expect("undo-pieces-forgotten", std::to_string(backend.forgotten.size()), "2");
+    }
+    {
+        // What a clicked prediction or the live conversion taught is taken
+        // back too, unless it was learned before.
+        auto last = [](const std::vector<std::pair<std::string, std::string>> &list) {
+            return list.empty() ? std::string("-") : list.back().first + "=" + list.back().second;
+        };
+        for (const bool live : {false, true}) {
+            const std::string name = live ? "-live" : "-click";
+            aster::SessionConfig typing;
+            typing.enablePrediction = !live;
+            typing.liveConversion = live;
+            for (const bool known : {false, true}) {
+                FakeBackend backend;
+                FakeHost host;
+                host.tells = true;
+                aster::Session session(backend, host, typing);
+                typeKeys(session, "kyou");
+                auto result = resultFor(backend.submitted.back(), {"今日"},
+                                        known ? std::vector<std::string>{"今日"}
+                                              : std::vector<std::string>{});
+                session.onResult(result);
+                if (live) {
+                    session.processKey(Key::special(S::Return));
+                } else {
+                    session.selectCandidate(0);
+                }
+                expect("undo-learns" + name, host.committed + " " + last(backend.recorded),
+                       "今日 きょう=今日");
+                session.processKey(undo);
+                expect("undo-taken-back" + name, host.committed, "");
+                expect("undo-forgets" + name + (known ? "-known" : ""), last(backend.forgotten),
+                       known ? "-" : "きょう=今日");
+            }
+            // A phrase goes into the dictionary with its marks.
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session(backend, host, typing);
+            typeKeys(session, "nippou");
+            auto result = resultFor(backend.submitted.back(), {"{date} 日報"});
+            session.onResult(result);
+            if (live) {
+                session.processKey(Key::special(S::Return));
+            } else {
+                session.selectCandidate(0);
+            }
+            Key add = Key::character('d', true);
+            add.ctrl = true;
+            session.processKey(add);
+            expect("undo-template" + name, host.committed + " " + last(backend.added),
+                   "2026/12/16 日報 にっぽう={date} 日報");
+        }
     }
 }
 
@@ -3533,6 +3615,8 @@ int main() {
     expect("align-number-native-day", align(U"3日後", U"みっかご", true), "yes");
     expect("align-number-native-first", align(U"1日", U"ついたち", true), "yes");
     expect("align-number-native-twenty", align(U"20歳", U"はたち", true), "yes");
+    expect("align-number-native-twentieth", align(U"2月20日", U"にがつはつか", true), "yes");
+    expect("align-number-hundreds", align(U"300回", U"さんびゃっかい", true), "yes");
     expect("align-number-native-open", align(U"2", U"ふたつめ", false), "yes");
     expect("align-number-word", align(U"５", U"ご", true), "yes");
     expect("align-number-not-word", align(U"5", U"う", true), "no");
