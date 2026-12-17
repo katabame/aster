@@ -78,6 +78,8 @@ public:
                                    bool withOutputTag = true);
 
 private:
+    // Loads options_.modelPath, on the GPU or not.
+    bool loadOn(bool gpu, std::string *error);
     std::vector<int> tokenize(const std::string &text, bool addSpecial) const;
     std::string detokenize(const std::vector<int> &tokens) const;
     bool decodeBatch(const std::vector<int> &tokens,

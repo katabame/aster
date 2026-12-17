@@ -101,6 +101,7 @@ void usage() {
                  "  -L  do not use the lattice\n"
                  "  -R  show how the given texts are read (as reconversion does)\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
+                 "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
                  "               the misses as reading, first candidate and answer\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
@@ -251,6 +252,7 @@ int main(int argc, char **argv) {
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
         else if (a == "-T") showTypos = true;
+        else if (a == "--gpu") options.gpu = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;

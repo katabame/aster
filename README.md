@@ -230,6 +230,7 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 - `EnableEnglishCompletion`: 英単語モードで英単語を補完するか。単語リストは `english.txt`（データの置き場所はモデルと同じ。`$ASTER_ENGLISH` でも指定可）
 - `EnablePrediction`: 入力中に予測候補を出すか、`NumPredictions`: 予測候補の数
 - `NumCandidates`, `BeamWidth`, `PageSize`, `Threads`（0 で自動）, `FullWidthSpace`
+- `UseGpu`（Linux のみ）: モデルを GPU で動かすか（既定で無効）。GPU に対応した llama.cpp を使っているときだけ効きます（Fedora のパッケージは Fedora の llama.cpp を使い、AMD の GPU（ROCm）に対応します。Arch と Ubuntu のパッケージ、Windows 版は CPU だけです）。手元の Radeon 8060S では、変換 1 回の時間がおよそ 3 分の 1 になりました。GPU で読み込めないときは CPU で動きます
 - `Punctuation`: 句読点。`、。`（既定）、`，．`、`，。`、`、．` のどれか。入力中の表示、候補、確定する文字列で使います（学習とユーザー辞書には 、。 で記録するので、切り替えても学習は分かれません。顔文字と記号の候補はそのまま）
 - `HalfWidthSymbols`: ！？〜 を半角の ! ? ~ で入力するか（既定で無効）
 - `ColorScheme`（Windows のみ）: 候補ウィンドウの配色。`system`（既定。Windows のアプリのモードに合わせる）、`light`、`dark`

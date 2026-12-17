@@ -181,6 +181,8 @@ FCITX_CONFIGURATION(
         this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};
+    fcitx::Option<bool> useGpu{
+        this, "UseGpu", "Run the model on the GPU (if llama.cpp was built for one)", false};
     fcitx::Option<AsterPunctuation> punctuation{this, "Punctuation", "Punctuation",
                                                 AsterPunctuation::Japanese};
     fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",

@@ -628,6 +628,7 @@ void AsterEngine::applyConfig() {
         options.threads = static_cast<int>(std::clamp(hw / 2, 1u, 16u));
     }
     options.beamWidth = *config_.beamWidth;
+    options.gpu = *config_.useGpu;
     backend_->setOptions(options);
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }

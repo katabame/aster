@@ -92,9 +92,17 @@ bool Zenz::load(const ZenzOptions &options, std::string *error) {
         model_ = nullptr;
     }
     options_ = options;
+    if (loadOn(options.gpu, error)) {
+        return true;
+    }
+    // No GPU llama.cpp can use (or not enough memory on it): the CPU.
+    return options.gpu && loadOn(false, error);
+}
 
+bool Zenz::loadOn(bool gpu, std::string *error) {
+    const ZenzOptions &options = options_;
     auto mparams = llama_model_default_params();
-    mparams.n_gpu_layers = options.gpu ? 999 : 0;
+    mparams.n_gpu_layers = gpu ? 999 : 0;
     // zenz declares a custom pre-tokenizer ("gpt2-small-japanese-char") that
     // only azooKey's llama.cpp fork knows. Its BPE merges never cross
     // character boundaries, so the stock GPT-2 pre-tokenizer yields the same
