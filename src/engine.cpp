@@ -250,6 +250,10 @@ std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, s
     return engine_->englishWords().complete(prefix, limit);
 }
 
+std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
+    return engine_->englishWords().rank(word);
+}
+
 void FcitxHost::update(const SessionView &view) {
     auto &panel = ic_->inputPanel();
     panel.reset();
@@ -533,6 +537,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enablePostalCode = *config_.enablePostalCode;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.correctTypos = *config_.correctTypos;
+    sessionConfig_.correctEnglish = *config_.correctEnglish;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
     sessionConfig_.kanaInput = *config_.kanaInput;

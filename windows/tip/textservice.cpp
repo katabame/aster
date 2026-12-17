@@ -245,16 +245,23 @@ public:
         return service_->meanings_.describe(text);
     }
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
+        return englishWords().complete(prefix, limit);
+    }
+    std::optional<size_t> englishRank(const std::string &word) override {
+        return englishWords().rank(word);
+    }
+
+private:
+    const WordList &englishWords() {
         if (!service_->englishLoaded_) {
             service_->englishLoaded_ = true;
             if (!service_->englishWords_.load(service_->englishPath_)) {
                 log(L"tip", "no English words: " + service_->englishPath_);
             }
         }
-        return service_->englishWords_.complete(prefix, limit);
+        return service_->englishWords_;
     }
 
-private:
     TextService *service_;
 };
 
@@ -485,6 +492,7 @@ void TextService::loadConfig() {
     config_.enableCalculator = s.getBool("EnableCalculator", true);
     config_.enablePostalCode = s.getBool("EnablePostalCode", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
+    config_.correctEnglish = s.getBool("CorrectEnglish", true);
     config_.correctTypos = s.getBool("CorrectTypos", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);

@@ -593,6 +593,10 @@ bool Session::onResult(ConversionResult &result) {
             candidates_.push_back(std::move(cand));
         }
     }
+    if (const auto english = std::find(candidates_.begin(), candidates_.end(), englishTyped_);
+        !englishTyped_.empty() && english != candidates_.end()) {
+        std::rotate(candidates_.begin(), english, english + 1); // the English word first
+    }
     selected_ = 0;
     updateUI();
     replayQueuedKeys();
@@ -605,7 +609,8 @@ bool Session::onResult(ConversionResult &result) {
 void Session::requestCorrection() {
     if (!config_.correctTypos || config_.chordInput || config_.kanaInput || config_.romajiTable ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
-        !corrected_.empty() || !keyShiftTyped_.empty() || !learned_.empty()) {
+        !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
+        !learned_.empty()) {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
@@ -729,8 +734,9 @@ bool Session::canLearn() const {
 
 void Session::learn(size_t length, const std::string &text) {
     // (A date would be wrong tomorrow.)
-    if (!canLearn() || pendingId_ != 0 || computed_.count(text)) {
-        return;
+    if (!canLearn() || pendingId_ != 0 || computed_.count(text) ||
+        (!englishTyped_.empty() && text == englishTyped_)) {
+        return; // (nor an English word, by what romaji made of its letters)
     }
     const bool converting = mode_ == Mode::Conversion;
     const std::string reading = converting && !corrected_.empty() && text == corrected_
@@ -891,6 +897,7 @@ void Session::requestPrediction() {
 void Session::selectSuggestions() {
     // Choosing a suggestion replaces the whole composition.
     keyShiftTyped_.clear(); // of a conversion before
+    englishTyped_.clear();
     composer_.flush();
     const std::u32string kana = composer_.kana();
     std::vector<std::string> candidates = std::move(suggestions_);
@@ -1130,6 +1137,21 @@ void Session::insertChar(char ch) {
 
 void Session::tryCorrectKeyShift() {
     keyShiftTyped_.clear();
+    englishTyped_.clear();
+    // An English word typed with kana on (hello: へっぉ): offered as typed.
+    constexpr size_t kMaxEnglishRank = 20000;
+    const bool letters =
+        typed_.size() >= 2 && std::all_of(typed_.begin(), typed_.end(), [](char c) {
+            return c >= 'a' && c <= 'z';
+        });
+    if (config_.correctEnglish && letters && !config_.chordInput && !config_.kanaInput &&
+        !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
+        readingOf(typed_) == composer_.kana() && !isNaturalReading(composer_.kana())) {
+        if (const auto rank = host_.englishRank(typed_); rank && *rank < kMaxEnglishRank) {
+            englishTyped_ = typed_;
+            return; // (not a key shift)
+        }
+    }
     if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput || config_.romajiTable ||
         typed_.empty() ||
         composer_.alphaMode()) {
@@ -1369,6 +1391,9 @@ void Session::startConversion(size_t length, bool useModel) {
     if (whole && !keyShiftTyped_.empty()) {
         add(keyShiftTyped_);
     }
+    if (whole && !englishTyped_.empty()) {
+        candidates.insert(candidates.begin(), englishTyped_);
+    }
 
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
@@ -1380,6 +1405,9 @@ void Session::startConversion(size_t length, bool useModel) {
     candidateComments_.clear();
     if (whole && !keyShiftTyped_.empty()) {
         candidateComments_[keyShiftTyped_] = "入力どおり";
+    }
+    if (whole && !englishTyped_.empty()) {
+        candidateComments_[englishTyped_] = "英単語";
     }
     noMeaning_.clear();
     verbatim_.clear();
@@ -1435,6 +1463,7 @@ void Session::forgetSelected() {
 void Session::selectVariant(int variant) {
     if (mode_ != Mode::Conversion) {
         keyShiftTyped_.clear(); // of a conversion before
+        englishTyped_.clear();
         composer_.flush();
         startConversion(composer_.kana().size(), false);
     }
@@ -1496,6 +1525,7 @@ void Session::commitSelected(bool continueRest) {
     keyShiftTyped_.clear();
     reconverted_.clear(); // part of it is committed
     learn(length, text);
+    englishTyped_.clear();
     std::optional<Undo> undo;
     if (length >= composer_.kana().size()) {
         undo = undoFor(text, display);
@@ -1849,6 +1879,7 @@ void Session::clear() {
     shortcodeMode_ = false;
     typed_.clear();
     keyShiftTyped_.clear();
+    englishTyped_.clear();
     clearLive();
     candidateComments_.clear();
     noMeaning_.clear();

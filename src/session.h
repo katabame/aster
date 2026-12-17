@@ -43,6 +43,7 @@ struct SessionConfig {
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool correctTypos = true;            // a slip of the fingers: arigatuo → ありがとう
+    bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
@@ -147,6 +148,8 @@ public:
                                                      size_t /*limit*/) {
         return {};
     }
+    // How frequent an English word is (0: the most), if it is one.
+    virtual std::optional<size_t> englishRank(const std::string & /*word*/) { return std::nullopt; }
 };
 
 // The input method's state machine for one input context: romaji composition,
@@ -320,6 +323,7 @@ private:
     size_t convLength_ = 0;  // number of kana characters being converted
     std::string typed_;         // keys typed into the composition, as typed
     std::string keyShiftTyped_; // the keys, when the reading was corrected
+    std::string englishTyped_;  // the keys, when they were an English word
     uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip
     std::string corrected_;         // the candidate for it
     std::string correctedReading_;  // and how it reads

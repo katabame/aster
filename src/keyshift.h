@@ -23,6 +23,11 @@ bool isCleanReading(std::u32string_view reading);
 // its own reading is not clean and exactly one direction gives a clean one.
 std::optional<std::u32string> correctKeyShift(std::string_view typed);
 
+// A clean reading that Japanese could be typed as: no small kana where none
+// goes (てぇ: the, ぽぷぁ: popula), no ゔ, no っ before a vowel or at the end.
+// What English words come out as when typed by mistake with kana on.
+bool isNaturalReading(std::u32string_view reading);
+
 // The reading of romaji typed key by key (as the composer makes it).
 std::u32string readingOf(std::string_view typed);
 

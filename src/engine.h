@@ -148,6 +148,9 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> correctTypos{
         this, "CorrectTypos", "Offer what was meant for a slip of the fingers (arigatuo → ありがとう)",
         true};
+    fcitx::Option<bool> correctEnglish{
+        this, "CorrectEnglish",
+        "Offer the letters as typed for an English word typed with kana on (hello: へっぉ)", true};
     fcitx::Option<bool> liveConversion{
         this, "LiveConversion", "Live conversion: show the conversion while typing", false};
     fcitx::Option<bool> chordInput{
@@ -219,6 +222,7 @@ public:
     void deleteSelection() override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
+    std::optional<size_t> englishRank(const std::string &word) override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;

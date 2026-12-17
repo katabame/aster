@@ -159,6 +159,7 @@ struct FakeHost : aster::SessionHost {
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
         return words.complete(prefix, limit);
     }
+    std::optional<size_t> englishRank(const std::string &word) override { return words.rank(word); }
 };
 
 void typeKeys(aster::Session &session, const std::string &text) {
@@ -2957,6 +2958,70 @@ void punctuationTests() {
     }
 }
 
+// English typed by mistake with kana on (hello: へっぉ): the letters first.
+void englishTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    {
+        aster::WordList words;
+        words.assign("the\nHello\nmade\n");
+        expect("english-rank",
+               std::to_string(words.rank("hello").value_or(9)) +
+                   std::to_string(words.rank("Made").value_or(9)) +
+                   std::to_string(words.rank("hell").value_or(9)),
+               "129");
+        std::string natural;
+        for (const char *typed : {"hello", "the", "made", "kyouha", "dhi", "att", "tottemo"}) {
+            natural += aster::isNaturalReading(aster::readingOf(typed)) ? "y" : "n";
+        }
+        expect("english-natural", natural, "nnyyyny");
+    }
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto convert = [](aster::Session &session, FakeBackend &backend, FakeHost &host,
+                      const std::string &keys, std::vector<std::string> candidates) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        const std::string before = host.view.preeditText();
+        auto result = resultFor(backend.submitted.back(), std::move(candidates));
+        session.onResult(result);
+        return before;
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("the\nhello\nmade\n");
+        aster::Session session(backend, host, config);
+        expect("english-before", convert(session, backend, host, "hello", {"へっぉ"}), "hello");
+        expect("english-first", candidateTexts(host.view).substr(0, 6), "hello,");
+        expect("english-comment", host.view.candidates.empty() ? "" : host.view.candidates[0].comment,
+               "英単語");
+        session.processKey(Key::special(S::Return));
+        expect("english-committed", host.committed, "hello");
+        expect("english-not-learned", std::to_string(backend.recorded.size()), "0");
+        // Japanese that is also English stays Japanese.
+        host.committed.clear();
+        convert(session, backend, host, "made", {"まで", "迄"});
+        session.processKey(Key::special(S::Return));
+        expect("english-japanese", host.committed, "まで");
+        // Not in the list: as before.
+        host.committed.clear();
+        convert(session, backend, host, "hellp", {"へっp"});
+        expect("english-unknown", candidateTexts(host.view).find("hellp") == 0 ? "y" : "n", "n");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+    }
+    {
+        aster::SessionConfig off = config;
+        off.correctEnglish = false;
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("hello\n");
+        aster::Session session(backend, host, off);
+        expect("english-off", convert(session, backend, host, "hello", {"へっぉ"}), "へっぉ");
+    }
+}
+
 // Converting the selected text again (変換).
 void reconversionTests() {
     using aster::Key;
@@ -3633,6 +3698,7 @@ int main() {
     computedTests();
     undoTests();
     punctuationTests();
+    englishTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");

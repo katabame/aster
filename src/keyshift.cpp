@@ -71,6 +71,42 @@ std::u32string readingOf(std::string_view typed) {
     return composer.kana();
 }
 
+bool isNaturalReading(std::u32string_view reading) {
+    if (!isCleanReading(reading)) {
+        return false;
+    }
+    auto in = [](char32_t c, std::u32string_view set) {
+        return set.find(c) != std::u32string_view::npos;
+    };
+    for (size_t i = 0; i < reading.size(); ++i) {
+        const char32_t c = reading[i];
+        const char32_t before = i > 0 ? reading[i - 1] : 0;
+        bool natural = true;
+        switch (c) {
+        case U'ゔ': natural = false; break; // (typed for ヴ only)
+        case U'ぁ': natural = in(before, U"ふつ"); break;
+        case U'ぃ': natural = in(before, U"ふうてでつ"); break;
+        case U'ぅ': natural = in(before, U"とど"); break;
+        case U'ぇ': natural = in(before, U"ふうしじちつ"); break;
+        case U'ぉ': natural = in(before, U"ふうつ"); break;
+        case U'ゃ':
+        case U'ゅ':
+        case U'ょ': natural = in(before, U"きしちにひみりぎじぢびぴ"); break;
+        case U'っ':
+            // Not at the end, nor before a vowel, ん, or another small kana
+            // (はっぉ: hello).
+            natural = i + 1 < reading.size() && !isSmallKana(reading[i + 1]) &&
+                      !in(reading[i + 1], U"あいうえおん");
+            break;
+        default: break;
+        }
+        if (!natural) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::optional<std::u32string> correctKeyShift(std::string_view typed) {
     if (typed.empty() || isCleanReading(readingOf(typed))) {
         return std::nullopt;

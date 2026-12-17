@@ -59,6 +59,16 @@ void WordList::assign(std::string_view text) {
               [this](uint32_t a, uint32_t b) { return words_[a] < words_[b]; });
 }
 
+std::optional<size_t> WordList::rank(std::string_view word) const {
+    const std::string key = lower(word);
+    const auto it = std::lower_bound(sorted_.begin(), sorted_.end(), key,
+                                     [this](uint32_t i, const std::string &k) { return words_[i] < k; });
+    if (it == sorted_.end() || words_[*it] != key) {
+        return std::nullopt;
+    }
+    return *it;
+}
+
 std::vector<std::string> WordList::complete(std::string_view prefix, size_t limit) const {
     const std::string key = lower(prefix);
     auto first = std::lower_bound(sorted_.begin(), sorted_.end(), key,

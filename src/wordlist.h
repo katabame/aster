@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,9 @@ public:
     // The most frequent words starting with `prefix` (case-insensitive),
     // longer than it, lower case, most frequent first.
     std::vector<std::string> complete(std::string_view prefix, size_t limit) const;
+    // How frequent `word` is (0: the most), case-insensitive; nullopt if it is
+    // not in the list.
+    std::optional<size_t> rank(std::string_view word) const;
 
 private:
     std::vector<std::string> words_; // by frequency
