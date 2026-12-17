@@ -471,6 +471,10 @@ void TextService::loadConfig() {
     config_.enableLearning = s.getBool("EnableLearning", true);
     config_.enableEmoji = s.getBool("EnableEmoji", true);
     config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
+    config_.comma = U'、';
+    config_.period = U'。';
+    parsePunctuation(s.get("Punctuation"), config_);
+    config_.halfWidthSymbols = s.getBool("HalfWidthSymbols", false);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);
     config_.showMeaningList = s.getBool("ShowMeaningList", true);

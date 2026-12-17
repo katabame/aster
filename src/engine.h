@@ -42,6 +42,10 @@ inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
 }
 
 // Which key does what while composing (the "Keys" group of aster.conf).
+// How 、 and 。 are shown and committed.
+enum class AsterPunctuation { Japanese, Western, CommaWestern, PeriodWestern };
+FCITX_CONFIG_ENUM_NAME(AsterPunctuation, "、。", "，．", "，。", "、．");
+
 FCITX_CONFIGURATION(
     AsterKeyConfig,
     fcitx::KeyListOption convert{this, "Convert", keyActionDescription(KeyAction::Convert),
@@ -177,6 +181,10 @@ FCITX_CONFIGURATION(
         this, "CheckForUpdates", "Tell about new releases (checks GitHub once an hour)", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
                                        "Insert full-width space", true};
+    fcitx::Option<AsterPunctuation> punctuation{this, "Punctuation", "Punctuation",
+                                                AsterPunctuation::Japanese};
+    fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",
+                                         "Type ! ? ~ half-width (not ！？〜)", false};
     fcitx::Option<std::string> offApps{
         this, "OffApps", "Applications to start in with the input method off (firefox, foot)", ""};
     fcitx::Option<std::string> noLearningApps{

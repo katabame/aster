@@ -2840,6 +2840,123 @@ void undoTests() {
     }
 }
 
+// Punctuation and symbols as the user sets them (，．, ! ?): shown and
+// committed so, but read and learned as 、。.
+void punctuationTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    auto pair = [](const std::vector<std::pair<std::string, std::string>> &list) {
+        return list.empty() ? std::string("-") : list.back().first + "=" + list.back().second;
+    };
+    {
+        aster::SessionConfig config;
+        std::string got = aster::parsePunctuation("，．", config) ? "y" : "n";
+        got += aster::parsePunctuation("、", config) ? "y" : "n";
+        got += aster::parsePunctuation(",.", config) ? "y" : "n";
+        expect("punctuation-parse", got + aster::toU8(std::u32string{config.comma, config.period}),
+               "ynn，．");
+    }
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    aster::parsePunctuation("，．", config);
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        host.extras["きょうは、いいてんき。"] = {{aster::Extra::Kind::Emoticon, "(。_。)", ""}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyouha,iitenki.");
+        expect("punctuation-preedit", host.view.preeditText(), "きょうは，いいてんき．");
+        session.processKey(Key::special(S::Space));
+        expect("punctuation-reading", aster::toU8(backend.submitted.back().kana),
+               "きょうは、いいてんき。");
+        auto result = resultFor(backend.submitted.back(), {"今日は、いい天気。"});
+        session.onResult(result);
+        expect("punctuation-candidates",
+               host.view.candidates.empty() ? "-" : host.view.candidates.front().text,
+               "今日は，いい天気．");
+        expect("punctuation-emoticon",
+               candidateTexts(host.view).find("(。_。)") != std::string::npos ? "y" : "n", "y");
+        expect("punctuation-converting", host.view.preeditText(), "今日は，いい天気．");
+        session.processKey(Key::special(S::Return));
+        expect("punctuation-committed", host.committed, "今日は，いい天気．");
+        expect("punctuation-learned", pair(backend.recorded),
+               "きょうは、いいてんき。=今日は、いい天気。");
+        Key add = Key::character('d', true);
+        add.ctrl = true;
+        session.processKey(add);
+        expect("punctuation-added", pair(backend.added), "きょうは、いいてんき。=今日は、いい天気。");
+        session.processKey(undo);
+        expect("punctuation-undo", host.committed, "");
+    }
+    {
+        // Emoticons stay as they are.
+        FakeBackend backend;
+        FakeHost host;
+        host.extras["にこ"] = {{aster::Extra::Kind::Emoticon, "(^。^)", ""}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "niko");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"二個"});
+        session.onResult(result);
+        const auto &list = host.view.candidates;
+        const auto it = std::find_if(list.begin(), list.end(),
+                                     [](const auto &c) { return c.text == "(^。^)"; });
+        session.selectCandidate(it == list.end() ? 0 : static_cast<int>(it - list.begin()));
+        expect("punctuation-emoticon-committed", host.committed, "(^。^)");
+    }
+    {
+        // Committed as typed, and piece by piece.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "hai.");
+        session.processKey(Key::special(S::Return));
+        expect("punctuation-kana", host.committed, "はい．");
+        typeKeys(session, "a,i");
+        Key shrink = Key::special(S::Left);
+        shrink.shift = true;
+        session.processKey(Key::special(S::Space));
+        auto whole = resultFor(backend.submitted.back(), {"あ、い"});
+        session.onResult(whole);
+        session.processKey(shrink);
+        auto first = resultFor(backend.submitted.back(), {"あ、"});
+        session.onResult(first);
+        expect("punctuation-piece", host.view.preeditText(), "あ，い");
+        session.processKey(Key::special(S::Return));
+        auto rest = resultFor(backend.submitted.back(), {"胃"});
+        session.onResult(rest);
+        session.processKey(Key::special(S::Return));
+        expect("punctuation-pieces", host.committed, "はい．あ，胃");
+    }
+    {
+        aster::SessionConfig half = config;
+        half.halfWidthSymbols = true;
+        aster::parsePunctuation("、。", half);
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, half);
+        typeKeys(session, "nani?");
+        expect("symbols-half-preedit", host.view.preeditText(), "なに?");
+        session.processKey(Key::special(S::Return));
+        expect("symbols-half-committed", host.committed, "なに?");
+    }
+    {
+        // A selection with ，． is read as it would be with 、。.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        host.selected = "今日は，雨．";
+        aster::Session session(backend, host, config);
+        session.processKey(Key::special(S::Henkan));
+        expect("punctuation-reconvert",
+               backend.submitted.empty() ? "-" : aster::toU8(backend.submitted.back().kana),
+               "今日は、雨。");
+    }
+}
+
 // Converting the selected text again (変換).
 void reconversionTests() {
     using aster::Key;
@@ -3515,6 +3632,7 @@ int main() {
     learningTests();
     computedTests();
     undoTests();
+    punctuationTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");

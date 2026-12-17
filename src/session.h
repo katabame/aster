@@ -15,6 +15,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -52,8 +53,17 @@ struct SessionConfig {
     int thumbShiftTime = 100;            // ms within which two keys go together
     bool liveConversion = false;         // show the conversion while typing
     bool fullWidthSpace = true;
+    // How 、 and 。 are shown and committed (、。, ，．, ，。 or 、．): the reading
+    // and what is learned keep 、。.
+    char32_t comma = U'、';
+    char32_t period = U'。';
+    bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
     Keymap keymap;                       // which key does what while composing
 };
+
+// Sets config.comma and config.period from a setting (、。, ，．, ，。 or 、．):
+// false if it is none of them.
+bool parsePunctuation(std::string_view value, SessionConfig &config);
 
 // What the input method shows: the composition and the candidate list.
 struct SessionView {
@@ -231,6 +241,11 @@ private:
                         bool whole);
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
+    // As the user's settings show punctuation (、 → ，): the reading and what
+    // is learned keep 、。.
+    std::string styled(const std::string &text) const;
+    std::string shown(const std::string &candidate) const; // (not symbols)
+    std::string unstyled(const std::string &text) const;
     void commitAll();
 
     // The state to go back to when a commit is taken back.
@@ -239,7 +254,8 @@ private:
         std::string text;
     };
     struct Undo {
-        std::string text;    // committed
+        std::string text;    // committed (、。 as stored)
+        std::string shown;   // as it went into the application (，．)
         std::u32string kana; // the reading of all of it
         std::vector<Learned> learned;
         // Phrases filled in, as they are in the dictionary.
@@ -249,6 +265,7 @@ private:
         std::vector<std::string> candidates;
         std::unordered_map<std::string, std::string> comments;
         std::unordered_set<std::string> noMeaning;
+        std::unordered_set<std::string> verbatim;
         std::unordered_set<std::string> computed;
         std::vector<std::string> learnedCandidates;
         std::vector<std::string> unlearned;
@@ -259,7 +276,7 @@ private:
         int selected = 0;
         size_t length = 0;
     };
-    std::optional<Undo> undoFor(const std::string &text);
+    std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
     bool undoCommit();
     bool addWord();
@@ -288,6 +305,7 @@ private:
     // Comments shown next to candidates (絵文字, 矢印 左, もしかして: ...).
     std::unordered_map<std::string, std::string> candidateComments_;
     std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
+    std::unordered_set<std::string> verbatim_;  // emoji, symbols, emoticons: not styled
     std::unordered_set<std::string> computed_;  // dates, results: never learned
     // The candidates learned, and the order of all without what was learned.
     std::vector<std::string> learned_;

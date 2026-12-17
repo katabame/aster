@@ -514,6 +514,8 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableLearning = *config_.enableLearning;
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
+    parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
+    sessionConfig_.halfWidthSymbols = *config_.halfWidthSymbols;
     checkForUpdates_ = *config_.checkForUpdates;
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,

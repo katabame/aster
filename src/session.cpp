@@ -69,6 +69,17 @@ Session::~Session() {
     }
 }
 
+bool parsePunctuation(std::string_view value, SessionConfig &config) {
+    const std::u32string chars = toU32(std::string(value));
+    if (chars.size() != 2 || (chars[0] != U'、' && chars[0] != U'，') ||
+        (chars[1] != U'。' && chars[1] != U'．')) {
+        return false;
+    }
+    config.comma = chars[0];
+    config.period = chars[1];
+    return true;
+}
+
 bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
@@ -505,6 +516,7 @@ bool Session::onResult(ConversionResult &result) {
         }
         if (!meaning) {
             noMeaning_.insert(text);
+            verbatim_.insert(text); // (emoji, symbols and emoticons)
         }
         merged.push_back(std::move(text));
     };
@@ -898,6 +910,7 @@ void Session::selectSuggestions() {
     candidates_ = std::move(candidates);
     candidateComments_.clear();
     noMeaning_.clear();
+    verbatim_.clear();
     computed_.clear();
     predicted_ = true;
     selected_ = 0;
@@ -1369,6 +1382,7 @@ void Session::startConversion(size_t length, bool useModel) {
         candidateComments_[keyShiftTyped_] = "入力どおり";
     }
     noMeaning_.clear();
+    verbatim_.clear();
     computed_.clear();
     predicted_ = false;
     selected_ = 0;
@@ -1452,12 +1466,13 @@ void Session::selectCandidate(int index) {
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         learn(composer_.kana().size(), text); // as when chosen with Tab
-        auto undo = undoFor(text);
+        const std::string display = styled(text);
+        auto undo = undoFor(text, display);
         if (undo) {
             undo->predicted = true;
         }
         clear();
-        commitText(text, true);
+        commitText(display, true);
         undo_ = std::move(undo);
         updateUI();
         return;
@@ -1476,20 +1491,22 @@ void Session::commitSelected(bool continueRest) {
         return;
     }
     const std::string text = candidates_[selected_];
+    const std::string display = shown(text);
     const size_t length = convLength_;
     keyShiftTyped_.clear();
     reconverted_.clear(); // part of it is committed
     learn(length, text);
     std::optional<Undo> undo;
     if (length >= composer_.kana().size()) {
-        undo = undoFor(text);
+        undo = undoFor(text, display);
     } else {
         committed_.text += text;
+        committed_.shown += display;
         committed_.kana += composer_.kana().substr(0, length);
         committed_.learned.insert(committed_.learned.end(), learning_.begin(), learning_.end());
         learning_.clear();
     }
-    commitText(text, true);
+    commitText(display, true);
     composer_.eraseFront(length);
     candidates_.clear();
     mode_ = Mode::Input;
@@ -1507,13 +1524,15 @@ void Session::commitSelected(bool continueRest) {
 
 // What takes back the commit of `text`, all that is composed now (with the
 // pieces committed before it).
-std::optional<Session::Undo> Session::undoFor(const std::string &text) {
+std::optional<Session::Undo> Session::undoFor(const std::string &text,
+                                              const std::string &shown) {
     if (host_.sensitive() || text.empty()) {
         return std::nullopt; // do not keep a password
     }
     Undo undo = committed_;
     undo.pieces = !committed_.text.empty();
     undo.text += text;
+    undo.shown += shown;
     undo.kana += composer_.kana();
     undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
     undo.templates = templates_; // (also of a prediction or the live conversion)
@@ -1522,6 +1541,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text) {
         undo.candidates = candidates_;
         undo.comments = candidateComments_;
         undo.noMeaning = noMeaning_;
+        undo.verbatim = verbatim_;
         undo.computed = computed_;
         undo.learnedCandidates = learned_;
         undo.unlearned = unlearned_;
@@ -1540,7 +1560,7 @@ bool Session::canUndo() {
     if (!undo_) {
         return false;
     }
-    const auto before = host_.textBeforeCaret(toU32(undo_->text).size());
+    const auto before = host_.textBeforeCaret(toU32(undo_->shown).size());
     // (RichEdit still tells the sign shown while composing where the commit
     // put a line break.)
     auto plain = [](const std::string &text) {
@@ -1548,7 +1568,7 @@ bool Session::canUndo() {
         std::replace(out.begin(), out.end(), U'⏎', U'\n');
         return out;
     };
-    return before && plain(*before) == plain(undo_->text);
+    return before && plain(*before) == plain(undo_->shown);
 }
 
 // Puts the selected candidate, or else what was just committed as a whole
@@ -1639,8 +1659,8 @@ bool Session::undoCommit() {
     }
     Undo undo = std::move(*undo_);
     undo_.reset();
-    host_.deleteBeforeCaret(undo.text);
-    const size_t length = toU32(undo.text).size();
+    host_.deleteBeforeCaret(undo.shown);
+    const size_t length = toU32(undo.shown).size();
     history_.erase(history_.size() - std::min(history_.size(), length));
     for (const auto &item : undo.learned) {
         backend_.forget(item.reading, item.text);
@@ -1656,6 +1676,7 @@ bool Session::undoCommit() {
         candidates_ = std::move(undo.candidates);
         candidateComments_ = std::move(undo.comments);
         noMeaning_ = std::move(undo.noMeaning);
+        verbatim_ = std::move(undo.verbatim);
         computed_ = std::move(undo.computed);
         learned_ = std::move(undo.learnedCandidates);
         unlearned_ = std::move(undo.unlearned);
@@ -1695,7 +1716,7 @@ bool Session::requestReading() {
     ConversionRequest request;
     request.id = nextRequestId();
     request.kind = RequestKind::Reading;
-    request.kana = toU32(text);
+    request.kana = toU32(unstyled(text));
     request.length = request.kana.size();
     request.useHistory = canLearn();
     readingText_ = std::move(text);
@@ -1738,22 +1759,27 @@ void Session::commitAll() {
         return; // no conversion yet: leave the text as it was
     }
     std::string text;
+    std::string display;
     bool converted = true;
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         learn(convLength_, candidates_[selected_]);
-        text = candidates_[selected_] + toU8(composer_.kana().substr(convLength_));
+        const std::string rest = toU8(composer_.kana().substr(convLength_));
+        text = candidates_[selected_] + rest;
+        display = shown(candidates_[selected_]) + styled(rest);
     } else if (const std::string live = liveConverted(); !live.empty()) {
         learn(liveTextKana_.size(), liveText_);
         composer_.flush();
         text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
+        display = styled(text);
     } else {
         text = toU8(composer_.kana());
+        display = styled(text);
         converted = false;
     }
-    auto undo = undoFor(text);
+    auto undo = undoFor(text, display);
     clear();
     if (!text.empty()) {
-        commitText(text, converted);
+        commitText(display, converted);
         undo_ = std::move(undo);
     }
     updateUI();
@@ -1768,6 +1794,46 @@ void Session::commitText(const std::string &text, bool converted) {
     if (history_.size() > kHistoryLength) {
         history_.erase(0, history_.size() - kHistoryLength);
     }
+}
+
+std::string Session::styled(const std::string &text) const {
+    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols) {
+        return text;
+    }
+    std::u32string out = toU32(text);
+    for (char32_t &c : out) {
+        if (c == U'、') {
+            c = config_.comma;
+        } else if (c == U'。') {
+            c = config_.period;
+        } else if (config_.halfWidthSymbols) {
+            switch (c) {
+            case U'！': c = U'!'; break;
+            case U'？': c = U'?'; break;
+            case U'〜':
+            case U'～': c = U'~'; break;
+            default: break;
+            }
+        }
+    }
+    return toU8(out);
+}
+
+std::string Session::shown(const std::string &candidate) const {
+    return verbatim_.count(candidate) ? candidate : styled(candidate);
+}
+
+// A text as it would be stored: ，． back to 、。 (to look up its reading).
+std::string Session::unstyled(const std::string &text) const {
+    std::u32string out = toU32(text);
+    for (char32_t &c : out) {
+        if (c == config_.comma && c != U'。') {
+            c = U'、';
+        } else if (c == config_.period && c != U'、') {
+            c = U'。';
+        }
+    }
+    return toU8(out);
 }
 
 void Session::clear() {
@@ -1786,6 +1852,7 @@ void Session::clear() {
     clearLive();
     candidateComments_.clear();
     noMeaning_.clear();
+    verbatim_.clear();
     computed_.clear();
     templates_.clear();
     correctionId_ = 0;
@@ -1858,11 +1925,11 @@ void Session::updateUI() {
     view.pageSize = std::max(config_.pageSize, 1);
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         const std::string &cand = candidates_[selected_];
-        view.preedit.push_back({cand, true});
+        view.preedit.push_back({shown(cand), true});
         if (const std::string rest = toU8(composer_.kana().substr(convLength_)); !rest.empty()) {
-            view.preedit.push_back({rest, false});
+            view.preedit.push_back({styled(rest), false});
         }
-        view.cursor = cand.size();
+        view.cursor = view.preedit.front().text.size();
         if (pendingId_ != 0) {
             view.aux = "変換中…";
         } else {
@@ -1873,9 +1940,10 @@ void Session::updateUI() {
             }
             for (const auto &c : candidates_) {
                 const auto it = candidateComments_.find(c);
-                view.candidates.push_back({c, it == candidateComments_.end() ? "" : it->second});
+                view.candidates.push_back(
+                    {shown(c), it == candidateComments_.end() ? "" : it->second});
             }
-            view.aux = toU8(composer_.kana().substr(0, convLength_)) + "  [" +
+            view.aux = styled(toU8(composer_.kana().substr(0, convLength_))) + "  [" +
                        std::to_string(selected_ + 1) + "/" +
                        std::to_string(candidates_.size()) + "]";
             if (!keyShiftTyped_.empty()) {
@@ -1890,12 +1958,12 @@ void Session::updateUI() {
             // The chosen completion in place of the word.
             const std::string &chosen = completions_[completionSelected_].text;
             if (begin > 0) {
-                view.preedit.push_back({toU8(text.substr(0, begin)), false});
+                view.preedit.push_back({styled(toU8(text.substr(0, begin))), false});
             }
             view.preedit.push_back({chosen, true});
             view.cursor = view.preeditText().size();
             if (cursor < text.size()) {
-                view.preedit.push_back({toU8(text.substr(cursor)), false});
+                view.preedit.push_back({styled(toU8(text.substr(cursor))), false});
             }
             view.conversion = true;
             view.selected = completionSelected_;
@@ -1906,8 +1974,8 @@ void Session::updateUI() {
                        std::to_string(completionSelected_ + 1) + "/" +
                        std::to_string(completions_.size()) + "]";
         } else {
-            view.preedit.push_back({toU8(text), false});
-            view.cursor = toU8(text.substr(0, cursor)).size();
+            view.preedit.push_back({styled(toU8(text)), false});
+            view.cursor = styled(toU8(text.substr(0, cursor))).size();
             view.aux = completionIsShortcode_ ? "絵文字  Tab で選択" : "英単語  Tab で補完";
         }
         view.pageSize = std::max(config_.numPredictions, 1);
@@ -1922,18 +1990,18 @@ void Session::updateUI() {
         } else if (!suggestions_.empty()) {
             view.pageSize = std::max(config_.numPredictions, 1);
             for (const auto &s : suggestions_) {
-                view.candidates.push_back({s, ""});
+                view.candidates.push_back({styled(s), ""});
             }
             view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
         }
         if (const std::string live = liveConverted(); !live.empty()) {
-            view.preedit.push_back({live, false});
-            view.cursor = live.size();
+            view.preedit.push_back({styled(live), false});
+            view.cursor = view.preedit.back().text.size();
         } else {
             const auto text = composer_.displayText();
-            view.preedit.push_back({toU8(text), false});
-            view.cursor =
-                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
+            view.preedit.push_back({styled(toU8(text)), false});
+            view.cursor = styled(
+                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size())))).size();
         }
     }
     addMeanings(view);

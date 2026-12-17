@@ -547,6 +547,16 @@ void setup(TestRunner &t) {
         key(f, u, "Return");
         config.setValueByPath("RomajiTable", "");
         aster->setConfig(config);
+        // Punctuation as the user sets it.
+        config.setValueByPath("Punctuation", "，．");
+        config.setValueByPath("HalfWidthSymbols", "True");
+        aster->setConfig(config);
+        expect("はい，え．?");
+        typeString(f, u, "hai,e.?");
+        key(f, u, "Return");
+        config.setValueByPath("Punctuation", "、。");
+        config.setValueByPath("HalfWidthSymbols", "False");
+        aster->setConfig(config);
     }));
     // 28. Thumb-shift input: a kana alone, one with a thumb key after it, one
     //     before, and the thumb key alone (変換) converts.

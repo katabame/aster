@@ -42,7 +42,8 @@ enum class Kind {
     KanaInput,
     RomajiTable,
     ColorScheme,
-    Color, // "": as the scheme has it
+    Color,
+    Punctuation, // "": as the scheme has it
 };
 
 struct Field {
@@ -101,6 +102,8 @@ constexpr Field kFields[] = {
     {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
 
+    {kOther, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
+    {kOther, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
     {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
     {kOther, Kind::Check, "DiscordAlways", L"入力していないときも Discord に表示する", "false"},
@@ -111,6 +114,9 @@ constexpr int kFieldCount = static_cast<int>(std::size(kFields));
 // In the order of the list (and of ColorScheme).
 constexpr const char *kSchemes[] = {"system", "light", "dark"};
 constexpr const wchar_t *kSchemeNames[] = {L"Windows に合わせる", L"ライト", L"ダーク"};
+
+// In the order of the list (、。 first: the default).
+constexpr const char *kPunctuations[] = {"、。", "，．", "，。", "、．"};
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
 constexpr const wchar_t *kRomajiAzik = L"AZIK";
@@ -523,6 +529,17 @@ private:
                 top += 34;
                 break;
             }
+            case Kind::Punctuation: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + 100, top, 120, 160, id);
+                for (const char *name : kPunctuations) {
+                    SendMessageW(combo, CB_ADDSTRING, 0,
+                                 reinterpret_cast<LPARAM>(widen(name).c_str()));
+                }
+                top += 32;
+                break;
+            }
             case Kind::Color:
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
                 add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 200, top, 90, 24,
@@ -639,6 +656,17 @@ private:
                                                  }).scheme),
                              0);
                 break;
+            case Kind::Punctuation: {
+                const std::string now = settings.get(field.key, field.fallback);
+                const auto it = std::find_if(std::begin(kPunctuations), std::end(kPunctuations),
+                                             [&](const char *name) { return now == name; });
+                SendMessageW(control, CB_SETCURSEL,
+                             it == std::end(kPunctuations)
+                                 ? 0
+                                 : static_cast<WPARAM>(it - std::begin(kPunctuations)),
+                             0);
+                break;
+            }
             case Kind::RomajiTable: {
                 const std::string name = settings.get(field.key);
                 SetWindowTextW(control, name.empty()     ? kRomajiStandard
@@ -694,6 +722,10 @@ private:
             } else if (now == narrow(kRomajiAzik)) {
                 now = "azik";
             }
+            break;
+        case Kind::Punctuation:
+            now = kPunctuations[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
+                                                    std::size(kPunctuations) - 1)];
             break;
         case Kind::ColorScheme:
             now = kSchemes[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0, 2)];
