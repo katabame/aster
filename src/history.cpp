@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <random>
 #include <iterator>
 #include <string_view>
 
@@ -125,6 +127,43 @@ bool UserHistory::assign(std::vector<Entry> entries) {
     entries_.assign(std::make_move_iterator(entries.begin()),
                     std::make_move_iterator(entries.end()));
     return true;
+}
+
+bool UserHistory::erase(const std::string &reading, const std::string &text) {
+    return entries_.remove_if([&](const Entry &e) {
+        return e.reading == reading && e.text == text;
+    }) > 0;
+}
+
+bool UserHistory::merge(const std::vector<Entry> &entries) {
+    std::vector<Entry> all(entries_.begin(), entries_.end());
+    std::map<std::pair<std::string, std::string>, size_t> places;
+    for (size_t i = 0; i < all.size(); ++i) {
+        places.emplace(std::pair(all[i].reading, all[i].text), i);
+    }
+    for (const auto &entry : entries) {
+        if (!storable(entry.reading) || !storable(entry.text)) {
+            continue;
+        }
+        const auto [at, added] = places.emplace(std::pair(entry.reading, entry.text), all.size());
+        if (added) {
+            all.push_back(entry);
+            continue;
+        }
+        Entry &known = all[at->second];
+        known.time = std::max(known.time, entry.time);
+        known.count = std::max(known.count, entry.count);
+        for (const auto &context : entry.contexts) {
+            if (known.contexts.size() < kContexts &&
+                std::find(known.contexts.begin(), known.contexts.end(), context) ==
+                    known.contexts.end()) {
+                known.contexts.push_back(context);
+            }
+        }
+    }
+    std::stable_sort(all.begin(), all.end(),
+                     [](const Entry &a, const Entry &b) { return a.time > b.time; });
+    return assign(std::move(all));
 }
 
 std::string UserHistory::readingOf(const std::string &text, const std::string &whole) const {
@@ -297,6 +336,112 @@ UserHistory::Stats UserHistory::stats(size_t top, int64_t now) const {
         stats.top.push_back(*all[i]);
     }
     return stats;
+}
+
+namespace {
+
+constexpr std::string_view kChangesHeader = "# aster-history-changes 1";
+
+} // namespace
+
+bool HistoryChanges::leave(const std::string &historyPath) const {
+    namespace fs = std::filesystem;
+    if (historyPath.empty()) {
+        return false;
+    }
+    std::string text = std::string(kChangesHeader) + '\n';
+    for (const auto &f : forgotten) {
+        if (storable(f.reading) && storable(f.text)) {
+            text += "forget\t" + f.reading + '\t' + f.text + '\t' + std::to_string(f.time) + '\n';
+        }
+    }
+    for (const auto &e : learned) {
+        if (storable(e.reading) && storable(e.text)) {
+            text += "learned\t" + e.reading + '\t' + e.text + '\t' + std::to_string(e.time) + '\t' +
+                    std::to_string(e.count);
+            for (const auto &context : e.contexts) {
+                if (storable(context)) {
+                    text += '\t' + context;
+                }
+            }
+            text += '\n';
+        }
+    }
+    const fs::path dir = pathFromUtf8(historyPath).parent_path();
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::random_device random;
+    const std::string name =
+        "history-changes-" + std::to_string(random()) + std::to_string(random());
+    const fs::path tmp = dir / (name + ".tmp"), target = dir / (name + ".tsv");
+    {
+        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())) ||
+            !out.flush()) {
+            out.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, target, ec); // (there as a whole, or not at all)
+    return !ec;
+}
+
+HistoryChanges HistoryChanges::find(const std::string &historyPath,
+                                    std::vector<std::filesystem::path> *files) {
+    namespace fs = std::filesystem;
+    HistoryChanges changes;
+    std::error_code ec;
+    for (fs::directory_iterator it(pathFromUtf8(historyPath).parent_path(), ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const std::string name = toU8Path(it->path().filename());
+        if (name.compare(0, 16, "history-changes-") != 0 || name.size() < 20 ||
+            name.compare(name.size() - 4, 4, ".tsv") != 0) {
+            continue;
+        }
+        std::ifstream in(it->path(), std::ios::binary);
+        std::string line;
+        if (!in || !std::getline(in, line) || line != kChangesHeader) {
+            continue;
+        }
+        while (std::getline(in, line)) {
+            const auto f = split(line);
+            if (f.size() < 4 || f[1].empty() || f[2].empty()) {
+                continue;
+            }
+            if (f[0] == "forget") {
+                changes.forgotten.push_back(
+                    {std::string(f[1]), std::string(f[2]), toNumber(f[3])});
+            } else if (f[0] == "learned" && f.size() >= 5) {
+                UserHistory::Entry entry{std::string(f[1]), std::string(f[2]), toNumber(f[3]), 1, {}};
+                entry.count = static_cast<int>(std::clamp<int64_t>(toNumber(f[4]), 1, 1000000));
+                for (size_t i = 5; i < f.size() && entry.contexts.size() < kContexts; ++i) {
+                    if (!f[i].empty()) {
+                        entry.contexts.emplace_back(f[i]);
+                    }
+                }
+                changes.learned.push_back(std::move(entry));
+            }
+        }
+        if (files) {
+            files->push_back(it->path());
+        }
+    }
+    return changes;
+}
+
+void HistoryChanges::apply(UserHistory &history) const {
+    for (const auto &f : forgotten) {
+        const auto &entries = history.entries();
+        if (std::any_of(entries.begin(), entries.end(), [&f](const UserHistory::Entry &e) {
+                return e.reading == f.reading && e.text == f.text && e.time <= f.time;
+            })) {
+            history.erase(f.reading, f.text);
+        }
+    }
+    if (!learned.empty()) {
+        history.merge(learned);
+    }
 }
 
 } // namespace aster

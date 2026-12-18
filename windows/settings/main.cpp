@@ -613,10 +613,15 @@ private:
         add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
             28, kIdClearHistory);
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 84, kInner, 40, kIdStatsSummary);
-        add(kLearning, L"STATIC", L"よく選ぶ候補", 0, kLeft, y[kLearning] + 130, kInner, 20, -1);
+        add(kLearning, L"STATIC", L"探す(&S)", SS_CENTERIMAGE, kLeft, y[kLearning] + 130, 60, 24,
+            -1);
+        add(kLearning, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 64, y[kLearning] + 130,
+            240, 24, kIdHistorySearch);
+        add(kLearning, L"BUTTON", L"選んだ候補の学習を削除", WS_TABSTOP, kLeft + kInner - 220,
+            y[kLearning] + 128, 220, 28, kIdHistoryRemove);
         HWND stats = add(kLearning, WC_LISTVIEWW, L"",
-                         WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL, kLeft,
-                         y[kLearning] + 152, kInner, kHeight - 72 - (y[kLearning] + 152), kIdStatsList);
+                         WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SHOWSELALWAYS, kLeft,
+                         y[kLearning] + 162, kInner, kHeight - 72 - (y[kLearning] + 162), kIdStatsList);
         addColumns(stats, {{L"語", 240}, {L"読み", 240}, {L"回数", 75}});
 
         // Other.
@@ -1206,11 +1211,10 @@ private:
     // Learning --------------------------------------------------------------------
 
     void showHistory() {
-        std::ifstream in(std::filesystem::path(historyPath()), std::ios::binary);
-        size_t count = 0;
-        for (std::string line; std::getline(in, line);) {
-            ++count;
-        }
+        history_ = UserHistory();
+        history_.load(narrow(historyPath()));
+        HistoryChanges::find(narrow(historyPath())).apply(history_); // (not taken yet)
+        const size_t count = history_.size();
         SetWindowTextW(item(kIdHistoryStatus),
                        (L"学習した候補: " + std::to_wstring(count) + L" 件").c_str());
         EnableWindow(item(kIdClearHistory), count > 0);
@@ -1219,10 +1223,8 @@ private:
 
     // What was learned, in figures (read from the files: the server is not asked).
     void showStats() {
-        UserHistory history;
-        history.load(narrow(historyPath()));
         const int64_t now = static_cast<int64_t>(std::time(nullptr));
-        const auto stats = history.stats(20, now);
+        auto stats = history_.stats(history_.size(), now);
         BlockList blocked;
         blocked.setPath(narrow(blockedPath()));
         blocked.refresh();
@@ -1232,15 +1234,50 @@ private:
                         L" 件\nユーザー辞書: " + std::to_wstring(words_.size()) +
                         L" 語。候補に出さない語: " + std::to_wstring(blocked.entries().size()) + L" 語")
                            .c_str());
+        byCount_ = std::move(stats.top);
+        listLearned();
+    }
+
+    // The learned texts that have what is searched for in them.
+    void listLearned() {
+        const std::string search = trimmed(windowText(item(kIdHistorySearch)));
+        listed_.clear();
         HWND list = item(kIdStatsList);
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-        for (size_t i = 0; i < stats.top.size(); ++i) {
-            const auto &entry = stats.top[i];
-            addRow(list, static_cast<int>(i),
+        for (const auto &entry : byCount_) {
+            if (entry.text.find(search) == std::string::npos &&
+                entry.reading.find(search) == std::string::npos) {
+                continue;
+            }
+            addRow(list, static_cast<int>(listed_.size()),
                    {widen(entry.text), widen(entry.reading), std::to_wstring(entry.count)});
+            listed_.push_back(entry);
         }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        showHistoryButton();
+    }
+
+    void showHistoryButton() {
+        EnableWindow(item(kIdHistoryRemove), !selectedRows(item(kIdStatsList)).empty());
+    }
+
+    void forgetSelected() {
+        HistoryChanges changes;
+        const int64_t now = static_cast<int64_t>(std::time(nullptr));
+        for (const int row : selectedRows(item(kIdStatsList))) {
+            const auto &entry = listed_[static_cast<size_t>(row)];
+            changes.forgotten.push_back({entry.reading, entry.text, std::max(now, entry.time)});
+        }
+        if (changes.forgotten.empty()) {
+            return;
+        }
+        if (!changes.leave(narrow(historyPath()))) {
+            MessageBoxW(hwnd_, (L"保存できません。\n" + historyPath()).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+        }
+        tellServer(protocol::Type::Preload); // (takes them)
+        showHistory();
     }
 
     void clearHistory() {
@@ -1347,6 +1384,12 @@ private:
         case kIdWordImport: importWords(); break;
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
+        case kIdHistoryRemove: forgetSelected(); break;
+        case kIdHistorySearch:
+            if (code == EN_CHANGE) {
+                listLearned();
+            }
+            break;
         case kIdOpenFolder: {
             const std::wstring folder = roamingDirectory();
             std::error_code ec;
@@ -1370,6 +1413,8 @@ private:
             editWord();
         } else if (header.idFrom == kIdBlockedList && header.code == LVN_ITEMCHANGED) {
             showBlockedButton();
+        } else if (header.idFrom == kIdStatsList && header.code == LVN_ITEMCHANGED) {
+            showHistoryButton();
         }
     }
 
@@ -1433,6 +1478,9 @@ private:
     std::map<std::string, std::string> loadedKeys_;
     std::vector<UserWord> words_; // as listed
     std::vector<BlockList::Entry> blocked_; // as listed
+    UserHistory history_;
+    std::vector<UserHistory::Entry> byCount_; // all of it, chosen most often first
+    std::vector<UserHistory::Entry> listed_;  // those the list shows
     bool readable_ = true;
 };
 

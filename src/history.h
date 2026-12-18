@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <list>
 #include <string>
 #include <utility>
@@ -58,6 +59,11 @@ public:
     const std::list<Entry> &entries() const { return entries_; }
     // Replaces everything (most recent first). False: it was the same.
     bool assign(std::vector<Entry> entries);
+    // Forgets only this reading of `text` (forget() takes longer ones too).
+    bool erase(const std::string &reading, const std::string &text);
+    // Adds entries from elsewhere; of one that is there the newer time and the
+    // higher count stay. False: nothing changed.
+    bool merge(const std::vector<Entry> &entries);
 
     // TSV: reading, text, time, count and the contexts of an entry a line,
     // most recent first (only reading and text before 0.12.0).
@@ -76,6 +82,28 @@ public:
 private:
     size_t capacity_;
     std::list<Entry> entries_;
+};
+
+// Changes to the history by another program (aster-cli, the settings window).
+// The input method has the history in memory and writes it whole, so they do
+// not write that file but leave the changes next to it, in files of their own
+// ("history-changes-*.tsv"), for the input method to take.
+struct HistoryChanges {
+    struct Forgotten {
+        std::string reading;
+        std::string text;
+        int64_t time = 0; // when: what was learned after that stays
+    };
+    std::vector<Forgotten> forgotten;
+    std::vector<UserHistory::Entry> learned;
+
+    // Writes them for the history at `historyPath`. False: cannot be written.
+    bool leave(const std::string &historyPath) const;
+    // What was left for it, and by which files. Nothing is removed.
+    static HistoryChanges find(const std::string &historyPath,
+                               std::vector<std::filesystem::path> *files = nullptr);
+    // Makes them in `history` alone (for showing it).
+    void apply(UserHistory &history) const;
 };
 
 } // namespace aster

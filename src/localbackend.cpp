@@ -158,6 +158,7 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     if (!path.empty()) {
         history_.load(path);
     }
+    historyDirectoryTime_ = {};
     sync_.reset();
     syncSoon();
 }
@@ -210,10 +211,52 @@ void LocalBackend::refreshUserDictionary() {
     worker_.setUserDictionary(userDictionary_);
 }
 
+void LocalBackend::takeHistoryChanges() {
+    if (historyPath_.empty()) {
+        return;
+    }
+    // (A new file changes the time of its directory.)
+    std::error_code ec;
+    const auto time =
+        std::filesystem::last_write_time(pathFromUtf8(historyPath_).parent_path(), ec);
+    const bool recent =
+        !ec && std::filesystem::file_time_type::clock::now() - time < std::chrono::seconds(5);
+    if (ec || (time == historyDirectoryTime_ && !recent)) {
+        return;
+    }
+    historyDirectoryTime_ = time;
+    std::vector<std::filesystem::path> files;
+    HistoryChanges changes = HistoryChanges::find(historyPath_, &files);
+    if (files.empty()) {
+        return;
+    }
+    if (Sync *sync = this->sync()) {
+        for (const auto &f : changes.forgotten) {
+            for (const auto &entry : history_.entries()) {
+                if (entry.reading == f.reading && entry.text == f.text && entry.time <= f.time) {
+                    sync->forgot(entry, f.time);
+                }
+            }
+        }
+        for (auto &entry : changes.learned) { // (later than when it was deleted)
+            entry.time = sync->timeFor(entry.reading, entry.text, entry.time);
+        }
+        sync->save();
+        syncSoon();
+    }
+    changes.apply(history_);
+    if (history_.save(historyPath_)) { // (else they are taken again)
+        for (const auto &file : files) {
+            std::filesystem::remove(file, ec);
+        }
+    }
+}
+
 void LocalBackend::submit(ConversionRequest request) {
     {
         std::lock_guard lock(mutex_);
         refreshUserDictionary();
+        takeHistoryChanges();
         latestId_ = request.id;
         latest_ = request;
         if (hasContext(request)) {
@@ -225,7 +268,13 @@ void LocalBackend::submit(ConversionRequest request) {
 
 void LocalBackend::cancel() { worker_.cancel(); }
 
-void LocalBackend::preload() { worker_.preload(); }
+void LocalBackend::preload() {
+    {
+        std::lock_guard lock(mutex_);
+        takeHistoryChanges();
+    }
+    worker_.preload();
+}
 
 void LocalBackend::noteUsage(size_t characters, size_t conversions) {
     if (onUsage_) {
@@ -277,6 +326,7 @@ void LocalBackend::clearHistory() {
     std::string error;
     {
         std::lock_guard lock(mutex_);
+        takeHistoryChanges(); // (cleared, too)
         if (Sync *sync = this->sync()) {
             sync->clearedAll(history_, nowSeconds());
             sync->save();

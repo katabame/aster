@@ -314,6 +314,15 @@ int wmain(int argc, wchar_t **argv) {
         expect("stats-listed",
                std::to_string(SendMessageW(GetDlgItem(run.window, kIdStatsList), LVM_GETITEMCOUNT, 0, 0)),
                "2");
+        // Searched for, and one of them forgotten.
+        list = GetDlgItem(run.window, kIdStatsList);
+        setText(run.window, kIdHistorySearch, L"きょ");
+        expect("history-searched", std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), "1");
+        SendMessageW(list, LVM_SETITEMSTATE, 0, reinterpret_cast<LPARAM>(remote));
+        press(run.window, kIdHistoryRemove);
+        waitFor([&] { return SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) == 0 ? run.window : nullptr; });
+        setText(run.window, kIdHistorySearch, L"");
+        expect("history-removed", std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), "1");
         press(run.window, kIdClearHistory);
         HWND box = run.dialog();
         if (box) {

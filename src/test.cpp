@@ -1651,6 +1651,102 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void historyChangesTests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-changes";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string path = aster::toU8Path(dir / "history.tsv");
+    auto shown = [](const aster::UserHistory &history) {
+        std::string out;
+        for (const auto &e : history.entries()) {
+            out += e.reading + "/" + e.text + "/" + std::to_string(e.count) + ";";
+        }
+        return out;
+    };
+    auto saved = [&] {
+        aster::UserHistory history;
+        history.load(path);
+        return shown(history);
+    };
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "きょう\t今日\t100\t3\nきょ\t今日\t90\t1\nはし\t橋\t80\t2\t川の\n";
+    }
+    aster::HistoryChanges changes;
+    changes.forgotten = {{"きょ", "今日", 200}, {"はし", "橋", 70}}; // (learned again after that)
+    changes.learned = {{"はし", "橋", 300, 1, {"長い"}}, {"ねこ", "猫", 50, 4, {}}};
+    expect("changes-leave", changes.leave(path) ? "y" : "n", "y");
+    {
+        // Shown as they will be, and left for the input method.
+        aster::UserHistory history;
+        history.load(path);
+        aster::HistoryChanges::find(path).apply(history);
+        expect("changes-shown", shown(history), "はし/橋/2;きょう/今日/3;ねこ/猫/4;");
+        expect("changes-contexts", std::to_string(history.entries().front().contexts.size()), "2");
+        expect("changes-not-taken", saved(), "きょう/今日/3;きょ/今日/1;はし/橋/2;");
+    }
+    auto files = [&] {
+        std::vector<fs::path> found;
+        aster::HistoryChanges::find(path, &found);
+        return std::to_string(found.size());
+    };
+    {
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(path);
+        backend.preload();
+        expect("changes-taken", saved() + files(), "はし/橋/2;きょう/今日/3;ねこ/猫/4;0");
+        // While it runs, and what it has learned meanwhile stays.
+        backend.record("いぬ", "犬");
+        aster::HistoryChanges more;
+        more.forgotten = {{"ねこ", "猫", 60}};
+        more.leave(path);
+        aster::ConversionRequest request;
+        request.id = 1;
+        request.kana = U"あ";
+        request.length = 1;
+        backend.submit(request);
+        expect("changes-taken-running", saved() + files(), "いぬ/犬/1;はし/橋/2;きょう/今日/3;0");
+        // Files that are not changes are left alone.
+        std::ofstream(dir / "history-changes-1.tsv") << "forget\tいぬ\t犬\t999999999999\n";
+        backend.preload();
+        expect("changes-other-file", saved().substr(0, 12), "いぬ/犬/1");
+        fs::remove(dir / "history-changes-1.tsv");
+    }
+    {
+        // With a shared folder: deleted on the others as well, and what comes
+        // back from a copy is newer than its deletion.
+        fs::create_directories(dir / "shared");
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(path);
+        backend.setSyncFolder(aster::toU8Path(dir / "shared"), std::chrono::milliseconds(20));
+        auto shared = [&] {
+            const auto all = aster::SyncFolder().read(dir / "shared");
+            return all ? std::to_string(all->learned.count({"いぬ", "犬"})) +
+                             std::to_string(all->forgotten.count({"いぬ", "犬"}))
+                       : std::string();
+        };
+        auto wait = [&](const std::string &want) {
+            for (int i = 0; i < 200 && shared() != want; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return shared();
+        };
+        expect("changes-sync-before", wait("10"), "10");
+        aster::HistoryChanges gone;
+        gone.forgotten = {{"いぬ", "犬", int64_t{1} << 40}};
+        gone.leave(path);
+        backend.preload();
+        expect("changes-sync-forgotten", wait("01"), "01");
+        aster::HistoryChanges back;
+        back.learned = {{"いぬ", "犬", 5, 1, {}}};
+        back.leave(path);
+        backend.preload();
+        expect("changes-sync-back", wait("10"), "10");
+    }
+    fs::remove_all(dir);
+}
+
 static void inflectionTests() {
     auto forms = [](const char *reading, const char *text, const char *pos) {
         std::string out;
@@ -4392,6 +4488,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    historyChangesTests();
     inflectionTests();
     alphaTests();
     addWordTests();

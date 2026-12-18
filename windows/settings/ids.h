@@ -32,6 +32,8 @@ enum SettingsControl : int {
     kIdBlockedStatus,
     kIdStatsSummary,
     kIdStatsList,
+    kIdHistorySearch,
+    kIdHistoryRemove,
     // The window of one word.
     kIdReading = 200,
     kIdText,

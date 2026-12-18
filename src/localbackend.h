@@ -66,6 +66,7 @@ public:
 
 private:
     void refreshUserDictionary(); // with mutex_ held
+    void takeHistoryChanges();    // the same: what other programs changed
     Sync *sync();                 // with mutex_ held; null: no sync
     void syncSoon();              // with mutex_ held
     void syncLoop();
@@ -78,6 +79,7 @@ private:
     std::mutex mutex_; // guards everything below
     UserHistory history_;
     std::string historyPath_;
+    std::filesystem::file_time_type historyDirectoryTime_{}; // when last looked
     std::string userDictionaryPath_;
     std::string blockedPath_;
     std::filesystem::file_time_type userDictionaryTime_{};

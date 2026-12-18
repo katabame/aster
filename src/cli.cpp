@@ -83,6 +83,7 @@ int printStats(const std::string &userPath) {
     }
     aster::UserHistory history;
     history.load(dir + "history.tsv"); // (none: nothing learned)
+    aster::HistoryChanges::find(dir + "history.tsv").apply(history);
     aster::UserDictionary words;
     const size_t wordCount = !userPath.empty() && words.load(userPath) ? words.words().size() : 0;
     aster::BlockList blocked;
@@ -101,6 +102,59 @@ int printStats(const std::string &userPath) {
             std::cout << "  " << entry.count << "\t" << entry.text << "\t" << entry.reading << "\n";
         }
     }
+    return 0;
+}
+
+int64_t nowSeconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// What was learned, with the changes the input method has yet to take.
+aster::UserHistory learnedHistory(const std::string &path) {
+    aster::UserHistory history;
+    history.load(path);
+    aster::HistoryChanges::find(path).apply(history);
+    return history;
+}
+
+// The learned texts, chosen most often first; those with `search` in them or
+// in their reading.
+int printHistory(const std::string &search) {
+    const std::string dir = userDataDirectory();
+    if (dir.empty()) {
+        std::cerr << "no data directory (HOME is not set)\n";
+        return 1;
+    }
+    const auto history = learnedHistory(dir + "history.tsv");
+    for (const auto &entry : history.stats(history.size(), nowSeconds()).top) {
+        if (entry.text.find(search) != std::string::npos ||
+            entry.reading.find(search) != std::string::npos) {
+            std::cout << entry.count << "\t" << entry.reading << "\t" << entry.text << "\n";
+        }
+    }
+    return 0;
+}
+
+// Forgets one text. The input method takes the change when it is used next.
+int forgetText(const std::string &reading, const std::string &text) {
+    const std::string dir = userDataDirectory();
+    if (dir.empty()) {
+        std::cerr << "no data directory (HOME is not set)\n";
+        return 1;
+    }
+    const std::string path = dir + "history.tsv";
+    if (!learnedHistory(path).erase(reading, text)) {
+        std::cerr << "not learned: " << reading << " " << text << "\n";
+        return 1;
+    }
+    aster::HistoryChanges changes;
+    changes.forgotten.push_back({reading, text, nowSeconds()});
+    if (!changes.leave(path)) {
+        std::cerr << "cannot write to " << dir << "\n";
+        return 1;
+    }
+    std::cout << "forgotten: " << reading << " " << text << "\n";
     return 0;
 }
 
@@ -135,6 +189,8 @@ void usage() {
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
+                 "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
+                 "  --forget READING TEXT  forget a learned text (also while Fcitx5 runs)\n"
                  "  -C  right context: the text right of the caret (zenz-v3.2)\n"
                  "  --no-right-context  --eval without the right contexts of the file\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
@@ -295,6 +351,13 @@ int main(int argc, char **argv) {
         else if (a == "-T") showTypos = true;
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--stats") return printStats(userPath);
+        else if (a == "--history") {
+            return printHistory(i + 1 < argc ? argv[i + 1] : "");
+        }
+        else if (a == "--forget") {
+            const std::string reading = next();
+            return forgetText(reading, next());
+        }
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;
