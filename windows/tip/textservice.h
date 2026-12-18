@@ -170,6 +170,9 @@ private:
     Dictionary postalCodes_; // mapped on first use
     std::string postalCodesPath_;
     bool postalCodesLoaded_ = false;
+    Dictionary translations_;
+    std::string translationsPath_;
+    bool translationsLoaded_ = false;
     Shortcodes shortcodes_; // read on first use
     std::string shortcodesPath_;
     bool shortcodesLoaded_ = false;

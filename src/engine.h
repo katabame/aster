@@ -157,6 +157,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> enablePostalCode{
         this, "EnablePostalCode", "Offer the address of a postal code (1000001 → 東京都千代田区千代田)",
         true};
+    fcitx::Option<bool> enableTranslations{
+        this, "EnableTranslations", "Offer the word in English (りんご → apple)", true};
     fcitx::Option<bool> correctKeyShift{
         this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
     fcitx::Option<bool> correctTypos{
@@ -247,6 +249,7 @@ public:
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
+    std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
 
@@ -291,6 +294,7 @@ public:
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Extras &extras() const { return *extras_; }
     const Dictionary &postalCodes() const { return *postalCodes_; }
+    const Dictionary &translations() const { return *translations_; }
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
@@ -324,6 +328,8 @@ private:
     std::string extrasPath_;
     std::unique_ptr<Dictionary> postalCodes_ = std::make_unique<Dictionary>(); // not movable
     std::string postalCodesPath_;
+    std::unique_ptr<Dictionary> translations_ = std::make_unique<Dictionary>();
+    std::string translationsPath_;
     std::string shortcodesPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<discord::Presence> presence_;

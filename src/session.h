@@ -42,6 +42,7 @@ struct SessionConfig {
     bool enableDateTime = true;          // きょう → 2026/12/16
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
+    bool enableTranslations = true;      // りんご → apple
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool correctTypos = true;            // a slip of the fingers: arigatuo → ありがとう
     bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
@@ -138,6 +139,11 @@ public:
     virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
     // Addresses with this postal code (seven digits).
     virtual std::vector<std::string> lookupPostalCode(const std::string & /*code*/) { return {}; }
+    // English words for a Japanese one, best first, each with its cost
+    // (translations.tsv).
+    virtual std::vector<std::pair<std::string, int>> lookupTranslations(const std::string & /*word*/) {
+        return {};
+    }
     // The local time.
     virtual std::tm now() { return localTime(); }
     // The meaning of a word in Japanese, in one line (empty: unknown).
@@ -361,6 +367,7 @@ private:
     void clear();
     void updateUI();
 
+    std::vector<std::string> translationsOf(const std::string &best, const std::string &reading);
     bool canLearn() const;
     void learn(size_t length, const std::string &text);
     std::string leftContext();

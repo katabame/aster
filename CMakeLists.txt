@@ -302,6 +302,7 @@ if(NOT WIN32)
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
                 data/notation.tsv
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
+                data/translations.tsv data/translations-LICENSE.txt
                 data/romaji-azik.tsv data/romaji-azik-LICENSE.txt
                 data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)

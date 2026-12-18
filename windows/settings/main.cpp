@@ -36,9 +36,9 @@
 namespace aster::win {
 namespace {
 
-enum Page { kInput, kConversion, kNotation, kView, kKeys, kWords, kLearning, kOther, kPageCount };
+enum Page { kInput, kConversion, kMore, kNotation, kView, kKeys, kWords, kLearning, kOther, kPageCount };
 constexpr const wchar_t *kPageNames[kPageCount] = {
-    L"入力", L"変換", L"表記", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
+    L"入力", L"変換", L"補助", L"表記", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
 
 enum class Kind {
     Check,
@@ -96,6 +96,8 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
     {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
+
+    {kMore, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
 
     {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 

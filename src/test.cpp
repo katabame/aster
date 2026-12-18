@@ -158,6 +158,11 @@ struct FakeHost : aster::SessionHost {
         auto it = postalCodes.find(code);
         return it == postalCodes.end() ? std::vector<std::string>{} : it->second;
     }
+    std::map<std::string, std::vector<std::pair<std::string, int>>> translations;
+    std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override {
+        auto it = translations.find(word);
+        return it == translations.end() ? std::vector<std::pair<std::string, int>>{} : it->second;
+    }
     std::tm now() override { // Wednesday
         std::tm t{};
         t.tm_year = 126, t.tm_mon = 11, t.tm_mday = 16, t.tm_hour = 14, t.tm_min = 5;
@@ -206,6 +211,37 @@ std::string candidateTexts(const aster::SessionView &view) {
     std::string out;
     for (const auto &c : view.candidates) out += c.text + ",";
     return out;
+}
+
+void translationTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    for (const bool on : {true, false}) {
+        config.enableTranslations = on;
+        FakeBackend backend;
+        FakeHost host;
+        host.translations["橋"] = {{"bridge", 500}};
+        host.translations["はし"] = {{"chopsticks", 300}, {"bridge", 900}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "hashi");
+        session.processKey(Key::special(S::Henkan));
+        auto result = resultFor(backend.submitted.back(), {"橋", "箸"});
+        session.onResult(result);
+        const std::string shown = candidateTexts(host.view);
+        expect(on ? "translation" : "translation-off",
+               shown.substr(0, shown.find("はし")) +
+                   (shown.find("chopsticks,bridge,") != std::string::npos ? "found" : "none"),
+               on ? "橋,箸,found" : "橋,箸,none");
+    }
+    aster::Dictionary data;
+    expect("translation-data",
+           data.load(std::string(ASTER_SOURCE_DIR) + "/data/translations.tsv") &&
+                   !data.lookup("リンゴ", 3).empty()
+               ? data.lookup("リンゴ", 3)[0].word
+               : "",
+           "apple");
 }
 
 void sessionTests() {
@@ -4888,6 +4924,7 @@ static void kanaInputTests() {
 
 int main() {
     sessionTests();
+    translationTests();
     chordTests();
     liveConversionTests();
     discordTests();

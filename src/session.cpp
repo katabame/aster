@@ -588,6 +588,12 @@ bool Session::onResult(ConversionResult &result) {
     for (auto &variant : candidates_) {
         add(std::move(variant), "", true);
     }
+    if (config_.enableTranslations && result.length == result.kana.size() && segments_.empty() &&
+        !merged.empty() && !templates_.count(merged[0]) && !computed_.count(merged[0])) {
+        for (auto &english : translationsOf(merged[0], toU8(result.kana))) {
+            add(std::move(english), "英訳", true);
+        }
+    }
     if (config_.enableSingleKanji) {
         // (Not of a phrase with today's date, which would be learned with it.)
         if (!merged.empty() && !templates_.count(merged[0]) && !computed_.count(merged[0])) {
@@ -788,6 +794,33 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         at = insert(at, units);
         insert(at, numberCandidates(reading));
     }
+}
+
+// What a word is in English: as it is converted first (橋) and as it reads
+// (dictionaries write りんご as リンゴ), the likeliest first.
+std::vector<std::string> Session::translationsOf(const std::string &best,
+                                                 const std::string &reading) {
+    constexpr size_t kMax = 3;
+    std::vector<std::pair<std::string, int>> found;
+    for (const std::string &key : {best, reading, toU8(hiraganaToKatakana(toU32(reading)))}) {
+        for (auto &item : host_.lookupTranslations(key)) {
+            const auto known = std::find_if(found.begin(), found.end(), [&](const auto &other) {
+                return other.first == item.first;
+            });
+            if (known == found.end()) {
+                found.push_back(std::move(item));
+            } else {
+                known->second = std::min(known->second, item.second);
+            }
+        }
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto &a, const auto &b) { return a.second < b.second; });
+    std::vector<std::string> out;
+    for (size_t i = 0; i < std::min(kMax, found.size()); ++i) {
+        out.push_back(std::move(found[i].first));
+    }
+    return out;
 }
 
 bool Session::canLearn() const {
