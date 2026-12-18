@@ -18,6 +18,7 @@
 #include "worker.h"
 #include "meanings.h"
 #include "protocol.h"
+#include "notation.h"
 #include "segments.h"
 #include "session.h"
 #include "shortcodes.h"
@@ -1652,6 +1653,25 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void notationDataTests() {
+    aster::Notation notation;
+    expect("notation-data", notation.load(ASTER_SOURCE_DIR "/data/notation.tsv") ? "y" : "n", "y");
+    auto preferred = [&](const char *setting) {
+        notation.prefer(setting);
+        std::string out;
+        for (const auto &group : notation.groups()) {
+            if (group.preferred) {
+                out += group.reading + "=" + group.forms[*group.preferred].stem + ";";
+            }
+        }
+        return out;
+    };
+    expect("notation-prefer", preferred("子ども、出来る"), "でき=出来;こども=子ども;");
+    expect("notation-shared", preferred("いい, 良い") + preferred("良い"), "いい=いい;よ=良;いい=良い;よ=良;");
+    const std::string none = preferred(" ");
+    expect("notation-off", none + (notation.active() ? "y" : "n"), "n");
+}
+
 static void segmentTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -1678,6 +1698,7 @@ static void segmentTests() {
                    "べんきょう\t勉強\t1000\t6\t6\nます\tます\t100\t5\t5\n"
                    "よむ\t読む\t1000\t4\t4\nを\tを\t100\t3\t3\n";
         }
+        { // (the files are in use until it ends)
         aster::Dictionary dictionary;
         aster::Connection connection;
         dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
@@ -1708,8 +1729,42 @@ static void segmentTests() {
         expect("segments-guess", cut("嵯峨野に行く", "さがのにいく"), "嵯峨野に/さがのに 行く/いく ");
         expect("segments-letters", cut("ＡＢＣを読む", "ABCをよむ"), "ＡＢＣを/ABCを 読む/よむ ");
         expect("segments-kana", cut("ガッコウに行く", "がっこうにいく"), "ガッコウに/がっこうに 行く/いく ");
+        {
+            // Spellings. (Words the dictionary does not have so are left.)
+            {
+                std::ofstream out(dir / "spelling.tsv", std::ios::binary);
+                out << "がっこう\t学校\t1000\t1\t1\nがっこう\tがっこう\t2000\t1\t1\n"
+                       "がっこうがい\tがっこう外\t2000\t1\t1\nがっこうがい\t学校外\t1000\t1\t1\n"
+                       "がっこうぐも\tがっこう雲\t1000\t1\t1\n"
+                       "に\tに\t100\t3\t3\nよま\t読ま\t1000\t4\t4\nよむ\tよむ\t1500\t4\t4\n"
+                       "よむ\t読む\t1000\t4\t4\nよむ\t詠む\t1000\t1\t1\n";
+            }
+            aster::Dictionary words;
+            words.load(aster::toU8Path(dir / "spelling.tsv"));
+            const aster::LatticeConverter wordLattice(words, connection);
+            const aster::SegmentData data{&words, &connection, &wordLattice, &user};
+            aster::Notation notation;
+            notation.assign("# x\nがっこう\t名詞\tstem\tがっこう=がっこう\t学校=学校\n"
+                            "よ\t動詞\tstem\tよむ=よ\t読む=読\n一つ\t\twhole\ta=a\n");
+            auto written = [&](const std::string &text, const std::string &reading) {
+                return notation.apply(text, aster::toU32(reading), data);
+            };
+            expect("notation-none", written("学校に", "がっこうに"), "学校に");
+            notation.prefer("読む、がっこう, 知らない");
+            expect("notation-apply", written("学校によむ", "がっこうによむ"), "がっこうに読む");
+            expect("notation-compound", written("学校外に", "がっこうがいに"), "がっこう外に");
+            notation.prefer("よむ 学校");
+            expect("notation-form", written("読む", "よむ") + written("読ま", "よま"), "よむ読ま");
+            expect("notation-unknown-word", written("がっこう雲", "がっこうぐも"), "がっこう雲");
+            std::vector<std::string> list{"読む", "詠む", "よむ"};
+            notation.applyTo(list, U"よむ", data);
+            expect("notation-list", list[0] + list[1] + list[2] + std::to_string(list.size()),
+                   "よむ読む詠む3");
+            expect("notation-misfit", written("見る", "よむに"), "見る");
+        }
         expect("segments-misfit", cut("学校に", "がっこうにいく") + cut("", "あ") + cut("学校に行く", "がっこうにいく", false),
                "");
+        }
         fs::remove_all(dir);
     }
 
@@ -4787,6 +4842,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    notationDataTests();
     segmentTests();
     historyChangesTests();
     inflectionTests();

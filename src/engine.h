@@ -204,6 +204,9 @@ FCITX_CONFIGURATION(
         this, "OffApps", "Applications to start in with the input method off (firefox, foot)", ""};
     fcitx::Option<std::string> noLearningApps{
         this, "NoLearningApps", "Applications where nothing is learned", ""};
+    fcitx::Option<std::string> notation{
+        this, "Notation",
+        "Spellings to prefer, also in sentences (such as ください, できる, 子ども)", ""};
     fcitx::Option<std::string> syncFolder{
         this, "SyncFolder",
         "Folder to share learned words and the user dictionary through (empty: not shared)", ""};

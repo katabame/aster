@@ -58,6 +58,7 @@ for name in emoji-shortcodes mozc-extras postal-codes romaji-azik wiktionary-mea
     cp "$src/data/$name.tsv" "$stage/data/"
     cp "$src/data/$name-LICENSE.txt" "$stage/licenses/"
 done
+cp "$src/data/notation.tsv" "$stage/data/" # (made for Aster)
 for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done

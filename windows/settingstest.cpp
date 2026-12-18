@@ -170,6 +170,11 @@ int wmain(int argc, wchar_t **argv) {
     SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_HISTORY", history.wstring().c_str());
+    {
+        const auto spellings = std::filesystem::path(ASTER_SOURCE_DIR) / "data" / "notation.tsv";
+        SetEnvironmentVariableW(L"ASTER_NOTATION",
+                                std::filesystem::absolute(spellings).wstring().c_str());
+    }
     SetEnvironmentVariableW(L"ASTER_BLOCKED", blocked.wstring().c_str());
     write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
                   "NumCandidates=8\r\nKeyCommit=Return\r\n");
@@ -251,9 +256,28 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(field(run.window, L"配色"), CB_SETCURSEL, 2, 0);
         setText(run.window, GetDlgCtrlID(field(run.window, L"選んでいる候補の背景")), L"0a3c78");
         if (argc > 1) {
-            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 2, 0);
+            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 3, 0);
             InvalidateRect(run.window, nullptr, TRUE);
             capture(run.window, std::filesystem::path(argv[1]) / "settings-colors.bmp");
+        }
+        // The spellings: chosen in the list, written in the field.
+        setText(run.window, GetDlgCtrlID(field(run.window, L"先に出す表記")), L"いい、できる");
+        HWND spellings = GetDlgItem(run.window, kIdNotationList);
+        {
+            LVITEMW state{};
+            state.stateMask = state.state = LVIS_SELECTED | LVIS_FOCUSED;
+            void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(state), MEM_COMMIT,
+                                          PAGE_READWRITE);
+            WriteProcessMemory(run.process.hProcess, remote, &state, sizeof(state), nullptr);
+            SendMessageW(spellings, LVM_SETITEMSTATE, 0, reinterpret_cast<LPARAM>(remote));
+        }
+        HWND forms = GetDlgItem(run.window, kIdNotationForm);
+        SendMessageW(forms, CB_SETCURSEL, 1, 0); // ください
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdNotationForm, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(forms));
+        if (argc > 1) {
+            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 2, 0);
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-notation.bmp");
         }
         // The key of an action (the fourth row: 変換).
         LVITEMW state{};
@@ -271,7 +295,8 @@ int wmain(int argc, wchar_t **argv) {
                "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\n"
                "NumCandidates=5\r\nKeyCommit=Return\r\nColorScheme=dark\r\n"
                "ColorSelected=#0A3C78\r\nKanaInput=true\r\n"
-               "KeyConvert=space Control+k\r\nLiveConversion=true\r\nRomajiTable=azik\r\n");
+               "KeyConvert=space Control+k\r\nLiveConversion=true\r\n"
+               "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
     }
     {
         // The user's words: a new one; then the learned history goes.

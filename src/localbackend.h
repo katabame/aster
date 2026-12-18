@@ -59,6 +59,10 @@ public:
     // to share them with other devices.
     void setBlockedPath(const std::string &path);
 
+    // The ways to write words the user prefers (see Notation): the file of
+    // those there are, and the setting.
+    void setNotation(const std::string &path, const std::string &setting);
+
     // Shares the history and the user's words with other devices through the
     // files of this folder (empty: not), every `interval` and after changes.
     void setSyncFolder(const std::string &folder,
@@ -99,6 +103,7 @@ private:
     std::filesystem::file_time_type historyDirectoryTime_{}; // when last looked
     std::string userDictionaryPath_;
     std::string blockedPath_;
+    std::string notation_; // the path and the setting in use
     std::filesystem::file_time_type userDictionaryTime_{};
     uintmax_t userDictionarySize_ = 0;
     std::shared_ptr<const UserDictionary> userDictionary_;

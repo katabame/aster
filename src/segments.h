@@ -31,6 +31,7 @@ struct AlignedWord {
     int lid = -1; // parts of speech, as in Connection
     int rid = -1;
     bool known = false; // a word of a dictionary (not one kana, or guessed)
+    bool user = false;  // of the user's
 };
 
 // Takes `text`, a conversion of `reading`, apart into words, by the lowest

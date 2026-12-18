@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "kanjireadings.h"
 #include "lattice.h"
+#include "notation.h"
 #include "request.h"
 #include "userdictionary.h"
 #include "zenz.h"
@@ -43,6 +44,7 @@ struct ConversionData {
     const LatticeConverter *lattice = nullptr;
     const UserDictionary *user = nullptr;
     const Connection *connection = nullptr;
+    const Notation *notation = nullptr;
     Ranking ranking = {};
 };
 
@@ -64,6 +66,8 @@ public:
     void setOptions(const ZenzOptions &options);
     // The user's words, from the next request on (null: none).
     void setUserDictionary(std::shared_ptr<const UserDictionary> user);
+    // The ways to write words the user prefers, from the next request on.
+    void setNotation(std::shared_ptr<const Notation> notation);
     // Loads the model in the background if it is not loaded yet.
     void preload();
     void submit(ConversionRequest request);
@@ -89,7 +93,11 @@ public:
     static void preferUserWord(std::vector<ZenzCandidate> &ranked,
                                const std::vector<LatticePath> &paths, const std::string &text);
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
-                                            const std::function<bool()> &cancelled = {});
+                                            const std::function<bool()> &cancelled = {},
+                                            const ConversionData &data = {});
+    // Writes the candidates for `reading` as the user prefers.
+    static void applyNotation(std::vector<std::string> &candidates, std::u32string_view reading,
+                              const ConversionData &data);
 
 private:
     void run();
@@ -106,6 +114,7 @@ private:
     ZenzOptions options_;
     uint64_t optionsGeneration_ = 0;
     std::shared_ptr<const UserDictionary> user_;
+    std::shared_ptr<const Notation> notation_;
     std::atomic<uint64_t> latestId_{0};
 
     // Worker thread state.

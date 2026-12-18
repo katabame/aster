@@ -130,6 +130,7 @@ add_library(aster-input STATIC
   src/apps.cpp
   src/typo.cpp
   src/thumbshift.cpp
+  src/notation.cpp
   src/segments.cpp
   src/sync.cpp
 )
@@ -226,6 +227,8 @@ if(ASTER_BUILD_WINDOWS)
     # Works the settings window (needs a desktop: run explicitly).
     add_executable(aster-settings-test windows/settingstest.cpp)
     target_link_libraries(aster-settings-test PRIVATE aster-win gdi32)
+    target_compile_definitions(aster-settings-test PRIVATE
+      ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     if(MINGW)
       target_link_options(aster-settings-test PRIVATE -municode) # wmain
     endif()
@@ -295,6 +298,7 @@ if(NOT WIN32)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
+                data/notation.tsv
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
                 data/romaji-azik.tsv data/romaji-azik-LICENSE.txt
                 data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt

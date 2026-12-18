@@ -85,6 +85,19 @@ void ConversionWorker::setUserDictionary(std::shared_ptr<const UserDictionary> u
     user_ = std::move(user);
 }
 
+void ConversionWorker::setNotation(std::shared_ptr<const Notation> notation) {
+    std::lock_guard lock(mutex_);
+    notation_ = std::move(notation);
+}
+
+void ConversionWorker::applyNotation(std::vector<std::string> &candidates,
+                                     std::u32string_view reading, const ConversionData &data) {
+    if (data.notation) {
+        data.notation->applyTo(candidates, reading,
+                               {data.dictionary, data.connection, data.lattice, data.user});
+    }
+}
+
 void ConversionWorker::preload() {
     {
         std::lock_guard lock(mutex_);
@@ -173,6 +186,7 @@ void ConversionWorker::run() {
     while (true) {
         std::optional<ConversionRequest> request;
         std::shared_ptr<const UserDictionary> user;
+        std::shared_ptr<const Notation> notation;
         bool doPreload = false;
         {
             std::unique_lock lock(mutex_);
@@ -182,6 +196,7 @@ void ConversionWorker::run() {
             }
             request.swap(pending_);
             user = user_;
+            notation = notation_;
             doPreload = preloadRequested_;
             preloadRequested_ = false;
         }
@@ -211,11 +226,11 @@ void ConversionWorker::run() {
         result.length = request->length;
         result.modelAvailable = ensureModel();
         const ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
-                                  user.get(), connection_.get()};
+                                  user.get(), connection_.get(), notation.get()};
         if (!cancelled()) {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
-                    result.candidates = predict(*zenz_, *request, cancelled);
+                    result.candidates = predict(*zenz_, *request, cancelled, data);
                 }
             } else if (request->kind == RequestKind::Reading) {
                 if (const auto reading = findReading(
@@ -247,6 +262,7 @@ void ConversionWorker::run() {
                     meant.length = reading->size();
                     result.candidates = convert(result.modelAvailable ? zenz_.get() : nullptr,
                                                 data, meant, cancelled);
+                    applyNotation(result.candidates, meant.kana, data);
                     if (result.candidates.size() > 1) {
                         result.candidates.resize(1);
                     }
@@ -258,6 +274,8 @@ void ConversionWorker::run() {
                 result.candidates =
                     convert(result.modelAvailable ? zenz_.get() : nullptr, data, *request,
                             cancelled);
+                applyNotation(result.candidates,
+                              std::u32string_view(request->kana).substr(0, request->length), data);
             }
         }
         if (!cancelled()) {
@@ -498,7 +516,8 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
 }
 
 std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionRequest &request,
-                                                   const std::function<bool()> &cancelled) {
+                                                   const std::function<bool()> &cancelled,
+                                                   const ConversionData &data) {
     std::vector<std::string> candidates;
     const int limit = std::max(request.numCandidates, 1);
     auto add = [&candidates, limit](const std::string &text) {
@@ -518,14 +537,20 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
     if (!(cancelled && cancelled())) {
         exact = zenz.convert(reading, request.condition, std::min(limit, 3), cancelled);
     }
+    auto written = [&data](const std::string &text, const std::string &of) {
+        return data.notation && data.notation->active()
+                   ? data.notation->apply(text, toU32(of),
+                                          {data.dictionary, data.connection, data.lattice, data.user})
+                   : text;
+    };
     // Interleave: the best prediction, the best conversion as typed, then the rest.
     const size_t n = std::max(predicted.size(), exact.size());
     for (size_t i = 0; i < n; ++i) {
         if (i < predicted.size()) {
-            add(predicted[i].text);
+            add(written(predicted[i].text, reading + extension));
         }
         if (i < exact.size()) {
-            add(exact[i].text);
+            add(written(exact[i].text, reading));
         }
     }
     return candidates;

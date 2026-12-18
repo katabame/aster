@@ -208,6 +208,15 @@ std::wstring userDictionaryPath() {
     return userFile(L"ASTER_USER_DICTIONARY", L"user-dictionary.tsv");
 }
 
+std::wstring notationPath() {
+    wchar_t other[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"ASTER_NOTATION", other, MAX_PATH);
+    return n > 0 && n < MAX_PATH
+               ? std::wstring(other)
+               : installDirectory(reinterpret_cast<const void *>(&notationPath)) +
+                     L"\\data\\notation.tsv";
+}
+
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
 
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }

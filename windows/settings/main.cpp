@@ -10,6 +10,7 @@
 #include "ids.h"
 #include "inflection.h"
 #include "keymap.h"
+#include "notation.h"
 #include "pipe.h"
 #include "romaji.h"
 #include "resource.h"
@@ -34,9 +35,9 @@
 namespace aster::win {
 namespace {
 
-enum Page { kInput, kConversion, kView, kKeys, kWords, kLearning, kOther, kPageCount };
+enum Page { kInput, kConversion, kNotation, kView, kKeys, kWords, kLearning, kOther, kPageCount };
 constexpr const wchar_t *kPageNames[kPageCount] = {
-    L"入力", L"変換", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
+    L"入力", L"変換", L"表記", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
 
 enum class Kind {
     Check,
@@ -94,6 +95,8 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
     {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
+
+    {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 
     {kView, Kind::ColorScheme, "ColorScheme", L"配色", "system"},
     {kView, Kind::Color, "ColorBackground", L"背景", ""},
@@ -564,6 +567,28 @@ private:
             }
         }
 
+        // Spellings.
+        HWND spellings = add(kNotation, WC_LISTVIEWW, L"",
+                             WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                                 LVS_NOSORTHEADER,
+                             kLeft, y[kNotation] + 10, kInner, 320, kIdNotationList);
+        addColumns(spellings, {{L"選べる表記", 330}, {L"先に出す表記", 225}});
+        add(kNotation, L"STATIC", L"選んだ語で先に出す表記", SS_CENTERIMAGE, kLeft,
+            y[kNotation] + 342, 190, 24, -1);
+        add(kNotation, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 200,
+            y[kNotation] + 342, 200, 160, kIdNotationForm);
+        add(kNotation, L"STATIC",
+            L"文の途中の語にも効きます。元の表記は次の候補に残り、自分で選んで学習した候補が優先します。",
+            0, kLeft, y[kNotation] + 378, kInner, 40, -1);
+        notation_.load(narrow(notationPath()));
+        for (size_t i = 0; i < notation_.groups().size(); ++i) {
+            std::wstring forms;
+            for (const auto &form : notation_.groups()[i].forms) {
+                forms += (forms.empty() ? L"" : L" / ") + widen(form.name);
+            }
+            addRow(spellings, static_cast<int>(i), {forms, L""});
+        }
+
         // Colors.
         add(kView, L"STATIC",
             L"#RRGGBB の形で書くか、ボタンで選びます。空の色は、配色に合わせて決まります。", 0,
@@ -636,6 +661,68 @@ private:
             IDOK);
         add(-1, L"BUTTON", L"キャンセル", WS_TABSTOP, kWidth - 206, kHeight - 40, 92, 28, IDCANCEL);
         add(-1, L"BUTTON", L"適用", WS_TABSTOP, kWidth - 108, kHeight - 40, 92, 28, kIdApply);
+    }
+
+    HWND fieldNamed(const char *key) const {
+        for (int i = 0; i < kFieldCount; ++i) {
+            if (std::string_view(kFields[i].key) == key) {
+                return item(kIdFirstField + i);
+            }
+        }
+        return nullptr;
+    }
+
+    // The list in step with the field, which is what is saved.
+    void showNotation() {
+        notation_.prefer(trimmed(windowText(fieldNamed("Notation"))));
+        HWND list = item(kIdNotationList);
+        for (size_t i = 0; i < notation_.groups().size(); ++i) {
+            const auto &group = notation_.groups()[i];
+            setCell(list, static_cast<int>(i), 1,
+                    group.preferred ? widen(group.forms[*group.preferred].name) : L"");
+        }
+        showNotationForms();
+    }
+
+    // Those of the selected word.
+    void showNotationForms() {
+        const auto rows = selectedRows(item(kIdNotationList));
+        HWND combo = item(kIdNotationForm);
+        EnableWindow(combo, !rows.empty());
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        if (rows.empty()) {
+            return;
+        }
+        const auto &group = notation_.groups()[static_cast<size_t>(rows.front())];
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"（決めない）"));
+        for (const auto &form : group.forms) {
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(widen(form.name).c_str()));
+        }
+        SendMessageW(combo, CB_SETCURSEL, group.preferred ? *group.preferred + 1 : 0, 0);
+    }
+
+    void chooseNotation() {
+        const auto rows = selectedRows(item(kIdNotationList));
+        const LRESULT chosen = SendMessageW(item(kIdNotationForm), CB_GETCURSEL, 0, 0);
+        if (rows.empty() || chosen < 0) {
+            return;
+        }
+        std::string names;
+        std::vector<std::string> seen; // (良い is a form of two words)
+        for (size_t i = 0; i < notation_.groups().size(); ++i) {
+            const auto &group = notation_.groups()[i];
+            std::string name;
+            if (static_cast<int>(i) == rows.front()) {
+                name = chosen > 0 ? group.forms[static_cast<size_t>(chosen) - 1].name : "";
+            } else if (group.preferred) {
+                name = group.forms[*group.preferred].name;
+            }
+            if (!name.empty() && std::find(seen.begin(), seen.end(), name) == seen.end()) {
+                names += (names.empty() ? "" : ", ") + name;
+                seen.push_back(name);
+            }
+        }
+        SetWindowTextW(fieldNamed("Notation"), widen(names).c_str()); // (and showNotation)
     }
 
     void showPage(int page) {
@@ -1355,6 +1442,9 @@ private:
                 (kind == Kind::ColorScheme && code == CBN_SELCHANGE)) {
                 showColors();
             }
+            if (code == EN_CHANGE && std::string_view(kFields[id - kIdFirstField].key) == "Notation") {
+                showNotation();
+            }
             return;
         }
         if (id >= kIdFirstColorButton && id < kIdFirstColorButton + kFieldCount) {
@@ -1387,6 +1477,11 @@ private:
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
+        case kIdNotationForm:
+            if (code == CBN_SELCHANGE) {
+                chooseNotation();
+            }
+            break;
         case kIdHistorySearch:
             if (code == EN_CHANGE) {
                 listLearned();
@@ -1417,6 +1512,8 @@ private:
             showBlockedButton();
         } else if (header.idFrom == kIdStatsList && header.code == LVN_ITEMCHANGED) {
             showHistoryButton();
+        } else if (header.idFrom == kIdNotationList && header.code == LVN_ITEMCHANGED) {
+            showNotationForms();
         }
     }
 
@@ -1481,6 +1578,7 @@ private:
     std::vector<UserWord> words_; // as listed
     std::vector<BlockList::Entry> blocked_; // as listed
     UserHistory history_;
+    Notation notation_;
     std::vector<UserHistory::Entry> byCount_; // all of it, chosen most often first
     std::vector<UserHistory::Entry> listed_;  // those the list shows
     bool readable_ = true;

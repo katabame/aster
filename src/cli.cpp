@@ -62,13 +62,16 @@ std::string defaultModelPath() {
 
 std::string defaultDictionaryPath() { return findDataFile("ASTER_DICTIONARY", "dictionary.tsv"); }
 
-std::string defaultExtrasPath() {
-    if (std::string path = findDataFile("ASTER_EXTRAS", "mozc-extras.tsv"); !path.empty()) {
+// One of those in the repository, when it is not installed.
+std::string findSourceData(const char *variable, const std::string &name) {
+    if (std::string path = findDataFile(variable, name); !path.empty()) {
         return path;
     }
-    const std::string source = ASTER_SOURCE_DIR "/data/mozc-extras.tsv";
+    const std::string source = ASTER_SOURCE_DIR "/data/" + name;
     return std::filesystem::exists(source) ? source : std::string();
 }
+
+std::string defaultExtrasPath() { return findSourceData("ASTER_EXTRAS", "mozc-extras.tsv"); }
 
 std::string defaultUserDictionaryPath() {
     const std::string dir = userDataDirectory();
@@ -198,6 +201,7 @@ void usage() {
                  "               the misses as reading, first candidate and answer\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
                  "  --segments FILE  the answers of FILE (as for --eval) cut into segments\n"
+                 "  --notation LIST  spellings to prefer (such as ください,できる; see data/notation.tsv)\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -223,7 +227,8 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
 }
 
 // The answers of an evaluation file, taken apart into segments.
-int printSegments(const std::string &path, const aster::SegmentData &data) {
+int printSegments(const std::string &path, const aster::SegmentData &data,
+                  const aster::Notation &notation) {
     std::ifstream in(path, std::ios::binary);
     std::vector<aster::EvalItem> items;
     if (!in || !aster::readEvalItems(in, items) || items.empty()) {
@@ -259,7 +264,12 @@ int printSegments(const std::string &path, const aster::SegmentData &data) {
         }
         segments += found.size();
         characters += reading.size();
-        std::cout << texts << "\t" << readings << "\n";
+        std::cout << texts << "\t" << readings;
+        if (const std::string written = notation.apply(item.answers.front(), reading, data);
+            written != item.answers.front()) {
+            std::cout << "\twritten: " << written;
+        }
+        std::cout << "\n";
     }
     std::cerr << items.size() << " sentences, " << failed << " not taken apart, " << different
               << " do not come together again; " << static_cast<double>(characters) / static_cast<double>(std::max<size_t>(segments, 1))
@@ -294,7 +304,8 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::Conver
         }
         request.numCandidates = numCandidates;
         const auto t0 = std::chrono::steady_clock::now();
-        const auto candidates = aster::ConversionWorker::convert(&zenz, data, request);
+        auto candidates = aster::ConversionWorker::convert(&zenz, data, request);
+        aster::ConversionWorker::applyNotation(candidates, request.kana, data);
         times.push_back(std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t0).count());
         const auto outcome = aster::evaluate(item, candidates);
@@ -346,7 +357,7 @@ int main(int argc, char **argv) {
     bool noLattice = false;
     bool showReading = false, showTypos = false;
     bool noRightContext = false;
-    std::string segmentsPath;
+    std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -399,6 +410,7 @@ int main(int argc, char **argv) {
         else if (a == "-R") showReading = true;
         else if (a == "-T") showTypos = true;
         else if (a == "--segments") segmentsPath = next();
+        else if (a == "--notation") preferred = next();
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--stats") return printStats(userPath);
         else if (a == "--history") {
@@ -465,9 +477,14 @@ int main(int argc, char **argv) {
         for (const auto &input : inputs) show(input);
         return 0;
     }
+    aster::Notation notation;
+    if (!preferred.empty()) {
+        notation.load(findSourceData("ASTER_NOTATION", "notation.tsv"));
+        notation.prefer(preferred);
+    }
     if (!segmentsPath.empty()) {
         return printSegments(segmentsPath, {&dictionary, &connection, &lattice,
-                                            user.empty() ? nullptr : &user});
+                                            user.empty() ? nullptr : &user}, notation);
     }
     if (showTypos) {
         if (!lattice.available()) {
@@ -546,7 +563,7 @@ int main(int argc, char **argv) {
     const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
                                      readings.empty() ? nullptr : &readings,
                                      lattice.available() && !noLattice ? &lattice : nullptr,
-                                     user.empty() ? nullptr : &user, &connection, ranking};
+                                     user.empty() ? nullptr : &user, &connection, &notation, ranking};
     if (!evalPath.empty()) {
         return evaluateFile(evalPath, zenz, data, cond, n, noRightContext);
     }
@@ -573,7 +590,9 @@ int main(int argc, char **argv) {
         request.length = segment > 0 ? static_cast<size_t>(segment) : request.kana.size();
         request.condition = cond;
         request.numCandidates = n;
-        const std::vector<std::string> cands = aster::ConversionWorker::convert(&zenz, data, request);
+        std::vector<std::string> cands = aster::ConversionWorker::convert(&zenz, data, request);
+        aster::ConversionWorker::applyNotation(
+            cands, std::u32string_view(request.kana).substr(0, request.length), data);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0).count();
         std::cout << reading << "  (" << ms << " ms)\n";

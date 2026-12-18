@@ -209,6 +209,25 @@ void LocalBackend::setBlockedPath(const std::string &path) {
     }
 }
 
+void LocalBackend::setNotation(const std::string &path, const std::string &setting) {
+    std::shared_ptr<Notation> notation;
+    {
+        std::lock_guard lock(mutex_);
+        if (path + '\n' + setting == notation_) {
+            return;
+        }
+        notation_ = path + '\n' + setting;
+    }
+    if (setting.find_first_not_of(" \t") != std::string::npos) {
+        notation = std::make_shared<Notation>();
+        if (path.empty() || !notation->load(path)) {
+            onError_("cannot read the spellings (notation.tsv)");
+        }
+        notation->prefer(setting);
+    }
+    worker_.setNotation(std::move(notation));
+}
+
 void LocalBackend::refreshUserDictionary() {
     if (userDictionaryPath_.empty()) {
         return;

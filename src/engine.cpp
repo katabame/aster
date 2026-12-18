@@ -666,6 +666,7 @@ void AsterEngine::applyConfig() {
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
     backend_->setOptions(options);
+    backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 

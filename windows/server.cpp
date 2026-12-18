@@ -38,7 +38,7 @@ constexpr wchar_t kLogName[] = L"server";
 
 std::string findDataFile(const Settings &settings, const char *key, const char *env,
                          const std::string &fileName) {
-    if (std::string configured = settings.get(key); !configured.empty()) {
+    if (std::string configured = *key ? settings.get(key) : std::string(); !configured.empty()) {
         return configured;
     }
     if (const DWORD n = GetEnvironmentVariableW(widen(env).c_str(), nullptr, 0); n > 1) {
@@ -142,6 +142,8 @@ private:
         backend_.setUserDictionaryPath(narrow(userDictionaryPath()));
         backend_.setHistoryPath(narrow(historyPath()));
         backend_.setBlockedPath(narrow(blockedPath()));
+        backend_.setNotation(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
+                             settings.get("Notation"));
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 

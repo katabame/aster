@@ -73,6 +73,7 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
         std::string text;
         size_t length = 0; // of the reading
         int lid = -1, rid = -1, cost = 0;
+        bool user = false;
     };
     std::vector<std::vector<Word>> words(n);
     std::vector<bool> looked(n, false);
@@ -91,7 +92,7 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
             if (inUser) {
                 for (const UserWord *word : data.user->inSentence(key)) {
                     const int id = data.lattice->userPosId(word->pos);
-                    words[i].push_back({word->text, length, id, id, kUserCost});
+                    words[i].push_back({word->text, length, id, id, kUserCost, true});
                 }
             }
             if (!inDictionary) {
@@ -129,9 +130,10 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
                     continue;
                 }
                 auto add = [&, t = t, &before = before](size_t length, size_t textLength, int lid,
-                                                        int rid, int cost, bool known) {
+                                                        int rid, int cost, bool known,
+                                                        bool user = false) {
                     Node node;
-                    node.word = {i, i + length, t, t + textLength, lid, rid, known};
+                    node.word = {i, i + length, t, t + textLength, lid, rid, known, user};
                     if (i == 0) {
                         node.total = data.connection->cost(0, lid) + cost;
                     }
@@ -149,7 +151,7 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
                 for (const Word &word : wordsAt(i)) {
                     if (rest.compare(0, word.text.size(), word.text) == 0) {
                         add(word.length, toU32(word.text).size(), word.lid, word.rid, word.cost,
-                            true);
+                            true, word.user);
                     }
                 }
                 if (same(text[t], reading[i])) {
