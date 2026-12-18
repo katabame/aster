@@ -141,6 +141,7 @@ private:
                             settings.getBool("DiscordAlways", false));
         backend_.setUserDictionaryPath(narrow(userDictionaryPath()));
         backend_.setHistoryPath(narrow(historyPath()));
+        backend_.setBlockedPath(narrow(blockedPath()));
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 

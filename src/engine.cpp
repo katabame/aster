@@ -362,11 +362,13 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         backend_->setUserDictionaryPath(std::string(xdg) + "/aster/user-dictionary.tsv");
         backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
         blockList_.setPath(std::string(xdg) + "/aster/blocked.tsv");
+        backend_->setBlockedPath(blockList_.path());
     } else if (const char *home = std::getenv("HOME")) {
         backend_->setUserDictionaryPath(std::string(home) +
                                         "/.local/share/aster/user-dictionary.tsv");
         backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
         blockList_.setPath(std::string(home) + "/.local/share/aster/blocked.tsv");
+        backend_->setBlockedPath(blockList_.path());
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }

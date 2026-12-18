@@ -63,6 +63,7 @@ Sync *LocalBackend::sync() {
     if (!sync_) {
         const auto path = pathFromUtf8(historyPath_);
         sync_ = std::make_unique<Sync>(toU8Path(path.parent_path() / "sync-state.tsv"));
+        sync_->setBlockedPath(blockedPath_);
         // Emptying the file is how to clear the history by hand.
         std::error_code ec;
         if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) == 0 && !ec &&
@@ -103,7 +104,7 @@ void LocalBackend::syncLoop() {
                 error = "no sync folder " + folder;
             } else if (const bool words =
                            again || files.changed() || sync->dictionaryChanged(userDictionaryPath_);
-                       due || words) {
+                       due || words || sync->blockedChanged()) {
                 if (sync->update(history_, userDictionaryPath_, *others, nowSeconds(), words) &&
                     !history_.save(historyPath_)) {
                     error = "failed to save " + historyPath_;
@@ -169,6 +170,17 @@ void LocalBackend::setUserDictionaryPath(const std::string &path) {
         userDictionarySize_ = 0;
         userDictionary_.reset();
         worker_.setUserDictionary(nullptr);
+        syncSoon();
+    }
+}
+
+void LocalBackend::setBlockedPath(const std::string &path) {
+    std::lock_guard lock(mutex_);
+    if (path != blockedPath_) {
+        blockedPath_ = path;
+        if (sync_) {
+            sync_->setBlockedPath(path);
+        }
         syncSoon();
     }
 }

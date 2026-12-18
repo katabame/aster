@@ -148,6 +148,30 @@ bool BlockList::remove(const std::string &reading, const std::string &text) {
     return true;
 }
 
+bool BlockList::change(const std::set<Entry> &add, const std::set<Entry> &remove) {
+    if (path_.empty()) {
+        return false;
+    }
+    read_ = false;
+    if (!refresh()) {
+        return false;
+    }
+    const auto before = entries_;
+    for (const auto &entry : remove) {
+        entries_.erase(entry);
+    }
+    for (const auto &entry : add) {
+        if (!entry.second.empty() && storable(entry.first) && storable(entry.second)) {
+            entries_.insert(entry);
+        }
+    }
+    if (entries_ != before && !write()) {
+        entries_ = before;
+        return false;
+    }
+    return true;
+}
+
 bool BlockList::write() {
     std::string text =
         "# Aster: candidates not to show (reading<TAB>text; no reading: for every reading)\n";

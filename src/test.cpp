@@ -2072,6 +2072,64 @@ static void syncTests() {
         expect("sync-words-kept", d.sync.contents().find("word\tあ\tA") != std::string::npos ? "y" : "n",
                "y");
     }
+    {
+        // The candidates not to show.
+        const fs::path root = dir / "blocking";
+        fs::create_directories(root / "shared");
+        Device a(root, "a"), b(root, "b");
+        auto use = [](Device &d) { d.sync.setBlockedPath(aster::toU8Path(d.dir / "blocked.tsv")); };
+        auto list = [](const Device &d) {
+            aster::BlockList blocked;
+            blocked.setPath(aster::toU8Path(d.dir / "blocked.tsv"));
+            return blocked;
+        };
+        auto shown = [&](const Device &d) {
+            aster::BlockList blocked = list(d);
+            blocked.refresh();
+            std::string out;
+            for (const auto &[reading, text] : blocked.entries()) out += reading + "/" + text + ";";
+            return out;
+        };
+        use(a);
+        use(b);
+        list(a).add("はし", "🥢");
+        list(b).add("", "💩");
+        a.run(100);
+        b.run(101);
+        a.run(102);
+        expect("sync-blocked", shown(a) + " " + shown(b), "/💩;はし/🥢; /💩;はし/🥢;");
+        expect("sync-blocked-settled",
+               (a.run(103), b.run(104), a.sync.contents() == b.sync.contents()) ? "y" : "n", "y");
+        // Shown again on one, then blocked again on the other.
+        list(b).remove("はし", "🥢");
+        expect("sync-blocked-changed", b.sync.blockedChanged() ? "y" : "n", "y");
+        b.run(110);
+        a.run(111);
+        expect("sync-unblocked", shown(a) + " " + shown(b), "/💩; /💩;");
+        list(a).add("はし", "🥢");
+        a.run(105); // (its clock is behind)
+        b.run(112);
+        a.run(113);
+        expect("sync-blocked-again", shown(a) + " " + shown(b), "/💩;はし/🥢; /💩;はし/🥢;");
+        // A file that is gone is no change of the user's, an empty one is.
+        fs::remove(a.dir / "blocked.tsv");
+        a.run(120);
+        b.run(121);
+        expect("sync-blocked-file-gone", shown(a) + " " + shown(b),
+               "/💩;はし/🥢; /💩;はし/🥢;");
+        std::ofstream(a.dir / "blocked.tsv", std::ios::trunc).close();
+        a.run(130);
+        b.run(131);
+        expect("sync-blocked-emptied", shown(a) + shown(b), "");
+        // The order of merging does not matter.
+        const auto one = SyncData::parse("# aster-sync 1\nblocked\tあ\tA\t5\nunblocked\t\tB\t7\n");
+        const auto two = SyncData::parse("# aster-sync 1\nunblocked\tあ\tA\t5\nblocked\t\tB\t8\n");
+        SyncData x = *one, y = *two;
+        x.merge(*two);
+        y.merge(*one);
+        expect("sync-blocked-order", x.format() == y.format() ? x.format() : "differs",
+               "# aster-sync 1\nblocked\t\tB\t8\nunblocked\tあ\tA\t5\n");
+    }
     // Files that are broken, or not meant for this.
     expect("sync-parse-other", SyncData::parse("はし\t橋\n") ? "y" : "n", "n");
     expect("sync-parse-encoding", SyncData::parse("# aster-sync 1\nlearned\t\x82\t") ? "y" : "n",

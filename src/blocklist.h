@@ -39,6 +39,8 @@ public:
     // what other applications put in it). False if it cannot be written.
     bool add(const std::string &reading, const std::string &text);
     bool remove(const std::string &reading, const std::string &text);
+    // Several at once, some to add and some to remove.
+    bool change(const std::set<Entry> &add, const std::set<Entry> &remove);
 
     const std::set<Entry> &entries() const { return entries_; }
 

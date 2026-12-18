@@ -1,5 +1,6 @@
 #include "sync.h"
 
+#include "blocklist.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <iterator>
 #include <random>
+#include <set>
 #include <tuple>
 
 namespace aster {
@@ -132,6 +134,13 @@ void SyncData::merge(const SyncData &other, bool withWords) {
     std::erase_if(forgotten, [&](const auto &e) {
         return learned.count(e.first) > 0 || e.second <= cleared;
     });
+    addTimes(blocked, other.blocked);
+    addTimes(unblocked, other.unblocked);
+    std::erase_if(blocked, [&](const auto &e) {
+        const auto it = unblocked.find(e.first);
+        return it != unblocked.end() && e.second <= it->second;
+    });
+    std::erase_if(unblocked, [&](const auto &e) { return blocked.count(e.first) > 0; });
     if (!withWords) {
         return;
     }
@@ -166,11 +175,19 @@ std::optional<SyncData> SyncData::parse(std::string_view text) {
             data.cleared = toNumber(f[1]);
             continue;
         }
-        if (f.size() < 4 || f[1].empty() || f[2].empty()) {
+        if (f.size() < 4 || f[2].empty()) {
             continue;
         }
         const Key key(f[1], f[2]);
         const int64_t time = toNumber(f[3]);
+        if (f[0] == "blocked") {
+            data.blocked[key] = time;
+        } else if (f[0] == "unblocked") {
+            data.unblocked[key] = time;
+        }
+        if (f[1].empty()) {
+            continue;
+        }
         if (f[0] == "learned" && f.size() >= 5) {
             UserHistory::Entry entry{key.first, key.second, time, 1, {}};
             entry.count = static_cast<int>(std::clamp<int64_t>(toNumber(f[4]), 1, 1000000));
@@ -224,6 +241,14 @@ std::string SyncData::format() const {
     }
     for (const auto &[key, time] : removed) {
         line("removed", key, time);
+        out += '\n';
+    }
+    for (const auto &[key, time] : blocked) {
+        line("blocked", key, time);
+        out += '\n';
+    }
+    for (const auto &[key, time] : unblocked) {
+        line("unblocked", key, time);
         out += '\n';
     }
     return out;
@@ -400,7 +425,11 @@ void Sync::updateWords(const std::string &dictionaryPath, const SyncData &others
     }
     const auto words = data_.words;
     const auto removed = data_.removed;
+    const auto blocked = data_.blocked;
+    const auto unblocked = data_.unblocked;
     data_.merge(others);
+    data_.blocked = blocked; // (by updateBlocked)
+    data_.unblocked = unblocked;
     const size_t wanted = data_.words.size();
     if (!useWords) {
         data_.words = words;
@@ -414,6 +443,82 @@ void Sync::updateWords(const std::string &dictionaryPath, const SyncData &others
     }
     std::erase_if(data_.removed, [&](const auto &e) {
         return e.second < now - kRemember && others.words.count(e.first) == 0;
+    });
+}
+
+bool Sync::blockedChanged() const {
+    return !blockedPath_.empty() && (!blockedStamp_ || *blockedStamp_ != stampOf(blockedPath_));
+}
+
+// The candidates not to show: what the user changed here, then what the others
+// did. A file that cannot be read is left alone, and one that is gone is
+// written again (as for the words).
+void Sync::updateBlocked(const SyncData &others, int64_t now) {
+    if (blockedPath_.empty()) {
+        return;
+    }
+    blockedStamp_ = stampOf(blockedPath_);
+    std::error_code ec;
+    const bool exists = fs::exists(pathFromUtf8(blockedPath_), ec);
+    BlockList file;
+    file.setPath(blockedPath_);
+    if (ec || !file.refresh()) {
+        blockedStamp_.reset();
+        return;
+    }
+    SyncData own; // only these
+    own.blocked = data_.blocked;
+    own.unblocked = data_.unblocked;
+    if (exists) {
+        for (const auto &entry : file.entries()) {
+            if (own.blocked.count(entry) == 0) {
+                int64_t time = now;
+                for (const auto *from : {&std::as_const(own.unblocked), &others.unblocked}) {
+                    // (New here: later than when it was shown again, also if
+                    // a clock is wrong.)
+                    if (const auto it = from->find(entry); it != from->end()) {
+                        time = std::max(time, it->second + 1);
+                    }
+                }
+                own.blocked[entry] = time;
+                own.unblocked.erase(entry);
+            }
+        }
+        for (const auto &[entry, time] : data_.blocked) {
+            if (file.entries().count(entry) == 0) {
+                own.blocked.erase(entry);
+                own.unblocked[entry] = std::max(now, time + 1);
+            }
+        }
+    }
+    SyncData all = own;
+    all.merge(others, false);
+    std::set<Key> add, remove;
+    for (const auto &[entry, time] : all.blocked) {
+        if (file.entries().count(entry) == 0) {
+            add.insert(entry);
+        }
+    }
+    for (const auto &entry : file.entries()) {
+        if (all.blocked.count(entry) == 0) {
+            remove.insert(entry);
+        }
+    }
+    if ((!add.empty() || !remove.empty()) && !file.change(add, remove)) {
+        // Not written: what is kept must be what is in the file, or it would
+        // look like the user's change the next time.
+        data_.blocked = std::move(own.blocked);
+        data_.unblocked = std::move(own.unblocked);
+        blockedStamp_.reset();
+        return;
+    }
+    if (!add.empty() || !remove.empty()) {
+        blockedStamp_.reset(); // (others may have written it too: look again)
+    }
+    data_.blocked = std::move(all.blocked);
+    data_.unblocked = std::move(all.unblocked);
+    std::erase_if(data_.unblocked, [&](const auto &e) {
+        return e.second < now - kRemember && others.blocked.count(e.first) == 0;
     });
 }
 
@@ -434,13 +539,20 @@ bool Sync::update(UserHistory &history, const std::string &dictionaryPath, const
         data_.learned.try_emplace(key, std::move(known));
     }
 
-    data_.merge(others, false);
+    {
+        const auto blocked = data_.blocked;
+        const auto unblocked = data_.unblocked;
+        data_.merge(others, false);
+        data_.blocked = blocked; // (these go with their file)
+        data_.unblocked = unblocked;
+    }
 
     if (withWords) {
         // (Before it is read: a change after that is seen next time.)
         dictionary_ = stampOf(dictionaryPath);
         updateWords(dictionaryPath, others, now);
     }
+    updateBlocked(others, now);
 
     // Deletions that no file needs any more.
     std::erase_if(data_.forgotten, [&](const auto &e) {

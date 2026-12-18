@@ -30,6 +30,10 @@ struct SyncData {
     std::map<Key, int64_t> forgotten;
     std::map<Key, Word> words;
     std::map<Key, int64_t> removed; // words taken out
+    // Candidates not to show (the reading may be empty: every reading), and
+    // those shown again. (Aster before 0.15.0 passes over both.)
+    std::map<Key, int64_t> blocked;
+    std::map<Key, int64_t> unblocked;
 
     void merge(const SyncData &other, bool withWords = true);
     bool isForgotten(const Key &key, int64_t time) const;
@@ -59,6 +63,9 @@ public:
     // The history file was found empty: the user emptied it, unless it was so.
     void foundEmpty(int64_t now);
 
+    // The file of the candidates not to show (empty: they are not shared).
+    void setBlockedPath(const std::string &path) { blockedPath_ = path; }
+
     // Brings the history and the dictionary file in line with what the other
     // devices know. Returns whether the history changed.
     // Unless `words`, the dictionary and the words of the others are the same as
@@ -67,6 +74,8 @@ public:
                 int64_t now, bool words = true);
     // Whether the dictionary is not as the last update() found it.
     bool dictionaryChanged(const std::string &path) const;
+    // The same for the candidates not to show.
+    bool blockedChanged() const;
     // What to write to this device's file, after update().
     std::string contents() const { return data_.format(); }
     bool save(); // the state, if it changed
@@ -75,6 +84,7 @@ private:
     void updateWords(const std::string &path, const SyncData &others, int64_t now);
     void readWords(const UserDictionary &file, const SyncData &others, int64_t now);
     bool writeWords(const std::string &path, const std::map<SyncData::Key, SyncData::Word> &before);
+    void updateBlocked(const SyncData &others, int64_t now);
 
     std::string path_;
     std::string id_;
@@ -85,6 +95,8 @@ private:
     using Stamp = std::pair<std::filesystem::file_time_type, uintmax_t>;
     static Stamp stampOf(const std::string &path);
     std::optional<Stamp> dictionary_; // as it was before the last update()
+    std::string blockedPath_;
+    std::optional<Stamp> blockedStamp_;
 };
 
 // Reads the files of a folder again only when they changed.

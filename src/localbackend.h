@@ -38,6 +38,9 @@ public:
 
     // The user's words; read again whenever the file changes.
     void setUserDictionaryPath(const std::string &path);
+    // The candidates not to show (the sessions read the file themselves): only
+    // to share them with other devices.
+    void setBlockedPath(const std::string &path);
 
     // Shares the history and the user's words with other devices through the
     // files of this folder (empty: not), every `interval` and after changes.
@@ -76,6 +79,7 @@ private:
     UserHistory history_;
     std::string historyPath_;
     std::string userDictionaryPath_;
+    std::string blockedPath_;
     std::filesystem::file_time_type userDictionaryTime_{};
     uintmax_t userDictionarySize_ = 0;
     std::shared_ptr<const UserDictionary> userDictionary_;
