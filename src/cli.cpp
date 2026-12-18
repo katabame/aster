@@ -17,6 +17,8 @@
 #include "utf8.h"
 #include "zenz.h"
 
+#include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -422,6 +424,17 @@ int main(int argc, char **argv) {
             }
             return argv[++i];
         };
+        auto nextNumber = [&] {
+            const std::string text = next();
+            int value = 0;
+            const char *end = text.data() + text.size();
+            if (const auto read = std::from_chars(text.data(), end, value);
+                read.ec != std::errc() || read.ptr != end || value < 0) {
+                std::cerr << a << " takes a number, not " << text << "\n";
+                std::exit(2);
+            }
+            return value;
+        };
         if (a == "-m") options.modelPath = next();
         else if (a == "-d") dictionaryPath = next();
         else if (a == "-D") dictionaryPath.clear();
@@ -449,16 +462,16 @@ int main(int argc, char **argv) {
             }
         }
         else if (a == "--eval") evalPath = next();
-        else if (a == "-n") n = std::atoi(next().c_str());
+        else if (a == "-n") n = nextNumber();
         else if (a == "-c") cond.leftContext = next();
         else if (a == "-C") cond.rightContext = next();
         else if (a == "--no-right-context") noRightContext = true;
         else if (a == "-p") cond.profile = next();
-        else if (a == "-b") options.beamWidth = std::atoi(next().c_str());
-        else if (a == "-t") options.threads = std::atoi(next().c_str());
+        else if (a == "-b") options.beamWidth = nextNumber();
+        else if (a == "-t") options.threads = nextNumber();
         else if (a == "-r") romaji = true;
         else if (a == "-P") predict = true;
-        else if (a == "-l") segment = std::stoul(next());
+        else if (a == "-l") segment = static_cast<size_t>(nextNumber());
         else if (a == "-M") latticeOnly = true;
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
@@ -490,6 +503,11 @@ int main(int argc, char **argv) {
                       << "\nlatest release: " << latest->version << " " << latest->url << "\n"
                       << (newer ? "an update is available\n" : "up to date\n");
             return 0;
+        }
+        else if (a.size() > 1 && a[0] == '-' &&
+                 (a[1] == '-' || std::isalpha(static_cast<unsigned char>(a[1])))) {
+            std::cerr << "unknown option: " << a << "\n"; // (not a reading)
+            return 2;
         }
         else inputs.push_back(a);
     }
