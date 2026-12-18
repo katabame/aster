@@ -565,6 +565,8 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
+    sessionConfig_.alnumWidth = parseAlnumWidth(AsterAlnumWidthToString(*config_.alnumWidth));
+    sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
     sessionConfig_.halfWidthSymbols = *config_.halfWidthSymbols;
     checkForUpdates_ = *config_.checkForUpdates;
     if (presence_) {

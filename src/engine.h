@@ -42,6 +42,8 @@ inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
 }
 
 // How 、 and 。 are shown and committed.
+enum class AsterAlnumWidth { Keep, Half, Full };
+FCITX_CONFIG_ENUM_NAME(AsterAlnumWidth, "keep", "half", "full");
 enum class AsterPunctuation { Japanese, Western, CommaWestern, PeriodWestern };
 FCITX_CONFIG_ENUM_NAME(AsterPunctuation, "、。", "，．", "，。", "、．");
 
@@ -206,6 +208,10 @@ FCITX_CONFIGURATION(
         this, "UseGpu", "Run the model on the GPU (if llama.cpp was built for one)", false};
     fcitx::Option<AsterPunctuation> punctuation{this, "Punctuation", "Punctuation",
                                                 AsterPunctuation::Japanese};
+    fcitx::Option<AsterAlnumWidth> alnumWidth{
+        this, "AlnumWidth", "Width of digits and letters in conversions", AsterAlnumWidth::Keep};
+    fcitx::Option<bool> spaceAroundAlnum{
+        this, "SpaceAroundAlnum", "Put a space between Japanese and digits or letters", false};
     fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",
                                          "Type ! ? ~ half-width (not ！？〜)", false};
     fcitx::Option<std::string> offApps{

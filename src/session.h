@@ -62,6 +62,10 @@ struct SessionConfig {
     // and what is learned keep 、。.
     char32_t comma = U'、';
     char32_t period = U'。';
+    // Digits and Latin letters in conversions: as they are, or all alike.
+    enum class AlnumWidth { Keep, Half, Full };
+    AlnumWidth alnumWidth = AlnumWidth::Keep;
+    bool spaceAroundAlnum = false;       // 日本語とLinux → 日本語と Linux
     bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
     Keymap keymap;                       // which key does what while composing
 };
@@ -69,6 +73,8 @@ struct SessionConfig {
 // Sets config.comma and config.period from a setting (、。, ，．, ，。 or 、．):
 // false if it is none of them.
 bool parsePunctuation(std::string_view value, SessionConfig &config);
+// "keep", "half" or "full"; anything else is "keep".
+SessionConfig::AlnumWidth parseAlnumWidth(std::string_view value);
 
 // What the input method shows: the composition and the candidate list.
 struct SessionView {
@@ -336,6 +342,10 @@ private:
     std::string shown(const std::string &candidate) const;
     std::string shown(const std::string &candidate, const std::u32string &reading) const;
     std::string shownLive(const std::string &live) const;
+    // `right` after `left`, with a space between if the settings want one.
+    std::string joined(const std::string &left, const std::string &right) const;
+    // `text` as it goes into the application, after what is there.
+    std::string afterCaret(const std::string &text);
     // Keeps two candidates from looking the same (！ as !, and !).
     void distinguishCandidates();
     std::string unstyled(const std::string &text) const;

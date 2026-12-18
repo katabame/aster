@@ -517,6 +517,8 @@ void TextService::loadConfig() {
     config_.comma = U'、';
     config_.period = U'。';
     parsePunctuation(s.get("Punctuation"), config_);
+    config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
+    config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);
     config_.halfWidthSymbols = s.getBool("HalfWidthSymbols", false);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);

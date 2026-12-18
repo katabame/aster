@@ -50,6 +50,7 @@ enum class Kind {
     ColorScheme,
     Color, // "": as the scheme has it
     Punctuation,
+    AlnumWidth,
 };
 
 struct Field {
@@ -99,6 +100,8 @@ constexpr Field kFields[] = {
 
     {kMore, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
     {kMore, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
+    {kMore, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
+    {kMore, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
 
     {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 
@@ -131,6 +134,10 @@ constexpr const wchar_t *kSchemeNames[] = {L"Windows に合わせる", L"ライ�
 
 // In the order of the list (、。 first: the default).
 constexpr const char *kPunctuations[] = {"、。", "，．", "，。", "、．"};
+
+// In the order of the list.
+constexpr const char *kAlnumWidths[] = {"keep", "half", "full"};
+constexpr const wchar_t *kAlnumWidthNames[] = {L"変えない", L"半角にそろえる", L"全角にそろえる"};
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
 constexpr const wchar_t *kRomajiAzik = L"AZIK";
@@ -563,6 +570,16 @@ private:
                 top += 32;
                 break;
             }
+            case Kind::AlnumWidth: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 130, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + 140, top, 160, 160, id);
+                for (const wchar_t *name : kAlnumWidthNames) {
+                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+                }
+                top += 32;
+                break;
+            }
             case Kind::Color:
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
                 add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 200, top, 90, 24,
@@ -803,6 +820,17 @@ private:
                                                  }).scheme),
                              0);
                 break;
+            case Kind::AlnumWidth: {
+                const std::string now = settings.get(field.key, field.fallback);
+                const auto it = std::find_if(std::begin(kAlnumWidths), std::end(kAlnumWidths),
+                                             [&](const char *name) { return now == name; });
+                SendMessageW(control, CB_SETCURSEL,
+                             it == std::end(kAlnumWidths)
+                                 ? 0
+                                 : static_cast<WPARAM>(it - std::begin(kAlnumWidths)),
+                             0);
+                break;
+            }
             case Kind::Punctuation: {
                 const std::string now = settings.get(field.key, field.fallback);
                 const auto it = std::find_if(std::begin(kPunctuations), std::end(kPunctuations),
@@ -869,6 +897,10 @@ private:
             } else if (now == narrow(kRomajiAzik)) {
                 now = "azik";
             }
+            break;
+        case Kind::AlnumWidth:
+            now = kAlnumWidths[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
+                                                   std::size(kAlnumWidths) - 1)];
             break;
         case Kind::Punctuation:
             now = kPunctuations[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,

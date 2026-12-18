@@ -213,6 +213,67 @@ std::string candidateTexts(const aster::SessionView &view) {
     return out;
 }
 
+void alnumTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    using W = aster::SessionConfig::AlnumWidth;
+    Key ctrlBackSpace = Key::special(S::BackSpace);
+    ctrlBackSpace.ctrl = true;
+    // Converts the keys; what is shown, and what Enter commits.
+    auto convert = [&](W width, bool space, const std::string &keys,
+                      std::vector<std::string> candidates, const std::string &before = "",
+                      bool secret = false) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.alnumWidth = width;
+        config.spaceAroundAlnum = space;
+        FakeBackend backend;
+        struct Host : FakeHost {
+            std::optional<std::string> surroundingText() override { return committed; }
+        } host;
+        host.tells = true;
+        host.committed = before;
+        host.isSensitive = secret;
+        aster::Session session(backend, host, config);
+        typeKeys(session, keys);
+        if (candidates.empty()) {
+            const std::string typed = host.view.preeditText();
+            session.processKey(Key::special(S::Return));
+            return typed + "|" + host.committed;
+        }
+        session.processKey(Key::special(S::Henkan));
+        const std::string learned = candidates[0];
+        auto result = resultFor(backend.submitted.back(), std::move(candidates));
+        session.onResult(result);
+        const std::string converted = host.view.preeditText();
+        session.processKey(Key::special(S::Return));
+        std::string out = converted + "|" + host.committed;
+        if (!secret && (backend.recorded.empty() || backend.recorded[0].second != learned)) {
+            out += " learned otherwise";
+        }
+        session.processKey(ctrlBackSpace);
+        if (!secret && host.committed != before) {
+            out += " not taken back: " + host.committed;
+        }
+        return out;
+    };
+    expect("alnum-keep", convert(W::Keep, false, "a", {"２０２６年のLinux"}),
+           "２０２６年のLinux|２０２６年のLinux");
+    expect("alnum-half", convert(W::Half, false, "a", {"２０２６年のＬｉｎｕｘ"}),
+           "2026年のLinux|2026年のLinux");
+    expect("alnum-full", convert(W::Full, false, "a", {"2026年のLinux"}),
+           "２０２６年のＬｉｎｕｘ|２０２６年のＬｉｎｕｘ");
+    expect("alnum-typed-word", convert(W::Full, false, "Mp3", {}), "Mp3|Mp3");
+    expect("alnum-typed-digits", convert(W::Full, false, "12", {}), "１２|１２");
+    expect("alnum-space", convert(W::Half, true, "a", {"第３回のLinux入門"}),
+           "第 3 回の Linux 入門|第 3 回の Linux 入門");
+    expect("alnum-space-before", convert(W::Keep, true, "a", {"日本"}, "Linux"),
+           "日本|Linux 日本");
+    expect("alnum-space-there", convert(W::Keep, true, "a", {"日本"}, "Linux "),
+           "日本|Linux 日本");
+    expect("alnum-secret", convert(W::Full, true, "a", {"第3回"}, "", true), "第3回|第3回");
+}
+
 void kanjiPartsTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -4972,6 +5033,7 @@ int main() {
     sessionTests();
     translationTests();
     kanjiPartsTests();
+    alnumTests();
     chordTests();
     liveConversionTests();
     discordTests();

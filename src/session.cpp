@@ -81,6 +81,31 @@ bool parsePunctuation(std::string_view value, SessionConfig &config) {
     return true;
 }
 
+SessionConfig::AlnumWidth parseAlnumWidth(std::string_view value) {
+    return value == "half"   ? SessionConfig::AlnumWidth::Half
+           : value == "full" ? SessionConfig::AlnumWidth::Full
+                             : SessionConfig::AlnumWidth::Keep;
+}
+
+namespace {
+
+bool isAsciiDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
+bool isAsciiLetter(char32_t c) { return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z'); }
+bool isWideAlnum(char32_t c) {
+    return (c >= U'０' && c <= U'９') || (c >= U'ａ' && c <= U'ｚ') || (c >= U'Ａ' && c <= U'Ｚ');
+}
+bool isAlnum(char32_t c) { return isAsciiDigit(c) || isAsciiLetter(c) || isWideAlnum(c); }
+bool isJapaneseLetter(char32_t c) {
+    return (c >= U'ぁ' && c <= U'ゖ') || (c >= U'ァ' && c <= U'ヺ') || c == U'ー' || c == U'々' ||
+           c == U'〆' || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0x20000 && c <= 0x3FFFF);
+}
+bool wantSpace(char32_t left, char32_t right) {
+    return (isAlnum(left) && isJapaneseLetter(right)) || (isJapaneseLetter(left) && isAlnum(right));
+}
+
+} // namespace
+
 bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
         return true; // everything goes to the input method while composing
@@ -1887,7 +1912,7 @@ void Session::commitSegments() {
     bool computed = false, phrase = false;
     for (const auto &segment : segments_) {
         text += segment.text;
-        display += segment.shown;
+        display = joined(display, segment.shown);
         computed = computed || segment.computed;
         phrase = phrase || templates_.count(segment.text) > 0;
     }
@@ -1909,6 +1934,7 @@ void Session::commitSegments() {
             record(toU8(composer_.kana()), text, known);
         }
     }
+    display = afterCaret(display);
     auto undo = undoFor(text, display);
     if (undo) {
         undo->computed = computed;
@@ -2138,7 +2164,7 @@ void Session::selectCandidate(int index) {
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         learn(composer_.kana().size(), text); // as when chosen with Tab
-        const std::string display = shown(text);
+        const std::string display = afterCaret(shown(text));
         auto undo = undoFor(text, display);
         if (undo) {
             undo->predicted = true;
@@ -2176,7 +2202,7 @@ void Session::commitSelected(bool continueRest) {
         return;
     }
     const std::string text = candidates_[selected_];
-    const std::string display = shown(text);
+    const std::string display = afterCaret(shown(text));
     const size_t length = convLength_;
     keyShiftTyped_.clear();
     reconverted_.clear(); // part of it is committed
@@ -2432,7 +2458,7 @@ void Session::commitAll() {
         learn(convLength_, candidates_[selected_]);
         const std::string rest = toU8(composer_.kana().substr(convLength_));
         text = candidates_[selected_] + rest;
-        display = shown(candidates_[selected_]) + styled(rest);
+        display = joined(shown(candidates_[selected_]), styled(rest));
     } else if (const std::string live = liveConverted(); !live.empty()) {
         learn(liveTextKana_.size(), liveText_);
         composer_.flush();
@@ -2443,6 +2469,7 @@ void Session::commitAll() {
         display = styled(text);
         converted = false;
     }
+    display = afterCaret(display);
     auto undo = undoFor(text, display);
     clear();
     if (!text.empty()) {
@@ -2463,11 +2490,43 @@ void Session::commitText(const std::string &text, bool converted) {
     }
 }
 
+std::string Session::joined(const std::string &left, const std::string &right) const {
+    if (config_.spaceAroundAlnum && !left.empty() && !right.empty() && !host_.sensitive() &&
+        wantSpace(toU32(left).back(), toU32(right).front())) {
+        return left + " " + right;
+    }
+    return left + right;
+}
+
+std::string Session::afterCaret(const std::string &text) {
+    if (!config_.spaceAroundAlnum || text.empty()) {
+        return text;
+    }
+    // (What was just committed may not be there yet.)
+    const std::string before =
+        committed_.shown.empty() ? host_.surroundingText().value_or("") : committed_.shown;
+    return before.empty() ? text : joined(before, text).substr(before.size());
+}
+
 std::string Session::styled(const std::string &text) const {
-    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols) {
+    const bool width = config_.alnumWidth != SessionConfig::AlnumWidth::Keep && !shortcodeMode_ &&
+                       !host_.sensitive();
+    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols && !width) {
         return text;
     }
     std::u32string out = toU32(text);
+    if (width) {
+        bool word = false; // in a word in Latin letters (Mp3), which stays as typed
+        for (char32_t &c : out) {
+            if (config_.alnumWidth == SessionConfig::AlnumWidth::Half) {
+                c = isWideAlnum(c) ? c - U'０' + U'0' : c;
+            } else if (isAsciiDigit(c)) {
+                c = word ? c : c - U'0' + U'０';
+            } else {
+                word = isAsciiLetter(c);
+            }
+        }
+    }
     for (char32_t &c : out) {
         if (c == U'、') {
             c = config_.comma;
@@ -2494,20 +2553,45 @@ std::string Session::shown(const std::string &candidate, const std::u32string &r
     if (mode_ == Mode::Conversion && (verbatim_.count(candidate) || distinct_.count(candidate))) {
         return candidate;
     }
+    if (mode_ == Mode::Conversion && computed_.count(candidate)) {
+        return candidate; // (in the width it is offered in)
+    }
     std::string out = styled(candidate);
     // (A learned emoticon comes as any other candidate. ！ typed as such is
     // punctuation, not the symbol for びっくりまーく.)
     if (out != candidate && candidate != toU8(reading) && host_.isSymbol(candidate)) {
         return candidate;
     }
-    return out;
+    if (host_.sensitive() || (!config_.spaceAroundAlnum &&
+                              config_.alnumWidth != SessionConfig::AlnumWidth::Full)) {
+        return out;
+    }
+    std::u32string text = toU32(out), result;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (config_.spaceAroundAlnum && i > 0 && wantSpace(text[i - 1], text[i])) {
+            result += U' ';
+        }
+        if (config_.alnumWidth == SessionConfig::AlnumWidth::Full && isAsciiLetter(text[i])) {
+            // The words that were typed as such stay.
+            size_t end = i;
+            while (end < text.size() && (isAsciiLetter(text[end]) || isAsciiDigit(text[end]))) {
+                ++end;
+            }
+            const std::u32string word = text.substr(i, end - i);
+            result += reading.find(word) != std::u32string::npos ? word : toFullWidthAscii(word);
+            i = end - 1;
+            continue;
+        }
+        result += text[i];
+    }
+    return toU8(result);
 }
 
 std::string Session::shownLive(const std::string &live) const {
     if (live.compare(0, liveText_.size(), liveText_) != 0) {
         return styled(live);
     }
-    return shown(liveText_, liveTextKana_) + styled(live.substr(liveText_.size()));
+    return joined(shown(liveText_, liveTextKana_), styled(live.substr(liveText_.size())));
 }
 
 void Session::distinguishCandidates() {
@@ -2531,6 +2615,11 @@ void Session::distinguishCandidates() {
 // A text as it would be stored: ，． back to 、。 (to look up its reading).
 std::string Session::unstyled(const std::string &text) const {
     std::u32string out = toU32(text);
+    for (size_t i = 1; config_.spaceAroundAlnum && i + 1 < out.size(); ++i) {
+        if (out[i] == U' ' && wantSpace(out[i - 1], out[i + 1])) {
+            out.erase(i, 1);
+        }
+    }
     for (char32_t &c : out) {
         if (c == config_.comma && c != U'。') {
             c = U'、';
@@ -2633,10 +2722,14 @@ void Session::updateUI() {
     view.pageSize = std::max(config_.pageSize, 1);
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         const std::string &cand = candidates_[selected_];
+        auto after = [&](const std::string &text) {
+            const std::string before = view.preeditText();
+            return joined(before, text).substr(before.size());
+        };
         for (size_t i = 0; i < segments_.size(); ++i) {
             const bool active = i == active_;
             view.preedit.push_back(
-                {active && pendingId_ == 0 ? shown(cand) : segments_[i].shown, active});
+                {after(active && pendingId_ == 0 ? shown(cand) : segments_[i].shown), active});
             if (active) {
                 view.cursor = view.preeditText().size();
             }
@@ -2645,7 +2738,7 @@ void Session::updateUI() {
             view.preedit.push_back({shown(cand), true});
             if (const std::string rest = toU8(composer_.kana().substr(convLength_));
                 !rest.empty()) {
-                view.preedit.push_back({styled(rest), false});
+                view.preedit.push_back({after(styled(rest)), false});
             }
             view.cursor = view.preedit.front().text.size();
         }
