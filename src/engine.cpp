@@ -135,7 +135,28 @@ fcitx::KeySym keypadSym(fcitx::KeySym sym) {
 
 // FcitxHost ----------------------------------------------------------------
 
+// (Some applications get the code rather than the symbol.)
+static const fcitx::Key kLeftKey(FcitxKey_Left, fcitx::KeyStates(), 113);
+static const fcitx::Key kRightKey(FcitxKey_Right, fcitx::KeyStates(), 114);
+
 void FcitxHost::commit(const std::string &text) { ic_->commitString(text); }
+
+void FcitxHost::commitAround(const std::string &left, const std::string &right) {
+    if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
+        ic_->commitStringWithCursor(left + right, toU32(left).size());
+        return;
+    }
+    ic_->commitString(left + right);
+    for (size_t i = 0; i < toU32(right).size(); ++i) {
+        ic_->forwardKey(kLeftKey, false);
+        ic_->forwardKey(kLeftKey, true);
+    }
+}
+
+void FcitxHost::moveRight() {
+    ic_->forwardKey(kRightKey, false);
+    ic_->forwardKey(kRightKey, true);
+}
 
 void FcitxHost::forwardKey(const Key &key) {
     const fcitx::Key fkey(static_cast<fcitx::KeySym>(key.native),
@@ -566,6 +587,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
     sessionConfig_.alnumWidth = parseAlnumWidth(AsterAlnumWidthToString(*config_.alnumWidth));
+    sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
     sessionConfig_.halfWidthSymbols = *config_.halfWidthSymbols;
     checkForUpdates_ = *config_.checkForUpdates;

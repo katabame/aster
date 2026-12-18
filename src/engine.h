@@ -210,6 +210,8 @@ FCITX_CONFIGURATION(
                                                 AsterPunctuation::Japanese};
     fcitx::Option<AsterAlnumWidth> alnumWidth{
         this, "AlnumWidth", "Width of digits and letters in conversions", AsterAlnumWidth::Keep};
+    fcitx::Option<bool> autoCloseBrackets{
+        this, "AutoCloseBrackets", "Close brackets (「 → 「」, with the cursor between them)", false};
     fcitx::Option<bool> spaceAroundAlnum{
         this, "SpaceAroundAlnum", "Put a space between Japanese and digits or letters", false};
     fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",
@@ -235,6 +237,8 @@ public:
 
     void commit(const std::string &text) override;
     void update(const SessionView &view) override;
+    void commitAround(const std::string &left, const std::string &right) override;
+    void moveRight() override;
     void forwardKey(const Key &key) override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;

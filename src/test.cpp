@@ -213,6 +213,44 @@ std::string candidateTexts(const aster::SessionView &view) {
     return out;
 }
 
+void bracketTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    struct Host : FakeHost {
+        void commitAround(const std::string &left, const std::string &right) override {
+            committed += left;
+            after = right + after;
+        }
+        void moveRight() override {
+            const auto text = aster::toU32(after);
+            committed += aster::toU8(text.substr(0, 1));
+            after = aster::toU8(text.substr(1));
+        }
+    };
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.autoCloseBrackets = true;
+    auto type = [&](const std::string &keys, bool secret = false) {
+        FakeBackend backend;
+        Host host;
+        host.isSensitive = secret;
+        aster::Session session(backend, host, config);
+        for (const char c : keys) {
+            session.processKey(c == '$' ? Key::special(S::Return) : Key::character(c));
+        }
+        return host.committed + "|" + host.after + "|" + host.view.preeditText();
+    };
+    expect("bracket-open", type("["), "「|」|");
+    expect("bracket-within", type("[a$"), "「あ|」|");
+    expect("bracket-over", type("[a$]"), "「あ」||");
+    expect("bracket-nested", type("[(a$)]"), "「(あ)」||");
+    expect("bracket-alone", type("]"), "||」");
+    expect("bracket-composing", type("a["), "||あ「");
+    expect("bracket-secret", type("[", true), "||「");
+    config.autoCloseBrackets = false;
+    expect("bracket-off", type("["), "||「");
+}
+
 void alnumTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -5034,6 +5072,7 @@ int main() {
     translationTests();
     kanjiPartsTests();
     alnumTests();
+    bracketTests();
     chordTests();
     liveConversionTests();
     discordTests();

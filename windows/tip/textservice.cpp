@@ -84,6 +84,18 @@ public:
         op.view = view;
         service_->ops_.push_back(std::move(op));
     }
+    void commitAround(const std::string &left, const std::string &right) override {
+        Op op;
+        op.commit = true;
+        op.text = left;
+        op.right = right;
+        service_->ops_.push_back(std::move(op));
+    }
+    void moveRight() override {
+        Op op;
+        op.moveRight = true;
+        service_->ops_.push_back(std::move(op));
+    }
     void forwardKey(const Key &key) override {
         // The key comes back through the key sink, where nothing is being
         // composed any more, and reaches the application.
@@ -518,6 +530,7 @@ void TextService::loadConfig() {
     config_.period = U'。';
     parsePunctuation(s.get("Punctuation"), config_);
     config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
+    config_.autoCloseBrackets = s.getBool("AutoCloseBrackets", false);
     config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);
     config_.halfWidthSymbols = s.getBool("HalfWidthSymbols", false);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
@@ -1118,7 +1131,9 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
             for (size_t at = 0; (at = text.find(L'\n', at)) != std::wstring::npos; at += 2) {
                 text.replace(at, 1, L"\r\n"); // line breaks of a phrase
             }
-            commitText(ec, context, text);
+            commitText(ec, context, text, widen(op.right));
+        } else if (op.moveRight) {
+            moveCaretRight(ec, context);
         } else {
             showComposition(ec, context, op.view);
             shownView_ = op.view;
@@ -1242,7 +1257,30 @@ void TextService::endComposition(TfEditCookie ec, ITfContext *context) {
     compositionContext_.reset();
 }
 
-void TextService::commitText(TfEditCookie ec, ITfContext *context, const std::wstring &text) {
+void TextService::moveCaretRight(TfEditCookie ec, ITfContext *context) {
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+        fetched != 1) {
+        return;
+    }
+    ComPtr<ITfRange> caret;
+    caret.attach(selection.range);
+    LONG moved = 0;
+    caret->Collapse(ec, TF_ANCHOR_END);
+    caret->ShiftEnd(ec, 1, &moved, nullptr);
+    caret->Collapse(ec, TF_ANCHOR_END);
+    TF_SELECTION to{};
+    to.range = caret.get();
+    to.style.ase = TF_AE_NONE;
+    to.style.fInterimChar = FALSE;
+    context->SetSelection(ec, 1, &to);
+}
+
+// `right` goes right of the caret.
+void TextService::commitText(TfEditCookie ec, ITfContext *context, const std::wstring &left,
+                             const std::wstring &right) {
+    const std::wstring text = left + right;
     if (!composition_ && !startComposition(ec, context)) {
         return;
     }
@@ -1255,6 +1293,10 @@ void TextService::commitText(TfEditCookie ec, ITfContext *context, const std::ws
     // Caret after the committed text.
     ComPtr<ITfRange> caret;
     if (SUCCEEDED(range->Clone(caret.put()))) {
+        if (!right.empty()) {
+            LONG moved = 0;
+            caret->ShiftEnd(ec, -static_cast<LONG>(right.size()), &moved, nullptr);
+        }
         caret->Collapse(ec, TF_ANCHOR_END);
         TF_SELECTION selection{};
         selection.range = caret.get();

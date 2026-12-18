@@ -401,10 +401,44 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::Reconvert && requestReading()) {
         return true;
     }
-    if (mode_ == Mode::Conversion) {
-        return handleConversionKey(key);
+    const bool handled =
+        mode_ == Mode::Conversion ? handleConversionKey(key) : handleInputKey(key);
+    if (config_.autoCloseBrackets && state != KeyState::Input) {
+        closeBracket();
     }
-    return handleInputKey(key);
+    return handled;
+}
+
+// A bracket typed with nothing before it goes into the application at once:
+// an opening one with its other half, and the latter over the one that is
+// there already.
+void Session::closeBracket() {
+    static constexpr std::pair<char32_t, char32_t> kPairs[] = {
+        {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
+        {U'(', U')'}}; // (as romaji input types them)
+    const std::u32string typed = composer_.kana();
+    if (mode_ != Mode::Input || pendingId_ != 0 || typed.size() != 1 || host_.sensitive()) {
+        return;
+    }
+    for (const auto &[open, close] : kPairs) {
+        if (typed[0] == open) {
+            clear();
+            updateUI();
+            const std::string left = toU8(typed);
+            host_.commitAround(left, toU8(std::u32string(1, close)));
+            history_ += typed;
+            return;
+        }
+        if (typed[0] == close) {
+            if (toU32(host_.textAfterCaret()).substr(0, 1) == typed) {
+                clear();
+                updateUI();
+                host_.moveRight();
+                history_ += typed;
+            }
+            return;
+        }
+    }
 }
 
 void Session::replayQueuedKeys() {

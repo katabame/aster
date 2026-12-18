@@ -79,7 +79,9 @@ private:
     struct Op {
         bool commit = false;
         bool erase = false; // delete `text` left of the caret
+        bool moveRight = false; // the caret, by a character
         std::string text;   // commit, erase
+        std::string right;  // commit: goes right of the caret
         SessionView view;  // update
     };
     enum class Toggle { None, Toggle, Open, Close };
@@ -114,7 +116,9 @@ private:
     bool startComposition(TfEditCookie ec, ITfContext *context);
     void endComposition(TfEditCookie ec, ITfContext *context);
     void clearAttributes(TfEditCookie ec, ITfContext *context, ITfRange *range);
-    void commitText(TfEditCookie ec, ITfContext *context, const std::wstring &text);
+    void commitText(TfEditCookie ec, ITfContext *context, const std::wstring &left,
+                    const std::wstring &right = {});
+    void moveCaretRight(TfEditCookie ec, ITfContext *context);
     void showComposition(TfEditCookie ec, ITfContext *context, const SessionView &view);
     void updateCandidateWindow(TfEditCookie ec, ITfContext *context);
     void readSurroundings(TfEditCookie ec, ITfContext *context);

@@ -544,6 +544,19 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: thumb shift", edit, L"みのばは", 5000);
 
+        // The caret is put between the brackets, and after them.
+        refocus("[Aster]\r\nAutoCloseBrackets=true\r\n");
+        typist.type("[");
+        check("settings: brackets", edit, L"「」", 5000);
+        typist.type("a");
+        typist.key(VK_RETURN);
+        check("settings: within brackets", edit, L"「あ」", 5000);
+        typist.type("]");
+        pump(200);
+        typist.type("i");
+        typist.key(VK_RETURN);
+        check("settings: after brackets", edit, L"「あ」い", 5000);
+
         // A phrase with a line break.
         refocus("[Aster]\r\n");
         typist.type("teikeibunn");

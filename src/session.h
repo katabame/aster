@@ -65,6 +65,7 @@ struct SessionConfig {
     // Digits and Latin letters in conversions: as they are, or all alike.
     enum class AlnumWidth { Keep, Half, Full };
     AlnumWidth alnumWidth = AlnumWidth::Keep;
+    bool autoCloseBrackets = false;      // 「 → 「」 with the caret between
     bool spaceAroundAlnum = false;       // 日本語とLinux → 日本語と Linux
     bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
     Keymap keymap;                       // which key does what while composing
@@ -109,6 +110,12 @@ public:
     virtual ~SessionHost() = default;
     // Inserts committed text into the application.
     virtual void commit(const std::string &text) = 0;
+    // Inserts both, and leaves the caret between them.
+    virtual void commitAround(const std::string &left, const std::string &right) {
+        commit(left + right);
+    }
+    // Moves the caret over the character right of it.
+    virtual void moveRight() {}
     // Shows the composition and the candidates.
     virtual void update(const SessionView &view) = 0;
     // Gives a key back to the application (a key that was queued while a
@@ -230,6 +237,7 @@ private:
     bool dispatchKey(const Key &key);
     bool isChordKey(const Key &key) const;
     void typeChord(const std::string &romaji);
+    void closeBracket();
     void replayQueuedKeys();
     void cancelPending();
     void requestPrediction();

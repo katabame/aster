@@ -558,6 +558,21 @@ void setup(TestRunner &t) {
         config.setValueByPath("HalfWidthSymbols", "False");
         aster->setConfig(config);
     }));
+    // Brackets are closed, and digits are written alike.
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("AutoCloseBrackets", "True");
+        config.setValueByPath("AlnumWidth", "full");
+        aster->setConfig(config);
+        expect("「」");
+        key(f, u, "bracketleft");
+        expect("１２");
+        typeString(f, u, "12");
+        key(f, u, "Return");
+        config.setValueByPath("AutoCloseBrackets", "False");
+        config.setValueByPath("AlnumWidth", "keep");
+        aster->setConfig(config);
+    }));
     // 28. Thumb-shift input: a kana alone, one with a thumb key after it, one
     //     before, and the thumb key alone (変換) converts.
     t.steps.push_back(step([=] {
