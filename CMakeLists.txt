@@ -125,6 +125,7 @@ add_library(aster-input STATIC
   src/discord.cpp
   src/userdictionary.cpp
   src/dictionaries.cpp
+  src/backup.cpp
   src/inflection.cpp
   src/computed.cpp
   src/reading.cpp

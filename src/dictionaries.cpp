@@ -3,6 +3,7 @@
 #include "apps.h"
 #include "utf8.h"
 
+#include <algorithm>
 #include <system_error>
 #include <utility>
 
@@ -71,6 +72,21 @@ std::set<std::string> listedDictionaries(std::string_view list) {
     return names;
 }
 
+std::vector<std::filesystem::path> dictionaryFiles(const std::string &userDictionary) {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator
+             it(pathFromUtf8(userDictionary).parent_path() / "dictionaries", ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code unknown;
+        if (it->is_regular_file(unknown) && isDictionaryFile(it->path())) {
+            files.push_back(it->path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
 void Dictionaries::setPath(const std::string &userDictionary) {
     if (path_ != userDictionary) {
         path_ = userDictionary;
@@ -116,18 +132,13 @@ void Dictionaries::refresh(std::vector<std::string> &errors) {
     }
     const auto path = pathFromUtf8(path_);
     bool changed = refreshFile(path, user_, errors);
-    std::set<std::filesystem::path> found;
-    std::error_code ec;
-    for (std::filesystem::directory_iterator it(path.parent_path() / "dictionaries", ec), end;
-         !ec && it != end; it.increment(ec)) {
-        std::error_code unknown;
-        if (it->is_regular_file(unknown) && isDictionaryFile(it->path())) {
-            found.insert(it->path());
-            changed = refreshFile(it->path(), files_[it->path()], errors) || changed;
-        }
+    const auto found = dictionaryFiles(path_);
+    for (const auto &file : found) {
+        changed = refreshFile(file, files_[file], errors) || changed;
     }
-    changed = std::erase_if(files_, [&](const auto &f) { return !found.count(f.first); }) > 0 ||
-              changed;
+    changed = std::erase_if(files_, [&](const auto &f) {
+                  return !std::binary_search(found.begin(), found.end(), f.first);
+              }) > 0 || changed;
     if (changed) {
         merged_.clear();
     }

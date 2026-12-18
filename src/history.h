@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <list>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -69,6 +70,9 @@ public:
     // most recent first (only reading and text before 0.12.0).
     bool load(const std::string &path);
     bool save(const std::string &path) const;
+    // The same as text.
+    std::string text() const;
+    static std::vector<Entry> parse(std::string_view text);
 
     // What was learned, in figures: for the settings window and aster-cli.
     struct Stats {

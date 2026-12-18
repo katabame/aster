@@ -19,6 +19,9 @@ std::set<std::string> dictionariesFor(std::string_view list, std::string_view pr
 // All that such a list names.
 std::set<std::string> listedDictionaries(std::string_view list);
 
+// The files of the dictionaries for a purpose, next to the user's, by name.
+std::vector<std::filesystem::path> dictionaryFiles(const std::string &userDictionary);
+
 // The user's dictionary and those for a purpose: the files of the folder
 // "dictionaries" next to it, each called by its name without the extension.
 // One that the list above names is used only in its programs, others always.

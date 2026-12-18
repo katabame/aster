@@ -19,6 +19,7 @@
 #include "meanings.h"
 #include "protocol.h"
 #include "notation.h"
+#include "backup.h"
 #include "segments.h"
 #include "session.h"
 #include "shortcodes.h"
@@ -1691,6 +1692,145 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void backupTests() {
+    namespace fs = std::filesystem;
+    namespace backup = aster::backup;
+    const auto dir = fs::temp_directory_path() / "aster-test-backup";
+    fs::remove_all(dir);
+    auto pathsOf = [&](const char *name, const char *system) {
+        const auto at = dir / name;
+        fs::create_directories(at / "dictionaries");
+        return backup::Paths{system, aster::toU8Path(at / "settings.ini"),
+                             aster::toU8Path(at / "user-dictionary.tsv"),
+                             aster::toU8Path(at / "history.tsv"), aster::toU8Path(at / "blocked.tsv")};
+    };
+    auto write = [](const fs::path &path, const std::string &text) {
+        std::ofstream(path, std::ios::binary) << text;
+    };
+    auto read = [](const fs::path &path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto file = aster::toU8Path(dir / "backup.txt");
+    const auto a = pathsOf("a", "linux"), b = pathsOf("b", "linux"), w = pathsOf("w", "windows");
+    write(dir / "a/settings.ini", "# ModelPath=\nModelPath=/a/m.gguf\nPageSize=5\nSyncFolder=/a/s\n"
+                                  "RomajiTable=/a/t.tsv\n\n[Keys/Convert]\n0=space\n");
+    write(dir / "a/user-dictionary.tsv", "# mine\nあすた\tAster\t名詞\tIME\nくも\t雲\t名詞\n");
+    write(dir / "a/dictionaries/programming.txt", "ぶんき\t分岐\t名詞\n");
+    write(dir / "a/dictionaries/医療.tsv", "# x\nぶんき\t分機\t名詞\n");
+    write(dir / "a/history.tsv", "きょう\t今日\t100\t3\t、\nはし\t橋\t50\t1\n");
+    write(dir / "a/blocked.tsv", "\t💩\nはし\t端\n");
+    aster::HistoryChanges pending; // not yet taken by the input method
+    pending.forgotten = {{"はし", "橋", 60}};
+    pending.leave(a.history);
+    expect("backup-save", std::to_string(static_cast<int>(backup::save(a, file))), "0");
+
+    write(dir / "b/settings.ini", "\xEF\xBB\xBFPageSize=9\nSyncFolder=/b/s\nUseGpu=True\n"
+                                  "RomajiTable=/b/t.tsv\n[Keys/Commit]\n0=Return\n");
+    write(dir / "b/user-dictionary.tsv", "くも\t蜘蛛\t名詞\nくも\t雲\t名詞\tb\n");
+    write(dir / "b/dictionaries/programming.txt", "へんすう\t変数\t名詞\n");
+    write(dir / "b/history.tsv", "きょう\t京\t200\t1\n");
+    auto snapshot = [&](const char *name) {
+        std::map<std::string, std::string> all;
+        for (const auto &entry : fs::recursive_directory_iterator(dir / name)) {
+            if (entry.is_regular_file()) {
+                all[aster::toU8Path(entry.path())] = read(entry.path());
+            }
+        }
+        return all;
+    };
+
+    // Whatever is wrong with it, nothing changes.
+    const auto before = snapshot("b");
+    const std::string good = read(dir / "backup.txt");
+    const auto broken = dir / "broken.txt";
+    auto restoreText = [&](const std::string &text) {
+        write(broken, text);
+        return static_cast<int>(backup::restore(b, aster::toU8Path(broken)));
+    };
+    size_t accepted = 0;
+    for (size_t length = 0; length < good.size(); length += length < 200 ? 1 : 7) {
+        accepted += restoreText(good.substr(0, length)) == 0;
+        std::string changed = good;
+        changed[length] = static_cast<char>(changed[length] ^ 1);
+        accepted += restoreText(changed) == 0;
+    }
+    expect("backup-broken", std::to_string(accepted), "0");
+    expect("backup-longer", std::to_string(restoreText(good + "\n")), "2");
+    expect("backup-not-one", std::to_string(restoreText("きょう\t今日\n")), "2");
+    expect("backup-newer", std::to_string(restoreText("Aster backup 2\nx\n")), "3");
+    expect("backup-missing",
+           std::to_string(static_cast<int>(backup::restore(b, aster::toU8Path(dir / "none")))), "1");
+    // (A checksum that fits, of a file made by hand.)
+    auto made = [](const std::string &kind, const std::string &name, const std::string &contents) {
+        std::string text = "Aster backup 1\nfile\t" + kind + "\t" + name + "\t" +
+                           std::to_string(contents.size()) + "\n" + contents + "\n";
+        uint64_t hash = 0xcbf29ce484222325;
+        for (const char c : text) {
+            hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001b3;
+        }
+        std::ostringstream hex;
+        hex << std::hex << hash;
+        return text + "end\t" + hex.str() + "\n";
+    };
+    std::string names;
+    for (const char *name : {"../user-dictionary.tsv", "a/b.tsv", "c:\\x.tsv", "..", "", ".x", "NUL.txt",
+                             "com1", "x.", "a:b"}) {
+        names += std::to_string(restoreText(made("dictionary", name, "あ\t亜\n")));
+    }
+    expect("backup-names", names, "2222222222");
+    expect("backup-encoding", std::to_string(restoreText(made("history", "", "\x82\xa0\t\x82\n"))), "2");
+    expect("backup-unknown-kind", std::to_string(restoreText(made("later", "x", "y"))), "0");
+    expect("backup-untouched", snapshot("b") == before ? "y" : "n", "y");
+    // What is there cannot be read: not overwritten.
+    write(dir / "b/user-dictionary.tsv", "\x82\xa0\t\x82\xa0\n");
+    expect("backup-unreadable", std::to_string(static_cast<int>(backup::restore(b, file))), "1");
+    expect("backup-unreadable-settings", read(dir / "b/settings.ini"),
+           before.at(aster::toU8Path(dir / "b" / "settings.ini")));
+    write(dir / "b/user-dictionary.tsv", "くも\t蜘蛛\t名詞\nくも\t雲\t名詞\tb\n");
+
+    backup::Restored done;
+    expect("backup-restore", std::to_string(static_cast<int>(backup::restore(b, file, &done))), "0");
+    expect("backup-counts",
+           std::to_string(done.words) + std::to_string(done.dictionaries) +
+               std::to_string(done.learned) + std::to_string(done.blocked) +
+               (done.settings ? "y" : "n") + (done.otherSettings ? "y" : "n"),
+           "1212yn");
+    expect("backup-settings", read(dir / "b/settings.ini"),
+           "SyncFolder=/b/s\nUseGpu=True\nRomajiTable=/b/t.tsv\n# ModelPath=\nPageSize=5\n\n"
+           "[Keys/Convert]\n0=space\n");
+    expect("backup-settings-kept", read(dir / "b/settings.ini.bak"),
+           before.at(aster::toU8Path(dir / "b" / "settings.ini")));
+    expect("backup-words", read(dir / "b/user-dictionary.tsv"),
+           "くも\t蜘蛛\t名詞\nくも\t雲\t名詞\tb\nあすた\tAster\t名詞\tIME\n");
+    expect("backup-dictionaries",
+           read(dir / "b/dictionaries/programming.txt") + read(dir / "b/dictionaries" / u8"医療.tsv"),
+           "へんすう\t変数\t名詞\nぶんき\t分岐\t名詞\n# x\nぶんき\t分機\t名詞\n");
+    {
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(b.history);
+        backend.preload();
+    }
+    expect("backup-history", read(dir / "b/history.tsv"),
+           "きょう\t京\t200\t1\nきょう\t今日\t100\t3\t、\n");
+    // Again: nothing more.
+    backup::restore(b, file, &done);
+    expect("backup-again",
+           std::to_string(done.words) + std::to_string(done.dictionaries) +
+               std::to_string(done.blocked), "000");
+
+    // Another system: not its settings.
+    write(dir / "w/settings.ini", "[Aster]\r\nPageSize=3\r\n");
+    expect("backup-other-system", std::to_string(static_cast<int>(backup::restore(w, file, &done))), "0");
+    expect("backup-other-settings", read(dir / "w/settings.ini") + (done.otherSettings ? "y" : "n"),
+           "[Aster]\r\nPageSize=3\r\ny");
+    expect("backup-other-words", read(dir / "w/user-dictionary.tsv"),
+           "あすた\tAster\t名詞\tIME\nくも\t雲\t名詞\n");
+    expect("backup-settings-azik", backup::settingsFor("RomajiTable=azik\n", "RomajiTable=C:\\t.tsv\n"),
+           "RomajiTable=azik\n");
+    fs::remove_all(dir);
+}
+
 static void notationDataTests() {
     aster::Notation notation;
     expect("notation-data", notation.load(ASTER_SOURCE_DIR "/data/notation.tsv") ? "y" : "n", "y");
@@ -4880,6 +5020,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    backupTests();
     notationDataTests();
     segmentTests();
     historyChangesTests();

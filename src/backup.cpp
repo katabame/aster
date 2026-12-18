@@ -1,0 +1,378 @@
+#include "backup.h"
+
+#include "blocklist.h"
+#include "dictionaries.h"
+#include "history.h"
+#include "userdictionary.h"
+#include "utf8.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace aster::backup {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr std::string_view kName = "Aster backup ";
+constexpr std::string_view kVersion = "1";
+
+struct File {
+    std::string kind;
+    std::string name;
+    std::string contents;
+};
+
+// nullopt: cannot be read. A file that is not there is empty.
+std::optional<std::string> read(const fs::path &path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+        return ec ? std::nullopt : std::optional<std::string>("");
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in || fs::is_directory(path, ec)) {
+        return std::nullopt;
+    }
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return in.bad() ? std::nullopt : std::optional<std::string>(std::move(text));
+}
+
+// `secret`: only for the user to read.
+bool write(const fs::path &path, const std::string &text, bool secret = false) {
+    const fs::path target = linkTarget(path);
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    fs::path tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
+        if (secret) {
+            fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, ec);
+        }
+        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())) ||
+            !out.flush()) {
+            out.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    if (!replaceFile(tmp, target)) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+// FNV-1a: to notice a file that was cut off or changed on its way.
+std::string checksum(std::string_view text) {
+    uint64_t hash = 0xcbf29ce484222325;
+    for (const char c : text) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001b3;
+    }
+    char digits[16];
+    const auto [end, error] = std::to_chars(digits, digits + sizeof(digits), hash, 16);
+    return std::string(digits, end);
+}
+
+// The name of a file for a dictionary, on every system, and nothing else: no
+// path to somewhere else.
+bool isPlainName(const std::string &name) {
+    if (name.empty() || name.size() > 200 || name.front() == '.' || name.back() == '.' ||
+        name.back() == ' ' || checkUtf8(name) != Utf8State::Valid ||
+        std::any_of(name.begin(), name.end(), [](char c) {
+            return static_cast<unsigned char>(c) < 0x20 ||
+                   std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos;
+        })) {
+        return false;
+    }
+    std::string stem = name.substr(0, name.find('.'));
+    while (!stem.empty() && stem.back() == ' ') {
+        stem.pop_back();
+    }
+    std::transform(stem.begin(), stem.end(), stem.begin(),
+                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") {
+        return false; // devices on Windows
+    }
+    return !(stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) &&
+             stem[3] >= '0' && stem[3] <= '9');
+}
+
+Error parse(std::string_view text, std::vector<File> &files) {
+    const std::string_view all = text;
+    auto line = [&text]() -> std::optional<std::string_view> {
+        const size_t end = text.find('\n');
+        if (end == std::string_view::npos) {
+            return std::nullopt;
+        }
+        const std::string_view out = text.substr(0, end);
+        text.remove_prefix(end + 1);
+        return out;
+    };
+    const auto first = line();
+    if (!first || first->substr(0, kName.size()) != kName) {
+        return Error::Damaged;
+    }
+    if (first->substr(kName.size()) != kVersion) {
+        return Error::Newer;
+    }
+    while (true) {
+        const size_t before = all.size() - text.size();
+        const auto header = line();
+        if (!header) {
+            return Error::Damaged;
+        }
+        std::vector<std::string_view> fields;
+        for (std::string_view rest = *header;;) {
+            const size_t tab = rest.find('\t');
+            fields.push_back(rest.substr(0, tab));
+            if (tab == std::string_view::npos) {
+                break;
+            }
+            rest.remove_prefix(tab + 1);
+        }
+        if (fields[0] == "end") {
+            return fields.size() == 2 && text.empty() &&
+                           fields[1] == checksum(all.substr(0, before))
+                       ? Error::None
+                       : Error::Damaged;
+        }
+        size_t size = 0;
+        if (fields.size() != 4 || fields[0] != "file") {
+            return Error::Damaged;
+        }
+        const char *end = fields[3].data() + fields[3].size();
+        if (const auto [at, error] = std::from_chars(fields[3].data(), end, size);
+            error != std::errc() || at != end || size >= text.size() || text[size] != '\n') {
+            return Error::Damaged;
+        }
+        files.push_back({std::string(fields[1]), std::string(fields[2]),
+                         std::string(text.substr(0, size))});
+        text.remove_prefix(size + 1);
+    }
+}
+
+// Settings that are only for one computer.
+bool isLocal(std::string_view key, std::string_view value) {
+    if (key == "RomajiTable") { // a file of this computer
+        return value.find_first_of("./\\") != std::string_view::npos;
+    }
+    for (const std::string_view local : {"ModelPath", "DictionaryPath", "ExtrasPath", "SyncFolder",
+                                         "Threads", "UseGpu"}) {
+        if (key == local) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string_view trim(std::string_view s) {
+    const size_t first = s.find_first_not_of(" \t\r");
+    return first == std::string_view::npos
+               ? std::string_view()
+               : s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+}
+
+// Splits the lines of a settings file into those only for one computer and
+// the others; `keys` gets the settings of the latter.
+void splitSettings(std::string_view text, std::string &local, std::string &others,
+                   std::set<std::string> &keys) {
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") {
+        text.remove_prefix(3);
+    }
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        const std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        const std::string_view content = trim(line);
+        const size_t equals = content.find('=');
+        const bool setting = equals != std::string_view::npos && content[0] != '#' &&
+                             content[0] != ';' && content[0] != '[';
+        const std::string_view key = setting ? trim(content.substr(0, equals)) : std::string_view();
+        const bool isLocalLine = setting && isLocal(key, trim(content.substr(equals + 1)));
+        std::string &out = isLocalLine ? local : others;
+        out += line;
+        out += '\n';
+        if (setting && !isLocalLine) {
+            keys.insert(std::string(key));
+        }
+    }
+}
+
+// All that was learned, with the changes the input method has yet to take.
+std::string historyText(const std::string &path) {
+    UserHistory history;
+    history.load(path);
+    HistoryChanges::find(path).apply(history);
+    return history.text();
+}
+
+} // namespace
+
+std::string settingsFor(std::string_view backup, std::string_view current) {
+    std::string local, others, unused, ignored;
+    std::set<std::string> keys, currentKeys;
+    splitSettings(backup, unused, others, keys);
+    splitSettings(current, local, ignored, currentKeys);
+    // (Both systems read settings before the first section as those of Aster.)
+    std::string out;
+    for (std::string_view rest = local; !rest.empty();) {
+        const size_t end = rest.find('\n') + 1;
+        const std::string_view line = rest.substr(0, end);
+        rest.remove_prefix(end);
+        if (!keys.count(std::string(trim(line.substr(0, line.find('=')))))) {
+            out += line;
+        }
+    }
+    return out + others;
+}
+
+Error save(const Paths &paths, const std::string &file) {
+    std::vector<File> files;
+    const auto settings = read(pathFromUtf8(paths.settings));
+    const auto words = read(pathFromUtf8(paths.userDictionary));
+    const auto blocked = read(pathFromUtf8(paths.blocked));
+    if (!settings || !words || !blocked) {
+        return Error::CannotRead;
+    }
+    std::string local, others;
+    std::set<std::string> keys;
+    splitSettings(*settings, local, others, keys);
+    files.push_back({"settings", paths.system, others});
+    files.push_back({"words", "", *words});
+    for (const auto &path : dictionaryFiles(paths.userDictionary)) {
+        const std::string name = toU8Path(path.filename());
+        auto contents = read(path);
+        if (!contents) {
+            return Error::CannotRead;
+        }
+        if (UserDictionary check; isPlainName(name) && check.assign(*contents)) {
+            files.push_back({"dictionary", name, std::move(*contents)});
+        } // (else Aster does not use it either)
+    }
+    files.push_back({"history", "", historyText(paths.history)});
+    files.push_back({"blocked", "", *blocked});
+    std::string text = std::string(kName) + std::string(kVersion) + '\n';
+    for (const auto &f : files) {
+        text += "file\t" + f.kind + '\t' + f.name + '\t' + std::to_string(f.contents.size()) + '\n' +
+                f.contents + '\n';
+    }
+    text += "end\t" + checksum(text) + '\n';
+    return write(pathFromUtf8(file), text, true) ? Error::None : Error::CannotWrite;
+}
+
+Error restore(const Paths &paths, const std::string &file, Restored *restored) {
+    Restored done;
+    std::error_code ec;
+    if (!fs::exists(pathFromUtf8(file), ec)) {
+        return Error::CannotRead;
+    }
+    const auto text = read(pathFromUtf8(file));
+    if (!text) {
+        return Error::CannotRead;
+    }
+    std::vector<File> files;
+    if (const Error error = parse(*text, files); error != Error::None) {
+        return error;
+    }
+    // Everything is read before anything is written.
+    std::vector<UserWord> words;
+    std::vector<std::pair<std::string, UserDictionary>> dictionaries; // by file name
+    std::vector<const File *> dictionarySources;
+    std::set<BlockList::Entry> blocked;
+    HistoryChanges changes;
+    std::optional<std::string> settings;
+    for (const auto &f : files) {
+        if (f.kind == "words" || f.kind == "dictionary") {
+            UserDictionary dictionary;
+            if (!dictionary.assign(f.contents) || (f.kind == "dictionary" && !isPlainName(f.name))) {
+                return Error::Damaged;
+            }
+            if (f.kind == "words") {
+                words = dictionary.words();
+            } else {
+                dictionaries.emplace_back(f.name, std::move(dictionary));
+                dictionarySources.push_back(&f);
+            }
+            continue;
+        }
+        if (f.kind != "settings" && f.kind != "history" && f.kind != "blocked") {
+            continue; // of a later version
+        }
+        if (checkUtf8(f.contents) != Utf8State::Valid) {
+            return Error::Damaged;
+        }
+        if (f.kind == "history") {
+            changes.learned = UserHistory::parse(f.contents);
+        } else if (f.kind == "blocked") {
+            BlockList list;
+            list.assign(f.contents);
+            blocked = list.entries();
+        } else if (f.name == paths.system) {
+            settings = f.contents;
+        } else {
+            done.otherSettings = true;
+        }
+    }
+    const auto current = read(pathFromUtf8(paths.settings));
+    BlockList list;
+    list.setPath(paths.blocked);
+    {
+        // What is there must be readable, too: it is added to.
+        UserDictionary existing;
+        const auto there = read(pathFromUtf8(paths.userDictionary));
+        if (!current || !there || !existing.assign(*there) || !list.refresh()) {
+            return Error::CannotRead;
+        }
+    }
+
+    bool written = true;
+    if (settings) {
+        const std::string now = settingsFor(*settings, *current);
+        if (now != *current) {
+            written = (current->empty() || write(pathFromUtf8(paths.settings + ".bak"), *current)) &&
+                      write(pathFromUtf8(paths.settings), now);
+        }
+        done.settings = written;
+    }
+    const int added = addUserWords(paths.userDictionary, words);
+    written = written && added >= 0;
+    done.words = std::max(added, 0);
+    const fs::path folder = pathFromUtf8(paths.userDictionary).parent_path() / "dictionaries";
+    for (size_t i = 0; i < dictionaries.size(); ++i) {
+        const fs::path path = folder / pathFromUtf8(dictionaries[i].first);
+        bool changed = false;
+        if (!fs::exists(path, ec)) {
+            changed = write(path, dictionarySources[i]->contents); // (with its comments)
+            written = written && changed;
+        } else {
+            const int more = addUserWords(toU8Path(path), dictionaries[i].second.words());
+            written = written && more >= 0;
+            changed = more > 0;
+        }
+        done.dictionaries += changed;
+    }
+    if (!changes.learned.empty()) {
+        const bool left = changes.leave(paths.history);
+        written = written && left;
+        done.learned = left ? static_cast<int>(changes.learned.size()) : 0;
+    }
+    const size_t before = list.entries().size();
+    written = list.change(blocked, {}) && written;
+    done.blocked = static_cast<int>(list.entries().size() - before);
+    if (restored) {
+        *restored = done;
+    }
+    return written ? Error::None : Error::CannotWrite;
+}
+
+} // namespace aster::backup

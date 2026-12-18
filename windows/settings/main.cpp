@@ -3,6 +3,7 @@
 // Writes config.ini and the user's dictionary. The text service reads
 // config.ini again when it gets the focus; the server when told to.
 
+#include "backup.h"
 #include "blocklist.h"
 #include "colors.h"
 #include "common.h"
@@ -662,8 +663,16 @@ private:
         // Other.
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
+        add(kOther, L"STATIC",
+            L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を 1 つの"
+            L"ファイルにします。暗号化しないので、入力した語句が読める人に渡さないでください。",
+            0, kLeft, y[kOther] + 58, kInner, 40, -1);
+        add(kOther, L"BUTTON", L"ファイルに保存...", WS_TABSTOP, kLeft, y[kOther] + 102, 180, 28,
+            kIdBackup);
+        add(kOther, L"BUTTON", L"ファイルから戻す...", WS_TABSTOP, kLeft + 190, y[kOther] + 102,
+            180, 28, kIdRestore);
         add(kOther, L"STATIC", L"Aster " + widen(update::currentVersion()), 0, kLeft,
-            y[kOther] + 56, kInner, 20, -1);
+            y[kOther] + 146, kInner, 20, -1);
 
         add(-1, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, kWidth - 304, kHeight - 40, 92, 28,
             IDOK);
@@ -1377,6 +1386,89 @@ private:
         showHistory();
     }
 
+    // Backup ----------------------------------------------------------------------
+
+    static backup::Paths backupPaths() {
+        return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
+                narrow(historyPath()), narrow(blockedPath())};
+    }
+
+    void tell(const std::wstring &text, UINT icon) {
+        MessageBoxW(hwnd_, text.c_str(), L"Aster の設定", MB_OK | icon);
+    }
+
+    void backUp() {
+        wchar_t path[MAX_PATH] = L"aster-backup.txt";
+        OPENFILENAMEW file{};
+        file.lStructSize = sizeof(file);
+        file.hwndOwner = hwnd_;
+        file.lpstrFilter = L"テキスト (*.txt)\0*.txt\0すべてのファイル\0*.*\0";
+        file.lpstrFile = path;
+        file.nMaxFile = MAX_PATH;
+        file.lpstrTitle = L"バックアップの保存先";
+        file.lpstrDefExt = L"txt";
+        file.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+        if (!GetSaveFileNameW(&file)) {
+            return;
+        }
+        switch (backup::save(backupPaths(), narrow(path))) {
+        case backup::Error::None: tell(L"バックアップを保存しました。", MB_ICONINFORMATION); break;
+        case backup::Error::CannotWrite:
+            tell(L"ファイルに書き込めません。", MB_ICONERROR);
+            break;
+        default: tell(L"Aster の設定か辞書のファイルを読み込めません。", MB_ICONERROR); break;
+        }
+    }
+
+    void restoreBackup() {
+        const std::wstring path = chooseFile(L"戻すバックアップ");
+        if (path.empty() ||
+            MessageBoxW(hwnd_,
+                        L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
+                        L"設定は、この画面で変更中のものも含めて、バックアップのものに置き換えます"
+                        L"（直前の設定は config.ini.bak に残ります）。\n\nバックアップから戻しますか？",
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+            return;
+        }
+        backup::Restored done;
+        const auto error = backup::restore(backupPaths(), narrow(path), &done);
+        if (error == backup::Error::None || error == backup::Error::CannotWrite) {
+            tellServer(protocol::Type::Preload);
+            if (done.settings) {
+                load();
+            }
+            loadWords();
+            loadBlocked();
+            showHistory();
+        }
+        switch (error) {
+        case backup::Error::None:
+            tell(L"バックアップから戻しました。\n加えたもの: ユーザー辞書 " +
+                     std::to_wstring(done.words) + L" 語、用途別の辞書 " +
+                     std::to_wstring(done.dictionaries) + L" 個、候補に出さない語 " +
+                     std::to_wstring(done.blocked) + L" 語。学習した候補 " +
+                     std::to_wstring(done.learned) + L" 件を、今あるものと合わせました。" +
+                     (done.otherSettings ? L"\n設定は、ほかの OS のものなので使いませんでした。" : L""),
+                 MB_ICONINFORMATION);
+            break;
+        case backup::Error::CannotRead:
+            tell(L"バックアップか、Aster の設定か辞書のファイルを読み込めません。何も変えていません。",
+                 MB_ICONERROR);
+            break;
+        case backup::Error::Damaged:
+            tell(L"ファイルが壊れているか、Aster のバックアップではありません。何も変えていません。",
+                 MB_ICONERROR);
+            break;
+        case backup::Error::Newer:
+            tell(L"新しい版の Aster のバックアップです。Aster を更新してください。何も変えていません。",
+                 MB_ICONERROR);
+            break;
+        case backup::Error::CannotWrite:
+            tell(L"一部のファイルに書き込めませんでした。", MB_ICONERROR);
+            break;
+        }
+    }
+
     void clearHistory() {
         const bool shared = !Settings::load().get("SyncFolder").empty();
         if (MessageBoxW(hwnd_,
@@ -1485,6 +1577,8 @@ private:
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
+        case kIdBackup: backUp(); break;
+        case kIdRestore: restoreBackup(); break;
         case kIdNotationForm:
             if (code == CBN_SELCHANGE) {
                 chooseNotation();

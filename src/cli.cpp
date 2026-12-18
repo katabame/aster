@@ -1,4 +1,5 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
+#include "backup.h"
 #include "blocklist.h"
 #include "composer.h"
 #include "history.h"
@@ -162,6 +163,57 @@ int forgetText(const std::string &reading, const std::string &text) {
     return 0;
 }
 
+aster::backup::Paths backupPaths() {
+    const std::string dir = userDataDirectory();
+    const char *xdg = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME");
+    const std::string config = xdg && *xdg ? std::string(xdg)
+                               : home      ? std::string(home) + "/.config"
+                                           : std::string();
+    if (dir.empty() || config.empty()) {
+        return {};
+    }
+    return {"linux", config + "/fcitx5/conf/aster.conf", dir + "user-dictionary.tsv",
+            dir + "history.tsv", dir + "blocked.tsv"};
+}
+
+// Saves the user's settings and data to a file, or puts them back.
+int backUp(const std::string &file, bool restore) {
+    const auto paths = backupPaths();
+    if (paths.settings.empty()) {
+        std::cerr << "no data directory (HOME is not set)\n";
+        return 1;
+    }
+    aster::backup::Restored done;
+    switch (restore ? aster::backup::restore(paths, file, &done)
+                    : aster::backup::save(paths, file)) {
+    case aster::backup::Error::None: break;
+    case aster::backup::Error::CannotRead:
+        std::cerr << (restore ? "cannot read " + file + ", or a file of Aster\n"
+                              : "cannot read the files of Aster\n");
+        return 1;
+    case aster::backup::Error::Damaged:
+        std::cerr << file << " is damaged, or not a backup of Aster; nothing was changed\n";
+        return 1;
+    case aster::backup::Error::Newer:
+        std::cerr << file << " is of a newer version of Aster; nothing was changed\n";
+        return 1;
+    case aster::backup::Error::CannotWrite:
+        std::cerr << (restore ? "not everything could be written\n" : "cannot write " + file + "\n");
+        return 1;
+    }
+    if (!restore) {
+        std::cout << "saved to " << file
+                  << "\nIt is not encrypted, and has what you typed (the learned texts).\n";
+        return 0;
+    }
+    std::cout << "added: " << done.words << " words, " << done.dictionaries << " dictionaries, "
+              << done.learned << " learned texts, " << done.blocked << " blocked texts\n"
+              << (done.settings ? "settings: replaced (restart Fcitx5 to use them: fcitx5 -rd)\n"
+                  : done.otherSettings ? "settings: not used (they are those of another system)\n"
+                                       : "");
+    return 0;
+}
+
 int addWords(const std::string &path, const std::vector<aster::UserWord> &words) {
     const int added = aster::addUserWords(path, words);
     if (added < 0) {
@@ -201,6 +253,8 @@ void usage() {
                  "               the misses as reading, first candidate and answer\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
                  "  --segments FILE  the answers of FILE (as for --eval) cut into segments\n"
+                 "  --backup FILE    save the settings, dictionaries and learned texts to a file\n"
+                 "  --restore FILE   put them back: added to what is there, settings replaced\n"
                  "  --notation LIST  spellings to prefer (such as ください,できる; see data/notation.tsv)\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
@@ -420,6 +474,8 @@ int main(int argc, char **argv) {
             const std::string reading = next();
             return forgetText(reading, next());
         }
+        else if (a == "--backup") return backUp(next(), false);
+        else if (a == "--restore") return backUp(next(), true);
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;

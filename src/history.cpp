@@ -262,11 +262,23 @@ bool UserHistory::load(const std::string &path) {
     if (!in) {
         return false;
     }
-    entries_.clear();
-    std::string line;
-    while (std::getline(in, line) && entries_.size() < capacity_) {
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto entries = parse(text);
+    if (entries.size() > capacity_) {
+        entries.resize(capacity_);
+    }
+    entries_.assign(std::make_move_iterator(entries.begin()), std::make_move_iterator(entries.end()));
+    return true;
+}
+
+std::vector<UserHistory::Entry> UserHistory::parse(std::string_view text) {
+    std::vector<Entry> entries;
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
         if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
+            line.remove_suffix(1);
         }
         const auto fields = split(line);
         if (fields.size() < 2) {
@@ -283,10 +295,23 @@ bool UserHistory::load(const std::string &path) {
             }
         }
         if (storable(entry.reading) && storable(entry.text)) {
-            entries_.push_back(std::move(entry));
+            entries.push_back(std::move(entry));
         }
     }
-    return true;
+    return entries;
+}
+
+std::string UserHistory::text() const {
+    std::string text;
+    for (const auto &e : entries_) {
+        text += e.reading + '\t' + e.text + '\t' + std::to_string(e.time) + '\t' +
+                std::to_string(e.count);
+        for (const auto &context : e.contexts) {
+            text += '\t' + context;
+        }
+        text += '\n';
+    }
+    return text;
 }
 
 bool UserHistory::save(const std::string &path) const {
@@ -298,18 +323,7 @@ bool UserHistory::save(const std::string &path) const {
     tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
-        if (!out) {
-            return false;
-        }
-        for (const auto &e : entries_) {
-            out << e.reading << '\t' << e.text << '\t' << std::to_string(e.time) << '\t'
-                << std::to_string(e.count);
-            for (const auto &context : e.contexts) {
-                out << '\t' << context;
-            }
-            out << '\n';
-        }
-        if (!out.flush()) {
+        if (!out || !(out << text()) || !out.flush()) {
             return false;
         }
     }
