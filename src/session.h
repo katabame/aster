@@ -6,6 +6,7 @@
 #include "computed.h"
 #include "extras.h"
 #include "key.h"
+#include "kanjiparts.h"
 #include "keymap.h"
 #include "thumbshift.h"
 #include "request.h"
@@ -43,6 +44,7 @@ struct SessionConfig {
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool enableTranslations = true;      // りんご → apple
+    bool enableKanjiParts = true;        // さんずいあお → 清
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool correctTypos = true;            // a slip of the fingers: arigatuo → ありがとう
     bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
@@ -139,6 +141,10 @@ public:
     virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
     // Addresses with this postal code (seven digits).
     virtual std::vector<std::string> lookupPostalCode(const std::string & /*code*/) { return {}; }
+    // Kanji made of the parts that the reading names.
+    virtual std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string & /*reading*/) {
+        return {};
+    }
     // English words for a Japanese one, best first, each with its cost
     // (translations.tsv).
     virtual std::vector<std::pair<std::string, int>> lookupTranslations(const std::string & /*word*/) {

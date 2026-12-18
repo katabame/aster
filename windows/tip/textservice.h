@@ -170,6 +170,9 @@ private:
     Dictionary postalCodes_; // mapped on first use
     std::string postalCodesPath_;
     bool postalCodesLoaded_ = false;
+    KanjiParts kanjiParts_;
+    std::string kanjiPartsPath_;
+    bool kanjiPartsLoaded_ = false;
     Dictionary translations_;
     std::string translationsPath_;
     bool translationsLoaded_ = false;

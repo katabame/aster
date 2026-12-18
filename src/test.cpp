@@ -213,6 +213,52 @@ std::string candidateTexts(const aster::SessionView &view) {
     return out;
 }
 
+void kanjiPartsTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    static aster::KanjiParts parts;
+    expect("kanji-parts-load",
+           parts.load(std::string(ASTER_SOURCE_DIR) + "/data/kanji-parts.tsv") ? "yes" : "", "yes");
+    auto first = [](const std::u32string &reading) {
+        const auto found = parts.lookup(reading);
+        return found.empty() ? std::string() : found[0].text;
+    };
+    expect("kanji-parts",
+           first(U"さんずいあお") + first(U"にんべんてら") + first(U"くさかんむりか") +
+               first(U"もんがまえみみ") + first(U"サンズイアオ１１かく"),
+           "清侍花聞清");
+    expect("kanji-parts-strokes", first(U"さんずいあお12かく"), "");
+    expect("kanji-parts-none",
+           first(U"さんずい") + first(U"あまだれ") + first(U"しんにゅうしゃ") + first(U"きょうはいい") +
+               first(U"11かく") + first(U"あおてら"),
+           "");
+    struct Host : FakeHost {
+        std::vector<aster::KanjiParts::Found> lookupKanjiParts(const std::u32string &r) override {
+            return parts.lookup(r);
+        }
+    };
+    for (const bool on : {true, false}) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.enableKanjiParts = on;
+        FakeBackend backend;
+        Host host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "sanzuiao");
+        session.processKey(Key::special(S::Henkan));
+        auto result = resultFor(backend.submitted.back(), {"さんずい青"});
+        session.onResult(result);
+        expect(on ? "kanji-parts-offered" : "kanji-parts-off",
+               candidateTexts(host.view).find("さんずい青,清,") == 0 ? "清" : "", on ? "清" : "");
+        if (on) {
+            session.processKey(Key::special(S::Down));
+            session.processKey(Key::special(S::Return));
+            expect("kanji-parts-commit", host.committed, "清");
+            expect("kanji-parts-not-learned", std::to_string(backend.recorded.size()), "0");
+        }
+    }
+}
+
 void translationTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -4925,6 +4971,7 @@ static void kanaInputTests() {
 int main() {
     sessionTests();
     translationTests();
+    kanjiPartsTests();
     chordTests();
     liveConversionTests();
     discordTests();

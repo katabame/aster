@@ -98,6 +98,7 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
 
     {kMore, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
+    {kMore, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
 
     {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 

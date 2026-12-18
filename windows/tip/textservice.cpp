@@ -218,6 +218,15 @@ public:
         }
         return found;
     }
+    std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override {
+        if (!service_->kanjiPartsLoaded_) {
+            service_->kanjiPartsLoaded_ = true;
+            if (!service_->kanjiParts_.load(service_->kanjiPartsPath_)) {
+                log(L"tip", "no parts of kanji: " + service_->kanjiPartsPath_);
+            }
+        }
+        return service_->kanjiParts_.lookup(reading);
+    }
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override {
         if (!service_->translationsLoaded_) {
             service_->translationsLoaded_ = true;
@@ -386,6 +395,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     postalCodesPath_ = narrow(installDir + L"\\data\\postal-codes.tsv");
+    kanjiPartsPath_ = narrow(installDir + L"\\data\\kanji-parts.tsv");
     translationsPath_ = narrow(installDir + L"\\data\\translations.tsv");
     host_ = std::make_unique<Host>(this);
     backend_->setUsageEnabled(discordPresence_);
@@ -517,6 +527,7 @@ void TextService::loadConfig() {
     config_.enableDateTime = s.getBool("EnableDateTime", true);
     config_.enableCalculator = s.getBool("EnableCalculator", true);
     config_.enablePostalCode = s.getBool("EnablePostalCode", true);
+    config_.enableKanjiParts = s.getBool("EnableKanjiParts", true);
     config_.enableTranslations = s.getBool("EnableTranslations", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.correctEnglish = s.getBool("CorrectEnglish", true);

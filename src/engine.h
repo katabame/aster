@@ -159,6 +159,8 @@ FCITX_CONFIGURATION(
         true};
     fcitx::Option<bool> enableTranslations{
         this, "EnableTranslations", "Offer the word in English (りんご → apple)", true};
+    fcitx::Option<bool> enableKanjiParts{
+        this, "EnableKanjiParts", "Find kanji by the names of their parts (さんずいあお → 清)", true};
     fcitx::Option<bool> correctKeyShift{
         this, "CorrectKeyShift", "Correct typing one key off to the side (lupijs → きょうは)", true};
     fcitx::Option<bool> correctTypos{
@@ -250,6 +252,7 @@ public:
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
+    std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
 
@@ -295,6 +298,7 @@ public:
     const Extras &extras() const { return *extras_; }
     const Dictionary &postalCodes() const { return *postalCodes_; }
     const Dictionary &translations() const { return *translations_; }
+    const KanjiParts &kanjiParts() const { return *kanjiParts_; }
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
@@ -330,6 +334,8 @@ private:
     std::string postalCodesPath_;
     std::unique_ptr<Dictionary> translations_ = std::make_unique<Dictionary>();
     std::string translationsPath_;
+    std::unique_ptr<KanjiParts> kanjiParts_ = std::make_unique<KanjiParts>();
+    std::string kanjiPartsPath_;
     std::string shortcodesPath_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<discord::Presence> presence_;

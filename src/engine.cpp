@@ -255,6 +255,10 @@ FcitxHost::lookupTranslations(const std::string &word) {
     return found;
 }
 
+std::vector<KanjiParts::Found> FcitxHost::lookupKanjiParts(const std::u32string &reading) {
+    return engine_->kanjiParts().lookup(reading);
+}
+
 std::vector<std::string> FcitxHost::lookupPostalCode(const std::string &code) {
     std::vector<std::string> out;
     for (auto &entry : engine_->postalCodes().lookup(code, 100)) {
@@ -578,6 +582,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableCalculator = *config_.enableCalculator;
     sessionConfig_.enablePostalCode = *config_.enablePostalCode;
     sessionConfig_.enableTranslations = *config_.enableTranslations;
+    sessionConfig_.enableKanjiParts = *config_.enableKanjiParts;
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.correctTypos = *config_.correctTypos;
     sessionConfig_.correctEnglish = *config_.correctEnglish;
@@ -635,6 +640,15 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load " << translationsPath;
         }
         translationsPath_ = translationsPath;
+    }
+
+    const std::string kanjiPartsPath = resolveDataFile("", "ASTER_KANJI_PARTS", "kanji-parts.tsv");
+    if (kanjiPartsPath != kanjiPartsPath_) {
+        kanjiParts_ = std::make_unique<KanjiParts>();
+        if (!kanjiPartsPath.empty() && !kanjiParts_->load(kanjiPartsPath)) {
+            FCITX_WARN() << "aster: failed to load " << kanjiPartsPath;
+        }
+        kanjiPartsPath_ = kanjiPartsPath;
     }
 
     const std::string shortcodesPath =

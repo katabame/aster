@@ -1,0 +1,15 @@
+kanji-parts.tsv is built by scripts/build-kanji-parts.py from KRADFILE and
+KANJIDIC, the property of the Electronic Dictionary Research and Development
+Group (EDRDG), and is used in conformance with the Group's licence:
+https://www.edrdg.org/edrdg/licence.html
+
+KRADFILE: copyright Michael Raine, James Breen and the EDRDG,
+https://www.edrdg.org/krad/kradinf.html
+KANJIDIC: https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
+
+They are available under the Creative Commons Attribution-ShareAlike Licence
+(V4.0), and so is kanji-parts.tsv:
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Changes: the parts, strokes, frequencies and readings were taken from the files
+and put into one table, and the Japanese names of the radicals were added.

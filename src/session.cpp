@@ -775,6 +775,13 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         insert(1, relativeDateCandidates(reading, host_.now()));
     }
     size_t at = 1;
+    if (config_.enableKanjiParts) {
+        std::vector<Computed> kanji;
+        for (auto &found : host_.lookupKanjiParts(reading)) {
+            kanji.push_back({std::move(found.text), std::move(found.readings)});
+        }
+        at = insert(at, kanji);
+    }
     if (config_.enablePostalCode) {
         if (const std::string code = postalCode(reading); !code.empty()) {
             std::vector<Computed> addresses;
