@@ -243,6 +243,12 @@ private:
             case protocol::Type::Usage:
                 presence_.note(message.characters, message.conversions);
                 break;
+            case protocol::Type::Hello: {
+                protocol::Message hello;
+                hello.type = protocol::Type::Hello;
+                client->connection.send(hello);
+                break;
+            }
             case protocol::Type::Result:
                 break; // not sent by clients
             }

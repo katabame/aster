@@ -159,6 +159,20 @@ std::optional<std::string> FcitxHost::surroundingText() {
     return toU8(text.substr(begin, cursor - begin));
 }
 
+std::string FcitxHost::textAfterCaret() {
+    if (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText)) {
+        return {};
+    }
+    const auto &surrounding = ic_->surroundingText();
+    if (!surrounding.isValid()) {
+        return {};
+    }
+    const auto text = toU32(surrounding.text());
+    const size_t end = std::min<size_t>(std::max(surrounding.cursor(), surrounding.anchor()),
+                                        text.size());
+    return toU8(text.substr(end, kContextLength));
+}
+
 bool FcitxHost::sensitive() const {
     return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
 }

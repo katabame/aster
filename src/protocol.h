@@ -27,6 +27,10 @@ enum class Type : uint8_t {
                       // with the server)
     AddWord = 9, // client → server: reading, text, for the user's dictionary
                  // (servers before 0.12.0 close the connection)
+    Hello = 10,  // client → server, and the server answers with one: what it
+                 // takes since 0.14.0 (a Submit with the right context after
+                 // its other fields). Servers before close the connection, so
+                 // the client sends nothing else until the answer.
 };
 
 struct Message {

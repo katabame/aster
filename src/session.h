@@ -111,6 +111,8 @@ public:
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // Text left of the caret, if the application tells.
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
+    // Text right of the caret (of what is selected), if the application tells.
+    virtual std::string textAfterCaret() { return {}; }
     // Password or other sensitive field: nothing is learned.
     virtual bool sensitive() const { return false; }
     // An application where nothing is to be learned (the user's setting).

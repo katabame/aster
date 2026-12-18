@@ -14,6 +14,7 @@ struct ZenzCondition {
     std::string style;       // U+EE05
     std::string preference;  // U+EE06
     std::string leftContext; // U+EE02
+    std::string rightContext; // U+EE07 (v3.2): the text right of the caret
 
     bool operator==(const ZenzCondition &) const = default;
 };

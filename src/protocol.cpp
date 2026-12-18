@@ -115,6 +115,9 @@ std::string encode(const Message &message) {
         w.str(r.condition.leftContext);
         w.u32(static_cast<uint32_t>(r.numCandidates));
         w.u8(r.useHistory ? 1 : 0);
+        if (!r.condition.rightContext.empty()) {
+            w.str(r.condition.rightContext); // (only to servers that said Hello)
+        }
         break;
     }
     case Type::Result: {
@@ -141,6 +144,7 @@ std::string encode(const Message &message) {
     case Type::Cancel:
     case Type::Preload:
     case Type::ClearHistory:
+    case Type::Hello:
         break;
     }
     return w.frame();
@@ -174,6 +178,9 @@ bool decode(std::string_view payload, Message &message) {
         q.condition.leftContext = r.str();
         q.numCandidates = static_cast<int>(r.u32());
         q.useHistory = r.u8() != 0;
+        if (!r.atEnd()) {
+            q.condition.rightContext = r.str(); // (not from clients before 0.14.0)
+        }
         break;
     }
     case static_cast<uint8_t>(Type::Result): {
@@ -208,6 +215,9 @@ bool decode(std::string_view payload, Message &message) {
         break;
     case static_cast<uint8_t>(Type::ClearHistory):
         message.type = Type::ClearHistory;
+        break;
+    case static_cast<uint8_t>(Type::Hello):
+        message.type = Type::Hello;
         break;
     default:
         return false;

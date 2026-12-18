@@ -100,6 +100,7 @@ public:
         SendInput(2, inputs, sizeof(INPUT));
     }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
+    std::string textAfterCaret() override { return service_->rightContext_; }
     bool sensitive() const override { return service_->sensitive_; }
     std::optional<std::string> profile() const override { return service_->appProfile_; }
     void notify(const std::string &text) override {
@@ -1009,6 +1010,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
         focus->GetTop(focusContext_.put());
     }
     leftContext_.reset();
+    rightContext_.clear();
     sensitive_ = false;
     if (candidateWindow_) {
         candidateWindow_->hide();
@@ -1363,6 +1365,24 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
                     text.remove_prefix(1); // half a character
                 }
                 leftContext_ = narrow(text);
+            }
+        }
+    }
+    // And right of it (typing in the middle of a sentence).
+    ComPtr<ITfRange> right;
+    rightContext_.clear();
+    if (SUCCEEDED(anchor->Clone(right.put()))) {
+        LONG moved = 0;
+        right->Collapse(ec, TF_ANCHOR_END);
+        if (SUCCEEDED(right->ShiftEnd(ec, kContextLength, &moved, nullptr))) {
+            wchar_t buffer[kContextLength + 1] = {};
+            ULONG length = 0;
+            if (SUCCEEDED(right->GetText(ec, 0, buffer, kContextLength, &length))) {
+                std::wstring_view text(buffer, length);
+                if (!text.empty() && text.back() >= 0xD800 && text.back() < 0xDC00) {
+                    text.remove_suffix(1); // half a character
+                }
+                rightContext_ = narrow(text);
             }
         }
     }

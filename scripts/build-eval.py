@@ -10,6 +10,11 @@ The data is downloaded at pinned revisions and is not kept in the repository.
   wikipedia.tsv  clauses of Japanese Wikipedia articles (CC BY-SA 4.0), read by
                  `aster-cli -R`: the readings have some mistakes, the same for
                  everything compared. Needs aster-cli (default: build/aster-cli).
+  wikipedia-middle.tsv
+                 clauses from the middle of sentences of the same articles, with
+                 the text on either side (left<U+EE07>right in the context
+                 column): for the right context (compare with
+                 --no-right-context).
   ajimee.tsv     AJIMEE-Bench (CC BY-SA 3.0), from Wikipedia as well, checked by
                  hand. For the final check only: tune on the other two.
 """
@@ -176,6 +181,41 @@ def wikipedia(cli: str) -> list[list[str]]:
     return rows
 
 
+def read_aloud(cli: str, clauses: list[str]) -> list[str]:
+    read = subprocess.run([cli, "-U", "-R"], input="".join(c + "\n" for c in clauses),
+                          capture_output=True, text=True, check=True).stdout.splitlines()
+    readings = []
+    for clause, line in zip(clauses, read, strict=True):
+        text, reading, _ = line.split("\t")
+        assert text == clause
+        readings.append(reading)
+    return readings
+
+
+def wikipedia_middle(cli: str) -> list[list[str]]:
+    # The first clause of a sentence that has more after it, as wikipedia().
+    plain = re.compile(r"[ぁ-ゖァ-ヶー一-鿿々・「」]+")
+    found = []
+    for revision in REVISIONS:
+        time.sleep(1)
+        of_article = []
+        for text in paragraphs(revision):
+            for sentence in re.finditer(r"[^。\n]+。?", text):
+                for piece in list(re.finditer(r"[^、。]+", sentence.group(0)))[:-1]:
+                    clause = piece.group(0)
+                    if 6 <= len(clause) <= 30 and plain.fullmatch(clause) and re.search("[一-鿿]", clause):
+                        start, end = sentence.start() + piece.start(), sentence.start() + piece.end()
+                        clean = lambda s: s.replace("\n", "").replace("\t", "")
+                        of_article.append((clean(text[:start])[-40:], clause, clean(text[end:])[:40]))
+                        break
+        found += of_article[:PER_ARTICLE]
+    rows = []
+    for (left, clause, right), reading in zip(found, read_aloud(cli, [c for _, c, _ in found])):
+        if reading != "?" and not re.search("[一-鿿々]", reading):
+            rows.append(["expect", left + "\uee07" + right, hiragana(reading), clause])
+    return rows
+
+
 def main() -> None:
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
@@ -183,7 +223,9 @@ def main() -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     write(outdir / "mozc.tsv", mozc())
     write(outdir / "ajimee.tsv", ajimee())
-    write(outdir / "wikipedia.tsv", wikipedia(sys.argv[2] if len(sys.argv) > 2 else "build/aster-cli"))
+    cli = sys.argv[2] if len(sys.argv) > 2 else "build/aster-cli"
+    write(outdir / "wikipedia.tsv", wikipedia(cli))
+    write(outdir / "wikipedia-middle.tsv", wikipedia_middle(cli))
 
 
 if __name__ == "__main__":

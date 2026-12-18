@@ -230,6 +230,10 @@ void keptTests() {
         std::string got;
         protocol::Message message;
         while (server.receive(message)) {
+            if (message.type == protocol::Type::Hello) {
+                server.send(message); // (a server of 0.14.0 or later)
+                continue;
+            }
             got += std::to_string(static_cast<int>(message.type)) + message.reading + "=" +
                    message.text + " ";
         }
@@ -247,6 +251,70 @@ void keptTests() {
         CloseHandle(pipe);
     }
     CloseHandle(ov.hEvent);
+}
+
+// A server is asked what it takes (Hello) before anything else is sent. One
+// before 0.14.0 closes the connection on the question: it is not asked again,
+// and it gets no right context.
+void helloTests() {
+    for (const bool old : {true, false}) {
+        const std::string name = old ? "hello-old" : "hello-new";
+        SetEnvironmentVariableW(L"ASTER_INSTANCE",
+                                (L"hello" + std::to_wstring(old) + std::to_wstring(GetCurrentProcessId())).c_str());
+        PipeBackend backend(L"", [](ConversionResult) {});
+        backend.record("きしゃ", "記者");
+        ConversionRequest asked = request(1, U"てんき");
+        asked.condition.rightContext = "が良い";
+        backend.submit(asked);
+        std::string got;
+        for (int round = 0; round < (old ? 2 : 1); ++round) {
+            HANDLE pipe = createServerPipe(true);
+            if (!pipe) {
+                expect(name + "-pipe", false);
+                return;
+            }
+            OVERLAPPED ov{};
+            ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            const bool connected = ConnectNamedPipe(pipe, &ov) ||
+                                   GetLastError() == ERROR_PIPE_CONNECTED ||
+                                   WaitForSingleObject(ov.hEvent, 10000) == WAIT_OBJECT_0;
+            CloseHandle(ov.hEvent);
+            if (!connected) {
+                expect(name + "-connect", false);
+                CancelIoEx(pipe, nullptr);
+                CloseHandle(pipe);
+                return;
+            }
+            PipeConnection server(pipe);
+            std::thread limit([&] {
+                Sleep(3000);
+                server.close();
+            });
+            protocol::Message message;
+            while (server.receive(message)) {
+                got += std::to_string(static_cast<int>(message.type));
+                if (message.type == protocol::Type::Hello) {
+                    if (old) {
+                        break; // (an unknown message: the connection goes)
+                    }
+                    server.send(message);
+                } else if (message.type == protocol::Type::Submit) {
+                    got += "[" + message.request.condition.rightContext + "]";
+                }
+                got += " ";
+            }
+            server.close();
+            limit.join();
+        }
+        const auto number = [](protocol::Type type) {
+            return std::to_string(static_cast<int>(type));
+        };
+        const std::string record = number(protocol::Type::Record) + " ";
+        expect(name, got == (old ? number(protocol::Type::Hello) + record + number(protocol::Type::Submit) + "[] "
+                                 : number(protocol::Type::Hello) + " " + record +
+                                       number(protocol::Type::Submit) + "[が良い] "),
+               got);
+    }
 }
 
 void serverTests(const std::wstring &server) {
@@ -466,6 +534,7 @@ int main() {
     colorTests();
     discordTests();
     keptTests();
+    helloTests();
     if (!server.empty()) {
         serverTests(server);
     }

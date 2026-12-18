@@ -781,6 +781,8 @@ ZenzCondition Session::condition() {
     condition.profile = host_.profile().value_or(config_.profile);
     if (config_.useContext) {
         condition.leftContext = leftContext();
+        // (Typing in the middle of a sentence: what follows tells too.)
+        condition.rightContext = host_.textAfterCaret();
     }
     return condition;
 }

@@ -160,6 +160,8 @@ struct FakeHost : aster::SessionHost {
         return words.complete(prefix, limit);
     }
     std::optional<size_t> englishRank(const std::string &word) override { return words.rank(word); }
+    std::string after; // the text right of the caret
+    std::string textAfterCaret() override { return after; }
     aster::BlockList blocked;
     aster::BlockList *blockList() override {
         blocked.refresh();
@@ -3027,6 +3029,27 @@ void englishTests() {
     }
 }
 
+// The text right of the caret goes with the requests (typing in the middle of
+// a sentence), unless the context is not to be used.
+void rightContextTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    for (const bool use : {true, false}) {
+        aster::SessionConfig config;
+        config.useContext = use;
+        FakeBackend backend;
+        FakeHost host;
+        host.after = "が良い";
+        aster::Session session(backend, host, config);
+        typeKeys(session, "tenki");
+        const std::string predicted = backend.submitted.back().condition.rightContext;
+        session.processKey(Key::special(S::Space));
+        expect(std::string("right-context") + (use ? "" : "-off"),
+               predicted + "," + backend.submitted.back().condition.rightContext,
+               use ? "が良い,が良い" : ",");
+    }
+}
+
 // Candidates the user does not want to see (Control+Shift+Delete).
 void blockTests() {
     using aster::Key;
@@ -3609,6 +3632,35 @@ void protocolTests() {
                                        ? "y"
                                        : "n",
                "y");
+        // The right context goes after the other fields of a Submit, and only
+        // when there is one: the frame is then as before 0.14.0.
+        pr::Message submit;
+        submit.type = pr::Type::Submit;
+        submit.request.kana = U"あ";
+        submit.request.length = 1;
+        const std::string plain = pr::encode(submit);
+        submit.request.condition.rightContext = "が";
+        const std::string withRight = pr::encode(submit);
+        expect("protocol-submit-right",
+               withRight.substr(4, plain.size() - 4) == plain.substr(4) &&
+                       pr::decode(withRight.substr(4), got) &&
+                       got.request.condition.rightContext == "が"
+                   ? "y"
+                   : "n",
+               "y");
+        expect("protocol-submit-old",
+               pr::decode(plain.substr(4), got) && got.request.condition.rightContext.empty() &&
+                       got.request.kana == U"あ"
+                   ? "y"
+                   : "n",
+               "y");
+        pr::Message hello;
+        hello.type = pr::Type::Hello;
+        expect("protocol-hello", hex(pr::encode(hello)) + (pr::decode(pr::encode(hello).substr(4), got) &&
+                                                                   got.type == pr::Type::Hello
+                                                               ? "y"
+                                                               : "n"),
+               "010000000ay");
         forget.type = pr::Type::Forget;
         expect("protocol-forget", pr::decode(pr::encode(forget).substr(4), got) &&
                                           got.type == pr::Type::Forget && got.text == "b"
@@ -3832,6 +3884,7 @@ int main() {
     punctuationTests();
     englishTests();
     blockTests();
+    rightContextTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");
@@ -3883,6 +3936,10 @@ int main() {
     cond.profile = "開発者";
     expect("prompt", aster::Zenz::buildPrompt("てんき", cond),
            "\xEE\xB8\x83開発者\xEE\xB8\x82今日は\xEE\xB8\x80テンキ\xEE\xB8\x81");
+    cond.rightContext = "が良い ので散歩に行く。それから家に帰って昼ご飯を食べた。午後はずっと本を読んで過ごした";
+    expect("prompt-right", aster::Zenz::buildPrompt("てんき", cond),
+           "\xEE\xB8\x83開発者\xEE\xB8\x82今日は\xEE\xB8\x87が良い　ので散歩に行く。それから家に帰って昼ご飯を食べた。午後はずっと本を読んで"
+           "\xEE\xB8\x80テンキ\xEE\xB8\x81");
 
     auto align = [](const char32_t *out, const char32_t *reading, bool complete) {
         return aster::alignsWithReading(out, reading, complete) ? "yes" : "no";

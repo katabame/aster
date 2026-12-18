@@ -212,6 +212,7 @@ public:
     void update(const SessionView &view) override;
     void forwardKey(const Key &key) override;
     std::optional<std::string> surroundingText() override;
+    std::string textAfterCaret() override;
     bool sensitive() const override;
     bool learningPaused() const override;
     void setLearningPaused(bool paused) override;

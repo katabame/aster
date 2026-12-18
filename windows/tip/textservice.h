@@ -177,6 +177,7 @@ private:
     std::vector<Op> ops_;
     SessionView shownView_;
     std::optional<std::string> leftContext_;
+    std::string rightContext_; // the text right of the caret
     std::string selectedText_; // as read last
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps

@@ -45,22 +45,51 @@ PipeBackend::~PipeBackend() {
 
 bool PipeBackend::connected() const {
     std::lock_guard lock(mutex_);
-    return connection_ != nullptr;
+    return ready();
 }
 
 bool PipeBackend::waitConnected(DWORD timeoutMs) const {
     return WaitForSingleObject(connectedEvent_, timeoutMs) == WAIT_OBJECT_0;
 }
 
+bool PipeBackend::ready() const {
+    return connection_ && !helloPending_;
+}
+
 bool PipeBackend::send(const protocol::Message &message) {
-    return connection_ && connection_->send(message);
+    return ready() && connection_->send(message);
+}
+
+ConversionRequest PipeBackend::forServer(ConversionRequest request) const {
+    if (!knowsRightContext_) {
+        request.condition.rightContext.clear(); // (a server before 0.14.0)
+    }
+    return request;
+}
+
+void PipeBackend::sendWaiting() {
+    if (preloadWanted_) {
+        protocol::Message message;
+        message.type = protocol::Type::Preload;
+        send(message);
+        preloadWanted_ = false;
+    }
+    while (!kept_.empty() && send(kept_.front())) {
+        kept_.pop_front();
+    }
+    if (outstanding_ && !outstandingSent_) {
+        protocol::Message message;
+        message.type = protocol::Type::Submit;
+        message.request = forServer(*outstanding_);
+        outstandingSent_ = send(message);
+    }
 }
 
 void PipeBackend::sendOrKeep(protocol::Message message) {
     if (send(message)) {
         return;
     }
-    if (connection_) {
+    if (ready()) {
         connection_->close(); // the reader notices and reconnects
     }
     if (kept_.size() >= kMaxKept) {
@@ -85,10 +114,10 @@ void PipeBackend::submit(ConversionRequest request) {
     outstanding_ = request;
     outstandingSent_ = false;
     outstandingDeadline_ = GetTickCount64() + kConnectGraceMs;
-    if (connection_) {
+    if (ready()) {
         protocol::Message message;
         message.type = protocol::Type::Submit;
-        message.request = std::move(request);
+        message.request = forServer(std::move(request));
         if (send(message)) {
             outstandingSent_ = true;
         } else {
@@ -179,33 +208,46 @@ void PipeBackend::run() {
             continue;
         }
 
+        ULONG serverProcess = 0;
+        GetNamedPipeServerProcessId(pipe, &serverProcess);
         auto connection = std::make_shared<PipeConnection>(pipe);
         {
             std::unique_lock lock(mutex_);
             connection_ = connection;
-            if (preloadWanted_) {
-                protocol::Message message;
-                message.type = protocol::Type::Preload;
-                send(message);
-                preloadWanted_ = false;
-            }
-            while (!kept_.empty() && send(kept_.front())) {
-                kept_.pop_front();
-            }
-            if (outstanding_ && !outstandingSent_) {
-                protocol::Message message;
-                message.type = protocol::Type::Submit;
-                message.request = *outstanding_;
-                outstandingSent_ = send(message);
+            knowsRightContext_ = false;
+            // Ask what the server takes, unless it is one that closed the
+            // connection on the question (before 0.14.0): until it answers,
+            // what is to be sent waits as if there were no connection.
+            helloPending_ = serverProcess == 0 || serverProcess != oldServer_;
+            if (helloPending_) {
+                protocol::Message hello;
+                hello.type = protocol::Type::Hello;
+                if (!connection->send(hello)) {
+                    connection->close();
+                }
+            } else {
+                sendWaiting();
             }
         }
-        SetEvent(connectedEvent_);
+        if (!helloPending()) {
+            SetEvent(connectedEvent_);
+        }
         if (WaitForSingleObject(stopEvent_, 0) == WAIT_OBJECT_0) {
             connection->close(); // the destructor may have missed it
         }
 
         protocol::Message message;
         while (connection->receive(message)) {
+            if (message.type == protocol::Type::Hello) {
+                std::unique_lock lock(mutex_);
+                if (helloPending_) {
+                    helloPending_ = false;
+                    knowsRightContext_ = true;
+                    sendWaiting();
+                    SetEvent(connectedEvent_);
+                }
+                continue;
+            }
             if (message.type != protocol::Type::Result) {
                 continue;
             }
@@ -220,6 +262,10 @@ void PipeBackend::run() {
         // Disconnected (the server stopped, or we are shutting down): a
         // request in flight will never be answered.
         std::unique_lock lock(mutex_);
+        if (helloPending_ && serverProcess != 0) {
+            oldServer_ = serverProcess; // it did not know the question
+        }
+        helloPending_ = false;
         connection_.reset();
         ResetEvent(connectedEvent_);
         if (outstanding_ && outstandingSent_) {

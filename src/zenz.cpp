@@ -3,6 +3,7 @@
 #include "kana.h"
 #include "utf8.h"
 
+#include <filesystem>
 #include <llama.h>
 
 #include <algorithm>
@@ -25,6 +26,8 @@ constexpr char32_t kPreferenceTag = 0xEE06;
 
 constexpr size_t kMaxConditionLength = 25;
 constexpr size_t kMaxLeftContextLength = 40;
+constexpr size_t kMaxRightContextLength = 40; // (as azooKey: the start of it)
+constexpr char32_t kRightContextTag = 0xEE07;
 
 std::u32string suffix(std::u32string_view s, size_t n) {
     if (s.size() <= n) {
@@ -92,6 +95,14 @@ bool Zenz::load(const ZenzOptions &options, std::string *error) {
         model_ = nullptr;
     }
     options_ = options;
+    {
+        // Models before zenz-v3.2 do not know the right context.
+        const std::string name = std::filesystem::path(options.modelPath).filename().string();
+        rightContext_ = name.find("v3.1") == std::string::npos &&
+                        name.find("v3-1") == std::string::npos &&
+                        name.find("v2") == std::string::npos &&
+                        name.find("v1") == std::string::npos;
+    }
     if (loadOn(options.gpu, error)) {
         return true;
     }
@@ -166,12 +177,30 @@ std::string Zenz::buildPrompt(const std::string &reading,
             prompt += ctx;
         }
     }
+    if (!condition.rightContext.empty()) {
+        auto ctx = preprocess(toU32(condition.rightContext));
+        ctx.resize(std::min(ctx.size(), kMaxRightContextLength));
+        if (!ctx.empty()) {
+            prompt.push_back(kRightContextTag);
+            prompt += ctx;
+        }
+    }
     prompt.push_back(kInputTag);
     prompt += normalizeForZenz(toU32(reading));
     if (withOutputTag) {
         prompt.push_back(kOutputTag);
     }
     return toU8(prompt);
+}
+
+std::string Zenz::promptFor(const std::string &reading, const ZenzCondition &condition,
+                            bool withOutputTag) const {
+    if (condition.rightContext.empty() || rightContext_) {
+        return buildPrompt(reading, condition, withOutputTag);
+    }
+    ZenzCondition without = condition;
+    without.rightContext.clear(); // (a tag the model was not trained with)
+    return buildPrompt(reading, without, withOutputTag);
 }
 
 // With `addSpecial`, starts with the BOS token only if the model says so. zenz
@@ -240,7 +269,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
         return results;
     }
 
-    const std::string prompt = buildPrompt(reading, condition);
+    const std::string prompt = promptFor(reading, condition);
     const std::vector<int> promptTokens = tokenize(prompt, true);
 
     const std::u32string readingKana = toU32(reading);
@@ -454,7 +483,7 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
     if (!ctx_ || reading.empty() || maxChars <= 0) {
         return {};
     }
-    std::vector<int> tokens = tokenize(buildPrompt(reading, condition, false), true);
+    std::vector<int> tokens = tokenize(promptFor(reading, condition, false), true);
     if (static_cast<int>(tokens.size()) + maxChars >= options_.nCtx) {
         return {};
     }
@@ -533,7 +562,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     if (!ctx_ || candidates.empty()) {
         return scores;
     }
-    const std::vector<int> prompt = tokenize(buildPrompt(reading, condition), true);
+    const std::vector<int> prompt = tokenize(promptFor(reading, condition), true);
     const int promptLength = static_cast<int>(prompt.size());
     if (promptLength >= options_.nCtx) {
         return scores;

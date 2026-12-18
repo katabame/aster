@@ -102,6 +102,8 @@ void usage() {
                  "  -R  show how the given texts are read (as reconversion does)\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
+                 "  -C  right context: the text right of the caret (zenz-v3.2)\n"
+                 "  --no-right-context  --eval without the right contexts of the file\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
                  "               the misses as reading, first candidate and answer\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
@@ -130,7 +132,7 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
 }
 
 int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::ConversionData &data,
-                 aster::ZenzCondition condition, int numCandidates) {
+                 aster::ZenzCondition condition, int numCandidates, bool noRightContext) {
     std::ifstream in(path, std::ios::binary);
     std::vector<aster::EvalItem> items;
     size_t badLine = 0;
@@ -150,6 +152,9 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::Conver
         request.length = request.kana.size();
         request.condition = condition;
         request.condition.leftContext = item.leftContext;
+        if (!noRightContext) {
+            request.condition.rightContext = item.rightContext;
+        }
         request.numCandidates = numCandidates;
         const auto t0 = std::chrono::steady_clock::now();
         const auto candidates = aster::ConversionWorker::convert(&zenz, data, request);
@@ -203,6 +208,7 @@ int main(int argc, char **argv) {
     bool latticeOnly = false;
     bool noLattice = false;
     bool showReading = false, showTypos = false;
+    bool noRightContext = false;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -242,6 +248,8 @@ int main(int argc, char **argv) {
         else if (a == "--eval") evalPath = next();
         else if (a == "-n") n = std::atoi(next().c_str());
         else if (a == "-c") cond.leftContext = next();
+        else if (a == "-C") cond.rightContext = next();
+        else if (a == "--no-right-context") noRightContext = true;
         else if (a == "-p") cond.profile = next();
         else if (a == "-b") options.beamWidth = std::atoi(next().c_str());
         else if (a == "-t") options.threads = std::atoi(next().c_str());
@@ -389,7 +397,7 @@ int main(int argc, char **argv) {
                                      lattice.available() && !noLattice ? &lattice : nullptr,
                                      user.empty() ? nullptr : &user, &connection, ranking};
     if (!evalPath.empty()) {
-        return evaluateFile(evalPath, zenz, data, cond, n);
+        return evaluateFile(evalPath, zenz, data, cond, n, noRightContext);
     }
     // (Words of exactly the reading are put first by LocalBackend.)
     auto run = [&](const std::string &input) {

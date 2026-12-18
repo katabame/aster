@@ -67,7 +67,12 @@ bool readEvalItems(std::istream &in, std::vector<EvalItem> &items, size_t *badLi
         EvalItem item;
         bool ok = fields.size() >= 4 && !fields[2].empty() && parseKind(fields[0], item);
         if (ok) {
+            // (left<U+EE07>right: the text on either side of the caret)
             item.leftContext = fields[1];
+            if (const size_t at = item.leftContext.find("\uEE07"); at != std::string::npos) {
+                item.rightContext = item.leftContext.substr(at + 3);
+                item.leftContext.resize(at);
+            }
             item.reading = fields[2];
             item.answers.assign(fields.begin() + 3, fields.end());
             if (item.kind != EvalItem::Kind::Expect) {

@@ -19,6 +19,7 @@ struct EvalItem {
     Kind kind = Kind::Expect;
     size_t within = 1; // N of expect:N
     std::string leftContext;
+    std::string rightContext; // after U+EE07 in the context column
     std::string reading;
     std::vector<std::string> answers;
 };

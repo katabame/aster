@@ -64,7 +64,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
   - `pipebackend.*`: DLL 側の `Backend`。サーバーがなければ起動します。
   - パイプの DACL は本人・SYSTEM・AppContainer だけに開き、クライアント側はパイプの所有者を確認します。
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
-- zenz-v3 の条件のうち、使うのはプロファイルと左文脈だけです。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。v3.2 の右文脈（U+EE07）はまだ使っていません。
+- zenz-v3 の条件のうち、使うのはプロファイルと左文脈、右文脈（v3.2 の U+EE07。カーソルの右の文章の先頭 40 文字。`SessionHost::textAfterCaret`）です。プロンプトは azooKey と同じく プロフィール → 左文脈 → 右文脈 → 入力 の順。v3.1 などは右文脈を知らないので、`Zenz` がモデルのファイル名を見て付けません。右文脈の効果は、文の途中の語の評価データ（`build-eval.py` が作る `wikipedia-middle.tsv`。左右の文章を `左<U+EE07>右` として文脈の列に入れる。`--no-right-context` で比べる）で測りました（正解 1,032 → 1,051）。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。
 - zenz-v3.2 は、左文脈がひらがなだけだと、ひらがなのままの候補を出しやすくなります（きょうはいいてんき の後の しようを確認）。
 - モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README。先に `--eval` で比べます。
 - 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14 で満杯）ので、足すときは CI の画像で収まりを確かめます。
@@ -88,6 +88,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。
 - 使用中の DLL は上書きできないので、インストーラは古いファイルを `<名前>.<番号>.old` に変えてから新しいものを置き、再起動を不要にしています（`aster.iss` の `MoveAside`。`data\` のファイルも、DLL がメモリマップするので同じ）。使用中だった `.old` は次の更新で消えます（起動時の削除を予約すると、再起動するまで次の更新をインストーラが拒否するので、予約しない）。`release.yml` の「Test an update」（`packaging/windows/test-update.ps1`）で、使用中のまま更新して確かめます。
+- DLL は接続するたびにまず `protocol::Type::Hello` を送り、サーバーが Hello を返すまで何も送りません（0.14.0 より前のサーバーは知らないメッセージで接続を切るので、そのプロセスを覚えて、次からは尋ねない）。Hello を返したサーバーにだけ、`Submit` の末尾に右文脈を付けます。サーバーは末尾に右文脈のない `Submit` も読みます。
 - 更新のとき、インストーラは古い `aster-server` を止めて新しいものを起動しますが、開いているアプリには古い DLL が残ります。そのため DLL とサーバーの版は一致するとは限りません。サーバーは知らないメッセージを受け取ると接続を切るので、`protocol::Type` を足すときは、古い相手に送らない工夫（例: `Usage` は設定が有効なときだけ送る）をします。逆に、古い DLL は新しいサーバーの `Result` を読むので、既存のメッセージに項目を足してはいけません（`protocol-result-bytes` のテストで確かめます）。
 - Wine では `aster-win-test.exe` をサーバーの引数なしで実行します。サーバーのテストも行うには、引数に `aster-server.exe` を渡し、`ASTER_MODEL` と `ASTER_DICTIONARY` でモデルと辞書を指定します（例: `Z:\m\dictionary.tsv`）。テストでは、`ASTER_CONFIG` で別の `config.ini` を読ませることができます。
 - 画面が必要なテスト（`aster-candidate-test`、`aster-settings-test`）は、手元の画面に窓を出さずに Wine で実行できます: `dbus-run-session mutter --headless --wayland --virtual-monitor 1280x1024 -- bash <スクリプト>`（`WINEPREFIX` と `XDG_RUNTIME_DIR` は専用のディレクトリにする）。Wine では絵文字がカラーにならず `*-emoji-in-color` が必ず失敗し、設定画面の日本語は □ になるので、この 2 つは CI の結果と成果物の画像（`candidate-window`、`settings-window`）で確かめます。

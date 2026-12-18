@@ -45,6 +45,8 @@ public:
 
     bool load(const ZenzOptions &options, std::string *error = nullptr);
     bool loaded() const { return ctx_ != nullptr; }
+    // Whether the model takes the right context (zenz-v3.2 and later).
+    bool knowsRightContext() const { return rightContext_; }
     const std::string &modelPath() const { return options_.modelPath; }
 
     // Converts `reading` (hiragana / katakana, UTF-8) and returns up to
@@ -78,6 +80,9 @@ public:
                                    bool withOutputTag = true);
 
 private:
+    // buildPrompt, without what the model does not know.
+    std::string promptFor(const std::string &reading, const ZenzCondition &condition,
+                          bool withOutputTag = true) const;
     // Loads options_.modelPath, on the GPU or not.
     bool loadOn(bool gpu, std::string *error);
     std::vector<int> tokenize(const std::string &text, bool addSpecial) const;
@@ -88,6 +93,7 @@ private:
                      const std::vector<bool> &wantLogits);
 
     ZenzOptions options_;
+    bool rightContext_ = true; // the model takes U+EE07
     llama_model *model_ = nullptr;
     llama_context *ctx_ = nullptr;
     const llama_vocab *vocab_ = nullptr;

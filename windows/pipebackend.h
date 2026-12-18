@@ -46,7 +46,16 @@ public:
 
 private:
     void run();
+    bool ready() const; // connected, and the server answered Hello (mutex_ held)
+    bool helloPending() const {
+        std::lock_guard lock(mutex_);
+        return helloPending_;
+    }
     bool send(const protocol::Message &message); // with mutex_ held
+    // What waited for the connection (mutex_ held).
+    void sendWaiting();
+    // The request as this server takes it (mutex_ held).
+    ConversionRequest forServer(ConversionRequest request) const;
     // Sends what must not get lost (words added, learned and forgotten), or
     // keeps it until connected. With mutex_ held.
     void sendOrKeep(protocol::Message message);
@@ -64,6 +73,9 @@ private:
     ULONGLONG outstandingDeadline_ = 0;
     bool preloadWanted_ = false;
     std::deque<protocol::Message> kept_; // sent once connected
+    bool helloPending_ = false;      // asked the server what it takes
+    bool knowsRightContext_ = false; // it answered (0.14.0 and later)
+    ULONG oldServer_ = 0;            // the process of a server before 0.14.0
     ULONGLONG lastServerStart_ = 0;
     std::atomic<bool> usageEnabled_{false};
 
