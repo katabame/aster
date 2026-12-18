@@ -2439,6 +2439,21 @@ static void alphaTests() {
         expect("half-alpha-english", seen, "Beautiful BEAUTIFUL Ｂｅａｕｔｉｆｕｌ");
     }
     {
+        // What looks the same is there once: ． for 。 and the key in full width.
+        aster::SessionConfig comma = config;
+        aster::parsePunctuation("，．", comma);
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, comma);
+        typeKeys(session, ".");
+        session.processKey(Key::special(S::F9));
+        size_t same = 0;
+        for (const auto &c : host.view.candidates) same += c.text == "．";
+        expect("full-alpha-once", shown(host) + std::to_string(same), "．1");
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-period", shown(host), ".");
+    }
+    {
         // The width asked for stays, whatever the setting for symbols.
         aster::SessionConfig half = config;
         half.halfWidthSymbols = true;

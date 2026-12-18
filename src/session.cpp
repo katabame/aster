@@ -2063,10 +2063,18 @@ void Session::selectAlpha(bool fullWidth) {
         }
     }
     const auto at = first ? forms.end()
-                          : std::find(forms.begin(), forms.end(), candidates_[selected_]);
+                          : std::find_if(forms.begin(), forms.end(), [this](const auto &form) {
+                                const std::string &now = candidates_[selected_];
+                                return form == now || form == shown(now);
+                            });
     const std::string target =
         at == forms.end() || at + 1 == forms.end() ? forms.front() : *(at + 1);
-    auto it = std::find(candidates_.begin(), candidates_.end(), target);
+    // (By how they look: with ． for 。 the latter is there already.)
+    auto it = std::find_if(candidates_.begin(), candidates_.end(),
+                           [&](const std::string &text) { return shown(text) == target; });
+    if (it == candidates_.end()) {
+        it = std::find(candidates_.begin(), candidates_.end(), target);
+    }
     if (it == candidates_.end()) {
         candidates_.push_back(target);
         it = candidates_.end() - 1;
