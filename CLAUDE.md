@@ -99,7 +99,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 - SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
 - CI（`ci.yml`）: Fedora 45 のコンテナと windows-latest。リリース（`release.yml`）: Fedora、Ubuntu、Arch のパッケージと、Windows のインストーラ。
-  - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。
+  - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。`packaging/windows/build.ps1` を CI とインストーラ作りの両方が使い、Release は CI が保存した ccache を読みます（読むだけ）。ビルド先（`build/`、`build32/`）やオプションを片方だけ変えると、キャッシュが当たらなくなります。
   - Sanitizers ジョブは、ThreadSanitizer が ASLR を切れるように、コンテナの seccomp を外しています。
   - Windows ジョブの「Check for updates」は参考用（`continue-on-error`）です。GitHub の API の回数制限で失敗することがあり、そのときの「exit code 1」の注記は無視してかまいません。
   - `.md` だけを変えた push では CI は動きません。`actions/cache` は `..` を含むパスを保存しないので、キャッシュは作業ディレクトリの `.cache/` に置きます。
@@ -109,6 +109,6 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ## リリース
 
 1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
-2. push して CI が通るのを待つ。パッケージやインストーラに関わる変更があるときは、`gh workflow run release.yml -f version=X.Y.Z` で予行する（成果物を作るだけで、リリースには触れない）。
+2. push して、CI と Release の両方が通るのを待つ。`packaging/` が変わる push（版を上げると必ず変わる）では、`release.yml` がパッケージとインストーラを作り、成果物として残す（リリースには触れない）。ほかのコミットで試すときは `gh workflow run release.yml -f version=X.Y.Z`。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
-4. 公開すると `release.yml` がパッケージとインストーラを作って添付します。
+4. 公開すると、`release.yml` が 2 で作った同じコミットの成果物を添付します（`packaging/find-packages.sh` が探す。作っている途中なら待つ）。なければ、その場で作って添付します。そのため、タグは 2 で作ったコミットに付けます。

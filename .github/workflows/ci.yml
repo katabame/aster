@@ -195,16 +195,7 @@ jobs:
       # It needs a generator that takes a compiler launcher (Ninja), so the
       # builds run in the Visual Studio developer shell.
       - name: Install ccache
-        run: |
-          dir="$RUNNER_TEMP/ccache"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ccache.zip" \
-            https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
-          echo "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e  $RUNNER_TEMP/ccache.zip" | sha256sum -c
-          mkdir -p "$dir"
-          # Windows' own tar reads zip files (Git's does not; there is no unzip).
-          "$SYSTEMROOT/System32/tar.exe" -xf "$RUNNER_TEMP/ccache.zip" -C "$dir" --strip-components=1
-          "$dir/ccache.exe" --version | head -1
-          cygpath -w "$dir" >> "$GITHUB_PATH"
+        run: bash packaging/windows/install-ccache.sh
 
       - name: Cache compiled objects
         uses: actions/cache@v6
@@ -213,31 +204,14 @@ jobs:
           key: ccache-windows-${{ github.sha }}
           restore-keys: ccache-windows-
 
+      # (release.yml builds the same way, from the cache saved here.)
       - name: Build (64-bit)
         shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          ccache --zero-stats
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DASTER_BUNDLED_LLAMA=ON `
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ccache --show-stats
+        run: ./packaging/windows/build.ps1 -Arch x64 -BuildDir build
 
       - name: Build the text service (32-bit)
         shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x86 -host_arch=x64'
-          cmake -S . -B build32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DASTER_TIP_ONLY=ON `
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build32
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        run: ./packaging/windows/build.ps1 -Arch x86 -BuildDir build32
 
       - name: Test
         run: ctest --test-dir build --output-on-failure

@@ -7,7 +7,8 @@
 # Builds the 64-bit text service, conversion server and tests, the 32-bit
 # text service (for 32-bit applications), runs the tests, then packs them
 # with the model and the dictionaries. $ASTER_MODEL_CACHE: a directory to keep
-# the downloaded model in.
+# the downloaded model in. It builds in build/ and build32/, as CI does: with
+# ccache, what CI compiled is used again (see build.ps1).
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -39,14 +40,13 @@ fi
 echo "$model_sha256  $model" | sha256sum -c
 
 echo "Building (64-bit)..."
-cmake -S "$src" -B "$work/x64" -A x64 -DASTER_BUNDLED_LLAMA=ON -DASTER_VERSION="$version"
-cmake --build "$work/x64" --config Release --parallel
+build=$(cygpath -w "$src/packaging/windows/build.ps1")
+pwsh -NoProfile -File "$build" -Arch x64 -BuildDir build -Version "$version"
 echo "Building the text service (32-bit)..."
-cmake -S "$src" -B "$work/x86" -A Win32 -DASTER_TIP_ONLY=ON -DASTER_VERSION="$version"
-cmake --build "$work/x86" --config Release --parallel
+pwsh -NoProfile -File "$build" -Arch x86 -BuildDir build32 -Version "$version"
 
 echo "Testing..."
-ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$work/x64" -C Release --output-on-failure
+ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$src/build" --output-on-failure
 
 echo "Staging..."
 rm -rf "$stage"
@@ -62,11 +62,10 @@ for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done
 cp "$model" "$stage/data/zenz-v3.2-small.gguf"
-cp "$work/x64/Release/aster.dll" "$work/x64/Release/aster-server.exe" \
-    "$work/x64/Release/aster-settings.exe" "$stage/"
-cp "$work/x86/Release/aster.dll" "$stage/x86/"
+cp "$src/build/aster.dll" "$src/build/aster-server.exe" "$src/build/aster-settings.exe" "$stage/"
+cp "$src/build32/aster.dll" "$stage/x86/"
 cp "$src/LICENSE" "$stage/licenses/Aster-LICENSE.txt"
-cp "$work/x64/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
+cp "$src/build/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
 cp "$src/packaging/windows/MODEL-LICENSE.txt" "$stage/licenses/zenz-model-LICENSE.txt"
 cp "$src/README.md" "$src/windows/aster.ico" "$stage/"
 

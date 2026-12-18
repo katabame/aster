@@ -1,8 +1,13 @@
 name: Release
 
-# Builds binary packages when a GitHub release is published and attaches them
-# to the release. Run it by hand to build the packages as workflow artifacts.
+# Builds binary packages as workflow artifacts when the packaging changes on
+# main, as it does with every new version, and attaches them when a GitHub
+# release of that commit is published. A release without such packages builds
+# them then. It can be run by hand, too, to only build them.
 on:
+  push:
+    branches: [main]
+    paths: ["packaging/**", ".github/workflows/release.yml"]
   release:
     types: [published]
   workflow_dispatch:
@@ -16,8 +21,43 @@ permissions:
   contents: read
 
 jobs:
+  # `run`: the run that already built the packages of this commit, if any.
+  find:
+    name: Find the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      # actions/checkout cannot hold this SHA-256 repository (see below).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Find the packages
+        id: find
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          run=$(bash packaging/find-packages.sh "$GITHUB_SHA" "${TAG#v}")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   package:
     name: Package (${{ matrix.distro }})
+    needs: find
+    if: needs.find.outputs.run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: ${{ matrix.image }}
@@ -38,7 +78,7 @@ jobs:
         run: |
           case "${{ matrix.distro }}" in
             fedora)
-              printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
+              printf 'minrate=102400\ntimeout=30\nmax_parallel_downloads=10\n' >> /etc/dnf/dnf.conf
               dnf install -y git ;;
             ubuntu) apt-get update && apt-get install -y --no-install-recommends git ca-certificates ;;
             arch) pacman -Syu --noconfirm --needed git ;;
@@ -64,6 +104,9 @@ jobs:
           INPUT: ${{ inputs.version }}
         run: |
           if [ -n "$TAG" ]; then version="${TAG#v}"; else version="$INPUT"; fi
+          if [ -z "$version" ]; then # (a push)
+            version=$(sed -n 's/^set(ASTER_SOURCE_VERSION "\(.*\)")$/\1/p' CMakeLists.txt)
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Packaging version $version"
 
@@ -79,11 +122,17 @@ jobs:
 
   windows:
     name: Package (windows)
+    needs: find
+    if: needs.find.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
+    env: # as in ci.yml
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
     steps:
       # actions/checkout cannot hold this SHA-256 repository (see above).
       - name: Check out (SHA-256 repository)
@@ -103,6 +152,9 @@ jobs:
           INPUT: ${{ inputs.version }}
         run: |
           if [ -n "$TAG" ]; then version="${TAG#v}"; else version="$INPUT"; fi
+          if [ -z "$version" ]; then # (a push)
+            version=$(sed -n 's/^set(ASTER_SOURCE_VERSION "\(.*\)")$/\1/p' CMakeLists.txt)
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Packaging version $version"
 
@@ -111,6 +163,17 @@ jobs:
         with:
           path: ${{ github.workspace }}/.cache/aster-model
           key: zenz-v3.2-small-Q5_K_M-windows
+
+      - name: Install ccache
+        run: bash packaging/windows/install-ccache.sh
+
+      # What CI compiled (it saves the cache; this workflow only reads it).
+      - name: Restore compiled objects
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: ccache-windows-
 
       - name: Install Inno Setup
         shell: pwsh
@@ -142,10 +205,15 @@ jobs:
 
   publish:
     name: Attach packages to the release
-    if: github.event_name == 'release'
-    needs: [package, windows]
+    needs: [find, package, windows]
+    # (Without !cancelled() it would be skipped along with the builds.)
+    if: >-
+      !cancelled() && github.event_name == 'release' && needs.find.result == 'success' &&
+      (needs.find.outputs.run != '' ||
+      (needs.package.result == 'success' && needs.windows.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - name: Download packages
@@ -154,11 +222,25 @@ jobs:
           pattern: package-*
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check the packages
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          ls -l dist
+          version=${TAG#v}
+          for pattern in "aster-$version-windows-x64-setup.exe" "fcitx5-aster-$version-*.rpm" \
+            "fcitx5-aster_${version}_ubuntu*.deb" "fcitx5-aster-$version-*.pkg.tar.zst"; do
+            [ "$(find dist -type f -name "$pattern" | wc -l)" -eq 1 ] ||
+              { echo "::error::not exactly one $pattern"; exit 1; }
+          done
+          [ "$(find dist -type f | wc -l)" -eq 4 ] || { echo "::error::other files"; exit 1; }
 
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          ls -l dist
           gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
