@@ -4,6 +4,7 @@
 #include "evaluation.h"
 #include "discord.h"
 #include "history.h"
+#include "inflection.h"
 #include "extras.h"
 #include "typo.h"
 #include "kana.h"
@@ -1650,6 +1651,45 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void inflectionTests() {
+    auto forms = [](const char *reading, const char *text, const char *pos) {
+        std::string out;
+        for (const auto &w : aster::inflect({reading, text, pos, ""})) {
+            out += w.reading + "/" + w.text + " ";
+        }
+        return out;
+    };
+    expect("inflect-godan", forms("ぐぐる", "ググる", "動詞ラ行五段"),
+           "ぐぐら/ググら ぐぐり/ググり ぐぐる/ググる ぐぐれ/ググれ ぐぐれ/ググれ ぐぐろ/ググろ "
+           "ぐぐっ/ググっ ぐぐりゃ/ググりゃ ぐぐん/ググん ぐぐん/ググん ");
+    expect("inflect-kuru", forms("もってくる", "持って来る", "動詞カ変"),
+           "もってこ/持って来 もってき/持って来 もってくる/持って来る もってくれ/持って来れ "
+           "もってこい/持って来い もってこよ/持って来よ もってくりゃ/持って来りゃ "
+           "もってくん/持って来ん ");
+    expect("inflect-katakana", forms("ばずる", "バズル", "動詞ラ行五段").substr(0, 19),
+           "ばずら/バズラ");
+    expect("inflect-adjective", forms("えもい", "エモい", "形容詞").substr(0, 39),
+           "えもい/エモい えもく/エモく");
+    expect("inflect-noun", forms("ぐぐる", "ググる", "名詞"), "");
+    expect("inflect-other-form", forms("ぐぐり", "ググり", "動詞ラ行五段"), "");
+    expect("inflect-mismatch", forms("はしる", "走", "動詞ラ行五段"), "");
+    expect("inflect-pos", aster::inflect({"みる", "診る", "動詞一段", ""})[0].pos,
+           "動詞,自立,*,*,一段,未然形,*");
+
+    aster::UserDictionary user;
+    user.assign("ぐぐる\tググる\t動詞ラ行五段\n");
+    expect("inflect-size", std::to_string(user.size()) + " " + std::to_string(user.words().size()),
+           "1 1");
+    auto inside = [&user](const std::string &reading) {
+        std::string out;
+        for (const auto *w : user.inSentence(reading)) out += w->text + ",";
+        return out;
+    };
+    expect("inflect-in-sentence", inside("ぐぐっ") + inside("ぐぐる"), "ググっ,ググる,");
+    expect("inflect-lookup", std::to_string(user.lookup("ぐぐっ").size()), "0");
+    expect("inflect-longest", std::to_string(user.longestReading()), "4");
+}
+
 static void alphaTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -4294,6 +4334,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    inflectionTests();
     alphaTests();
     addWordTests();
     phraseTests();

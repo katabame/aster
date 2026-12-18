@@ -174,6 +174,11 @@ int LatticeConverter::userPosId(const std::string &pos) const {
         {"副詞", "副詞,一般,*,*,*,*,*"},
         {"数", "名詞,数,*,*,*,*,*"},
     };
+    if (pos.find(',') != std::string::npos) { // a form of a verb or an adjective
+        if (const int id = connection_.posId(pos); id >= 0) {
+            return id;
+        }
+    }
     if (const auto it = names.find(pos); it != names.end()) {
         if (const int id = connection_.posId(it->second); id >= 0) {
             return id;

@@ -1,5 +1,6 @@
 #include "userdictionary.h"
 
+#include "inflection.h"
 #include "kana.h"
 #include "utf8.h"
 
@@ -91,6 +92,7 @@ bool UserDictionary::load(const std::string &path) {
 
 bool UserDictionary::assign(std::string_view bytes) {
     words_.clear();
+    inflected_.clear();
     count_ = 0;
     longest_ = 0;
     const auto text = decode(bytes);
@@ -120,6 +122,10 @@ bool UserDictionary::assign(std::string_view bytes) {
         }
         longest_ = std::max(longest_, toU32(word.reading).size());
         ++count_;
+        for (auto &form : inflect(word)) {
+            longest_ = std::max(longest_, toU32(form.reading).size());
+            inflected_[form.reading].push_back(std::move(form));
+        }
         words_[word.reading].push_back(std::move(word));
     }
     return true;
@@ -174,9 +180,15 @@ std::vector<const UserWord *> UserDictionary::inSentence(const std::string &read
     std::vector<const UserWord *> out;
     if (const auto it = words_.find(reading); it != words_.end()) {
         for (const auto &w : it->second) {
-            if (!isAlone(w.pos)) {
+            // (The dictionary form is among the inflected ones.)
+            if (!isAlone(w.pos) && inflect(w).empty()) {
                 out.push_back(&w);
             }
+        }
+    }
+    if (const auto it = inflected_.find(reading); it != inflected_.end()) {
+        for (const auto &w : it->second) {
+            out.push_back(&w);
         }
     }
     return out;

@@ -42,13 +42,16 @@ public:
     // Words whose reading starts with `prefix`.
     std::vector<std::string> predict(const std::string &prefix, size_t limit) const;
     // Words of this reading that may stand inside a sentence (abbreviations,
-    // symbols and emoticons stand alone).
+    // symbols and emoticons stand alone). Verbs and adjectives are there in
+    // all their forms, with the part of speech of each (see inflection.h).
     std::vector<const UserWord *> inSentence(const std::string &reading) const;
+    const std::map<std::string, std::vector<UserWord>> &inflected() const { return inflected_; }
     // The longest reading, in characters.
     size_t longestReading() const { return longest_; }
 
 private:
     std::map<std::string, std::vector<UserWord>> words_;
+    std::map<std::string, std::vector<UserWord>> inflected_; // by the reading of the form
     size_t count_ = 0;
     size_t longest_ = 0;
 };

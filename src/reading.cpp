@@ -124,6 +124,15 @@ std::optional<std::u32string> findReading(std::u32string_view text, const Readin
                 add(word.text, word.reading, noun, noun, kUserCost);
             }
         }
+        for (const auto &[reading, forms] : data.user->inflected()) {
+            for (const auto &word : forms) {
+                const int id = data.connection ? data.connection->posId(word.pos) : -1;
+                if (toU32(word.text).size() >= 2) {
+                    add(word.text, word.reading, id < 0 ? noun : id, id < 0 ? noun : id,
+                        kUserCost);
+                }
+            }
+        }
     }
     for (size_t i = 0; i < n; ++i) {
         const char32_t c = text[i];

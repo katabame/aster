@@ -8,6 +8,7 @@
 #include "common.h"
 #include "history.h"
 #include "ids.h"
+#include "inflection.h"
 #include "keymap.h"
 #include "pipe.h"
 #include "romaji.h"
@@ -252,6 +253,9 @@ private:
                                            L"名",       L"組織",     L"地名",     L"名詞サ変",
                                            L"名詞形動", L"副詞",     L"数",       L"短縮よみ",
                                            L"記号",     L"顔文字",   L"サジェストのみ"};
+        for (const auto &pos : inflectingPos()) {
+            names.push_back(widen(pos.name)); // (in the dictionary form)
+        }
         const std::wstring current = word_.pos.empty() ? L"名詞" : widen(word_.pos);
         if (std::find(names.begin(), names.end(), current) == names.end()) {
             names.push_back(current);
