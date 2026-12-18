@@ -29,6 +29,7 @@ struct Key {
         F7,
         F8,
         F9,
+        F10,
     };
 
     Sym sym = Sym::Other;

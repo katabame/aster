@@ -1650,6 +1650,69 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void alphaTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto shown = [](const FakeHost &host) { return host.view.preeditText(); };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        std::string seen;
+        for (int i = 0; i < 4; ++i) {
+            session.processKey(Key::special(S::F10));
+            seen += shown(host) + " ";
+        }
+        session.processKey(Key::special(S::F9));
+        seen += shown(host);
+        expect("half-alpha", seen, "kyou KYOU Kyou kyou ｋｙｏｕ");
+        session.processKey(Key::special(S::F6));
+        expect("half-alpha-back", shown(host), "きょう");
+        session.processKey(Key::special(S::F10));
+        session.processKey(Key::special(S::Return));
+        expect("half-alpha-commit", host.committed, "kyou");
+        expect("half-alpha-not-learned", std::to_string(backend.recorded.size()), "0");
+    }
+    {
+        // After an edit the keys say something else: the letters there are.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-edited", shown(host), "きょ");
+    }
+    {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "Beautiful");
+        session.processKey(Key::special(S::F10));
+        std::string seen = shown(host);
+        session.processKey(Key::special(S::F10));
+        seen += " " + shown(host);
+        session.processKey(Key::special(S::F9));
+        seen += " " + shown(host);
+        expect("half-alpha-english", seen, "Beautiful BEAUTIFUL Ｂｅａｕｔｉｆｕｌ");
+    }
+    {
+        // The width asked for stays, whatever the setting for symbols.
+        aster::SessionConfig half = config;
+        half.halfWidthSymbols = true;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, half);
+        typeKeys(session, "ka!");
+        session.processKey(Key::special(S::F9));
+        expect("full-alpha-symbol", shown(host), "ｋａ！");
+    }
+    expect("key-f10", aster::parseKeyBinding("F10") ? "y" : "n", "y");
+}
+
 static void addWordTests() {
     using S = aster::Key::Sym;
     using aster::Key;
@@ -4231,6 +4294,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    alphaTests();
     addWordTests();
     phraseTests();
     typoTests();

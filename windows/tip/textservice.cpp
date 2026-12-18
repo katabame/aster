@@ -713,6 +713,7 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     case VK_F7: key.sym = S::F7; return key;
     case VK_F8: key.sym = S::F8; return key;
     case VK_F9: key.sym = S::F9; return key;
+    case VK_F10: key.sym = S::F10; return key;
     default: break;
     }
     if (key.ctrl && !key.alt && vk >= 'A' && vk <= 'Z') {

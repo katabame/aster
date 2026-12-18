@@ -242,6 +242,7 @@ private:
 
     void startConversion(size_t length, bool useModel = true);
     void selectVariant(int variant);
+    void selectAlpha(bool fullWidth);
     void forgetSelected();
     void blockSelected();
     // Leaves out what the user blocked for `reading` (as text or as stored).

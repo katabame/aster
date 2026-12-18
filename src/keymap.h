@@ -33,7 +33,8 @@ enum class KeyAction {
     Hiragana,      // ひらがな
     Katakana,      // カタカナ
     HalfKatakana,  // 半角カナ
-    FullAlpha,     // 全角英数
+    FullAlpha,     // 全角英数: the keys as typed
+    HalfAlpha,     // 半角英数
     Forget,        // converting: forget that the candidate was learned
     PauseLearning, // any time: stop learning, or learn again
     UndoCommit,    // nothing composed: take back what was just committed
@@ -54,7 +55,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 26;
+constexpr size_t kKeyActionCount = 27;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

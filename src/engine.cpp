@@ -87,6 +87,7 @@ Key toKey(const fcitx::Key &fkey) {
     case FcitxKey_F7: key.sym = S::F7; break;
     case FcitxKey_F8: key.sym = S::F8; break;
     case FcitxKey_F9: key.sym = S::F9; break;
+    case FcitxKey_F10: key.sym = S::F10; break;
     default:
         if (fkey.sym() >= FcitxKey_exclam && fkey.sym() <= FcitxKey_asciitilde) {
             key.sym = S::Char;
@@ -513,6 +514,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Katakana, &keys.katakana},
         {KeyAction::HalfKatakana, &keys.halfKatakana},
         {KeyAction::FullAlpha, &keys.fullAlpha},
+        {KeyAction::HalfAlpha, &keys.halfAlpha},
         {KeyAction::Forget, &keys.forget},
         {KeyAction::PauseLearning, &keys.pauseLearning},
         {KeyAction::UndoCommit, &keys.undoCommit},

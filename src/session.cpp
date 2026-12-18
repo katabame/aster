@@ -1277,7 +1277,8 @@ bool Session::handleInputKey(const Key &key) {
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;
     case A::HalfKatakana: selectVariant(2); return true;
-    case A::FullAlpha: selectVariant(3); return true;
+    case A::FullAlpha: selectAlpha(true); return true;
+    case A::HalfAlpha: selectAlpha(false); return true;
     default: return true;
     }
     if (c.empty()) {
@@ -1379,7 +1380,8 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;
     case A::HalfKatakana: selectVariant(2); return true;
-    case A::FullAlpha: selectVariant(3); return true;
+    case A::FullAlpha: selectAlpha(true); return true;
+    case A::HalfAlpha: selectAlpha(false); return true;
     default: return true;
     }
 }
@@ -1543,13 +1545,68 @@ void Session::selectVariant(int variant) {
     switch (variant) {
     case 0: target = toU8(reading); break;
     case 1: target = toU8(hiraganaToKatakana(reading)); break;
-    case 2: target = toU8(toHalfWidth(reading)); break;
-    default: target = toU8(toFullWidthAscii(reading)); break;
+    default: target = toU8(toHalfWidth(reading)); break;
     }
     auto it = std::find(candidates_.begin(), candidates_.end(), target);
     if (it == candidates_.end()) {
         candidates_.push_back(target);
         it = candidates_.end() - 1;
+    }
+    selected_ = static_cast<int>(it - candidates_.begin());
+    updateUI();
+}
+
+// The keys as typed (きょう: kyou), in upper case and with a capital when
+// asked again. When they are not known (edited since, or a part of what was
+// typed), the letters in the reading.
+void Session::selectAlpha(bool fullWidth) {
+    const bool first = mode_ != Mode::Conversion;
+    if (first) {
+        keyShiftTyped_.clear(); // of a conversion before
+        englishTyped_.clear();
+        composer_.flush();
+        startConversion(composer_.kana().size(), false);
+    }
+    const std::u32string kana = composer_.kana();
+    const std::u32string reading = kana.substr(0, convLength_);
+    const bool whole = convLength_ == kana.size();
+    const bool known = whole && !typed_.empty() && readingOf(typed_) == kana;
+    const std::string keys = whole && !keyShiftTyped_.empty() ? keyShiftTyped_
+                             : known                          ? typed_
+                                                              : toU8(reading);
+    std::vector<std::string> forms;
+    for (const int form : {0, 1, 2, 3}) { // as typed, UPPER, Capital, lower
+        std::string text = keys;
+        bool initial = true;
+        for (char &c : text) {
+            const auto u = static_cast<unsigned char>(c);
+            if (u < 0x80 && std::isalpha(u)) {
+                if (form != 0) {
+                    const bool upper = form == 1 || (form == 2 && initial);
+                    c = static_cast<char>(upper ? std::toupper(u) : std::tolower(u));
+                }
+                initial = false;
+            }
+        }
+        if (fullWidth) {
+            text = toU8(toFullWidthAscii(toU32(text)));
+        }
+        if (std::find(forms.begin(), forms.end(), text) == forms.end()) {
+            forms.push_back(std::move(text));
+        }
+    }
+    const auto at = first ? forms.end()
+                          : std::find(forms.begin(), forms.end(), candidates_[selected_]);
+    const std::string target =
+        at == forms.end() || at + 1 == forms.end() ? forms.front() : *(at + 1);
+    auto it = std::find(candidates_.begin(), candidates_.end(), target);
+    if (it == candidates_.end()) {
+        candidates_.push_back(target);
+        it = candidates_.end() - 1;
+        verbatim_.insert(target); // (the width was asked for)
+    }
+    if (target != toU8(reading) && keys != toU8(reading)) {
+        computed_.insert(target); // learned, it would come before what きょう means
     }
     selected_ = static_cast<int>(it - candidates_.begin());
     updateUI();

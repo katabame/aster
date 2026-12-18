@@ -88,6 +88,8 @@ FCITX_CONFIGURATION(
                               defaultKeys(KeyAction::HalfKatakana), keyConstrain()};
     fcitx::KeyListOption fullAlpha{this, "FullAlpha", keyActionDescription(KeyAction::FullAlpha),
                               defaultKeys(KeyAction::FullAlpha), keyConstrain()};
+    fcitx::KeyListOption halfAlpha{this, "HalfAlpha", keyActionDescription(KeyAction::HalfAlpha),
+                              defaultKeys(KeyAction::HalfAlpha), keyConstrain()};
     fcitx::KeyListOption forget{this, "Forget", keyActionDescription(KeyAction::Forget),
                               defaultKeys(KeyAction::Forget), keyConstrain()};
     fcitx::KeyListOption pauseLearning{this, "PauseLearning", keyActionDescription(KeyAction::PauseLearning),

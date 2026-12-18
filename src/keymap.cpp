@@ -35,6 +35,7 @@ constexpr NamedSym kSymNames[] = {
     {"henkan", S::Henkan},       {"henkan_mode", S::Henkan},  {"muhenkan", S::Muhenkan},
     {"f6", S::F6},
     {"f7", S::F7},               {"f8", S::F8},               {"f9", S::F9},
+    {"f10", S::F10},
 };
 
 // X key names of ASCII symbols (what Fcitx writes for Control+comma).
@@ -95,6 +96,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Katakana, "Katakana", "F7", "Katakana", true, true),
     info(A::HalfKatakana, "HalfKatakana", "F8", "Half-width katakana", true, true),
     info(A::FullAlpha, "FullAlpha", "F9", "Full-width alphanumeric", true, true),
+    info(A::HalfAlpha, "HalfAlpha", "F10", "Half-width alphanumeric", true, true),
     info(A::Forget, "Forget", "Control+Delete", "Forget that the candidate was learned", false,
          true),
     info(A::PauseLearning, "PauseLearning", "", "Stop learning, or learn again", true, true, true),
