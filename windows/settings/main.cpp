@@ -665,7 +665,7 @@ private:
             240, 28, kIdOpenFolder);
         add(kOther, L"STATIC",
             L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を 1 つの"
-            L"ファイルにします。暗号化しないので、入力した語句が読める人に渡さないでください。",
+            L"ファイルにします。暗号化しません。入力した語句が入るので、人に渡さないでください。",
             0, kLeft, y[kOther] + 58, kInner, 40, -1);
         add(kOther, L"BUTTON", L"ファイルに保存...", WS_TABSTOP, kLeft, y[kOther] + 102, 180, 28,
             kIdBackup);

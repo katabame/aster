@@ -1717,7 +1717,7 @@ static void backupTests() {
                                   "RomajiTable=/a/t.tsv\n\n[Keys/Convert]\n0=space\n");
     write(dir / "a/user-dictionary.tsv", "# mine\nあすた\tAster\t名詞\tIME\nくも\t雲\t名詞\n");
     write(dir / "a/dictionaries/programming.txt", "ぶんき\t分岐\t名詞\n");
-    write(dir / "a/dictionaries/医療.tsv", "# x\nぶんき\t分機\t名詞\n");
+    write(dir / "a/dictionaries" / u8"医療.tsv", "# x\nぶんき\t分機\t名詞\n");
     write(dir / "a/history.tsv", "きょう\t今日\t100\t3\t、\nはし\t橋\t50\t1\n");
     write(dir / "a/blocked.tsv", "\t💩\nはし\t端\n");
     aster::HistoryChanges pending; // not yet taken by the input method
