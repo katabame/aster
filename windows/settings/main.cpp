@@ -6,6 +6,7 @@
 #include "blocklist.h"
 #include "colors.h"
 #include "common.h"
+#include "history.h"
 #include "ids.h"
 #include "keymap.h"
 #include "pipe.h"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -605,6 +607,12 @@ private:
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 14, kInner, 20, kIdHistoryStatus);
         add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
             28, kIdClearHistory);
+        add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 84, kInner, 40, kIdStatsSummary);
+        add(kLearning, L"STATIC", L"よく選ぶ候補", 0, kLeft, y[kLearning] + 130, kInner, 20, -1);
+        HWND stats = add(kLearning, WC_LISTVIEWW, L"",
+                         WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL, kLeft,
+                         y[kLearning] + 152, kInner, kHeight - 72 - (y[kLearning] + 152), kIdStatsList);
+        addColumns(stats, {{L"語", 240}, {L"読み", 240}, {L"回数", 75}});
 
         // Other.
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
@@ -621,6 +629,8 @@ private:
     void showPage(int page) {
         if (page == kWords) {
             loadBlocked(); // (blocked while the window was open)
+        } else if (page == kLearning) {
+            showHistory(); // (learned meanwhile)
         }
         SendMessageW(item(kIdTabs), TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
         for (int i = 0; i < kPageCount; ++i) {
@@ -1199,6 +1209,33 @@ private:
         SetWindowTextW(item(kIdHistoryStatus),
                        (L"学習した候補: " + std::to_wstring(count) + L" 件").c_str());
         EnableWindow(item(kIdClearHistory), count > 0);
+        showStats();
+    }
+
+    // What was learned, in figures (read from the files: the server is not asked).
+    void showStats() {
+        UserHistory history;
+        history.load(narrow(historyPath()));
+        const int64_t now = static_cast<int64_t>(std::time(nullptr));
+        const auto stats = history.stats(20, now);
+        BlockList blocked;
+        blocked.setPath(narrow(blockedPath()));
+        blocked.refresh();
+        SetWindowTextW(item(kIdStatsSummary),
+                       (L"選んだ回数の合計: " + std::to_wstring(stats.choices) +
+                        L" 回。この 1 週間に選んだ候補: " + std::to_wstring(stats.lastWeek) +
+                        L" 件\nユーザー辞書: " + std::to_wstring(words_.size()) +
+                        L" 語。候補に出さない語: " + std::to_wstring(blocked.entries().size()) + L" 語")
+                           .c_str());
+        HWND list = item(kIdStatsList);
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t i = 0; i < stats.top.size(); ++i) {
+            const auto &entry = stats.top[i];
+            addRow(list, static_cast<int>(i),
+                   {widen(entry.text), widen(entry.reading), std::to_wstring(entry.count)});
+        }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     }
 
     void clearHistory() {

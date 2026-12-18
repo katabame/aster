@@ -278,4 +278,25 @@ bool UserHistory::save(const std::string &path) const {
     return !ec;
 }
 
+UserHistory::Stats UserHistory::stats(size_t top, int64_t now) const {
+    constexpr int64_t kWeek = 7 * 24 * 60 * 60;
+    Stats stats;
+    std::vector<const Entry *> all;
+    for (const auto &entry : entries_) {
+        ++stats.entries;
+        stats.choices += static_cast<size_t>(std::max(entry.count, 1));
+        if (entry.time > 0 && now - entry.time < kWeek) {
+            ++stats.lastWeek;
+        }
+        all.push_back(&entry);
+    }
+    // (The list is most recent first: a stable sort keeps that among equals.)
+    std::stable_sort(all.begin(), all.end(),
+                     [](const Entry *a, const Entry *b) { return a->count > b->count; });
+    for (size_t i = 0; i < std::min(top, all.size()); ++i) {
+        stats.top.push_back(*all[i]);
+    }
+    return stats;
+}
+
 } // namespace aster

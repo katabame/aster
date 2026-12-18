@@ -64,6 +64,15 @@ public:
     bool load(const std::string &path);
     bool save(const std::string &path) const;
 
+    // What was learned, in figures: for the settings window and aster-cli.
+    struct Stats {
+        size_t entries = 0;  // texts learned
+        size_t choices = 0;  // times they were chosen
+        size_t lastWeek = 0; // of them, chosen in the seven days before `now`
+        std::vector<Entry> top; // chosen most often (then most recently)
+    };
+    Stats stats(size_t top, int64_t now) const;
+
 private:
     size_t capacity_;
     std::list<Entry> entries_;

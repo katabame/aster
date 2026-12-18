@@ -3050,6 +3050,21 @@ void rightContextTests() {
     }
 }
 
+// What was learned, in figures (aster-cli --stats, the settings window).
+void statsTests() {
+    aster::UserHistory history;
+    std::vector<aster::UserHistory::Entry> entries = {
+        {"きょう", "今日", 1000, 3, {}}, {"きしゃ", "記者", 900, 1, {}},
+        {"にほん", "日本", 100, 3, {}}, {"あめ", "雨", 0, 1, {}}};
+    history.assign(entries);
+    const auto stats = history.stats(3, 1000 + 7 * 24 * 60 * 60 - 200);
+    std::string top;
+    for (const auto &entry : stats.top) top += entry.text + std::to_string(entry.count) + ",";
+    expect("stats", std::to_string(stats.entries) + " " + std::to_string(stats.choices) + " " +
+                        std::to_string(stats.lastWeek) + " " + top,
+           "4 8 2 今日3,日本3,記者1,");
+}
+
 // Candidates the user does not want to see (Control+Shift+Delete).
 void blockTests() {
     using aster::Key;
@@ -3885,6 +3900,7 @@ int main() {
     englishTests();
     blockTests();
     rightContextTests();
+    statsTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");

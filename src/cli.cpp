@@ -1,5 +1,7 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
+#include "blocklist.h"
 #include "composer.h"
+#include "history.h"
 #include "dictionary.h"
 #include "evaluation.h"
 #include "worker.h"
@@ -72,6 +74,36 @@ std::string defaultUserDictionaryPath() {
     return dir.empty() ? dir : dir + "user-dictionary.tsv";
 }
 
+// What was learned, in figures (the files of the input method).
+int printStats(const std::string &userPath) {
+    const std::string dir = userDataDirectory();
+    if (dir.empty()) {
+        std::cerr << "no data directory (HOME is not set)\n";
+        return 1;
+    }
+    aster::UserHistory history;
+    history.load(dir + "history.tsv"); // (none: nothing learned)
+    aster::UserDictionary words;
+    const size_t wordCount = !userPath.empty() && words.load(userPath) ? words.words().size() : 0;
+    aster::BlockList blocked;
+    blocked.setPath(dir + "blocked.tsv");
+    blocked.refresh();
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto stats = history.stats(20, now);
+    std::cout << "learned: " << stats.entries << " (chosen " << stats.choices << " times; "
+              << stats.lastWeek << " in the last 7 days)\n"
+              << "user dictionary: " << wordCount << " words\n"
+              << "blocked: " << blocked.entries().size() << "\n";
+    if (!stats.top.empty()) {
+        std::cout << "chosen most often:\n";
+        for (const auto &entry : stats.top) {
+            std::cout << "  " << entry.count << "\t" << entry.text << "\t" << entry.reading << "\n";
+        }
+    }
+    return 0;
+}
+
 int addWords(const std::string &path, const std::vector<aster::UserWord> &words) {
     const int added = aster::addUserWords(path, words);
     if (added < 0) {
@@ -102,6 +134,7 @@ void usage() {
                  "  -R  show how the given texts are read (as reconversion does)\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
+                 "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  -C  right context: the text right of the caret (zenz-v3.2)\n"
                  "  --no-right-context  --eval without the right contexts of the file\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
@@ -261,6 +294,7 @@ int main(int argc, char **argv) {
         else if (a == "-R") showReading = true;
         else if (a == "-T") showTypos = true;
         else if (a == "--gpu") options.gpu = true;
+        else if (a == "--stats") return printStats(userPath);
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {
             aster::update::Fetcher fetcher;

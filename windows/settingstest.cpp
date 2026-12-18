@@ -311,6 +311,9 @@ int wmain(int argc, wchar_t **argv) {
                    ? "y"
                    : "n",
                "y");
+        expect("stats-listed",
+               std::to_string(SendMessageW(GetDlgItem(run.window, kIdStatsList), LVM_GETITEMCOUNT, 0, 0)),
+               "2");
         press(run.window, kIdClearHistory);
         HWND box = run.dialog();
         if (box) {
@@ -320,6 +323,14 @@ int wmain(int argc, wchar_t **argv) {
             return contents(history).empty() ? run.window : nullptr;
         });
         expect("history-cleared", contents(history), "");
+        waitFor([&] {
+            return SendMessageW(GetDlgItem(run.window, kIdStatsList), LVM_GETITEMCOUNT, 0, 0) == 0
+                       ? run.window
+                       : nullptr;
+        });
+        expect("stats-cleared",
+               std::to_string(SendMessageW(GetDlgItem(run.window, kIdStatsList), LVM_GETITEMCOUNT, 0, 0)),
+               "0");
         press(run.window, IDCANCEL);
         expect("cancel-closes", run.ended() ? "y" : "n", "y");
     }
