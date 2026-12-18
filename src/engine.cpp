@@ -517,6 +517,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::HalfKatakana, &keys.halfKatakana},
         {KeyAction::FullAlpha, &keys.fullAlpha},
         {KeyAction::HalfAlpha, &keys.halfAlpha},
+        {KeyAction::PrevSegment, &keys.prevSegment},
+        {KeyAction::NextSegment, &keys.nextSegment},
         {KeyAction::Forget, &keys.forget},
         {KeyAction::PauseLearning, &keys.pauseLearning},
         {KeyAction::UndoCommit, &keys.undoCommit},

@@ -2,6 +2,7 @@
 
 #include "kana.h"
 #include "reading.h"
+#include "segments.h"
 #include "typo.h"
 #include "utf8.h"
 
@@ -221,6 +222,17 @@ void ConversionWorker::run() {
                         request->kana,
                         {data.dictionary, data.connection, data.readings, data.user})) {
                     result.candidates.push_back(toU8(*reading));
+                }
+            } else if (request->kind == RequestKind::Segments) {
+                const size_t at = request->kana.find(kSegmentsSeparator);
+                if (at != std::u32string::npos) {
+                    for (const auto &segment :
+                         findSegments(std::u32string_view(request->kana).substr(at + 1),
+                                      std::u32string_view(request->kana).substr(0, at),
+                                      {data.dictionary, data.connection, data.lattice, data.user})) {
+                        result.candidates.push_back(toU8(segment.text));
+                        result.learned.push_back(toU8(segment.reading));
+                    }
                 }
             } else if (request->kind == RequestKind::Correction) {
                 const auto reading =

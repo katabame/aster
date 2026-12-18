@@ -157,6 +157,8 @@ const wchar_t *keyLabel(KeyAction action) {
     case KeyAction::HalfKatakana: return L"半角カナにする";
     case KeyAction::FullAlpha: return L"全角英数にする";
     case KeyAction::HalfAlpha: return L"半角英数にする";
+    case KeyAction::PrevSegment: return L"変換中: 前の文節を選ぶ";
+    case KeyAction::NextSegment: return L"変換中: 次の文節を選ぶ";
     case KeyAction::Forget: return L"選んでいる候補の学習を削除";
     case KeyAction::PauseLearning: return L"学習を止める / 再開する";
     case KeyAction::UndoCommit: return L"確定を取り消す";

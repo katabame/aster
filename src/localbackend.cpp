@@ -11,10 +11,6 @@ namespace aster {
 
 namespace {
 
-bool hasContext(const ConversionRequest &request) {
-    return request.kind == RequestKind::Conversion || request.kind == RequestKind::Prediction;
-}
-
 int64_t nowSeconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(
                std::chrono::system_clock::now().time_since_epoch())
@@ -22,6 +18,33 @@ int64_t nowSeconds() {
 }
 
 } // namespace
+
+void RecentRequests::add(const ConversionRequest &request) {
+    constexpr size_t kRemembered = 16;
+    if (request.kind != RequestKind::Conversion && request.kind != RequestKind::Prediction) {
+        return;
+    }
+    items_.push_front({toU8(request.kana), request.condition.leftContext});
+    if (items_.size() > kRemembered) {
+        items_.pop_back();
+    }
+}
+
+std::string RecentRequests::contextOf(const std::string &reading) const {
+    if (items_.empty()) {
+        return {};
+    }
+    // (The choice may be of the start of what the latest request was for.)
+    if (items_.front().reading.compare(0, reading.size(), reading) == 0) {
+        return items_.front().leftContext;
+    }
+    for (const auto &item : items_) {
+        if (item.reading == reading) {
+            return item.leftContext;
+        }
+    }
+    return {};
+}
 
 LocalBackend::LocalBackend(ResultCallback onResult, ErrorCallback onError)
     : onResult_(std::move(onResult)), onError_(std::move(onError)),
@@ -259,9 +282,7 @@ void LocalBackend::submit(ConversionRequest request) {
         takeHistoryChanges();
         latestId_ = request.id;
         latest_ = request;
-        if (hasContext(request)) {
-            contextRequest_ = request;
-        }
+        recent_.add(request);
     }
     worker_.submit(std::move(request));
 }
@@ -343,26 +364,25 @@ void LocalBackend::clearHistory() {
 }
 
 void LocalBackend::record(const std::string &reading, const std::string &text) {
-    ConversionRequest request;
+    std::string leftContext;
     {
         std::lock_guard lock(mutex_);
-        request = contextRequest_;
+        leftContext = recent_.contextOf(reading);
     }
-    record(reading, text, request);
+    record(reading, text, leftContext);
 }
 
 void LocalBackend::record(const std::string &reading, const std::string &text,
-                          const ConversionRequest &request) {
+                          const std::string &leftContext) {
     std::string error;
     {
         std::lock_guard lock(mutex_);
-        const bool same = hasContext(request) && toU8(request.kana).compare(0, reading.size(), reading) == 0;
         int64_t time = nowSeconds();
         if (Sync *sync = this->sync()) {
             time = sync->timeFor(reading, text, time);
             syncSoon();
         }
-        history_.record(reading, text, same ? request.condition.leftContext : std::string(), time);
+        history_.record(reading, text, leftContext, time);
         if (!historyPath_.empty() && !history_.save(historyPath_)) {
             error = "failed to save " + historyPath_;
         }
@@ -386,6 +406,9 @@ void LocalBackend::deliver(ConversionResult result) {
                     result.candidates = {std::move(reading)};
                 }
             }
+            latest = false;
+        }
+        if (result.kind == RequestKind::Segments) {
             latest = false;
         }
         if (result.kind == RequestKind::Correction) {

@@ -245,6 +245,60 @@ private:
     void selectAlpha(bool fullWidth);
     void forgetSelected();
     void blockSelected();
+
+    // Segment by segment (文節): the conversion of the whole taken apart.
+    struct Segment {
+        std::u32string reading;
+        std::string text;    // as a candidate
+        std::string shown;   // as shown
+        std::string initial; // the text it had in the whole (empty: cut anew)
+        bool fresh = false;  // not converted yet
+        bool chosen = false; // learned on its own
+        bool computed = false; // a date and so on: not learned
+        bool known = false;    // learned before
+    };
+    // A conversion and its candidates, to go back to.
+    struct Converting {
+        std::vector<std::string> candidates;
+        std::unordered_map<std::string, std::string> comments;
+        std::unordered_set<std::string> noMeaning;
+        std::unordered_set<std::string> verbatim;
+        std::unordered_set<std::string> computed;
+        std::vector<std::string> learned;
+        std::vector<std::string> unlearned;
+        std::unordered_set<std::string> elsewhere;
+        std::string corrected;
+        std::string correctedReading;
+        std::string english; // englishTyped_
+        bool predicted = false;
+        int selected = 0;
+        size_t begin = 0;
+        size_t length = 0;
+        std::vector<Segment> segments;
+        size_t active = 0;
+        std::shared_ptr<const Converting> whole;
+    };
+    Converting saveConverting() const;
+    void restoreConverting(Converting state);
+    // The reading of what is being converted: all of it, the start of it, or
+    // a segment.
+    std::u32string converted() const;
+    void beginCandidates(const std::u32string &reading, bool whole);
+    bool requestSegments(bool last);
+    void onSegments(const ConversionResult &result);
+    void stopConverting(bool left);
+    void clearSegments();
+    void leaveSegments();
+    void activateSegment(size_t index);
+    void storeSegment();
+    void moveBoundary(bool expand);
+    bool convertFresh();
+    // Whether a key goes on from a segment whose candidates are on their way.
+    bool passesSegment(const Key &key) const;
+    void onFresh(ConversionResult &result);
+    std::string firstOf(ConversionResult &result);
+    void commitSegments();
+    std::optional<std::string> typedFor(size_t begin, size_t length) const;
     // Leaves out what the user blocked for `reading` (as text or as stored).
     void removeBlocked(std::vector<std::string> &texts, const std::string &reading,
                        bool prediction);
@@ -283,22 +337,11 @@ private:
         std::vector<Learned> learned;
         // Phrases filled in, as they are in the dictionary.
         std::unordered_map<std::string, std::string> templates;
-        bool converting = false; // the members below are set
+        bool converting = false; // `state` is set
         bool pieces = false;     // committed piece by piece: converted again
-        std::vector<std::string> candidates;
-        std::unordered_map<std::string, std::string> comments;
-        std::unordered_set<std::string> noMeaning;
-        std::unordered_set<std::string> verbatim;
-        std::unordered_set<std::string> computed;
-        std::vector<std::string> learnedCandidates;
-        std::vector<std::string> unlearned;
-        std::unordered_set<std::string> elsewhere;
-        std::string corrected;
-        std::string correctedReading;
-        std::string english; // englishTyped_
-        bool predicted = false; // (set without `converting` when clicked)
-        int selected = 0;
-        size_t length = 0;
+        bool predicted = false;  // a prediction (also one that was clicked)
+        bool computed = false;   // it is, or has, a date or a result
+        Converting state;
     };
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
@@ -318,6 +361,7 @@ private:
     void learn(size_t length, const std::string &text);
     std::string leftContext();
     ZenzCondition condition();
+    ZenzCondition segmentCondition(size_t index);
 
     Backend &backend_;
     SessionHost &host_;
@@ -342,7 +386,15 @@ private:
     std::unordered_map<std::string, std::string> templates_;
     std::string notice_; // shown once, in the status line
     int selected_ = 0;
-    size_t convLength_ = 0;  // number of kana characters being converted
+    size_t convBegin_ = 0;   // kana characters before what is being converted
+    size_t convLength_ = 0;  // and number of them being converted
+    std::vector<Segment> segments_; // (none: the whole is converted)
+    size_t active_ = 0;             // the one whose candidates are shown
+    std::shared_ptr<const Converting> whole_; // what they were cut from
+    uint64_t segmentsId_ = 0; // request for the segments
+    bool segmentsLast_ = false; // to start at the last of them
+    uint64_t freshId_ = 0;    // request for a segment other than the active one
+    size_t fresh_ = 0;        // which one
     std::string typed_;         // keys typed into the composition, as typed
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word

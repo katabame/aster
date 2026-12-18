@@ -4,6 +4,7 @@
 
 #include "kana.h"
 #include "keyshift.h"
+#include "segments.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -305,11 +306,29 @@ bool Session::processKey(const Key &key) {
 bool Session::feedKey(const Key &key) {
     if (pendingId_ != 0) {
         // A conversion is running in the background.
-        if (key.sym == Key::Sym::Escape) {
+        if (key.sym == Key::Sym::Escape && (segmentsId_ != 0 || !segments_.empty())) {
+            // Back to the conversion of the whole.
+            backend_.cancel();
+            pendingId_ = segmentsId_ = freshId_ = newWordId_ = 0;
+            newWord_ = {};
+            queuedKeys_.clear();
+            if (!segments_.empty()) {
+                leaveSegments();
+            } else {
+                updateUI();
+            }
+        } else if (key.sym == Key::Sym::Escape) {
             cancelPending();
             queuedKeys_.clear();
             restoreReconverted();
             updateUI();
+        } else if (passesSegment(key)) {
+            // The segment is converted already: only its other candidates are
+            // missing, and not needed any more.
+            backend_.cancel();
+            pendingId_ = 0;
+            candidates_.clear();
+            return dispatchKey(key);
         } else {
             // Replay the key once the result arrives, so typing ahead behaves
             // exactly as if the conversion had been instantaneous.
@@ -318,6 +337,17 @@ bool Session::feedKey(const Key &key) {
         return true;
     }
     return dispatchKey(key);
+}
+
+bool Session::passesSegment(const Key &key) const {
+    if (segments_.empty() || segments_[active_].fresh || freshId_ != 0 || newWordId_ != 0 ||
+        !queuedKeys_.empty()) {
+        return false;
+    }
+    const auto action = config_.keymap.lookup(key, KeyState::Conversion);
+    return action == KeyAction::Commit ||
+           (segments_.size() > 1 &&
+            (action == KeyAction::PrevSegment || action == KeyAction::NextSegment));
 }
 
 bool Session::dispatchKey(const Key &key) {
@@ -398,6 +428,7 @@ void Session::cancelPending() {
     pendingId_ = 0;
     mode_ = Mode::Input;
     candidates_.clear();
+    clearSegments();
 }
 
 namespace {
@@ -434,28 +465,22 @@ bool Session::onResult(ConversionResult &result) {
         onCorrection(result);
         return true;
     }
+    if (segmentsId_ != 0 && result.id == segmentsId_) {
+        onSegments(result);
+        return true;
+    }
     if ((liveId_ != 0 && result.id == liveId_) ||
         (predictionId_ != 0 && result.id == predictionId_) ||
         (pendingId_ != 0 && result.id == pendingId_)) {
         expandTemplates(result);
     }
+    if (freshId_ != 0 && result.id == freshId_) {
+        onFresh(result);
+        return true;
+    }
     if (liveId_ != 0 && result.id == liveId_) {
         liveId_ = 0;
-        const std::string liveReading = toU8(result.kana.substr(0, result.length));
-        removeBlocked(result.candidates, liveReading, false);
-        removeBlocked(result.learned, liveReading, false);
-        // The first candidate, as a conversion would list it (learned first).
-        const auto elsewhere = learnedElsewhere(result);
-        const auto learned =
-            std::find_if(result.learned.begin(), result.learned.end(),
-                         [&](const std::string &text) { return !elsewhere.count(text); });
-        if (learned != result.learned.end()) {
-            liveText_ = *learned;
-        } else if (!result.candidates.empty()) {
-            liveText_ = result.candidates.front();
-        } else {
-            liveText_.clear();
-        }
+        liveText_ = firstOf(result);
         liveLearned_ = std::move(result.learned);
         liveTextKana_ = std::move(result.kana);
         if (pendingId_ == result.id) {
@@ -615,8 +640,27 @@ bool Session::onResult(ConversionResult &result) {
         });
         std::rotate(first, english, english + 1);
     }
+    if (!segments_.empty() && !segments_[active_].fresh) {
+        // What the segment was goes on being chosen.
+        const std::string &text = segments_[active_].text;
+        if (std::find(candidates_.begin(), candidates_.end(), text) == candidates_.end()) {
+            candidates_.insert(candidates_.begin(), text);
+        }
+    }
     distinguishCandidates();
     selected_ = 0;
+    if (!segments_.empty()) {
+        if (!segments_[active_].fresh) {
+            selected_ = static_cast<int>(std::find(candidates_.begin(), candidates_.end(),
+                                                   segments_[active_].text) -
+                                         candidates_.begin());
+        }
+        segments_[active_].fresh = false;
+        storeSegment();
+        if (convertFresh()) {
+            return true; // and the queued keys after that
+        }
+    }
     updateUI();
     replayQueuedKeys();
     requestCorrection();
@@ -629,7 +673,7 @@ void Session::requestCorrection() {
     if (!config_.correctTypos || config_.chordInput || config_.kanaInput || config_.romajiTable ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
         !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
-        !learned_.empty()) {
+        !learned_.empty() || !segments_.empty()) {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
@@ -782,6 +826,36 @@ void Session::clearPrediction() {
     suggestionsLearned_.clear();
     suggestionsUnlearned_.clear();
     suggestionKana_.clear();
+}
+
+// The first candidate, as a conversion would list them (learned first).
+std::string Session::firstOf(ConversionResult &result) {
+    const std::string reading = toU8(result.kana.substr(0, result.length));
+    removeBlocked(result.candidates, reading, false);
+    removeBlocked(result.learned, reading, false);
+    const auto elsewhere = learnedElsewhere(result);
+    const auto learned =
+        std::find_if(result.learned.begin(), result.learned.end(),
+                     [&](const std::string &text) { return !elsewhere.count(text); });
+    return learned != result.learned.end()   ? *learned
+           : !result.candidates.empty() ? result.candidates.front()
+                                        : std::string();
+}
+
+// For a segment: with the others around it.
+ZenzCondition Session::segmentCondition(size_t index) {
+    ZenzCondition around = condition();
+    std::u32string left = toU32(around.leftContext), right;
+    for (size_t i = 0; i < segments_.size(); ++i) {
+        if (i != index) {
+            (i < index ? left : right) += toU32(segments_[i].text);
+        }
+    }
+    right += toU32(around.rightContext);
+    around.leftContext =
+        toU8(left.substr(left.size() - std::min(left.size(), kHistoryLength)));
+    around.rightContext = toU8(right.substr(0, kHistoryLength));
+    return around;
 }
 
 ZenzCondition Session::condition() {
@@ -942,6 +1016,7 @@ void Session::selectSuggestions() {
     computed_.clear();
     predicted_ = true;
     selected_ = 0;
+    clearSegments();
     convLength_ = kana.size();
     distinguishCandidates();
     updateUI();
@@ -1315,8 +1390,28 @@ bool Session::handleConversionKey(const Key &key) {
         return true;
     }
     switch (*action) {
+    case A::PrevSegment:
+    case A::NextSegment: {
+        const bool next = *action == A::NextSegment;
+        if (segments_.empty()) {
+            if (!requestSegments(!next)) {
+                stopConverting(!next);
+            }
+            return true;
+        }
+        const size_t count = segments_.size();
+        if (count > 1) {
+            storeSegment();
+            activateSegment((active_ + (next ? 1 : count - 1)) % count);
+        }
+        return true;
+    }
     case A::Shrink:
     case A::Expand: {
+        if (!segments_.empty()) {
+            moveBoundary(*action == A::Expand);
+            return true;
+        }
         size_t length = convLength_;
         if (*action == A::Shrink && length > 1) {
             --length;
@@ -1359,6 +1454,10 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Block: blockSelected(); return true;
     case A::Cancel:
     case A::Backspace:
+        if (!segments_.empty()) {
+            leaveSegments();
+            return true;
+        }
         if (*action == A::Cancel && restoreReconverted()) {
             updateUI();
             return true;
@@ -1369,13 +1468,7 @@ bool Session::handleConversionKey(const Key &key) {
         return true;
     case A::Left:
     case A::Right:
-        mode_ = Mode::Input;
-        candidates_.clear();
-        if (*action == A::Left) {
-            composer_.moveEnd();
-            composer_.moveLeft();
-        }
-        updateUI();
+        stopConverting(*action == A::Left);
         return true;
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;
@@ -1399,8 +1492,28 @@ void Session::startConversion(size_t length, bool useModel) {
     clearPrediction();
     liveId_ = 0; // superseded by this conversion
     liveRequestedKana_.clear();
-    const std::u32string reading = kana.substr(0, length);
+    clearSegments();
+    beginCandidates(kana.substr(0, length), length == kana.size());
+    convLength_ = length;
+    distinguishCandidates();
 
+    if (useModel) {
+        ConversionRequest request;
+        request.id = nextRequestId();
+        request.kana = kana;
+        request.length = length;
+        request.numCandidates = config_.numCandidates;
+        request.condition = condition();
+        request.useHistory = canLearn();
+        pendingId_ = request.id;
+        backend_.submit(std::move(request));
+    }
+    updateUI();
+}
+
+// The candidates there are without converting, for a conversion of `reading`
+// (`whole`: all that was typed).
+void Session::beginCandidates(const std::u32string &reading, bool whole) {
     std::vector<std::string> candidates;
     auto add = [&candidates](const std::string &text) {
         if (!text.empty() &&
@@ -1413,7 +1526,6 @@ void Session::startConversion(size_t length, bool useModel) {
     add(toU8(toHalfWidth(reading)));
     add(toU8(toFullWidthAscii(reading)));
     // The keys as typed, when the reading was corrected for a key shift.
-    const bool whole = length == kana.size();
     if (whole && !keyShiftTyped_.empty()) {
         add(keyShiftTyped_);
     }
@@ -1440,21 +1552,356 @@ void Session::startConversion(size_t length, bool useModel) {
     computed_.clear();
     predicted_ = false;
     selected_ = 0;
-    convLength_ = length;
-    distinguishCandidates();
+}
 
-    if (useModel) {
-        ConversionRequest request;
-        request.id = nextRequestId();
-        request.kana = kana;
-        request.length = length;
-        request.numCandidates = config_.numCandidates;
-        request.condition = condition();
-        request.useHistory = canLearn();
-        pendingId_ = request.id;
-        backend_.submit(std::move(request));
+Session::Converting Session::saveConverting() const {
+    Converting state;
+    state.candidates = candidates_;
+    state.comments = candidateComments_;
+    state.noMeaning = noMeaning_;
+    state.verbatim = verbatim_;
+    state.computed = computed_;
+    state.learned = learned_;
+    state.unlearned = unlearned_;
+    state.elsewhere = elsewhere_;
+    state.corrected = corrected_;
+    state.correctedReading = correctedReading_;
+    state.english = englishTyped_;
+    state.predicted = predicted_;
+    state.selected = selected_;
+    state.begin = convBegin_;
+    state.length = convLength_;
+    state.segments = segments_;
+    state.active = active_;
+    state.whole = whole_;
+    return state;
+}
+
+void Session::restoreConverting(Converting state) {
+    mode_ = Mode::Conversion;
+    candidates_ = std::move(state.candidates);
+    candidateComments_ = std::move(state.comments);
+    noMeaning_ = std::move(state.noMeaning);
+    verbatim_ = std::move(state.verbatim);
+    computed_ = std::move(state.computed);
+    learned_ = std::move(state.learned);
+    unlearned_ = std::move(state.unlearned);
+    elsewhere_ = std::move(state.elsewhere);
+    corrected_ = std::move(state.corrected);
+    correctedReading_ = std::move(state.correctedReading);
+    englishTyped_ = std::move(state.english);
+    predicted_ = state.predicted;
+    selected_ = state.selected;
+    convBegin_ = state.begin;
+    convLength_ = state.length;
+    segments_ = std::move(state.segments);
+    active_ = state.active;
+    whole_ = std::move(state.whole);
+    distinguishCandidates(); // (in order already: only what is shown)
+}
+
+std::u32string Session::converted() const {
+    return composer_.kana().substr(convBegin_, convLength_);
+}
+
+// Back to typing, the caret at the end or one character before it.
+void Session::stopConverting(bool left) {
+    mode_ = Mode::Input;
+    candidates_.clear();
+    clearSegments();
+    if (left) {
+        composer_.moveEnd();
+        composer_.moveLeft();
     }
     updateUI();
+}
+
+void Session::clearSegments() {
+    segments_.clear();
+    active_ = 0;
+    whole_.reset();
+    convBegin_ = 0;
+    segmentsId_ = 0;
+    freshId_ = 0;
+}
+
+// Takes the selected candidate apart into segments. False: it is none of what
+// was typed (a date, an emoji).
+bool Session::requestSegments(bool last) {
+    const std::string text = candidates_[selected_];
+    const std::u32string kana = composer_.kana();
+    if (computed_.count(text) || verbatim_.count(text) || templates_.count(text)) {
+        return false;
+    }
+    correctionId_ = 0; // superseded
+    if (convLength_ < kana.size()) {
+        // The start of it was converted on its own: that is one, and the rest.
+        auto whole = std::make_shared<Converting>(saveConverting());
+        const std::u32string rest = kana.substr(convLength_);
+        Segment first{kana.substr(0, convLength_), text, shown(text), {}};
+        first.chosen = true;
+        first.known = std::find(learned_.begin(), learned_.end(), text) != learned_.end();
+        segments_ = {std::move(first), {rest, toU8(rest), styled(toU8(rest)), {}, true}};
+        whole_ = std::move(whole);
+        activateSegment(1);
+        return true;
+    }
+    const bool corrected = !corrected_.empty() && text == corrected_;
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kind = RequestKind::Segments;
+    request.kana = (corrected ? toU32(correctedReading_) : kana) + kSegmentsSeparator + toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = false;
+    segmentsId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    segmentsLast_ = last;
+    backend_.submit(std::move(request));
+    updateUI();
+    return true;
+}
+
+void Session::onSegments(const ConversionResult &result) {
+    segmentsId_ = 0;
+    pendingId_ = 0;
+    const std::string text = candidates_[selected_];
+    const bool corrected = !corrected_.empty() && text == corrected_;
+    const std::string reading = corrected ? correctedReading_ : toU8(composer_.kana());
+    std::string texts, readings;
+    std::vector<Segment> segments;
+    if (result.kind == RequestKind::Segments &&
+        result.candidates.size() == result.learned.size()) {
+        for (size_t i = 0; i < result.candidates.size(); ++i) {
+            const std::string &part = result.candidates[i];
+            const std::u32string kana = toU32(result.learned[i]);
+            if (part.empty() || kana.empty()) {
+                segments.clear();
+                break;
+            }
+            texts += part;
+            readings += result.learned[i];
+            segments.push_back({kana, part, shown(part, kana), part});
+        }
+    }
+    if (segments.size() < 2 || texts != text || readings != reading) {
+        stopConverting(segmentsLast_); // one word, or an older server
+        replayQueuedKeys();
+        return;
+    }
+    std::shared_ptr<Converting> whole;
+    if (corrected) {
+        // What was meant takes the place of what was typed.
+        composer_.clear();
+        composer_.insertLiteral(toU32(reading));
+        typed_.clear();
+    } else {
+        whole = std::make_shared<Converting>(saveConverting());
+    }
+    segments_ = std::move(segments);
+    whole_ = std::move(whole);
+    activateSegment(segmentsLast_ ? segments_.size() - 1 : 0);
+}
+
+// Back to the conversion of the whole.
+void Session::leaveSegments() {
+    const auto whole = whole_;
+    clearSegments();
+    if (whole) {
+        restoreConverting(*whole);
+        updateUI();
+    } else {
+        startConversion(composer_.kana().size());
+    }
+}
+
+// Shows the candidates of a segment.
+void Session::activateSegment(size_t index) {
+    active_ = index;
+    convBegin_ = 0;
+    for (size_t i = 0; i < index; ++i) {
+        convBegin_ += segments_[i].reading.size();
+    }
+    const std::u32string reading = segments_[index].reading;
+    convLength_ = reading.size();
+    beginCandidates(reading, reading.size() == composer_.kana().size());
+    distinguishCandidates();
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kana = reading;
+    request.length = reading.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = segmentCondition(index);
+    request.useHistory = canLearn();
+    pendingId_ = request.id;
+    backend_.submit(std::move(request));
+    updateUI();
+}
+
+// Keeps what is selected for the active segment.
+void Session::storeSegment() {
+    if (segments_.empty() || pendingId_ != 0 || candidates_.empty()) {
+        return;
+    }
+    Segment &segment = segments_[active_];
+    segment.text = candidates_[selected_];
+    segment.shown = shown(segment.text);
+    segment.chosen = segment.text != segment.initial;
+    segment.computed = computed_.count(segment.text) > 0;
+    segment.known =
+        std::find(learned_.begin(), learned_.end(), segment.text) != learned_.end();
+}
+
+// Takes a character of the next segment, or gives it one.
+void Session::moveBoundary(bool expand) {
+    storeSegment();
+    const size_t next = active_ + 1;
+    if (expand ? next >= segments_.size() : segments_[active_].reading.size() < 2) {
+        if (!convertFresh()) {
+            updateUI();
+        }
+        return;
+    }
+    auto cutAnew = [this](Segment &segment, std::u32string reading) {
+        const std::string text = toU8(reading);
+        segment = {std::move(reading), text, styled(text), {}, true};
+    };
+    if (next >= segments_.size()) {
+        segments_.emplace_back();
+    }
+    std::u32string reading = segments_[active_].reading, rest = segments_[next].reading;
+    if (expand) {
+        reading += rest.front();
+        rest.erase(0, 1);
+    } else {
+        rest.insert(rest.begin(), reading.back());
+        reading.pop_back();
+    }
+    cutAnew(segments_[active_], std::move(reading));
+    if (rest.empty()) {
+        segments_.erase(segments_.begin() + static_cast<std::ptrdiff_t>(next));
+    } else {
+        cutAnew(segments_[next], std::move(rest));
+    }
+    activateSegment(active_);
+}
+
+// Converts a segment that was cut anew, other than the active one. False:
+// there is none, or the boundary is about to move again.
+bool Session::convertFresh() {
+    if (!queuedKeys_.empty()) {
+        const auto next = config_.keymap.lookup(queuedKeys_.front(), KeyState::Conversion);
+        if (next == KeyAction::Shrink || next == KeyAction::Expand) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < segments_.size(); ++i) {
+        if (i == active_ || !segments_[i].fresh) {
+            continue;
+        }
+        ConversionRequest request;
+        request.id = nextRequestId();
+        request.kana = segments_[i].reading;
+        request.length = request.kana.size();
+        request.numCandidates = config_.numCandidates;
+        request.condition = segmentCondition(i);
+        request.useHistory = canLearn();
+        fresh_ = i;
+        freshId_ = pendingId_ = request.id; // keys typed meanwhile wait
+        backend_.submit(std::move(request));
+        updateUI();
+        return true;
+    }
+    return false;
+}
+
+void Session::onFresh(ConversionResult &result) {
+    freshId_ = 0;
+    pendingId_ = 0;
+    if (fresh_ < segments_.size()) {
+        Segment &segment = segments_[fresh_];
+        segment.fresh = false;
+        if (const std::string first = firstOf(result); !first.empty()) {
+            segment.text = first;
+            segment.shown = shown(first, segment.reading);
+        }
+    }
+    if (convertFresh()) {
+        return;
+    }
+    updateUI();
+    replayQueuedKeys();
+}
+
+// Commits all of them.
+void Session::commitSegments() {
+    storeSegment();
+    std::string text, display;
+    bool computed = false, phrase = false;
+    for (const auto &segment : segments_) {
+        text += segment.text;
+        display += segment.shown;
+        computed = computed || segment.computed;
+        phrase = phrase || templates_.count(segment.text) > 0;
+    }
+    if (canLearn() && pendingId_ == 0) {
+        auto record = [this](const std::string &reading, const std::string &stored, bool known) {
+            backend_.record(reading, stored);
+            if (!known) {
+                learning_.push_back({reading, stored}); // forgotten if taken back
+            }
+        };
+        for (const auto &segment : segments_) {
+            if (segment.chosen && !segment.computed) {
+                record(toU8(segment.reading), asStored(segment.text), segment.known);
+            }
+        }
+        if (!computed && !phrase && segments_.size() > 1) {
+            const bool known = whole_ && std::find(whole_->learned.begin(), whole_->learned.end(),
+                                                   text) != whole_->learned.end();
+            record(toU8(composer_.kana()), text, known);
+        }
+    }
+    auto undo = undoFor(text, display);
+    if (undo) {
+        undo->computed = computed;
+        undo->predicted = false;
+        if (pendingId_ != 0 || undo->state.candidates.empty()) {
+            undo->pieces = true; // (no candidates yet: converted again)
+        }
+    }
+    clear();
+    commitText(display, true);
+    undo_ = std::move(undo);
+    updateUI();
+}
+
+// The keys that typed a part of the reading, if they are known.
+std::optional<std::string> Session::typedFor(size_t begin, size_t length) const {
+    const std::u32string kana = composer_.kana();
+    if (typed_.empty() || readingOf(typed_) != kana) {
+        return std::nullopt;
+    }
+    // (The keys are cut where both sides still read as their kana.)
+    auto cut = [&](size_t at, size_t from) -> std::optional<size_t> {
+        if (at == 0) {
+            return 0;
+        }
+        if (at == kana.size()) {
+            return typed_.size();
+        }
+        for (size_t i = from; i <= typed_.size(); ++i) {
+            if (readingOf(typed_.substr(0, i)) == kana.substr(0, at) &&
+                readingOf(typed_.substr(i)) == kana.substr(at)) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto first = cut(begin, 0);
+    const auto last = first ? cut(begin + length, *first) : std::nullopt;
+    if (!last) {
+        return std::nullopt;
+    }
+    return typed_.substr(*first, *last - *first);
 }
 
 void Session::forgetSelected() {
@@ -1463,7 +1910,7 @@ void Session::forgetSelected() {
     if (it == learned_.end()) {
         return;
     }
-    backend_.forget(toU8(composer_.kana().substr(0, convLength_)), asStored(text));
+    backend_.forget(toU8(converted()), asStored(text));
     learned_.erase(it);
     // The list as it would be had it never been learned.
     std::vector<std::string> candidates = learnedFirst();
@@ -1511,7 +1958,7 @@ void Session::removeBlocked(std::vector<std::string> &texts, const std::string &
 // shared by every application, and edited by the user to take it back).
 void Session::blockSelected() {
     const std::string text = candidates_[selected_];
-    const std::string reading = toU8(composer_.kana().substr(0, convLength_));
+    const std::string reading = toU8(converted());
     BlockList *list = host_.blockList();
     if (text == reading) {
         notice_ = "読みと同じ候補は消せません";
@@ -1540,7 +1987,7 @@ void Session::selectVariant(int variant) {
         composer_.flush();
         startConversion(composer_.kana().size(), false);
     }
-    const std::u32string reading = composer_.kana().substr(0, convLength_);
+    const std::u32string reading = converted();
     std::string target;
     switch (variant) {
     case 0: target = toU8(reading); break;
@@ -1567,13 +2014,11 @@ void Session::selectAlpha(bool fullWidth) {
         composer_.flush();
         startConversion(composer_.kana().size(), false);
     }
-    const std::u32string kana = composer_.kana();
-    const std::u32string reading = kana.substr(0, convLength_);
-    const bool whole = convLength_ == kana.size();
-    const bool known = whole && !typed_.empty() && readingOf(typed_) == kana;
-    const std::string keys = whole && !keyShiftTyped_.empty() ? keyShiftTyped_
-                             : known                          ? typed_
-                                                              : toU8(reading);
+    const std::u32string reading = converted();
+    const bool whole = reading.size() == composer_.kana().size();
+    const std::string keys = whole && !keyShiftTyped_.empty()
+                                 ? keyShiftTyped_
+                                 : typedFor(convBegin_, convLength_).value_or(toU8(reading));
     std::vector<std::string> forms;
     for (const int form : {0, 1, 2, 3}) { // as typed, UPPER, Capital, lower
         std::string text = keys;
@@ -1639,12 +2084,25 @@ void Session::selectCandidate(int index) {
         return;
     }
     selected_ = index;
+    if (!segments_.empty()) {
+        storeSegment();
+        if (active_ + 1 < segments_.size()) {
+            activateSegment(active_ + 1);
+        } else {
+            updateUI(); // the last one: Enter commits them all
+        }
+        return;
+    }
     commitSelected(true);
 }
 
 void Session::commitSelected(bool continueRest) {
     if (mode_ != Mode::Conversion || candidates_.empty()) {
         commitAll();
+        return;
+    }
+    if (!segments_.empty()) {
+        commitSegments();
         return;
     }
     const std::string text = candidates_[selected_];
@@ -1696,20 +2154,9 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
     undo.templates = templates_; // (also of a prediction or the live conversion)
     if (mode_ == Mode::Conversion && !undo.pieces) {
         undo.converting = true;
-        undo.candidates = candidates_;
-        undo.comments = candidateComments_;
-        undo.noMeaning = noMeaning_;
-        undo.verbatim = verbatim_;
-        undo.english = englishTyped_;
-        undo.computed = computed_;
-        undo.learnedCandidates = learned_;
-        undo.unlearned = unlearned_;
-        undo.elsewhere = elsewhere_;
-        undo.corrected = corrected_;
-        undo.correctedReading = correctedReading_;
         undo.predicted = predicted_;
-        undo.selected = selected_;
-        undo.length = convLength_;
+        undo.computed = computed_.count(text) > 0;
+        undo.state = saveConverting();
     }
     return undo;
 }
@@ -1738,16 +2185,16 @@ bool Session::addWord() {
         return converting;
     }
     const std::string text = converting ? candidates_[selected_] : undo_->text;
-    const std::string &corrected = converting ? corrected_ : undo_->corrected;
+    const std::string &corrected = converting ? corrected_ : undo_->state.corrected;
     const std::string reading =
         !corrected.empty() && text == corrected
-            ? (converting ? correctedReading_ : undo_->correctedReading)
-            : toU8(converting ? composer_.kana().substr(0, convLength_) : undo_->kana);
+            ? (converting ? correctedReading_ : undo_->state.correctedReading)
+            : toU8(converting ? converted() : undo_->kana);
     // (A phrase with its marks, not today's date.)
     const auto &templates = converting ? templates_ : undo_->templates;
     const auto phrase = templates.find(text);
     std::string told;
-    if (converting ? computed_.count(text) > 0 : undo_->computed.count(text) > 0) {
+    if (converting ? computed_.count(text) > 0 : undo_->computed) {
         told = "日付や計算の結果は登録できません";
     } else if (text == reading) {
         told = "読みと同じなので登録しません";
@@ -1831,23 +2278,8 @@ bool Session::undoCommit() {
         return true;
     }
     if (undo.converting) {
-        mode_ = Mode::Conversion;
-        candidates_ = std::move(undo.candidates);
-        candidateComments_ = std::move(undo.comments);
-        noMeaning_ = std::move(undo.noMeaning);
-        verbatim_ = std::move(undo.verbatim);
-        englishTyped_ = std::move(undo.english);
-        computed_ = std::move(undo.computed);
-        learned_ = std::move(undo.learnedCandidates);
-        unlearned_ = std::move(undo.unlearned);
-        elsewhere_ = std::move(undo.elsewhere);
         templates_ = std::move(undo.templates);
-        corrected_ = std::move(undo.corrected);
-        correctedReading_ = std::move(undo.correctedReading);
-        predicted_ = undo.predicted;
-        selected_ = undo.selected;
-        convLength_ = undo.length;
-        distinguishCandidates(); // (in order already: only what is shown)
+        restoreConverting(std::move(undo.state));
     }
     updateUI();
     return true;
@@ -1915,7 +2347,11 @@ bool Session::restoreReconverted() {
 }
 
 void Session::commitAll() {
-    if (pendingId_ != 0 && restoreReconverted()) {
+    if (!segments_.empty()) {
+        commitSegments();
+        return;
+    }
+    if (pendingId_ != 0 && segmentsId_ == 0 && restoreReconverted()) {
         updateUI();
         return; // no conversion yet: leave the text as it was
     }
@@ -1981,8 +2417,7 @@ std::string Session::styled(const std::string &text) const {
 }
 
 std::string Session::shown(const std::string &candidate) const {
-    const std::u32string kana = composer_.kana();
-    return shown(candidate, mode_ == Mode::Conversion ? kana.substr(0, convLength_) : kana);
+    return shown(candidate, mode_ == Mode::Conversion ? converted() : composer_.kana());
 }
 
 std::string Session::shown(const std::string &candidate, const std::u32string &reading) const {
@@ -2066,6 +2501,7 @@ void Session::clear() {
     unlearned_.clear();
     elsewhere_.clear();
     selected_ = 0;
+    clearSegments();
     convLength_ = 0;
     mode_ = Mode::Input;
 }
@@ -2127,11 +2563,22 @@ void Session::updateUI() {
     view.pageSize = std::max(config_.pageSize, 1);
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         const std::string &cand = candidates_[selected_];
-        view.preedit.push_back({shown(cand), true});
-        if (const std::string rest = toU8(composer_.kana().substr(convLength_)); !rest.empty()) {
-            view.preedit.push_back({styled(rest), false});
+        for (size_t i = 0; i < segments_.size(); ++i) {
+            const bool active = i == active_;
+            view.preedit.push_back(
+                {active && pendingId_ == 0 ? shown(cand) : segments_[i].shown, active});
+            if (active) {
+                view.cursor = view.preeditText().size();
+            }
         }
-        view.cursor = view.preedit.front().text.size();
+        if (segments_.empty()) {
+            view.preedit.push_back({shown(cand), true});
+            if (const std::string rest = toU8(composer_.kana().substr(convLength_));
+                !rest.empty()) {
+                view.preedit.push_back({styled(rest), false});
+            }
+            view.cursor = view.preedit.front().text.size();
+        }
         if (pendingId_ != 0) {
             view.aux = "変換中…";
         } else {
@@ -2145,9 +2592,13 @@ void Session::updateUI() {
                 view.candidates.push_back(
                     {shown(c), it == candidateComments_.end() ? "" : it->second});
             }
-            view.aux = styled(toU8(composer_.kana().substr(0, convLength_))) + "  [" +
+            view.aux = styled(toU8(converted())) + "  [" +
                        std::to_string(selected_ + 1) + "/" +
                        std::to_string(candidates_.size()) + "]";
+            if (!segments_.empty()) {
+                view.aux += "  文節 " + std::to_string(active_ + 1) + "/" +
+                            std::to_string(segments_.size());
+            }
             if (!keyShiftTyped_.empty()) {
                 view.aux += "  キーのずれを補正（入力: " + keyShiftTyped_ + "）";
             }

@@ -160,6 +160,7 @@ bool decode(std::string_view payload, Message &message) {
         case static_cast<uint8_t>(RequestKind::Prediction): return RequestKind::Prediction;
         case static_cast<uint8_t>(RequestKind::Reading): return RequestKind::Reading;
         case static_cast<uint8_t>(RequestKind::Correction): return RequestKind::Correction;
+        case static_cast<uint8_t>(RequestKind::Segments): return RequestKind::Segments;
         default: return RequestKind::Conversion;
         }
     };

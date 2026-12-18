@@ -27,6 +27,9 @@ enum class RequestKind {
     Correction, // `kana` has the keys typed (arigatuo): if they are a slip, the
                 // result's `kana` is the reading meant and its only candidate
                 // the conversion (servers before 0.12.0 answer as above)
+    Segments,   // `kana` has a reading, U+EE01 and what it was converted to:
+                // `candidates` are its segments and `learned` their readings
+                // (servers before 0.15.0 answer as above)
 };
 
 struct ConversionRequest {

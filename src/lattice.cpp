@@ -64,6 +64,7 @@ bool Connection::assign(std::string_view connection, std::string_view pos) {
     size_ = 0;
     costs_.clear();
     pos_.clear();
+    names_.clear();
     const char *p = connection.data();
     const char *end = p + connection.size();
     auto nextNumber = [&p, end](int &value) {
@@ -107,6 +108,10 @@ bool Connection::assign(std::string_view connection, std::string_view pos) {
             continue;
         }
         pos_.emplace(std::string(line.substr(space + 1)), id);
+        if (id >= 0 && id < size) {
+            names_.resize(std::max(names_.size(), static_cast<size_t>(id) + 1));
+            names_[static_cast<size_t>(id)] = line.substr(space + 1);
+        }
     }
     size_ = size;
     costs_ = std::move(costs);
@@ -123,6 +128,12 @@ int Connection::cost(int rid, int lid) const {
 int Connection::posId(std::string_view name) const {
     const auto found = pos_.find(std::string(name));
     return found == pos_.end() ? -1 : found->second;
+}
+
+const std::string &Connection::posName(int id) const {
+    static const std::string none;
+    return id < 0 || static_cast<size_t>(id) >= names_.size() ? none
+                                                              : names_[static_cast<size_t>(id)];
 }
 
 std::string LatticePath::text() const {

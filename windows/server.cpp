@@ -174,16 +174,13 @@ private:
 
     void serve(const std::shared_ptr<Client> &client) {
         protocol::Message message;
-        ConversionRequest latest; // of this client: what its choices were made after
+        RecentRequests recent; // of this client: what its choices were made after
         while (client->connection.receive(message)) {
             switch (message.type) {
             case protocol::Type::Submit: {
                 // Ids are per client; the backend needs unique ones.
                 ConversionRequest request = std::move(message.request);
-                if (request.kind == RequestKind::Conversion ||
-                    request.kind == RequestKind::Prediction) {
-                    latest = request;
-                }
+                recent.add(request);
                 const uint64_t serverId = nextId_++;
                 std::map<uint64_t, Route> dropped;
                 {
@@ -230,7 +227,8 @@ private:
                 backend_.preload();
                 break;
             case protocol::Type::Record:
-                backend_.record(message.reading, message.text, latest);
+                backend_.record(message.reading, message.text,
+                                recent.contextOf(message.reading));
                 break;
             case protocol::Type::Forget:
                 backend_.forget(message.reading, message.text);

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -16,6 +17,22 @@
 #include <thread>
 
 namespace aster {
+
+// The latest requests of a client, to know what text a choice was made after:
+// the segments of a sentence are chosen after one another and learned together.
+class RecentRequests {
+public:
+    void add(const ConversionRequest &request);
+    // The left context of the latest request for `reading`.
+    std::string contextOf(const std::string &reading) const;
+
+private:
+    struct Item {
+        std::string reading;
+        std::string leftContext;
+    };
+    std::deque<Item> items_; // latest first
+};
 
 // Runs conversions in this process (on the worker thread) and keeps the
 // learned history.
@@ -53,9 +70,9 @@ public:
     // Learns it after the left context of the latest request, if that was
     // for this reading.
     void record(const std::string &reading, const std::string &text) override;
-    // The same with the request given (the server has several clients).
+    // The same, chosen after `leftContext`.
     void record(const std::string &reading, const std::string &text,
-                const ConversionRequest &request);
+                const std::string &leftContext);
     void forget(const std::string &reading, const std::string &text) override;
     void addWord(const std::string &reading, const std::string &text) override;
     // Forgets all that was learned.
@@ -89,7 +106,7 @@ private:
     bool optionsSet_ = false;
     uint64_t latestId_ = 0;
     ConversionRequest latest_;
-    ConversionRequest contextRequest_; // the latest one with a context
+    RecentRequests recent_;
 
     std::string syncFolder_;
     std::chrono::milliseconds syncInterval_{};

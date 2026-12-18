@@ -18,6 +18,7 @@
 #include "worker.h"
 #include "meanings.h"
 #include "protocol.h"
+#include "segments.h"
 #include "session.h"
 #include "shortcodes.h"
 #include "wordlist.h"
@@ -1651,6 +1652,304 @@ void userDictionaryTests() {
 
 // Adding words to the user's dictionary while converting and after it, and
 // profiles by application.
+static void segmentTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    namespace fs = std::filesystem;
+    {
+        // Taking a conversion apart.
+        const fs::path dir = fs::temp_directory_path() / "aster-test-segments";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        // 0 BOS, 1 noun, 2 symbol, 3 particle, 4 verb, 5 auxiliary, 6 sahen, 7 する, 8 prefix,
+        // 9 verb that depends
+        std::string costs = "10\n";
+        for (int i = 0; i < 100; ++i) costs += "100\n";
+        const std::string pos =
+            "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n2 記号,一般,*,*,*,*,*\n"
+            "3 助詞,格助詞,一般,*,*,*,に\n4 動詞,自立,*,*,五段・カ行イ音便,基本形,*\n"
+            "5 助動詞,*,*,*,特殊・マス,基本形,ます\n6 名詞,サ変接続,*,*,*,*,*\n"
+            "7 動詞,自立,*,*,サ変・スル,連用形,する\n8 接頭詞,名詞接続,*,*,*,*,*\n"
+            "9 動詞,非自立,*,*,五段・カ行促音便,基本形,いく\n";
+        {
+            std::ofstream out(dir / "dictionary.tsv", std::ios::binary);
+            out << "いく\t行く\t1000\t9\t9\nお\t御\t1000\t8\t8\nがっこう\t学校\t1000\t1\t1\n"
+                   "し\tし\t500\t7\t7\nちゃ\t茶\t1000\t1\t1\nに\tに\t100\t3\t3\n"
+                   "べんきょう\t勉強\t1000\t6\t6\nます\tます\t100\t5\t5\n"
+                   "よむ\t読む\t1000\t4\t4\nを\tを\t100\t3\t3\n";
+        }
+        aster::Dictionary dictionary;
+        aster::Connection connection;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        connection.assign(costs, pos);
+        const aster::LatticeConverter lattice(dictionary, connection);
+        aster::UserDictionary user;
+        user.assign("かたばめ\t片喰\t人名\n");
+        auto cut = [&](const std::string &text, const std::string &reading, bool data = true) {
+            std::string out;
+            for (const auto &segment : aster::findSegments(
+                     aster::toU32(text), aster::toU32(reading),
+                     data ? aster::SegmentData{&dictionary, &connection, &lattice, &user}
+                          : aster::SegmentData{})) {
+                out += aster::toU8(segment.text) + "/" + aster::toU8(segment.reading) + " ";
+            }
+            return out;
+        };
+        expect("segments-particle", cut("学校に行く", "がっこうにいく"), "学校に/がっこうに 行く/いく ");
+        expect("segments-verb", cut("学校を読む行く", "がっこうをよむいく"),
+               "学校を/がっこうを 読む行く/よむいく ");
+        expect("segments-suru", cut("学校に勉強します", "がっこうにべんきょうします"),
+               "学校に/がっこうに 勉強します/べんきょうします ");
+        expect("segments-prefix", cut("御茶を読む", "おちゃをよむ"), "御茶を/おちゃを 読む/よむ ");
+        expect("segments-symbols", cut("「学校」、読む。", "「がっこう」、よむ。"),
+               "「学校」、/「がっこう」、 読む。/よむ。 ");
+        expect("segments-user", cut("片喰に行く", "かたばめにいく"), "片喰に/かたばめに 行く/いく ");
+        // No dictionary has it; letters and their widths.
+        expect("segments-guess", cut("嵯峨野に行く", "さがのにいく"), "嵯峨野に/さがのに 行く/いく ");
+        expect("segments-letters", cut("ＡＢＣを読む", "ABCをよむ"), "ＡＢＣを/ABCを 読む/よむ ");
+        expect("segments-kana", cut("ガッコウに行く", "がっこうにいく"), "ガッコウに/がっこうに 行く/いく ");
+        expect("segments-misfit", cut("学校に", "がっこうにいく") + cut("", "あ") + cut("学校に行く", "がっこうにいく", false),
+               "");
+        fs::remove_all(dir);
+    }
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.enableEmoji = false;
+    config.useContext = false; // (only the segments around each other)
+    FakeBackend backend;
+    FakeHost host;
+    host.tells = true;
+    aster::Session session(backend, host, config);
+    auto press = [&](S sym, bool shift = false, bool ctrl = false) {
+        Key key = Key::special(sym);
+        key.shift = shift;
+        key.ctrl = ctrl;
+        session.processKey(key);
+    };
+    auto answer = [&](std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    auto preedit = [&] {
+        std::string out;
+        for (const auto &s : host.view.preedit) {
+            out += s.highlighted ? "[" + s.text + "]" : s.text + "|";
+        }
+        return out;
+    };
+    auto last = [&] {
+        const auto &r = backend.submitted.back();
+        return aster::toU8(r.kana) + "/" + r.condition.leftContext + "/" + r.condition.rightContext;
+    };
+    auto recorded = [&] {
+        std::string out;
+        for (const auto &[reading, text] : backend.recorded) out += reading + "=" + text + ";";
+        backend.recorded.clear();
+        return out;
+    };
+    auto begin = [&](bool last = false) { // はしをわたるひと
+        for (char ch : std::string("hashiwowataruhito")) session.processKey(Key::character(ch));
+        press(S::Space);
+        answer({"箸を渡る人"});
+        press(last ? S::Left : S::Right);
+        answer({"箸を", "渡る", "人"}, {"はしを", "わたる", "ひと"});
+    };
+    for (char ch : std::string("hashiwowataruhito")) session.processKey(Key::character(ch));
+    press(S::Space);
+    answer({"箸を渡る人"});
+    press(S::Right);
+    expect("segment-request", last() + (backend.submitted.back().kind == aster::RequestKind::Segments
+                                            ? " segments" : ""),
+           "はしをわたるひと\xEE\xB8\x81箸を渡る人// segments");
+    answer({"箸を", "渡る", "人"}, {"はしを", "わたる", "ひと"});
+    expect("segment-first", last() + " " + preedit(), "はしを//渡る人 [箸を]渡る|人|");
+    answer({"橋を", "箸を", "端を"});
+    // What it was goes on being chosen.
+    expect("segment-selected", std::to_string(host.view.selected) + preedit(), "1[箸を]渡る|人|");
+    expect("segment-aux", host.view.aux.find("文節 1/3") != std::string::npos ? "y" : "n", "y");
+    press(S::Up);
+    expect("segment-chosen", preedit(), "[橋を]渡る|人|");
+    press(S::Right);
+    expect("segment-next", last() + " " + preedit(), "わたる/橋を/人 橋を|[渡る]人|");
+    answer({"渡る", "亘る"});
+    press(S::Left);
+    press(S::Left); // around to the last, without waiting for the candidates
+    expect("segment-around", last(), "ひと/橋を渡る/");
+    answer({"人", "ヒト"});
+    // A digit chooses, and the last one stays.
+    session.processKey(Key::character('2'));
+    expect("segment-digit", preedit() + host.committed, "橋を|渡る|[ヒト]");
+    press(S::Return);
+    expect("segment-commit", host.committed + " " + recorded(),
+           "橋を渡るヒト はしを=橋を;ひと=ヒト;はしをわたるひと=橋を渡るヒト;");
+    // Taken back with its segments.
+    press(S::BackSpace, false, true);
+    expect("segment-undo", host.committed + preedit() + std::to_string(backend.forgotten.size()),
+           "橋を|渡る|[ヒト]3");
+    press(S::Escape);
+    expect("segment-escape", preedit(), "[箸を渡る人]");
+    press(S::Escape);
+    press(S::Escape);
+
+    // Nothing chosen: only the whole is learned. A digit goes on.
+    recorded();
+    host.committed.clear();
+    begin();
+    answer({"箸を", "橋を"});
+    session.processKey(Key::character('1'));
+    expect("segment-digit-next", preedit(), "箸を|[渡る]人|");
+    answer({"渡る"});
+    press(S::Return);
+    expect("segment-unchanged", host.committed + " " + recorded(),
+           "箸を渡る人 はしをわたるひと=箸を渡る人;");
+
+    // Moving a boundary: both sides are converted again, one after the other,
+    // and the keys pressed meanwhile wait.
+    host.committed.clear();
+    begin();
+    answer({"箸を"});
+    press(S::Left, true);
+    expect("segment-shrink", last() + " " + preedit(), "はし//をわたる人 [はし]をわたる|人|");
+    press(S::Return);
+    answer({"橋"});
+    expect("segment-shrink-next", last() + " " + host.committed, "をわたる/橋/人 ");
+    answer({"を渡る"});
+    expect("segment-shrink-commit", host.committed + " " + recorded(),
+           "橋を渡る人 はし=橋;はしをわたるひと=橋を渡る人;");
+    // Twice: the neighbour is converted once. The last can give a kana, too.
+    host.committed.clear();
+    begin(true);
+    expect("segment-last", last(), "ひと/箸を渡る/");
+    answer({"人"});
+    const size_t before = backend.submitted.size();
+    press(S::Left, true);
+    press(S::Right, true);
+    press(S::Right, true); // (nothing more to take)
+    answer({"日"});
+    expect("segment-again", last(), "ひと/箸を渡る/");
+    answer({"人", "一"});
+    expect("segment-again-count", std::to_string(backend.submitted.size() - before) + preedit(),
+           "2箸を|渡る|[人]");
+    press(S::Left, true);
+    answer({"日"});
+    answer({"戸"});
+    expect("segment-new", preedit(), "箸を|渡る|[日]戸|");
+    press(S::Right);
+    answer({"と", "戸"});
+    press(S::Escape);
+    expect("segment-whole", preedit(), "[箸を渡る人]");
+    press(S::Escape);
+    press(S::Escape);
+
+    // Focus goes while converting: what is shown is committed.
+    host.committed.clear();
+    recorded();
+    begin();
+    session.reset();
+    expect("segment-reset", host.committed + " " + recorded(), "箸を渡る人 ");
+    // So is it when typing goes on.
+    host.committed.clear();
+    begin();
+    answer({"橋を", "箸を"});
+    press(S::Up);
+    session.processKey(Key::character('a'));
+    expect("segment-type", host.committed + preedit(), "橋を渡る人あ|");
+    press(S::Escape);
+    recorded();
+
+    // Escape while one is being converted.
+    begin();
+    press(S::Escape);
+    expect("segment-cancel", preedit(), "[箸を渡る人]");
+    press(S::Right);
+    press(S::Escape);
+    expect("segment-cancel-request", preedit() + std::to_string(host.view.candidates.size() > 1),
+           "[箸を渡る人]1");
+    press(S::Escape);
+    press(S::Escape);
+
+    // One segment, or a server that does not know the request: back to typing,
+    // as before.
+    for (const bool old : {false, true}) {
+        for (char ch : std::string("hashi")) session.processKey(Key::character(ch));
+        press(S::Space);
+        answer({"橋"});
+        press(S::Left);
+        session.processKey(Key::character('a')); // (waits)
+        auto result = resultFor(backend.submitted.back(), {"橋"}, {"はし"});
+        if (old) {
+            result.kind = aster::RequestKind::Conversion;
+        }
+        session.onResult(result);
+        expect("segment-none", preedit(), "はあし|");
+        press(S::Escape);
+    }
+    // The start converted on its own, then the rest.
+    for (char ch : std::string("hashiwowataru")) session.processKey(Key::character(ch));
+    press(S::Space);
+    answer({"箸を渡る"});
+    for (int i = 0; i < 3; ++i) {
+        press(S::Left, true);
+        answer({"橋を"});
+    }
+    press(S::Right);
+    expect("segment-partial", last() + " " + preedit(), "わたる/橋を/ 橋を|[わたる]");
+    answer({"渡る", "亘る"});
+    expect("segment-partial-first", preedit(), "橋を|[渡る]");
+    // The keys of a segment.
+    press(S::F10);
+    expect("segment-keys", preedit(), "橋を|[wataru]");
+    press(S::Escape);
+    expect("segment-partial-back", preedit(), "[橋を]わたる|");
+    press(S::Escape);
+    press(S::Escape);
+
+    // After what was committed before.
+    config.useContext = true;
+    begin();
+    expect("segment-context", last().substr(last().size() - 40), "箸を渡る人橋を渡る人/渡る人");
+    press(S::Escape);
+    press(S::Escape);
+    press(S::Escape);
+
+    // Keys of the user's choice.
+    aster::SessionConfig plain = config;
+    plain.keymap.set(aster::KeyAction::PrevSegment, {});
+    plain.keymap.set(aster::KeyAction::NextSegment, {});
+    aster::Session other(backend, host, plain);
+    for (char ch : std::string("hashi")) other.processKey(Key::character(ch));
+    other.processKey(Key::special(S::Space));
+    answer({"橋"}); // (not for this session)
+    {
+        auto result = resultFor(backend.submitted.back(), {"橋"});
+        other.onResult(result);
+    }
+    other.processKey(Key::special(S::Right));
+    expect("segment-off", preedit(), "はし|");
+
+    {
+        // Each is learned after what was before it.
+        aster::RecentRequests recent;
+        auto request = [&](const std::string &reading, const std::string &left,
+                           aster::RequestKind kind = aster::RequestKind::Conversion) {
+            aster::ConversionRequest r;
+            r.kind = kind;
+            r.kana = aster::toU32(reading);
+            r.condition.leftContext = left;
+            recent.add(r);
+        };
+        request("はしをわたる", "川の");
+        request("はしを", "川の");
+        request("わたる", "川の橋を");
+        request("わたる", "x", aster::RequestKind::Reading);
+        expect("recent-contexts",
+               recent.contextOf("はしをわたる") + "," + recent.contextOf("わたる") + "," +
+                   recent.contextOf("わた") + "," + recent.contextOf("はし"),
+               "川の,川の橋を,川の橋を,");
+    }
+}
+
 static void historyChangesTests() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "aster-test-changes";
@@ -4488,6 +4787,7 @@ int main() {
     evaluationTests();
     modelTests();
     historyContextTests();
+    segmentTests();
     historyChangesTests();
     inflectionTests();
     alphaTests();

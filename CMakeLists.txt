@@ -130,6 +130,7 @@ add_library(aster-input STATIC
   src/apps.cpp
   src/typo.cpp
   src/thumbshift.cpp
+  src/segments.cpp
   src/sync.cpp
 )
 target_include_directories(aster-input PUBLIC src)

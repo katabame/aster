@@ -90,6 +90,12 @@ FCITX_CONFIGURATION(
                               defaultKeys(KeyAction::FullAlpha), keyConstrain()};
     fcitx::KeyListOption halfAlpha{this, "HalfAlpha", keyActionDescription(KeyAction::HalfAlpha),
                               defaultKeys(KeyAction::HalfAlpha), keyConstrain()};
+    fcitx::KeyListOption prevSegment{this, "PrevSegment",
+                                     keyActionDescription(KeyAction::PrevSegment),
+                                     defaultKeys(KeyAction::PrevSegment), keyConstrain()};
+    fcitx::KeyListOption nextSegment{this, "NextSegment",
+                                     keyActionDescription(KeyAction::NextSegment),
+                                     defaultKeys(KeyAction::NextSegment), keyConstrain()};
     fcitx::KeyListOption forget{this, "Forget", keyActionDescription(KeyAction::Forget),
                               defaultKeys(KeyAction::Forget), keyConstrain()};
     fcitx::KeyListOption pauseLearning{this, "PauseLearning", keyActionDescription(KeyAction::PauseLearning),

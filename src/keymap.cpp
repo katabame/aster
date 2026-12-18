@@ -80,6 +80,9 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Backspace, "Backspace", "BackSpace Control+h",
          "Delete left (or stop converting)", true, true),
     info(A::Delete, "Delete", "Delete", "Delete right", true, false),
+    // (Before Left and Right, which have the same keys.)
+    info(A::PrevSegment, "PrevSegment", "Left", "Previous segment", false, true),
+    info(A::NextSegment, "NextSegment", "Right", "Next segment", false, true),
     info(A::Left, "Left", "Left Control+b", "Move left (or stop converting)", true, true),
     info(A::Right, "Right", "Right Control+f", "Move right (or stop converting)", true, true),
     info(A::Home, "Home", "Home Control+a", "Move to the start", true, false),

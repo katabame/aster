@@ -20,6 +20,8 @@ enum class KeyAction {
     Cancel,        // typing: drop the input; converting: back to typing
     Backspace,     // typing: delete left; converting: back to typing
     Delete,        // typing: delete right
+    PrevSegment,   // converting: choose for the segment (文節) before
+    NextSegment,   // and after
     Left,          // typing: caret left; converting: back to typing
     Right,         // typing: caret right; converting: back to typing
     Home,          // typing: caret to the start
@@ -55,7 +57,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 27;
+constexpr size_t kKeyActionCount = 29;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

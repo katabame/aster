@@ -10,6 +10,7 @@
 #include "lattice.h"
 #include "update.h"
 #include "reading.h"
+#include "segments.h"
 #include "typo.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -196,6 +197,7 @@ void usage() {
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
                  "               the misses as reading, first candidate and answer\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
+                 "  --segments FILE  the answers of FILE (as for --eval) cut into segments\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -218,6 +220,52 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
     else if (name == "scoredPaths") ranking.scoredPaths = static_cast<int>(value);
     else return false;
     return true;
+}
+
+// The answers of an evaluation file, taken apart into segments.
+int printSegments(const std::string &path, const aster::SegmentData &data) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<aster::EvalItem> items;
+    if (!in || !aster::readEvalItems(in, items) || items.empty()) {
+        std::cerr << "cannot read " << path << "\n";
+        return 1;
+    }
+    size_t failed = 0, different = 0, segments = 0, characters = 0;
+    double total = 0, longest = 0;
+    for (const auto &item : items) {
+        const auto reading = aster::toU32(item.reading), text = aster::toU32(item.answers.front());
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto found = aster::findSegments(text, reading, data);
+        const double ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - t0).count();
+        total += ms;
+        longest = std::max(longest, ms);
+        std::u32string allText, allReading;
+        std::string texts, readings;
+        for (const auto &segment : found) {
+            allText += segment.text;
+            allReading += segment.reading;
+            texts += (texts.empty() ? "" : "|") + aster::toU8(segment.text);
+            readings += (readings.empty() ? "" : "|") + aster::toU8(segment.reading);
+        }
+        if (found.empty()) {
+            ++failed;
+            std::cout << "FAILED\t" << item.answers.front() << "\t" << item.reading << "\n";
+            continue;
+        }
+        if (allText != text || allReading != reading) {
+            ++different;
+            std::cout << "DIFFERS\t";
+        }
+        segments += found.size();
+        characters += reading.size();
+        std::cout << texts << "\t" << readings << "\n";
+    }
+    std::cerr << items.size() << " sentences, " << failed << " not taken apart, " << different
+              << " do not come together again; " << static_cast<double>(characters) / static_cast<double>(std::max<size_t>(segments, 1))
+              << " kana a segment; " << total / static_cast<double>(items.size()) << " ms each, at most "
+              << longest << " ms\n";
+    return failed + different > 0 ? 1 : 0;
 }
 
 int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::ConversionData &data,
@@ -298,6 +346,7 @@ int main(int argc, char **argv) {
     bool noLattice = false;
     bool showReading = false, showTypos = false;
     bool noRightContext = false;
+    std::string segmentsPath;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -349,6 +398,7 @@ int main(int argc, char **argv) {
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
         else if (a == "-T") showTypos = true;
+        else if (a == "--segments") segmentsPath = next();
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--stats") return printStats(userPath);
         else if (a == "--history") {
@@ -414,6 +464,10 @@ int main(int argc, char **argv) {
         }
         for (const auto &input : inputs) show(input);
         return 0;
+    }
+    if (!segmentsPath.empty()) {
+        return printSegments(segmentsPath, {&dictionary, &connection, &lattice,
+                                            user.empty() ? nullptr : &user});
     }
     if (showTypos) {
         if (!lattice.available()) {

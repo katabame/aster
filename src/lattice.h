@@ -26,11 +26,14 @@ public:
     int cost(int rid, int lid) const;
     // Id of a part of speech by its name (e.g. "名詞,一般,*,*,*,*,*"), or -1.
     int posId(std::string_view name) const;
+    // And back (empty: none).
+    const std::string &posName(int id) const;
 
 private:
     int size_ = 0;
     std::vector<int16_t> costs_;
     std::unordered_map<std::string, int> pos_;
+    std::vector<std::string> names_; // by id
 };
 
 // A word in a conversion: its text, the kana [begin, end) of the reading it
@@ -72,9 +75,10 @@ public:
                                      size_t boundary = 0,
                                      const UserDictionary *user = nullptr) const;
 
-private:
+    // The part of speech of a word of the user's.
     int userPosId(const std::string &pos) const;
 
+private:
     const Dictionary &dictionary_;
     const Connection &connection_;
     bool available_ = false;
