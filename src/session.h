@@ -302,6 +302,7 @@ private:
     std::string firstOf(ConversionResult &result);
     void commitSegments();
     std::optional<std::string> typedFor(size_t begin, size_t length) const;
+    void trimTyped();
     // Leaves out what the user blocked for `reading` (as text or as stored).
     void removeBlocked(std::vector<std::string> &texts, const std::string &reading,
                        bool prediction);
@@ -399,6 +400,7 @@ private:
     uint64_t freshId_ = 0;    // request for a segment other than the active one
     size_t fresh_ = 0;        // which one
     std::string typed_;         // keys typed into the composition, as typed
+    bool typedEdited_ = false; // some were deleted: looked at, so no slip
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word
     uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip

@@ -59,6 +59,8 @@ public:
     void setUserDictionaryPath(const std::string &path);
     // Which of the latter are used only in some programs.
     void setAppDictionaries(const std::string &list);
+    // Whether the text before a choice is kept with it.
+    void setKeepContexts(bool keep);
     // The candidates not to show (the sessions read the file themselves): only
     // to share them with other devices.
     void setBlockedPath(const std::string &path);
@@ -118,6 +120,7 @@ private:
     uint64_t latestId_ = 0;
     ConversionRequest latest_;
     RecentRequests recent_;
+    bool keepContexts_ = true;
 
     std::string syncFolder_;
     std::chrono::milliseconds syncInterval_{};

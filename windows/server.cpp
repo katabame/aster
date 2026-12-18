@@ -163,6 +163,7 @@ private:
         backend_.setNotation(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
                              settings.get("Notation"));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
+        backend_.setKeepContexts(settings.getBool("UseContext", true));
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 

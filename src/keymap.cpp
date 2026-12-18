@@ -256,9 +256,25 @@ std::optional<KeyAction> Keymap::lookup(const Key &key, KeyState state) const {
                 continue;
             }
             const auto &bound = keys_[static_cast<size_t>(action.action)];
-            if (std::find(bound.begin(), bound.end(), wanted) != bound.end()) {
-                return action.action;
+            if (std::find(bound.begin(), bound.end(), wanted) == bound.end()) {
+                continue;
             }
+            // The arrow keys choose segments unless the user has given them to
+            // something else (such as the candidates) than Left and Right do.
+            const bool segments = action.action == KeyAction::PrevSegment ||
+                                  action.action == KeyAction::NextSegment;
+            if (segments && (wanted == KeyBinding{S::Left} || wanted == KeyBinding{S::Right})) {
+                for (const auto &other : kActions) {
+                    const auto &keys = keys_[static_cast<size_t>(other.action)];
+                    if (usedIn(other, state) && other.action != KeyAction::PrevSegment &&
+                        other.action != KeyAction::NextSegment &&
+                        other.action != KeyAction::Left && other.action != KeyAction::Right &&
+                        std::find(keys.begin(), keys.end(), wanted) != keys.end()) {
+                        return other.action;
+                    }
+                }
+            }
+            return action.action;
         }
         return std::nullopt;
     };

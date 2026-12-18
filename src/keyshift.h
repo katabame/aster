@@ -1,5 +1,8 @@
 #pragma once
 
+#include "romaji.h"
+
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +32,7 @@ std::optional<std::u32string> correctKeyShift(std::string_view typed);
 bool isNaturalReading(std::u32string_view reading);
 
 // The reading of romaji typed key by key (as the composer makes it).
-std::u32string readingOf(std::string_view typed);
+// `table`: the romaji table (null: the standard one).
+std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table = nullptr);
 
 } // namespace aster

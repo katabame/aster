@@ -209,7 +209,11 @@ void splitSettings(std::string_view text, std::string &local, std::string &other
 }
 
 // All that was learned, with the changes the input method has yet to take.
-std::string historyText(const std::string &path) {
+// nullopt: it cannot be read.
+std::optional<std::string> historyText(const std::string &path) {
+    if (!read(pathFromUtf8(path))) {
+        return std::nullopt;
+    }
     UserHistory history;
     history.load(path);
     HistoryChanges::find(path).apply(history);
@@ -241,7 +245,8 @@ Error save(const Paths &paths, const std::string &file) {
     const auto settings = read(pathFromUtf8(paths.settings));
     const auto words = read(pathFromUtf8(paths.userDictionary));
     const auto blocked = read(pathFromUtf8(paths.blocked));
-    if (!settings || !words || !blocked) {
+    const auto history = historyText(paths.history);
+    if (!settings || !words || !blocked || !history) {
         return Error::CannotRead;
     }
     std::string local, others;
@@ -259,7 +264,7 @@ Error save(const Paths &paths, const std::string &file) {
             files.push_back({"dictionary", name, std::move(*contents)});
         } // (else Aster does not use it either)
     }
-    files.push_back({"history", "", historyText(paths.history)});
+    files.push_back({"history", "", *history});
     files.push_back({"blocked", "", *blocked});
     std::string text = std::string(kName) + std::string(kVersion) + '\n';
     for (const auto &f : files) {

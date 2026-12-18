@@ -135,7 +135,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 入力中 | ← → Home End BS Del | 編集（Ctrl+A/E/B/F/H も可） |
 | 入力中 | Esc | 入力を破棄 |
 | 入力中・変換中 | F6 / F7 / F8 | ひらがな / カタカナ / 半角カナ |
-| 入力中・変換中 | F9 / F10 | 打ったキーを全角 / 半角の英数字で出す（きょう → ｋｙｏｕ / kyou）。続けて押すと、小文字 → 大文字 → 先頭だけ大文字 |
+| 入力中・変換中 | F9 / F10 | 打ったキーを全角 / 半角の英数字で出す（きょう → ｋｙｏｕ / kyou）。続けて押すと、小文字 → 大文字 → 先頭だけ大文字。打ったキーが分からないとき（かな入力、親指シフト、文の途中を直した後など）は、読みの中の英数字だけを変える |
 | 変換中 | Space / Tab / ↓, Shift+Tab / ↑ | 次 / 前の候補 |
 | 変換中 | 1–9 | 候補を選んで確定 |
 | 変換中 | → / ← | 最初 / 最後の文節を選ぶ（下の「文節ごとの変換」を参照。文節が 1 つだけなら入力に戻る） |
@@ -202,7 +202,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `NextCandidate` | space Henkan Tab Down | 変換中: 次の候補 |
 | `PrevCandidate` | Shift+space Shift+Henkan Shift+Tab Up | 変換中: 前の候補 |
 | `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |
-| `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節） |
+| `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節）。← と → を候補の移動などに割り当てていれば、そちらが先に働く |
 | `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |

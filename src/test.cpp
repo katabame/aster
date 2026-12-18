@@ -1724,6 +1724,15 @@ static void backupTests() {
     pending.forgotten = {{"はし", "橋", 60}};
     pending.leave(a.history);
     expect("backup-save", std::to_string(static_cast<int>(backup::save(a, file))), "0");
+    {
+        auto unreadable = a;
+        unreadable.history = aster::toU8Path(dir / "a/dictionaries"); // (not a file)
+        expect("backup-unreadable-history",
+               std::to_string(static_cast<int>(
+                   backup::save(unreadable, aster::toU8Path(dir / "none.txt")))) +
+                   (fs::exists(dir / "none.txt") ? "y" : "n"),
+               "1n");
+    }
 
     write(dir / "b/settings.ini", "\xEF\xBB\xBFPageSize=9\nSyncFolder=/b/s\nUseGpu=True\n"
                                   "RomajiTable=/b/t.tsv\n[Keys/Commit]\n0=Return\n");
@@ -2162,6 +2171,25 @@ static void segmentTests() {
     expect("segment-off", preedit(), "はし|");
 
     {
+        // The arrow keys may choose candidates instead.
+        using A = aster::KeyAction;
+        auto found = [](const aster::Keymap &keymap, const char *key) {
+            const auto binding = *aster::parseKeyBinding(key);
+            Key pressed = Key::special(binding.sym);
+            pressed.shift = binding.shift;
+            const auto action = keymap.lookup(pressed, aster::KeyState::Conversion);
+            return action ? std::to_string(static_cast<int>(*action)) : std::string("none");
+        };
+        auto is = [](A action) { return std::to_string(static_cast<int>(action)); };
+        aster::Keymap keymap;
+        expect("segment-arrow", found(keymap, "Left"), is(A::PrevSegment));
+        keymap.set(A::PrevCandidate, aster::parseKeyBindings("Left Up"));
+        expect("segment-arrow-taken", found(keymap, "Left") + found(keymap, "Right"),
+               is(A::PrevCandidate) + is(A::NextSegment));
+        keymap.set(A::PrevSegment, aster::parseKeyBindings("Shift+Left"));
+        expect("segment-own-key", found(keymap, "Shift+Left"), is(A::PrevSegment));
+    }
+    {
         // Each is learned after what was before it.
         aster::RecentRequests recent;
         auto request = [&](const std::string &reading, const std::string &left,
@@ -2188,6 +2216,22 @@ static void historyChangesTests() {
     const fs::path dir = fs::temp_directory_path() / "aster-test-changes";
     fs::remove_all(dir);
     fs::create_directories(dir);
+    {
+        // The text before a choice is kept only if the user wants that.
+        const std::string path = aster::toU8Path(dir / "contexts.tsv");
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(path);
+        backend.record("はし", "橋", "川の");
+        backend.setKeepContexts(false);
+        backend.record("はな", "花", "赤い");
+        aster::UserHistory history;
+        history.load(path);
+        std::string kept;
+        for (const auto &e : history.entries()) {
+            kept += e.text + std::to_string(e.contexts.size());
+        }
+        expect("history-keep-contexts", kept, "花0橋1");
+    }
     const std::string path = aster::toU8Path(dir / "history.tsv");
     auto shown = [](const aster::UserHistory &history) {
         std::string out;
@@ -2345,14 +2389,41 @@ static void alphaTests() {
         expect("half-alpha-not-learned", std::to_string(backend.recorded.size()), "0");
     }
     {
-        // After an edit the keys say something else: the letters there are.
+        // The keys of what is left, and of what is typed after that.
         FakeBackend backend;
         FakeHost host;
         aster::Session session(backend, host, config);
         typeKeys(session, "kyou");
         session.processKey(Key::special(S::BackSpace));
         session.processKey(Key::special(S::F10));
-        expect("half-alpha-edited", shown(host), "きょ");
+        expect("half-alpha-edited", shown(host), "kyo");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "uo");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-retyped", shown(host), "kyou");
+        session.processKey(Key::special(S::Escape));
+        // A part of a key's kana: not known, until it is gone, too.
+        for (int i = 0; i < 2; ++i) session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-unknown", shown(host), "き");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::BackSpace));
+        typeKeys(session, "ka");
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-again", shown(host), "ka");
+    }
+    {
+        aster::SessionConfig azik = config;
+        azik.romajiTable = std::make_shared<const aster::RomajiTable>(
+            *aster::RomajiTable::load(std::string(ASTER_SOURCE_DIR) + "/data/romaji-azik.tsv"));
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, azik);
+        typeKeys(session, "kzji");
+        const std::string kana = shown(host);
+        session.processKey(Key::special(S::F10));
+        expect("half-alpha-azik", kana + " " + shown(host), "かんじ kzji");
     }
     {
         FakeBackend backend;

@@ -3,6 +3,7 @@
 #include "composer.h"
 
 #include <array>
+#include <utility>
 
 namespace aster {
 
@@ -62,8 +63,9 @@ bool isCleanReading(std::u32string_view reading) {
     return true;
 }
 
-std::u32string readingOf(std::string_view typed) {
+std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table) {
     Composer composer;
+    composer.setTable(std::move(table));
     for (const char c : typed) {
         composer.insert(c);
     }

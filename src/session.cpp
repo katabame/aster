@@ -677,7 +677,7 @@ void Session::requestCorrection() {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
-    if (convLength_ != kana.size() || readingOf(typed_) != kana) {
+    if (convLength_ != kana.size() || typedEdited_ || readingOf(typed_) != kana) {
         return;
     }
     ConversionRequest request;
@@ -1189,6 +1189,7 @@ bool Session::handleCompletionSelectKey(const Key &key) {
 void Session::insertChar(char ch) {
     if (composer_.empty()) {
         typed_.clear();
+        typedEdited_ = false;
         composer_.setTable(config_.romajiTable);
     }
     // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
@@ -1247,7 +1248,7 @@ void Session::tryCorrectKeyShift() {
         typed_.size() >= 2 && std::all_of(typed_.begin(), typed_.end(), [](char c) {
             return c >= 'a' && c <= 'z';
         });
-    if (config_.correctEnglish && letters && !config_.chordInput && !config_.kanaInput &&
+    if (config_.correctEnglish && letters && !typedEdited_ && !config_.chordInput && !config_.kanaInput &&
         !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
         readingOf(typed_) == composer_.kana() && !isNaturalReading(composer_.kana())) {
         if (const auto rank = host_.englishRank(typed_); rank && *rank < kMaxEnglishRank) {
@@ -1262,7 +1263,7 @@ void Session::tryCorrectKeyShift() {
     }
     // The keys typed must still make the whole composition (no editing since).
     const std::u32string kana = composer_.kana();
-    if (readingOf(typed_) != kana) {
+    if (typedEdited_ || readingOf(typed_) != kana) {
         return;
     }
     if (auto corrected = correctKeyShift(typed_)) {
@@ -1311,7 +1312,10 @@ bool Session::handleInputKey(const Key &key) {
         return true; // swallow other keys while composing
     }
     switch (*action) {
-    case A::Backspace: c.backspace(); break;
+    case A::Backspace:
+        c.backspace();
+        trimTyped();
+        break;
     case A::Delete: c.del(); break;
     case A::Left: c.moveLeft(); break;
     case A::Right: c.moveRight(); break;
@@ -1882,7 +1886,7 @@ void Session::commitSegments() {
 // The keys that typed a part of the reading, if they are known.
 std::optional<std::string> Session::typedFor(size_t begin, size_t length) const {
     const std::u32string kana = composer_.kana();
-    if (typed_.empty() || readingOf(typed_) != kana) {
+    if (typed_.empty() || readingOf(typed_, config_.romajiTable) != kana) {
         return std::nullopt;
     }
     // (The keys are cut where both sides still read as their kana.)
@@ -1894,8 +1898,8 @@ std::optional<std::string> Session::typedFor(size_t begin, size_t length) const 
             return typed_.size();
         }
         for (size_t i = from; i <= typed_.size(); ++i) {
-            if (readingOf(typed_.substr(0, i)) == kana.substr(0, at) &&
-                readingOf(typed_.substr(i)) == kana.substr(at)) {
+            if (readingOf(typed_.substr(0, i), config_.romajiTable) == kana.substr(0, at) &&
+                readingOf(typed_.substr(i), config_.romajiTable) == kana.substr(at)) {
                 return i;
             }
         }
@@ -1907,6 +1911,19 @@ std::optional<std::string> Session::typedFor(size_t begin, size_t length) const 
         return std::nullopt;
     }
     return typed_.substr(*first, *last - *first);
+}
+
+// After a deletion: the keys that still make what is left, if those before
+// some point do (kyoo, less the last: kyo).
+void Session::trimTyped() {
+    const std::u32string kana = composer_.kana();
+    for (size_t length = typed_.size() + 1; length-- > 0;) {
+        if (readingOf(std::string_view(typed_).substr(0, length), config_.romajiTable) == kana) {
+            typed_.resize(length);
+            typedEdited_ = true;
+            return;
+        }
+    }
 }
 
 void Session::forgetSelected() {

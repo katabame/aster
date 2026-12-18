@@ -233,6 +233,11 @@ void LocalBackend::setAppDictionaries(const std::string &list) {
     dictionaries_.setPrograms(list);
 }
 
+void LocalBackend::setKeepContexts(bool keep) {
+    std::lock_guard lock(mutex_);
+    keepContexts_ = keep;
+}
+
 void LocalBackend::refreshUserDictionary(const std::string &program) {
     std::vector<std::string> errors;
     dictionaries_.refresh(errors);
@@ -398,7 +403,7 @@ void LocalBackend::record(const std::string &reading, const std::string &text,
             time = sync->timeFor(reading, text, time);
             syncSoon();
         }
-        history_.record(reading, text, leftContext, time);
+        history_.record(reading, text, keepContexts_ ? leftContext : std::string(), time);
         if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }

@@ -670,6 +670,7 @@ void AsterEngine::applyConfig() {
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
     backend_->setAppDictionaries(*config_.appDictionaries);
+    backend_->setKeepContexts(*config_.useContext);
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 
