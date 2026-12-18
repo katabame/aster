@@ -41,11 +41,11 @@ inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
     return fcitx::KeyListConstrain(fcitx::KeyConstrainFlag::AllowModifierLess);
 }
 
-// Which key does what while composing (the "Keys" group of aster.conf).
 // How 、 and 。 are shown and committed.
 enum class AsterPunctuation { Japanese, Western, CommaWestern, PeriodWestern };
 FCITX_CONFIG_ENUM_NAME(AsterPunctuation, "、。", "，．", "，。", "、．");
 
+// Which key does what while composing (the "Keys" group of aster.conf).
 FCITX_CONFIGURATION(
     AsterKeyConfig,
     fcitx::KeyListOption convert{this, "Convert", keyActionDescription(KeyAction::Convert),
@@ -227,6 +227,7 @@ public:
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::optional<size_t> englishRank(const std::string &word) override;
     BlockList *blockList() override;
+    bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;

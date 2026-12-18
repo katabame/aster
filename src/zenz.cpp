@@ -3,7 +3,6 @@
 #include "kana.h"
 #include "utf8.h"
 
-#include <filesystem>
 #include <llama.h>
 
 #include <algorithm>
@@ -77,6 +76,19 @@ Zenz::~Zenz() {
     }
 }
 
+// Models before zenz-v3.2 do not know the right context. (Not by way of
+// std::filesystem::path, which takes a std::string for the code page of
+// Windows, and throws at some UTF-8.)
+bool Zenz::takesRightContext(std::string_view modelPath) {
+    const std::string_view name = modelPath.substr(modelPath.find_last_of("/\\") + 1);
+    for (const std::string_view old : {"v3.1", "v3-1", "v2", "v1"}) {
+        if (name.find(old) != std::string_view::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Zenz::load(const ZenzOptions &options, std::string *error) {
     std::lock_guard lock(mutex_);
     static const bool backendReady = [] {
@@ -95,14 +107,7 @@ bool Zenz::load(const ZenzOptions &options, std::string *error) {
         model_ = nullptr;
     }
     options_ = options;
-    {
-        // Models before zenz-v3.2 do not know the right context.
-        const std::string name = std::filesystem::path(options.modelPath).filename().string();
-        rightContext_ = name.find("v3.1") == std::string::npos &&
-                        name.find("v3-1") == std::string::npos &&
-                        name.find("v2") == std::string::npos &&
-                        name.find("v1") == std::string::npos;
-    }
+    rightContext_ = takesRightContext(options.modelPath);
     if (loadOn(options.gpu, error)) {
         return true;
     }

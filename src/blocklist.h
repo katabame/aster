@@ -23,7 +23,8 @@ public:
     const std::string &path() const { return path_; }
 
     // Reads the file again if it changed since (or was never read).
-    void refresh();
+    // False if it is there but cannot be read (the entries stay).
+    bool refresh();
     // Reads `text` as the file's contents.
     void assign(std::string_view text);
 

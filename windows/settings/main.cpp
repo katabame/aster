@@ -45,8 +45,8 @@ enum class Kind {
     KanaInput,
     RomajiTable,
     ColorScheme,
-    Color,
-    Punctuation, // "": as the scheme has it
+    Color, // "": as the scheme has it
+    Punctuation,
 };
 
 struct Field {
@@ -69,7 +69,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::Number, "ThumbShiftTime", L"親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500},
     {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
     {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
-    {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を、そのつづりで出す（hello → へっぉ）", "true"},
+    {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を、そのつづりで出す（へっぉ → hello）", "true"},
     {kInput, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
     {kInput, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
     {kInput, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},

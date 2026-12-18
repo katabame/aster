@@ -3,3 +3,4 @@ build/
 build-windows/
 build32/
 build-sanitize/
+__pycache__/

@@ -47,6 +47,8 @@ public:
     bool loaded() const { return ctx_ != nullptr; }
     // Whether the model takes the right context (zenz-v3.2 and later).
     bool knowsRightContext() const { return rightContext_; }
+    // By the name of the file (the path is UTF-8, on Windows too).
+    static bool takesRightContext(std::string_view modelPath);
     const std::string &modelPath() const { return options_.modelPath; }
 
     // Converts `reading` (hiragana / katakana, UTF-8) and returns up to

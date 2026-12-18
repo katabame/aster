@@ -156,6 +156,9 @@ public:
     virtual BlockList *blockList() { return nullptr; }
     // How frequent an English word is (0: the most), if it is one.
     virtual std::optional<size_t> englishRank(const std::string & /*word*/) { return std::nullopt; }
+    // Whether the text is one of the symbols and emoticons lookupExtras gives
+    // (for any reading): punctuation in it stays as it is.
+    virtual bool isSymbol(const std::string & /*text*/) { return false; }
 };
 
 // The input method's state machine for one input context: romaji composition,
@@ -257,7 +260,13 @@ private:
     // As the user's settings show punctuation (、 → ，): the reading and what
     // is learned keep 、。.
     std::string styled(const std::string &text) const;
-    std::string shown(const std::string &candidate) const; // (not symbols)
+    // A candidate, suggestion or live conversion for `reading` (by default,
+    // what is converted): symbols and emoticons stay as they are.
+    std::string shown(const std::string &candidate) const;
+    std::string shown(const std::string &candidate, const std::u32string &reading) const;
+    std::string shownLive(const std::string &live) const;
+    // Keeps two candidates from looking the same (！ as !, and !).
+    void distinguishCandidates();
     std::string unstyled(const std::string &text) const;
     void commitAll();
 
@@ -285,6 +294,7 @@ private:
         std::unordered_set<std::string> elsewhere;
         std::string corrected;
         std::string correctedReading;
+        std::string english; // englishTyped_
         bool predicted = false; // (set without `converting` when clicked)
         int selected = 0;
         size_t length = 0;
@@ -319,6 +329,7 @@ private:
     std::unordered_map<std::string, std::string> candidateComments_;
     std::unordered_set<std::string> noMeaning_; // emoji, symbols: no meaning shown
     std::unordered_set<std::string> verbatim_;  // emoji, symbols, emoticons: not styled
+    std::unordered_set<std::string> distinct_;  // not styled: another one looks like that
     std::unordered_set<std::string> computed_;  // dates, results: never learned
     // The candidates learned, and the order of all without what was learned.
     std::vector<std::string> learned_;

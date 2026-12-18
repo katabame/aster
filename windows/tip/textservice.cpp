@@ -202,14 +202,9 @@ public:
         return found;
     }
     std::vector<Extra> lookupExtras(const std::string &key) override {
-        if (!service_->extrasLoaded_) {
-            service_->extrasLoaded_ = true;
-            if (!service_->extras_.load(service_->extrasPath_)) {
-                log(L"tip", "no Mozc extras: " + service_->extrasPath_);
-            }
-        }
-        return service_->extras_.lookup(key);
+        return extras().lookup(key);
     }
+    bool isSymbol(const std::string &text) override { return extras().isSymbol(text); }
     std::vector<std::string> lookupPostalCode(const std::string &code) override {
         if (!service_->postalCodesLoaded_) {
             service_->postalCodesLoaded_ = true;
@@ -260,6 +255,15 @@ public:
     }
 
 private:
+    const Extras &extras() {
+        if (!service_->extrasLoaded_) {
+            service_->extrasLoaded_ = true;
+            if (!service_->extras_.load(service_->extrasPath_)) {
+                log(L"tip", "no Mozc extras: " + service_->extrasPath_);
+            }
+        }
+        return service_->extras_;
+    }
     const WordList &englishWords() {
         if (!service_->englishLoaded_) {
             service_->englishLoaded_ = true;

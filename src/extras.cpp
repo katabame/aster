@@ -1,5 +1,7 @@
 #include "extras.h"
 
+#include <algorithm>
+
 namespace aster {
 
 namespace {
@@ -29,6 +31,27 @@ bool Extras::parse(const Dictionary::Entry &entry, Extra &out) {
     out.text = entry.word;
     out.comment = tab == std::string::npos ? "" : extra.substr(tab + 1);
     return true;
+}
+
+bool Extras::isSymbol(const std::string &text) const {
+    if (!symbols_) {
+        symbols_.emplace();
+        dictionary_.forEach([this](std::string_view, std::string_view word, std::string_view rest) {
+            // (cost, kind, comment)
+            rest.remove_prefix(std::min(rest.find('\t'), rest.size() - 1) + 1);
+            const std::string_view kind = rest.substr(0, rest.find('\t'));
+            if (kind != "symbol" && kind != "emoticon") {
+                return;
+            }
+            for (const std::string_view mark : {"、", "。", "！", "？", "〜", "～"}) {
+                if (word.find(mark) != std::string_view::npos) {
+                    symbols_->emplace(word);
+                    return;
+                }
+            }
+        });
+    }
+    return symbols_->count(text) > 0;
 }
 
 std::vector<Extra> Extras::lookup(std::string_view key) const {

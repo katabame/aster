@@ -140,6 +140,15 @@ struct FakeHost : aster::SessionHost {
         auto it = extras.find(key);
         return it == extras.end() ? std::vector<aster::Extra>{} : it->second;
     }
+    bool isSymbol(const std::string &text) override {
+        using K = aster::Extra::Kind;
+        for (const auto &[key, list] : extras) {
+            for (const auto &extra : list) {
+                if (extra.text == text && (extra.kind == K::Symbol || extra.kind == K::Emoticon)) return true;
+            }
+        }
+        return false;
+    }
     std::map<std::string, std::vector<std::string>> postalCodes;
     std::vector<std::string> lookupPostalCode(const std::string &code) override {
         auto it = postalCodes.find(code);
@@ -3027,6 +3036,35 @@ void englishTests() {
         aster::Session session(backend, host, off);
         expect("english-off", convert(session, backend, host, "hello", {"へっぉ"}), "へっぉ");
     }
+    {
+        // Taken back and committed again: still not learned.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        host.words.assign("hello\njava\n");
+        aster::Session session(backend, host, config);
+        convert(session, backend, host, "hello", {"へっぉ"});
+        session.processKey(Key::special(S::Return));
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        session.processKey(undo);
+        expect("english-undone", host.committed + host.view.preeditText(), "hello");
+        session.processKey(Key::special(S::Return));
+        expect("english-undo-not-learned", host.committed + std::to_string(backend.recorded.size()),
+               "hello0");
+        // What was chosen before comes first, but not the kana as they are.
+        for (const std::string learned : {"ジャヴァ", "じゃゔぁ"}) {
+            typeKeys(session, "java");
+            session.processKey(Key::special(S::Space));
+            auto result = resultFor(backend.submitted.back(), {learned});
+            result.learned = {learned};
+            session.onResult(result);
+            expect("english-learned", candidateTexts(host.view).substr(0, learned.size() + 5),
+                   learned == "ジャヴァ" ? "ジャヴァ,java" : "java,じゃゔぁ");
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+        }
+    }
 }
 
 // The text right of the caret goes with the requests (typing in the middle of
@@ -3050,6 +3088,65 @@ void rightContextTests() {
     }
 }
 
+// Punctuation set as the user writes it, where a text is learned or looks like
+// another one.
+void punctuationCandidateTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const std::string face = "(。・ω・。)";
+    for (const bool live : {false, true}) {
+        // An emoticon stays as it is, learned or predicted too.
+        aster::SessionConfig config;
+        config.liveConversion = live;
+        aster::parsePunctuation("，．", config);
+        FakeBackend backend;
+        FakeHost host;
+        host.extras["かお"] = {{aster::Extra::Kind::Emoticon, face, "顔"}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kao");
+        auto result = resultFor(backend.submitted.back(), {face, "顔。"});
+        result.learned = {face};
+        session.onResult(result);
+        if (live) {
+            expect("emoticon-live", host.view.preeditText(), face);
+            session.processKey(Key::special(S::Return));
+        } else {
+            expect("emoticon-predicted", candidateTexts(host.view), face + ",顔．,");
+            session.processKey(Key::special(S::Space));
+            result = resultFor(backend.submitted.back(), {face, "顔。"});
+            result.learned = {face};
+            session.onResult(result);
+            expect("emoticon-learned", candidateTexts(host.view).substr(0, face.size() + 8),
+                   face + ",顔．,");
+            session.processKey(Key::special(S::Return));
+        }
+        expect("emoticon-committed", host.committed, face);
+    }
+    // ！ is ! by the setting, and can still be chosen.
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.halfWidthSymbols = true;
+    for (const bool second : {false, true}) {
+        FakeBackend backend;
+        FakeHost host;
+        host.extras["びっくり"] = {{aster::Extra::Kind::Symbol, "！", ""}};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "!");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"！"});
+        session.onResult(result);
+        expect("half-width-candidates", candidateTexts(host.view), "!,！,");
+        if (second) session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("half-width-committed", host.committed, second ? "！" : "!");
+    }
+    aster::Extras extras;
+    expect("extras-load", extras.load(std::string(ASTER_SOURCE_DIR) + "/data/mozc-extras.tsv") ? "y" : "n", "y");
+    std::string got;
+    for (const char *text : {"(^。^)", "！", "今日。", "←"}) got += extras.isSymbol(text) ? "y" : "n";
+    expect("extras-symbol", got, "yynn"); // (← has no punctuation)
+}
+
 // What was learned, in figures (aster-cli --stats, the settings window).
 void statsTests() {
     aster::UserHistory history;
@@ -3063,6 +3160,17 @@ void statsTests() {
     expect("stats", std::to_string(stats.entries) + " " + std::to_string(stats.choices) + " " +
                         std::to_string(stats.lastWeek) + " " + top,
            "4 8 2 今日3,日本3,記者1,");
+}
+
+// Which models take the right context, by the name of the file (the path is
+// UTF-8, and may not be one in the code page of Windows).
+void modelNameTests() {
+    std::string got;
+    for (const char *path : {"/m/zenz-v3.2-small.gguf", "C:\\v1\\モデル\\zenz-v3.2-small.gguf",
+                             "C:\\モデル\\zenz-v3.1-small.gguf", "zenz-v2.gguf", "モデル.gguf"}) {
+        got += aster::Zenz::takesRightContext(path) ? "y" : "n";
+    }
+    expect("model-right-context", got, "yynny");
 }
 
 // Candidates the user does not want to see (Control+Shift+Delete).
@@ -3096,6 +3204,15 @@ void blockTests() {
                                  std::to_string(file.entries().size()) +
                                  (file.blocks("ねこ", "🐱") ? "y" : "n"),
                "y1y");
+        // A file that is there but cannot be read (here: a directory) is not
+        // written over, and what was read stays.
+        std::filesystem::remove(path);
+        std::filesystem::create_directory(path);
+        const bool refused = !file.add("とり", "🐦") && !file.remove("ねこ", "🐱");
+        expect("block-unreadable", std::string(refused ? "y" : "n") +
+                                       (std::filesystem::is_directory(path) ? "y" : "n") +
+                                       std::to_string(file.entries().size()),
+               "yy1");
         std::filesystem::remove(path);
     }
     aster::SessionConfig config;
@@ -3899,6 +4016,8 @@ int main() {
     punctuationTests();
     englishTests();
     blockTests();
+    punctuationCandidateTests();
+    modelNameTests();
     rightContextTests();
     statsTests();
     reconversionTests();

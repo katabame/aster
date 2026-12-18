@@ -5,7 +5,7 @@
 #include <chrono>
 #include <fstream>
 #include <random>
-#include <sstream>
+#include <system_error>
 
 namespace aster {
 
@@ -26,37 +26,48 @@ void BlockList::setPath(std::string path) {
     }
 }
 
-void BlockList::refresh() {
+bool BlockList::refresh() {
     if (path_.empty()) {
-        return;
+        return true;
     }
     const auto path = pathFromUtf8(path_);
     std::error_code ec;
     const auto time = std::filesystem::last_write_time(path, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+        return false; // (try again next time)
+    }
     if (ec) {
         // No file (yet): nothing is blocked.
         entries_.clear();
         read_ = true;
         size_ = 0;
         time_ = {};
-        return;
+        return true;
     }
     const auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return false;
+    }
     // (A file written just now may change again within the same time stamp.)
     const bool recent = std::filesystem::file_time_type::clock::now() - time < std::chrono::seconds(5);
     if (read_ && time == time_ && size == size_ && !recent) {
-        return;
+        return true;
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        return; // (try again next time)
+        return false; // (try again next time)
     }
-    std::ostringstream text;
-    text << in.rdbuf();
-    assign(text.str());
+    std::string text(static_cast<size_t>(size), '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<size_t>(in.gcount()));
+    if (in.bad()) {
+        return false;
+    }
+    assign(text);
     read_ = true;
     time_ = time;
     size_ = size;
+    return true;
 }
 
 void BlockList::assign(std::string_view text) {
@@ -108,11 +119,15 @@ bool BlockList::add(const std::string &reading, const std::string &text) {
         return false;
     }
     read_ = false;
-    refresh(); // (what other applications added)
-    if (!entries_.emplace(reading, text).second) {
-        return true;
+    if (!refresh()) { // (what other applications added)
+        return false; // writing would lose what is in the file
     }
-    return write();
+    const auto [it, added] = entries_.emplace(reading, text);
+    if (added && !write()) {
+        entries_.erase(it);
+        return false;
+    }
+    return true;
 }
 
 bool BlockList::remove(const std::string &reading, const std::string &text) {
@@ -120,11 +135,17 @@ bool BlockList::remove(const std::string &reading, const std::string &text) {
         return false;
     }
     read_ = false;
-    refresh();
+    if (!refresh()) {
+        return false;
+    }
     if (entries_.erase({reading, text}) == 0) {
         return true;
     }
-    return write();
+    if (!write()) {
+        entries_.emplace(reading, text);
+        return false;
+    }
+    return true;
 }
 
 bool BlockList::write() {

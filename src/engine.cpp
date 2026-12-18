@@ -270,6 +270,8 @@ BlockList *FcitxHost::blockList() {
     return &list;
 }
 
+bool FcitxHost::isSymbol(const std::string &text) { return engine_->extras().isSymbol(text); }
+
 std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
     return engine_->englishWords().rank(word);
 }

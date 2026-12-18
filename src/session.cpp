@@ -606,8 +606,16 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (const auto english = std::find(candidates_.begin(), candidates_.end(), englishTyped_);
         !englishTyped_.empty() && english != candidates_.end()) {
-        std::rotate(candidates_.begin(), english, english + 1); // the English word first
+        // The English word first, but after what the user chose before (java:
+        // ジャヴァ), unless that was only the kana as they are.
+        const std::string reading = toU8(result.kana.substr(0, result.length));
+        const auto first = std::find_if(candidates_.begin(), english, [&](const std::string &text) {
+            return text == reading || elsewhere_.count(text) ||
+                   std::find(learned_.begin(), learned_.end(), text) == learned_.end();
+        });
+        std::rotate(first, english, english + 1);
     }
+    distinguishCandidates();
     selected_ = 0;
     updateUI();
     replayQueuedKeys();
@@ -935,6 +943,7 @@ void Session::selectSuggestions() {
     predicted_ = true;
     selected_ = 0;
     convLength_ = kana.size();
+    distinguishCandidates();
     updateUI();
 }
 
@@ -1430,6 +1439,7 @@ void Session::startConversion(size_t length, bool useModel) {
     predicted_ = false;
     selected_ = 0;
     convLength_ = length;
+    distinguishCandidates();
 
     if (useModel) {
         ConversionRequest request;
@@ -1467,6 +1477,7 @@ void Session::forgetSelected() {
         }
     }
     candidates_ = std::move(candidates);
+    distinguishCandidates();
     selected_ = std::min(selected_, static_cast<int>(candidates_.size()) - 1);
     if (liveTextKana_ == composer_.kana()) {
         clearLive(); // it may have been what was shown
@@ -1555,7 +1566,7 @@ void Session::selectCandidate(int index) {
         index < static_cast<int>(suggestions_.size())) {
         const std::string text = suggestions_[index];
         learn(composer_.kana().size(), text); // as when chosen with Tab
-        const std::string display = styled(text);
+        const std::string display = shown(text);
         auto undo = undoFor(text, display);
         if (undo) {
             undo->predicted = true;
@@ -1585,7 +1596,6 @@ void Session::commitSelected(bool continueRest) {
     keyShiftTyped_.clear();
     reconverted_.clear(); // part of it is committed
     learn(length, text);
-    englishTyped_.clear();
     std::optional<Undo> undo;
     if (length >= composer_.kana().size()) {
         undo = undoFor(text, display);
@@ -1596,6 +1606,7 @@ void Session::commitSelected(bool continueRest) {
         committed_.learned.insert(committed_.learned.end(), learning_.begin(), learning_.end());
         learning_.clear();
     }
+    englishTyped_.clear();
     commitText(display, true);
     composer_.eraseFront(length);
     candidates_.clear();
@@ -1632,6 +1643,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
         undo.comments = candidateComments_;
         undo.noMeaning = noMeaning_;
         undo.verbatim = verbatim_;
+        undo.english = englishTyped_;
         undo.computed = computed_;
         undo.learnedCandidates = learned_;
         undo.unlearned = unlearned_;
@@ -1767,6 +1779,7 @@ bool Session::undoCommit() {
         candidateComments_ = std::move(undo.comments);
         noMeaning_ = std::move(undo.noMeaning);
         verbatim_ = std::move(undo.verbatim);
+        englishTyped_ = std::move(undo.english);
         computed_ = std::move(undo.computed);
         learned_ = std::move(undo.learnedCandidates);
         unlearned_ = std::move(undo.unlearned);
@@ -1777,6 +1790,7 @@ bool Session::undoCommit() {
         predicted_ = undo.predicted;
         selected_ = undo.selected;
         convLength_ = undo.length;
+        distinguishCandidates(); // (in order already: only what is shown)
     }
     updateUI();
     return true;
@@ -1860,7 +1874,7 @@ void Session::commitAll() {
         learn(liveTextKana_.size(), liveText_);
         composer_.flush();
         text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
-        display = styled(text);
+        display = shownLive(text);
     } else {
         text = toU8(composer_.kana());
         display = styled(text);
@@ -1910,7 +1924,46 @@ std::string Session::styled(const std::string &text) const {
 }
 
 std::string Session::shown(const std::string &candidate) const {
-    return verbatim_.count(candidate) ? candidate : styled(candidate);
+    const std::u32string kana = composer_.kana();
+    return shown(candidate, mode_ == Mode::Conversion ? kana.substr(0, convLength_) : kana);
+}
+
+std::string Session::shown(const std::string &candidate, const std::u32string &reading) const {
+    if (mode_ == Mode::Conversion && (verbatim_.count(candidate) || distinct_.count(candidate))) {
+        return candidate;
+    }
+    std::string out = styled(candidate);
+    // (A learned emoticon comes as any other candidate. ！ typed as such is
+    // punctuation, not the symbol for びっくりまーく.)
+    if (out != candidate && candidate != toU8(reading) && host_.isSymbol(candidate)) {
+        return candidate;
+    }
+    return out;
+}
+
+std::string Session::shownLive(const std::string &live) const {
+    if (live.compare(0, liveText_.size(), liveText_) != 0) {
+        return styled(live);
+    }
+    return shown(liveText_, liveTextKana_) + styled(live.substr(liveText_.size()));
+}
+
+void Session::distinguishCandidates() {
+    distinct_.clear();
+    std::unordered_set<std::string> seen;
+    for (auto it = candidates_.begin(); it != candidates_.end(); ++it) {
+        const std::string display = shown(*it);
+        if (display != *it) {
+            const auto same = std::find(it + 1, candidates_.end(), display);
+            const bool chosen = std::find(learned_.begin(), learned_.end(), *it) != learned_.end();
+            if (same != candidates_.end() && !chosen) {
+                std::iter_swap(it, same); // ! as the setting says, ！ in its place
+            } else if (same != candidates_.end() || seen.count(display)) {
+                distinct_.insert(*it);
+            }
+        }
+        seen.insert(shown(*it));
+    }
 }
 
 // A text as it would be stored: ，． back to 、。 (to look up its reading).
@@ -1944,6 +1997,7 @@ void Session::clear() {
     candidateComments_.clear();
     noMeaning_.clear();
     verbatim_.clear();
+    distinct_.clear();
     computed_.clear();
     templates_.clear();
     correctionId_ = 0;
@@ -2081,12 +2135,12 @@ void Session::updateUI() {
         } else if (!suggestions_.empty()) {
             view.pageSize = std::max(config_.numPredictions, 1);
             for (const auto &s : suggestions_) {
-                view.candidates.push_back({styled(s), ""});
+                view.candidates.push_back({shown(s), ""});
             }
             view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
         }
         if (const std::string live = liveConverted(); !live.empty()) {
-            view.preedit.push_back({styled(live), false});
+            view.preedit.push_back({shownLive(live), false});
             view.cursor = view.preedit.back().text.size();
         } else {
             const auto text = composer_.displayText();
