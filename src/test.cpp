@@ -4510,6 +4510,14 @@ void protocolTests() {
         }
         expect("protocol-stream", error ? "error" : "ok", "ok");
     }
+    for (const auto kind : {aster::RequestKind::Correction, aster::RequestKind::Segments}) {
+        pr::Message sent, back;
+        sent.type = pr::Type::Submit;
+        sent.request.kind = kind;
+        sent.request.kana = U"がっこうに\uEE01学校に";
+        expect("protocol-kind", pr::decode(pr::encode(sent).substr(4), back) &&
+                                        back.request == sent.request ? "y" : "n", "y");
+    }
     expect("protocol-count", std::to_string(got.size()), "4");
     if (got.size() == 4) {
         expect("protocol-submit", got[0].request == submit.request ? "same" : "differs", "same");

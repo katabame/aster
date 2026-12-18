@@ -370,6 +370,16 @@ int main() {
     typist.key(VK_RETURN);
     check("katakana", edit, L"アスター", 5000);
 
+    // F10: the keys typed (Windows opens the menu bar with it otherwise).
+    clear(edit);
+    typist.type("kyou");
+    if (!typist.key(VK_F10)) {
+        std::cerr << "FAIL half-alpha: F10 was not taken\n";
+        ++failures;
+    }
+    typist.key(VK_RETURN);
+    check("half-alpha", edit, L"kyou", 5000);
+
     // 半角/全角 turns the input method off: keys go to the application.
     clear(edit);
     const bool tookToggle = typist.key(VK_KANJI);
