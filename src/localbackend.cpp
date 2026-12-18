@@ -128,8 +128,9 @@ void LocalBackend::syncLoop() {
             } else if (const bool words =
                            again || files.changed() || sync->dictionaryChanged(userDictionaryPath_);
                        due || words || sync->blockedChanged()) {
-                if (sync->update(history_, userDictionaryPath_, *others, nowSeconds(), words) &&
-                    !history_.save(historyPath_)) {
+                if ((sync->update(history_, userDictionaryPath_, *others, nowSeconds(), words) ||
+                     historyUnsaved_) &&
+                    !saveHistory()) {
                     error = "failed to save " + historyPath_;
                 }
                 // Without the state, deletions made here would be lost.
@@ -190,8 +191,7 @@ void LocalBackend::setUserDictionaryPath(const std::string &path) {
     std::lock_guard lock(mutex_);
     if (path != userDictionaryPath_) {
         userDictionaryPath_ = path;
-        userDictionaryTime_ = {};
-        userDictionarySize_ = 0;
+        dictionaries_.setPath(path);
         userDictionary_.reset();
         worker_.setUserDictionary(nullptr);
         syncSoon();
@@ -228,29 +228,26 @@ void LocalBackend::setNotation(const std::string &path, const std::string &setti
     worker_.setNotation(std::move(notation));
 }
 
-void LocalBackend::refreshUserDictionary() {
-    if (userDictionaryPath_.empty()) {
-        return;
+void LocalBackend::setAppDictionaries(const std::string &list) {
+    std::lock_guard lock(mutex_);
+    dictionaries_.setPrograms(list);
+}
+
+void LocalBackend::refreshUserDictionary(const std::string &program) {
+    std::vector<std::string> errors;
+    dictionaries_.refresh(errors);
+    for (const auto &error : errors) {
+        onError_(error);
     }
-    const auto path = pathFromUtf8(userDictionaryPath_);
-    std::error_code ec;
-    auto time = std::filesystem::last_write_time(path, ec);
-    uintmax_t size = ec ? 0 : std::filesystem::file_size(path, ec);
-    if (ec) {
-        time = {}; // no file: no words
-        size = 0;
+    if (auto words = dictionaries_.forProgram(program); words != userDictionary_) {
+        userDictionary_ = std::move(words);
+        worker_.setUserDictionary(userDictionary_);
     }
-    if (time == userDictionaryTime_ && size == userDictionarySize_) {
-        return;
-    }
-    userDictionaryTime_ = time;
-    userDictionarySize_ = size;
-    auto loaded = std::make_shared<UserDictionary>();
-    if (!ec && !loaded->load(userDictionaryPath_)) {
-        onError_("cannot read " + userDictionaryPath_ + " (it must be UTF-8 or UTF-16)");
-    }
-    userDictionary_ = loaded->empty() ? nullptr : std::move(loaded);
-    worker_.setUserDictionary(userDictionary_);
+}
+
+bool LocalBackend::saveHistory() {
+    historyUnsaved_ = !history_.save(historyPath_);
+    return !historyUnsaved_;
 }
 
 void LocalBackend::takeHistoryChanges() {
@@ -287,7 +284,7 @@ void LocalBackend::takeHistoryChanges() {
         syncSoon();
     }
     changes.apply(history_);
-    if (history_.save(historyPath_)) { // (else they are taken again)
+    if (saveHistory()) { // (else they are taken again)
         for (const auto &file : files) {
             std::filesystem::remove(file, ec);
         }
@@ -297,7 +294,7 @@ void LocalBackend::takeHistoryChanges() {
 void LocalBackend::submit(ConversionRequest request) {
     {
         std::lock_guard lock(mutex_);
-        refreshUserDictionary();
+        refreshUserDictionary(request.program);
         takeHistoryChanges();
         latestId_ = request.id;
         latest_ = request;
@@ -336,7 +333,7 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
             syncSoon();
         }
         if (history_.forget(reading, text) && !historyPath_.empty() &&
-            !history_.save(historyPath_)) {
+            !saveHistory()) {
             error = "failed to save " + historyPath_;
         }
     }
@@ -373,7 +370,7 @@ void LocalBackend::clearHistory() {
             syncSoon();
         }
         history_.clear();
-        if (!historyPath_.empty() && !history_.save(historyPath_)) {
+        if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }
     }
@@ -402,7 +399,7 @@ void LocalBackend::record(const std::string &reading, const std::string &text,
             syncSoon();
         }
         history_.record(reading, text, leftContext, time);
-        if (!historyPath_.empty() && !history_.save(historyPath_)) {
+        if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }
     }

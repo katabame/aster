@@ -31,6 +31,8 @@ public:
     bool load(const std::string &path);
     // Reads from memory (the bytes of a file).
     bool assign(std::string_view bytes);
+    // Adds the words of another, after those of the same reading here.
+    void add(const UserDictionary &other);
 
     bool empty() const { return words_.empty(); }
     size_t size() const { return count_; }
@@ -50,6 +52,8 @@ public:
     size_t longestReading() const { return longest_; }
 
 private:
+    void add(UserWord word);
+
     std::map<std::string, std::vector<UserWord>> words_;
     std::map<std::string, std::vector<UserWord>> inflected_; // by the reading of the form
     size_t count_ = 0;

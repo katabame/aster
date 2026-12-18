@@ -109,6 +109,8 @@ public:
     virtual void notify(const std::string & /*text*/) {}
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
+    // The application, by its name or path (empty: not known).
+    virtual std::string program() const { return {}; }
     // Text left of the caret, if the application tells.
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
     // Text right of the caret (of what is selected), if the application tells.
@@ -213,6 +215,7 @@ private:
     void replayQueuedKeys();
     void cancelPending();
     void requestPrediction();
+    void submit(ConversionRequest request);
     bool requestLive();
     void cancelLive();
     void clearLive();

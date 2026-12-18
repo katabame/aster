@@ -313,8 +313,7 @@ bool UserHistory::save(const std::string &path) const {
             return false;
         }
     }
-    fs::rename(tmp, target, ec); // replaces the old file, also on Windows
-    return !ec;
+    return replaceFile(tmp, target);
 }
 
 UserHistory::Stats UserHistory::stats(size_t top, int64_t now) const {
@@ -383,8 +382,7 @@ bool HistoryChanges::leave(const std::string &historyPath) const {
             return false;
         }
     }
-    fs::rename(tmp, target, ec); // (there as a whole, or not at all)
-    return !ec;
+    return replaceFile(tmp, target); // (there as a whole, or not at all)
 }
 
 HistoryChanges HistoryChanges::find(const std::string &historyPath,

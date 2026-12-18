@@ -689,7 +689,7 @@ void Session::requestCorrection() {
     request.condition = condition();
     request.useHistory = canLearn();
     correctionId_ = request.id;
-    backend_.submit(std::move(request));
+    submit(std::move(request));
 }
 
 void Session::onCorrection(ConversionResult &result) {
@@ -919,7 +919,7 @@ bool Session::requestLive() {
     request.useHistory = canLearn();
     liveId_ = request.id;
     liveRequestedKana_ = kana;
-    backend_.submit(std::move(request));
+    submit(std::move(request));
     return true;
 }
 
@@ -955,6 +955,11 @@ bool Session::waitForLive(const Key &key) {
     return true;
 }
 
+void Session::submit(ConversionRequest request) {
+    request.program = host_.program();
+    backend_.submit(std::move(request));
+}
+
 void Session::requestPrediction() {
     if (requestLive()) {
         return;
@@ -986,7 +991,7 @@ void Session::requestPrediction() {
     request.useHistory = canLearn();
     predictionId_ = request.id;
     requestedKana_ = kana;
-    backend_.submit(std::move(request));
+    submit(std::move(request));
 }
 
 void Session::selectSuggestions() {
@@ -1506,7 +1511,7 @@ void Session::startConversion(size_t length, bool useModel) {
         request.condition = condition();
         request.useHistory = canLearn();
         pendingId_ = request.id;
-        backend_.submit(std::move(request));
+        submit(std::move(request));
     }
     updateUI();
 }
@@ -1655,7 +1660,7 @@ bool Session::requestSegments(bool last) {
     request.useHistory = false;
     segmentsId_ = pendingId_ = request.id; // keys typed meanwhile wait
     segmentsLast_ = last;
-    backend_.submit(std::move(request));
+    submit(std::move(request));
     updateUI();
     return true;
 }
@@ -1732,7 +1737,7 @@ void Session::activateSegment(size_t index) {
     request.condition = segmentCondition(index);
     request.useHistory = canLearn();
     pendingId_ = request.id;
-    backend_.submit(std::move(request));
+    submit(std::move(request));
     updateUI();
 }
 
@@ -1806,7 +1811,7 @@ bool Session::convertFresh() {
         request.useHistory = canLearn();
         fresh_ = i;
         freshId_ = pendingId_ = request.id; // keys typed meanwhile wait
-        backend_.submit(std::move(request));
+        submit(std::move(request));
         updateUI();
         return true;
     }
@@ -2219,7 +2224,7 @@ bool Session::addWord() {
         request.length = request.kana.size();
         request.useHistory = false; // (learned as typed: きょ)
         newWordId_ = pendingId_ = request.id; // keys typed meanwhile wait
-        backend_.submit(std::move(request));
+        submit(std::move(request));
         return true;
     }
     tellAddWord(told);
@@ -2314,7 +2319,7 @@ bool Session::requestReading() {
     request.useHistory = canLearn();
     readingText_ = std::move(text);
     readingId_ = pendingId_ = request.id; // keys typed meanwhile wait
-    backend_.submit(std::move(request));
+    submit(std::move(request));
     return true;
 }
 

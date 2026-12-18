@@ -58,6 +58,24 @@ std::string findDataFile(const Settings &settings, const char *key, const char *
     return {};
 }
 
+// The program at the other end of a pipe (empty: not known).
+std::string clientProgram(HANDLE pipe) {
+    ULONG id = 0;
+    if (!GetNamedPipeClientProcessId(pipe, &id)) {
+        return {};
+    }
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) {
+        return {};
+    }
+    std::wstring path(32768, L'\0');
+    DWORD size = static_cast<DWORD>(path.size());
+    const bool ok = QueryFullProcessImageNameW(process, 0, path.data(), &size) != FALSE;
+    CloseHandle(process);
+    path.resize(ok ? size : 0);
+    return narrow(path);
+}
+
 class Server {
 public:
     Server()
@@ -144,6 +162,7 @@ private:
         backend_.setBlockedPath(narrow(blockedPath()));
         backend_.setNotation(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
                              settings.get("Notation"));
+        backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 
@@ -176,12 +195,14 @@ private:
 
     void serve(const std::shared_ptr<Client> &client) {
         protocol::Message message;
+        const std::string program = clientProgram(client->connection.handle());
         RecentRequests recent; // of this client: what its choices were made after
         while (client->connection.receive(message)) {
             switch (message.type) {
             case protocol::Type::Submit: {
                 // Ids are per client; the backend needs unique ones.
                 ConversionRequest request = std::move(message.request);
+                request.program = program;
                 recent.add(request);
                 const uint64_t serverId = nextId_++;
                 std::map<uint64_t, Route> dropped;

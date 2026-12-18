@@ -230,6 +230,8 @@ bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_-
 
 std::optional<std::string> FcitxHost::profile() const { return engine_->profileOf(ic_->program()); }
 
+std::string FcitxHost::program() const { return ic_->program(); }
+
 void FcitxHost::notify(const std::string &text) { engine_->showNotice(text, ic_); }
 
 bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
@@ -667,6 +669,7 @@ void AsterEngine::applyConfig() {
     options.gpu = *config_.useGpu;
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
+    backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 

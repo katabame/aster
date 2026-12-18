@@ -41,6 +41,10 @@ inline std::filesystem::path linkTarget(const std::filesystem::path &path) {
     return ec ? path : target;
 }
 
+// Puts `tmp` in the place of `target` as one step. On Windows that fails while
+// another program reads the file: it is tried for a moment.
+bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &target);
+
 // The UTF-8 form of a filesystem path.
 inline std::string toU8Path(const std::filesystem::path &path) {
     const std::u8string s = path.u8string();

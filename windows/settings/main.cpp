@@ -110,6 +110,8 @@ constexpr Field kFields[] = {
     {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
 
+    {kWords, Kind::Text, "AppDictionaries", L"特定のアプリだけで使う辞書（例: Code.exe = programming; WINWORD.EXE = 医療, 法律）", ""},
+
     {kOther, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
     {kOther, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
@@ -481,6 +483,7 @@ private:
 
         int y[kPageCount];
         std::fill(std::begin(y), std::end(y), kTop);
+        y[kWords] = kTop + 236; // (below the words)
         for (int i = 0; i < kFieldCount; ++i) {
             const Field &field = kFields[i];
             int &top = y[field.page];
@@ -615,20 +618,25 @@ private:
         // The user's words.
         HWND words = add(kWords, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                         kTop, kInner, 220, kIdWordList);
+                         kTop, kInner, 166, kIdWordList);
         addColumns(words, {{L"読み", 150}, {L"語", 180}, {L"品詞", 90}, {L"コメント", 135}});
-        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 230, 100, 28, kIdWordAdd);
-        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 230, 100, 28, kIdWordEdit);
-        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 230, 100, 28, kIdWordRemove);
-        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 230, 180,
+        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 176, 100, 28, kIdWordAdd);
+        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 176, 100, 28, kIdWordEdit);
+        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 176, 100, 28, kIdWordRemove);
+        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 176, 180,
             28, kIdWordImport);
-        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 266, kInner, 36, kIdWordStatus);
+        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 212, kInner, 20, kIdWordStatus);
+        // Those for a purpose.
+        add(kWords, L"BUTTON", L"用途別の辞書のフォルダーを開く", WS_TABSTOP, kLeft, y[kWords], 240,
+            28, kIdOpenDictionaries);
+        add(kWords, L"STATIC", L"1 つのファイルが 1 つの辞書です。上に書かない辞書は、いつも使います。",
+            0, kLeft + 250, y[kWords], kInner - 250, 34, -1);
         // The candidates not to show.
         add(kWords, L"STATIC", L"候補に出さない語（変換中に Ctrl+Shift+Delete で加えます）", 0,
-            kLeft, kTop + 310, kInner, 20, -1);
+            kLeft, kTop + 346, kInner, 20, -1);
         HWND blocked = add(kWords, WC_LISTVIEWW, L"",
                            WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                           kTop + 334, kInner, 120, kIdBlockedList);
+                           kTop + 368, kInner, 86, kIdBlockedList);
         addColumns(blocked, {{L"読み", 200}, {L"語", 355}});
         add(kWords, L"BUTTON", L"出すようにする", WS_TABSTOP, kLeft, kTop + 462, 140, 28,
             kIdBlockedRemove);
@@ -1489,6 +1497,14 @@ private:
             break;
         case kIdOpenFolder: {
             const std::wstring folder = roamingDirectory();
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            ShellExecuteW(hwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        case kIdOpenDictionaries: {
+            const std::filesystem::path folder =
+                std::filesystem::path(userDictionaryPath()).parent_path() / L"dictionaries";
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             ShellExecuteW(hwnd_, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);

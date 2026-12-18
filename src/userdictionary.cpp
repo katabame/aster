@@ -116,19 +116,32 @@ bool UserDictionary::assign(std::string_view bytes) {
         UserWord word{normalizeUserReading(fields[0]), std::string(fields[1]),
                       std::string(fields[2]), std::string(fields[3])};
         // 抑制単語 names a word never to offer, not one to add.
-        if (word.reading.empty() || word.text.empty() || word.pos == "抑制単語" ||
-            contains(word.reading, word.text)) {
-            continue;
+        if (!word.reading.empty() && !word.text.empty() && word.pos != "抑制単語") {
+            add(std::move(word));
         }
-        longest_ = std::max(longest_, toU32(word.reading).size());
-        ++count_;
-        for (auto &form : inflect(word)) {
-            longest_ = std::max(longest_, toU32(form.reading).size());
-            inflected_[form.reading].push_back(std::move(form));
-        }
-        words_[word.reading].push_back(std::move(word));
     }
     return true;
+}
+
+void UserDictionary::add(UserWord word) {
+    if (contains(word.reading, word.text)) {
+        return;
+    }
+    longest_ = std::max(longest_, toU32(word.reading).size());
+    ++count_;
+    for (auto &form : inflect(word)) {
+        longest_ = std::max(longest_, toU32(form.reading).size());
+        inflected_[form.reading].push_back(std::move(form));
+    }
+    words_[word.reading].push_back(std::move(word));
+}
+
+void UserDictionary::add(const UserDictionary &other) {
+    for (const auto &[reading, list] : other.words_) {
+        for (const auto &word : list) {
+            add(word);
+        }
+    }
 }
 
 std::vector<UserWord> UserDictionary::words() const {
@@ -228,8 +241,7 @@ bool writeText(const std::filesystem::path &path, const std::string &text) {
             return false;
         }
     }
-    std::filesystem::rename(tmp, target, ec);
-    return !ec;
+    return replaceFile(tmp, target);
 }
 
 // The line of a word. Empty when it has no reading or text.

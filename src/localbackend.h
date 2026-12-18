@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dictionaries.h"
 #include "history.h"
 #include "request.h"
 #include "sync.h"
@@ -53,8 +54,11 @@ public:
     // An empty path keeps the history in memory only.
     void setHistoryPath(const std::string &path);
 
-    // The user's words; read again whenever the file changes.
+    // The user's words, and those for a purpose in "dictionaries" next to the
+    // file (see Dictionaries); read again whenever a file changes.
     void setUserDictionaryPath(const std::string &path);
+    // Which of the latter are used only in some programs.
+    void setAppDictionaries(const std::string &list);
     // The candidates not to show (the sessions read the file themselves): only
     // to share them with other devices.
     void setBlockedPath(const std::string &path);
@@ -86,8 +90,10 @@ public:
     void setUsageCallback(UsageCallback onUsage) { onUsage_ = std::move(onUsage); }
 
 private:
-    void refreshUserDictionary(); // with mutex_ held
+    // With mutex_ held; the words are those for the program from then on.
+    void refreshUserDictionary(const std::string &program);
     void takeHistoryChanges();    // the same: what other programs changed
+    bool saveHistory();           // the same
     Sync *sync();                 // with mutex_ held; null: no sync
     void syncSoon();              // with mutex_ held
     void syncLoop();
@@ -100,13 +106,13 @@ private:
     std::mutex mutex_; // guards everything below
     UserHistory history_;
     std::string historyPath_;
+    bool historyUnsaved_ = false; // saving it failed
     std::filesystem::file_time_type historyDirectoryTime_{}; // when last looked
     std::string userDictionaryPath_;
     std::string blockedPath_;
     std::string notation_; // the path and the setting in use
-    std::filesystem::file_time_type userDictionaryTime_{};
-    uintmax_t userDictionarySize_ = 0;
-    std::shared_ptr<const UserDictionary> userDictionary_;
+    Dictionaries dictionaries_;
+    std::shared_ptr<const UserDictionary> userDictionary_; // of the latest request
     ZenzOptions options_;
     bool optionsSet_ = false;
     uint64_t latestId_ = 0;

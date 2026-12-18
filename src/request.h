@@ -40,6 +40,9 @@ struct ConversionRequest {
     ZenzCondition condition;
     int numCandidates = 6;
     bool useHistory = true;  // consult the learned history (false in password fields)
+    // The application (its name or path), for its dictionaries. Not sent to the
+    // Windows server, which sees who asks.
+    std::string program;
 
     bool operator==(const ConversionRequest &) const = default;
 };

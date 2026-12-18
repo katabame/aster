@@ -330,6 +330,17 @@ void serverTests(const std::wstring &server) {
         out << "ゆみずばし\t弓水橋\t地名\nおうと\t嘔吐\t名詞\n";
     }
     SetEnvironmentVariableW(L"ASTER_USER_DICTIONARY", words.wstring().c_str());
+    // Dictionaries for this program and for another.
+    const auto dictionaries = words.parent_path() / "dictionaries";
+    const auto config = words.parent_path() / "aster-win-test.ini";
+    {
+        std::filesystem::create_directories(dictionaries);
+        std::ofstream(dictionaries / "asterhere.tsv", std::ios::binary) << "ゆみずばし\t湯水橋\n";
+        std::ofstream(dictionaries / "asterthere.tsv", std::ios::binary) << "ゆみずばし\t他所橋\n";
+        std::ofstream(config, std::ios::binary)
+            << "[Aster]\r\nAppDictionaries=aster-win-test.exe = asterhere; other.exe = asterthere\r\n";
+    }
+    SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
 
     Results results;
     {
@@ -366,6 +377,10 @@ void serverTests(const std::wstring &server) {
         expect("server-user-word", results.waitFor(21, result, 30) &&
                                        !result.candidates.empty() &&
                                        result.candidates[0] == "弓水橋",
+               join(result.candidates));
+        expect("server-app-dictionary",
+               std::count(result.candidates.begin(), result.candidates.end(), "湯水橋") == 1 &&
+                   std::count(result.candidates.begin(), result.candidates.end(), "他所橋") == 0,
                join(result.candidates));
 
         // A word added to it.
@@ -463,6 +478,9 @@ void serverTests(const std::wstring &server) {
     }
     std::filesystem::remove(history);
     std::filesystem::remove(words);
+    SetEnvironmentVariableW(L"ASTER_CONFIG", nullptr);
+    std::filesystem::remove(config);
+    std::filesystem::remove_all(dictionaries);
 }
 
 } // namespace

@@ -193,8 +193,7 @@ bool BlockList::write() {
             return false;
         }
     }
-    std::filesystem::rename(tmp, target, ec);
-    if (ec) {
+    if (!replaceFile(tmp, target)) {
         std::filesystem::remove(tmp, ec);
         return false;
     }

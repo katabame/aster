@@ -1,5 +1,8 @@
 #include "utf8.h"
 
+#include <chrono>
+#include <thread>
+
 namespace aster {
 
 std::u32string toU32(std::string_view s) {
@@ -152,6 +155,18 @@ bool incompleteTailRange(std::string_view s, char32_t *low, char32_t *high) {
     *low = lo;
     *high = hi;
     return true;
+}
+
+bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &target) {
+    std::error_code ec;
+    std::filesystem::rename(tmp, target, ec);
+#ifdef _WIN32
+    for (int tries = 0; ec && tries < 10; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::filesystem::rename(tmp, target, ec);
+    }
+#endif
+    return !ec;
 }
 
 } // namespace aster

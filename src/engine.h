@@ -115,6 +115,10 @@ FCITX_CONFIGURATION(
         this, "ModelPath", "Zenz model (.gguf) path (empty: auto-detect)", ""};
     fcitx::Option<std::string> dictionaryPath{
         this, "DictionaryPath", "Word dictionary path (empty: auto-detect)", ""};
+    fcitx::Option<std::string> appDictionaries{
+        this, "AppDictionaries",
+        "Dictionaries used only in some applications (code = programming; soffice.bin = medicine, law)",
+        ""};
     fcitx::Option<std::string> profile{
         this, "Profile", "Profile passed to zenz-v3 (e.g. name/occupation)", ""};
     fcitx::Option<std::string> appProfiles{
@@ -229,6 +233,7 @@ public:
     void setLearningPaused(bool paused) override;
     bool learningDisabled() const override;
     std::optional<std::string> profile() const override;
+    std::string program() const override;
     void notify(const std::string &text) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;

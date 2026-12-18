@@ -662,7 +662,6 @@ bool SyncFolder::write(const fs::path &path, const std::string &contents) {
     if (const auto now = readFile(path); now && *now == contents) {
         return true;
     }
-    std::error_code ec;
     const fs::path target = linkTarget(path);
     fs::path tmp = target;
     tmp += ".tmp";
@@ -673,8 +672,7 @@ bool SyncFolder::write(const fs::path &path, const std::string &contents) {
             return false;
         }
     }
-    fs::rename(tmp, target, ec);
-    return !ec;
+    return replaceFile(tmp, target);
 }
 
 } // namespace aster

@@ -36,6 +36,7 @@ enum SettingsControl : int {
     kIdHistoryRemove,
     kIdNotationList,
     kIdNotationForm,
+    kIdOpenDictionaries,
     // The window of one word.
     kIdReading = 200,
     kIdText,

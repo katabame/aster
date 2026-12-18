@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include "utf8.h"
+
 #include <sddl.h>
 #include <shlobj.h>
 
@@ -308,8 +310,7 @@ bool Settings::save(const std::map<std::string, std::string> &changes) {
             return false;
         }
     }
-    std::filesystem::rename(tmp, target, ec);
-    return !ec;
+    return replaceFile(tmp, target);
 }
 
 Settings Settings::load() {

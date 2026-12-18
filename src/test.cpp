@@ -1615,6 +1615,44 @@ void userDictionaryTests() {
         backend.clearHistory();
         expect("history-clear", convert(7, U"あすた", K::Conversion, true), "/Aster,ASTER,");
         expect("history-forget", convert(5, U"あすた", K::Conversion, true), "/Aster,ASTER,");
+        {
+            // Those for a purpose, next to the user's.
+            const auto folder = aster::pathFromUtf8(path).parent_path() / "dictionaries";
+            std::filesystem::remove_all(folder);
+            std::filesystem::create_directories(folder);
+            auto write = [&](const char *name, const char *text) {
+                std::ofstream(folder / name, std::ios::binary) << text;
+            };
+            write("Programming.txt", "ぶんき\t分岐\t名詞\nあすた\tAster\t名詞\n");
+            write("medicine.tsv", "ぶんき\t分機\t名詞\n");
+            write("always.tsv", "ぶんき\t文樹\t名詞\n");
+            write("always.tsv.bak", "ぶんき\t古\t名詞\n");
+            write("broken.tsv", "\x82\xa0\t\x82\xa0\n");
+            auto in = [&](uint64_t id, const char *program) {
+                aster::ConversionRequest request;
+                request.id = id;
+                request.kana = U"ぶんき";
+                request.length = 3;
+                request.program = program;
+                backend.submit(request);
+                std::unique_lock lock(mutex);
+                arrived.wait_for(lock, std::chrono::seconds(10),
+                                 [&] { return results.back().id == id; });
+                return join(results.back().candidates);
+            };
+            expect("dictionaries-all", in(20, "code"), "分岐,文樹,分機,");
+            backend.setAppDictionaries("Code.exe, foot = programming; gimp=medicine , missing;x");
+            expect("dictionaries-program", in(21, "/usr/bin/code"), "分岐,文樹,");
+            expect("dictionaries-other", in(22, "gimp"), "文樹,分機,");
+            expect("dictionaries-unlisted", in(23, "") + in(24, "firefox"), "文樹,文樹,");
+            write("medicine.tsv", "ぶんき\t分期\t名詞\tchanged\n");
+            std::filesystem::remove(folder / "always.tsv");
+            expect("dictionaries-changed", in(25, "gimp"), "分期,");
+            expect("dictionaries-user", convert(26, U"あすた", K::Conversion, false),
+                   "/Aster,ASTER,");
+            std::filesystem::remove_all(folder);
+            expect("dictionaries-gone", in(27, "gimp"), "");
+        }
         // Learned after the context of the request it was chosen from.
         aster::ConversionRequest after;
         after.id = 8;
