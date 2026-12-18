@@ -113,6 +113,23 @@ void Notation::prefer(std::string_view setting) {
     }
 }
 
+std::string Notation::settingWith(size_t group, std::optional<size_t> form) const {
+    std::string names;
+    std::vector<std::string> seen; // (良い is a form of two words)
+    for (size_t i = 0; i < groups_.size(); ++i) {
+        const auto chosen = i == group ? form : groups_[i].preferred;
+        if (!chosen || *chosen >= groups_[i].forms.size()) {
+            continue;
+        }
+        const std::string &name = groups_[i].forms[*chosen].name;
+        if (std::find(seen.begin(), seen.end(), name) == seen.end()) {
+            names += (names.empty() ? "" : ", ") + name;
+            seen.push_back(name);
+        }
+    }
+    return names;
+}
+
 std::string Notation::apply(const std::string &text, std::u32string_view reading,
                             const SegmentData &data) const {
     if (!active_) {

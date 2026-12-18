@@ -612,6 +612,7 @@ void setup(TestRunner &t) {
         key(f, u, "F7");
         key(f, u, "Return");
         key(f, u, "Control+Shift+D");
+        key(f, u, "Control+Shift+D"); // again: to change it
         RawConfig config;
         config.setValueByPath("SyncFolder", "~/shared");
         std::filesystem::create_directories(std::string(std::getenv("HOME")) + "/shared");
@@ -625,6 +626,9 @@ void setup(TestRunner &t) {
             return all.find(text) != std::string::npos;
         };
         FCITX_ASSERT(contains(home + "/aster/user-dictionary.tsv", "ずんだもち\tズンダモチ"));
+        if (!contains(home + "/edited", "--edit-word ずんだもち\tズンダモチ\n")) {
+            return false;
+        }
         for (const auto &file : std::filesystem::directory_iterator(home + "/shared")) {
             if (contains(file.path(), "word\tずんだもち\tズンダモチ")) {
                 RawConfig config;
@@ -690,6 +694,15 @@ int main() {
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
     setenv("HOME", tmp.c_str(), 1); // for ~/ in the settings
+    // In the place of the settings window.
+    {
+        std::filesystem::create_directories(tmp / "bin");
+        std::ofstream(tmp / "bin" / "aster-settings")
+            << "#!/bin/sh\nread -r word\nprintf '%s %s\\n' \"$1\" \"$word\" > \"$HOME/edited\"\n";
+        std::filesystem::permissions(tmp / "bin" / "aster-settings",
+                                     std::filesystem::perms::owner_all);
+        setenv("PATH", ((tmp / "bin").string() + ":" + std::getenv("PATH")).c_str(), 1);
+    }
 
     // The system data directory provides the emoji dictionaries.
     setupTestingEnvironmentPath(ASTER_TEST_BINARY_DIR, {"addon-lib"},

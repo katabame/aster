@@ -60,6 +60,9 @@ private:
     size_t longest_ = 0;
 };
 
+// The parts of speech to choose from (the first is the usual one).
+std::vector<std::string> userWordPos();
+
 // Hiragana without surrounding spaces, as readings are stored (empty: no
 // reading, e.g. it has a tab or is blank).
 std::string normalizeUserReading(std::string_view reading);

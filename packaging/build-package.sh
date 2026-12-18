@@ -31,7 +31,8 @@ make_tarball() {
 
 build_fedora() {
     dnf install -y --setopt=install_weak_deps=False \
-        git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
+        git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel \
+        qt6-qtbase-devel desktop-file-utils
     make_tarball "$work"
     mkdir -p "$work/rpmbuild/SOURCES"
     cp "$work/$tarball" "$work/rpmbuild/SOURCES/"
@@ -52,14 +53,16 @@ build_ubuntu() {
     apt-get update
     apt-get install -y --no-install-recommends \
         git ca-certificates cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
-        libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev
+        libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
+        qt6-base-dev
     make_tarball "$work"
     tar -xzf "$work/$tarball" -C "$work"
     cmake -S "$work/aster-${version}" -B "$work/build" \
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}" \
-        -DASTER_BUNDLED_LLAMA=ON
+        -DASTER_BUNDLED_LLAMA=ON -DASTER_BUILD_SETTINGS=ON
     cmake --build "$work/build" -j"$(nproc)"
     "$work/build/aster-test"
+    QT_QPA_PLATFORM=offscreen "$work/build/aster-settings-test"
     (cd "$work/build" && cpack -G DEB)
     . /etc/os-release
     for deb in "$work"/build/*.deb; do
@@ -69,7 +72,7 @@ build_ubuntu() {
 }
 
 build_arch() {
-    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl
+    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl qt6-base
     id builder >/dev/null 2>&1 || useradd -m builder
     mkdir -p "$work/pkg"
     make_tarball "$work/pkg"

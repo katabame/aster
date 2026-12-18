@@ -32,6 +32,9 @@ public:
     // Takes the setting: names of forms, separated by commas or spaces. Those
     // not known are passed over; of two for one word the last counts.
     void prefer(std::string_view setting);
+    // The setting with another choice for the word at `group` (none: no form is
+    // preferred). Names that are not known go.
+    std::string settingWith(size_t group, std::optional<size_t> form) const;
     // Whether there is anything to do.
     bool active() const { return active_; }
     const std::vector<Group> &groups() const { return groups_; }

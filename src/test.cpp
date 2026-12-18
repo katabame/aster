@@ -101,6 +101,12 @@ struct FakeHost : aster::SessionHost {
     aster::SessionView view;
     std::vector<aster::Key> forwarded;
     bool isSensitive = false;
+    std::string edited = "-"; // the word to change
+    bool canEdit = true;
+    bool editWord(const std::string &reading, const std::string &stored) override {
+        edited = reading + "=" + stored;
+        return canEdit;
+    }
     void commit(const std::string &text) override { committed += text; }
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
@@ -2675,6 +2681,23 @@ static void addWordTests() {
     session.processKey(add);
     expect("addword-converting", last(), "ゆみず=弓水");
     expect("addword-notice", host.view.aux.find("登録しました") != std::string::npos ? "y" : "n", "y");
+    // Again: to change it. A third time adds it once more.
+    expect("editword-not-yet", host.edited, "-");
+    session.processKey(add);
+    expect("editword", host.edited + " " + std::to_string(backend.added.size()), "ゆみず=弓水 1");
+    session.processKey(add);
+    expect("editword-third", std::to_string(backend.added.size()), "2");
+    host.canEdit = false;
+    session.processKey(add);
+    expect("editword-cannot", host.view.aux.find("開けません") != std::string::npos ? "y" : "n", "y");
+    // Not after another key.
+    host.edited = "-";
+    session.processKey(add);
+    session.processKey(Key::special(S::Down));
+    session.processKey(Key::special(S::Up));
+    session.processKey(add);
+    expect("editword-other-key", host.edited, "-");
+    host.canEdit = true;
     session.processKey(Key::special(S::Escape));
     session.processKey(Key::special(S::Escape));
 

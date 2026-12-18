@@ -165,22 +165,13 @@ int forgetText(const std::string &reading, const std::string &text) {
     return 0;
 }
 
-aster::backup::Paths backupPaths() {
-    const std::string dir = userDataDirectory();
-    const char *xdg = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME");
-    const std::string config = xdg && *xdg ? std::string(xdg)
-                               : home      ? std::string(home) + "/.config"
-                                           : std::string();
-    if (dir.empty() || config.empty()) {
-        return {};
-    }
-    return {"linux", config + "/fcitx5/conf/aster.conf", dir + "user-dictionary.tsv",
-            dir + "history.tsv", dir + "blocked.tsv"};
-}
-
 // Saves the user's settings and data to a file, or puts them back.
 int backUp(const std::string &file, bool restore) {
-    const auto paths = backupPaths();
+#ifdef _WIN32
+    const aster::backup::Paths paths; // (the settings window does it there)
+#else
+    const auto paths = aster::backup::pathsHere();
+#endif
     if (paths.settings.empty()) {
         std::cerr << "no data directory (HOME is not set)\n";
         return 1;

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -239,6 +240,24 @@ std::string settingsFor(std::string_view backup, std::string_view current) {
     }
     return out + others;
 }
+
+#ifndef _WIN32
+Paths pathsHere() {
+    auto directory = [](const char *variable, const char *under) {
+        const char *set = std::getenv(variable), *home = std::getenv("HOME");
+        return set && *set     ? std::string(set)
+               : home && *home ? std::string(home) + under
+                               : std::string();
+    };
+    const std::string config = directory("XDG_CONFIG_HOME", "/.config");
+    const std::string data = directory("XDG_DATA_HOME", "/.local/share");
+    if (config.empty() || data.empty()) {
+        return {};
+    }
+    return {"linux", config + "/fcitx5/conf/aster.conf", data + "/aster/user-dictionary.tsv",
+            data + "/aster/history.tsv", data + "/aster/blocked.tsv"};
+}
+#endif
 
 Error save(const Paths &paths, const std::string &file) {
     std::vector<File> files;

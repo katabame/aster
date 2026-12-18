@@ -29,6 +29,7 @@ else()
 endif()
 option(ASTER_BUILD_FCITX "Build the Fcitx5 addon" ${ASTER_FCITX_DEFAULT})
 option(ASTER_BUILD_WINDOWS "Build the Windows text service and conversion server" ${WIN32})
+option(ASTER_BUILD_SETTINGS "Build the settings window for Linux (needs Qt 6)" OFF)
 option(ASTER_TIP_ONLY
   "Build only the Windows text service DLL, without llama.cpp (for the 32-bit DLL)" OFF)
 
@@ -293,7 +294,30 @@ if(ASTER_BUILD_FCITX)
   endif()
 endif()
 
-if(NOT WIN32)
+# The settings window for Linux ----------------------------------------------
+if(ASTER_BUILD_SETTINGS)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
+  add_library(aster-settings-window STATIC linux/settings/conf.cpp linux/settings/window.cpp)
+  target_include_directories(aster-settings-window PUBLIC linux/settings)
+  target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)
+  target_compile_options(aster-settings-window PRIVATE ${ASTER_WARNINGS})
+  add_executable(aster-settings linux/settings/main.cpp)
+  target_link_libraries(aster-settings PRIVATE aster-settings-window)
+  target_compile_options(aster-settings PRIVATE ${ASTER_WARNINGS})
+  install(TARGETS aster-settings DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT settings)
+  install(FILES linux/settings/aster-settings.desktop
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT settings)
+
+  # Works the window (an argument: where to put pictures of the pages).
+  add_executable(aster-settings-test linux/settings/test.cpp)
+  target_link_libraries(aster-settings-test PRIVATE aster-settings-window)
+  target_compile_definitions(aster-settings-test PRIVATE
+    ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME aster-settings-test COMMAND aster-settings-test)
+  set_tests_properties(aster-settings-test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endif()
+
+if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(TARGETS aster-cli DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(PROGRAMS scripts/download-model.sh
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
@@ -323,5 +347,16 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "fcitx5, curl")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "fcitx5-modules")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+if(ASTER_BUILD_SETTINGS) # two packages: everything without a component, and it
+  set(CPACK_DEB_COMPONENT_INSTALL ON)
+  set(CPACK_COMPONENTS_ALL Unspecified settings)
+  set(CPACK_DEBIAN_UNSPECIFIED_PACKAGE_NAME "fcitx5-aster")
+  set(CPACK_DEBIAN_UNSPECIFIED_PACKAGE_RECOMMENDS "fcitx5-modules, fcitx5-aster-settings")
+  set(CPACK_DEBIAN_SETTINGS_PACKAGE_NAME "fcitx5-aster-settings")
+  set(CPACK_DEBIAN_SETTINGS_PACKAGE_DEPENDS "fcitx5-aster (= ${PROJECT_VERSION})")
+  set(CPACK_DEBIAN_SETTINGS_PACKAGE_RECOMMENDS "")
+  set(CPACK_DEBIAN_SETTINGS_DESCRIPTION
+    "Settings window of the Aster input method\nEdits the user dictionary and what Aster has learned, and makes a backup.")
+endif()
 set(CPACK_STRIP_FILES ON)
 include(CPack)

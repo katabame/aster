@@ -232,11 +232,13 @@ jobs:
           ls -l dist
           version=${TAG#v}
           for pattern in "aster-$version-windows-x64-setup.exe" "fcitx5-aster-$version-*.rpm" \
-            "fcitx5-aster_${version}_ubuntu*.deb" "fcitx5-aster-$version-*.pkg.tar.zst"; do
+            "fcitx5-aster_${version}_ubuntu*.deb" "fcitx5-aster-$version-*.pkg.tar.zst" \
+            "fcitx5-aster-settings-$version-*.rpm" "fcitx5-aster-settings_${version}_ubuntu*.deb" \
+            "fcitx5-aster-settings-$version-*.pkg.tar.zst"; do
             [ "$(find dist -type f -name "$pattern" | wc -l)" -eq 1 ] ||
               { echo "::error::not exactly one $pattern"; exit 1; }
           done
-          [ "$(find dist -type f | wc -l)" -eq 4 ] || { echo "::error::other files"; exit 1; }
+          [ "$(find dist -type f | wc -l)" -eq 7 ] || { echo "::error::other files"; exit 1; }
 
       - name: Upload to the release
         env:

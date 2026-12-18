@@ -1,0 +1,718 @@
+#include "window.h"
+
+#include "conf.h"
+#include "utf8.h"
+
+#include <QAbstractItemView>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QEvent>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QMessageBox>
+#include <QScrollArea>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+namespace aster {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+const QString kTitle = QStringLiteral("Aster の設定");
+
+QString qs(const std::string &text) { return QString::fromStdString(text); }
+
+std::string trimmed(const QString &text) {
+    QString one = text;
+    return one.replace(QLatin1Char('\t'), QLatin1Char(' ')).trimmed().toStdString();
+}
+
+// nullopt: it is there, but cannot be read.
+std::optional<std::string> readFile(const std::string &path) {
+    std::error_code ec;
+    std::ifstream in(pathFromUtf8(path), std::ios::binary);
+    if (!in) {
+        return fs::exists(pathFromUtf8(path), ec) || ec ? std::nullopt
+                                                        : std::optional<std::string>("");
+    }
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+bool writeFile(const std::string &path, const std::string &text) {
+    const fs::path target = linkTarget(pathFromUtf8(path));
+    fs::path tmp = target;
+    tmp += ".new";
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.close();
+        if (!out) {
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    return replaceFile(tmp, target);
+}
+
+// Has a running Fcitx5 read conf/aster.conf again.
+void reloadFcitx() {
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.fcitx.Fcitx5"), QStringLiteral("/controller"),
+        QStringLiteral("org.fcitx.Fcitx.Controller1"), QStringLiteral("ReloadAddonConfig"));
+    call << QStringLiteral("aster");
+    call.setAutoStartService(false);
+    QDBusConnection::sessionBus().send(call);
+}
+
+QLabel *note(const QString &text) {
+    auto *label = new QLabel(text);
+    label->setWordWrap(true);
+    return label;
+}
+
+} // namespace
+
+// WordDialog ----------------------------------------------------------------
+
+WordDialog::WordDialog(const UserWord &word, bool add, QWidget *parent)
+    : QDialog(parent), word_(word), reading_(new QLineEdit(qs(word.reading))),
+      text_(new QLineEdit(qs(word.text))), comment_(new QLineEdit(qs(word.comment))),
+      pos_(new QComboBox) {
+    setWindowTitle(add ? QStringLiteral("単語の追加") : QStringLiteral("単語の編集"));
+    reading_->setObjectName(QStringLiteral("reading"));
+    text_->setObjectName(QStringLiteral("text"));
+    comment_->setObjectName(QStringLiteral("comment"));
+    pos_->setObjectName(QStringLiteral("pos"));
+    for (const auto &name : userWordPos()) {
+        pos_->addItem(qs(name));
+    }
+    const QString pos = word.pos.empty() ? QStringLiteral("名詞") : qs(word.pos);
+    if (pos_->findText(pos) < 0) {
+        pos_->addItem(pos);
+    }
+    pos_->setCurrentText(pos);
+
+    auto *form = new QFormLayout(this);
+    form->addRow(QStringLiteral("読み(&R)"), reading_);
+    form->addRow(QStringLiteral("語(&W)"), text_);
+    form->addRow(QStringLiteral("品詞(&P)"), pos_);
+    form->addRow(QStringLiteral("コメント(&C)"), comment_);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("キャンセル"));
+    connect(buttons, &QDialogButtonBox::accepted, this, &WordDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    form->addRow(buttons);
+    resize(420, sizeHint().height());
+}
+
+void WordDialog::accept() {
+    const std::string reading = normalizeUserReading(trimmed(reading_->text()));
+    const std::string text = trimmed(text_->text());
+    if (reading.empty() || text.empty() || reading[0] == '!' || reading[0] == '#') {
+        QMessageBox::information(this, kTitle, QStringLiteral("読みと語を入力してください。"));
+        return;
+    }
+    word_ = {reading, text, pos_->currentText().toStdString(), trimmed(comment_->text())};
+    QDialog::accept();
+}
+
+bool changeWord(QWidget *parent, const std::string &path, const UserWord &old,
+                const UserWord &now) {
+    UserDictionary dictionary;
+    const auto bytes = readFile(path);
+    if (!bytes || !dictionary.assign(*bytes)) {
+        QMessageBox::critical(parent, kTitle,
+                              QStringLiteral("辞書のファイルを読み込めません。\n") + qs(path));
+        return false;
+    }
+    const bool renamed = now.reading != old.reading || now.text != old.text;
+    if (renamed && dictionary.contains(now.reading, now.text)) {
+        QMessageBox::information(parent, kTitle,
+                                 QStringLiteral("同じ読みと語がもう登録されています。"));
+        return false;
+    }
+    if (dictionary.contains(old.reading, old.text) ? !replaceUserWord(path, old, now)
+                                                   : addUserWords(path, {now}) < 0) {
+        QMessageBox::critical(parent, kTitle,
+                              QStringLiteral("辞書を保存できません。\n") + qs(path));
+        return false;
+    }
+    return true;
+}
+
+// Table -----------------------------------------------------------------------
+
+class Table::Model : public QAbstractTableModel {
+public:
+    Model(const QStringList &headers, QObject *parent)
+        : QAbstractTableModel(parent), headers_(headers) {}
+    int rowCount(const QModelIndex &parent = {}) const override {
+        return parent.isValid() ? 0 : static_cast<int>(rows_.size());
+    }
+    int columnCount(const QModelIndex &parent = {}) const override {
+        return parent.isValid() ? 0 : static_cast<int>(headers_.size());
+    }
+    QVariant data(const QModelIndex &index, int role) const override {
+        if (role != Qt::DisplayRole && role != Qt::ToolTipRole) {
+            return {};
+        }
+        return rows_[static_cast<size_t>(index.row())].value(index.column());
+    }
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override {
+        return role == Qt::DisplayRole && orientation == Qt::Horizontal
+                   ? QVariant(headers_.value(section))
+                   : QVariant();
+    }
+    void fill(std::vector<QStringList> rows) {
+        beginResetModel();
+        rows_ = std::move(rows);
+        endResetModel();
+    }
+
+private:
+    QStringList headers_;
+    std::vector<QStringList> rows_;
+};
+
+Table::Table(const QStringList &headers, const char *name, QWidget *parent)
+    : search(new QLineEdit), view(new QTableView), model_(new Model(headers, parent)),
+      shown_(new QSortFilterProxyModel(parent)) {
+    view->setObjectName(QString::fromLatin1(name));
+    search->setObjectName(QString::fromLatin1(name) + QStringLiteral("Search"));
+    search->setPlaceholderText(QStringLiteral("検索"));
+    search->setClearButtonEnabled(true);
+    shown_->setSourceModel(model_);
+    shown_->setFilterKeyColumn(-1);
+    QObject::connect(search, &QLineEdit::textChanged, shown_,
+                     &QSortFilterProxyModel::setFilterFixedString);
+    view->setModel(shown_);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    view->setAlternatingRowColors(true);
+    view->verticalHeader()->hide();
+    view->horizontalHeader()->setStretchLastSection(true);
+    view->setColumnWidth(0, 180);
+    view->setColumnWidth(1, 200);
+}
+
+void Table::fill(std::vector<QStringList> rows) { model_->fill(std::move(rows)); }
+
+std::vector<size_t> Table::selected() const {
+    std::vector<size_t> rows;
+    for (const auto &index : view->selectionModel()->selectedRows()) {
+        rows.push_back(static_cast<size_t>(shown_->mapToSource(index).row()));
+    }
+    return rows;
+}
+
+void Table::select(size_t row) {
+    const auto index = shown_->mapFromSource(model_->index(static_cast<int>(row), 0));
+    if (index.isValid()) {
+        view->selectRow(index.row());
+        view->scrollTo(index);
+    }
+}
+
+// SettingsWindow --------------------------------------------------------------
+
+SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile)
+    : paths_(std::move(paths)), notationFile_(notationFile), pages_(new QTabWidget) {
+    setWindowTitle(kTitle);
+    pages_->setObjectName(QStringLiteral("pages"));
+    pages_->addTab(wordsPage(), QStringLiteral("ユーザー辞書"));
+    pages_->addTab(learnedPage(), QStringLiteral("学習"));
+    pages_->addTab(blockedPage(), QStringLiteral("候補に出さない語"));
+    pages_->addTab(notationPage(), QStringLiteral("表記"));
+    pages_->addTab(backupPage(), QStringLiteral("バックアップ"));
+    setCentralWidget(pages_);
+    resize(720, 560);
+    loadWords(true);
+    loadLearned(true);
+    loadBlocked(true);
+    loadNotation();
+}
+
+// A word may have been added, or text learned, while another window had the
+// focus.
+void SettingsWindow::changeEvent(QEvent *event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        load();
+    }
+}
+
+void SettingsWindow::load() {
+    loadWords();
+    loadLearned();
+    loadBlocked();
+    loadNotation();
+}
+
+void SettingsWindow::cannotSave(const std::string &path) {
+    QMessageBox::critical(this, kTitle, QStringLiteral("保存できません。\n") + qs(path));
+}
+
+namespace {
+
+// The search field and the table, then buttons with the status below.
+QWidget *tablePage(Table *table, QLabel *status, std::initializer_list<QPushButton *> buttons) {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    layout->addWidget(table->search);
+    layout->addWidget(table->view, 1);
+    auto *row = new QHBoxLayout;
+    for (auto *button : buttons) {
+        row->addWidget(button);
+    }
+    row->addStretch(1);
+    layout->addLayout(row);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    return page;
+}
+
+// Keeps `button` enabled only while there is something selected.
+template <typename Enable>
+void onSelection(Table *table, Enable enable) {
+    QObject::connect(table->view->selectionModel(), &QItemSelectionModel::selectionChanged,
+                     table->view, enable);
+    QObject::connect(table->view->model(), &QAbstractItemModel::modelReset, table->view, enable);
+    enable();
+}
+
+QPushButton *button(const char *name, const QString &text) {
+    auto *made = new QPushButton(text);
+    made->setObjectName(QString::fromLatin1(name));
+    return made;
+}
+
+} // namespace
+
+// The user's words ------------------------------------------------------------
+
+QWidget *SettingsWindow::wordsPage() {
+    wordTable_ = new Table({QStringLiteral("読み"), QStringLiteral("語"), QStringLiteral("品詞"),
+                            QStringLiteral("コメント")},
+                           "words", this);
+    wordStatus_ = new QLabel;
+    wordStatus_->setObjectName(QStringLiteral("wordStatus"));
+    wordAdd_ = button("wordAdd", QStringLiteral("追加(&A)..."));
+    wordEdit_ = button("wordEdit", QStringLiteral("編集(&E)..."));
+    wordRemove_ = button("wordRemove", QStringLiteral("削除(&D)"));
+    wordImport_ = button("wordImport", QStringLiteral("取り込む(&I)..."));
+    auto *open = button("openDictionaries", QStringLiteral("用途別の辞書のフォルダーを開く(&F)"));
+    connect(wordAdd_, &QPushButton::clicked, this, [this] { addWord(); });
+    connect(wordEdit_, &QPushButton::clicked, this, [this] { editWord(); });
+    connect(wordRemove_, &QPushButton::clicked, this, [this] { removeWords(); });
+    connect(wordImport_, &QPushButton::clicked, this, [this] { importWords(); });
+    connect(open, &QPushButton::clicked, this, [this] { openDictionaries(); });
+    connect(wordTable_->view, &QTableView::doubleClicked, this, [this] { editWord(); });
+    onSelection(wordTable_, [this] {
+        const size_t count = wordTable_->selected().size();
+        wordEdit_->setEnabled(count == 1);
+        wordRemove_->setEnabled(count > 0);
+    });
+    return tablePage(wordTable_, wordStatus_,
+                     {wordAdd_, wordEdit_, wordRemove_, wordImport_, open});
+}
+
+void SettingsWindow::loadWords(bool force) {
+    UserDictionary dictionary;
+    const auto bytes = readFile(paths_.userDictionary);
+    const bool readable = bytes && dictionary.assign(*bytes);
+    auto words = dictionary.words();
+    if (!force && words == words_ && readable == wordAdd_->isEnabled()) {
+        return; // (the selection stays)
+    }
+    words_ = std::move(words);
+    std::vector<QStringList> rows;
+    rows.reserve(words_.size());
+    for (const auto &word : words_) {
+        rows.push_back({qs(word.reading), qs(word.text), qs(word.pos), qs(word.comment)});
+    }
+    wordTable_->fill(std::move(rows));
+    wordAdd_->setEnabled(readable);
+    wordImport_->setEnabled(readable);
+    wordStatus_->setText(
+        readable ? QString::number(words_.size()) +
+                       QStringLiteral(" 語。ここでの変更はすぐに保存され、次の変換から使われます。")
+                 : QStringLiteral("辞書のファイルを読み込めません（文字コードは UTF-8 か UTF-16 です）: ") +
+                       qs(paths_.userDictionary));
+}
+
+void SettingsWindow::addWord() {
+    WordDialog dialog({}, true, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    changeWord(this, paths_.userDictionary, {}, dialog.word());
+    loadWords();
+    for (size_t i = 0; i < words_.size(); ++i) {
+        if (words_[i].reading == dialog.word().reading && words_[i].text == dialog.word().text) {
+            wordTable_->select(i);
+        }
+    }
+}
+
+void SettingsWindow::editWord() {
+    const auto rows = wordTable_->selected();
+    if (rows.size() != 1) {
+        return;
+    }
+    const UserWord old = words_[rows[0]];
+    WordDialog dialog(old, false, this);
+    if (dialog.exec() != QDialog::Accepted || dialog.word() == old) {
+        return;
+    }
+    changeWord(this, paths_.userDictionary, old, dialog.word());
+    loadWords();
+    for (size_t i = 0; i < words_.size(); ++i) {
+        if (words_[i].reading == dialog.word().reading && words_[i].text == dialog.word().text) {
+            wordTable_->select(i);
+        }
+    }
+}
+
+void SettingsWindow::removeWords() {
+    std::vector<UserWord> words;
+    for (const size_t row : wordTable_->selected()) {
+        words.push_back(words_[row]);
+    }
+    if (words.empty() ||
+        QMessageBox::question(this, kTitle,
+                              words.size() == 1
+                                  ? QStringLiteral("「") + qs(words[0].text) +
+                                        QStringLiteral("」を削除しますか？")
+                                  : QString::number(words.size()) +
+                                        QStringLiteral(" 語を削除しますか？"),
+                              QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
+        return;
+    }
+    if (removeUserWords(paths_.userDictionary, words) < 0) {
+        cannotSave(paths_.userDictionary);
+    }
+    loadWords();
+}
+
+void SettingsWindow::importWords() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("取り込むファイル（Mozc、Google 日本語入力、MS-IME の書き出し）"),
+        QDir::homePath());
+    if (path.isEmpty()) {
+        return;
+    }
+    UserDictionary dictionary;
+    if (!dictionary.load(path.toStdString()) || dictionary.empty()) {
+        QMessageBox::warning(
+            this, kTitle,
+            QStringLiteral("単語が見つかりません。読み、語、品詞をタブで区切った UTF-8 か UTF-16 の"
+                           "ファイルを選んでください。"));
+        return;
+    }
+    const int added = addUserWords(paths_.userDictionary, dictionary.words());
+    if (added < 0) {
+        cannotSave(paths_.userDictionary);
+    }
+    loadWords();
+    if (added >= 0) {
+        wordStatus_->setText(QString::number(added) +
+                             QStringLiteral(" 語を取り込みました（登録済みの語を除く）。"));
+    }
+}
+
+void SettingsWindow::openDictionaries() {
+    const fs::path folder = pathFromUtf8(paths_.userDictionary).parent_path() / "dictionaries";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec || !QDesktopServices::openUrl(QUrl::fromLocalFile(qs(folder.string())))) {
+        QMessageBox::warning(this, kTitle,
+                             QStringLiteral("フォルダーを開けません。\n") + qs(folder.string()));
+    }
+}
+
+// Learning --------------------------------------------------------------------
+
+QWidget *SettingsWindow::learnedPage() {
+    learnedTable_ = new Table(
+        {QStringLiteral("語"), QStringLiteral("読み"), QStringLiteral("選んだ回数")}, "learned",
+        this);
+    learnedStatus_ = new QLabel;
+    learnedStatus_->setObjectName(QStringLiteral("learnedStatus"));
+    forget_ = button("forget", QStringLiteral("選んだものを忘れる(&F)"));
+    connect(forget_, &QPushButton::clicked, this, [this] { forget(); });
+    onSelection(learnedTable_, [this] { forget_->setEnabled(!learnedTable_->selected().empty()); });
+    return tablePage(learnedTable_, learnedStatus_, {forget_});
+}
+
+void SettingsWindow::loadLearned(bool force) {
+    UserHistory history;
+    history.load(paths_.history);
+    HistoryChanges::find(paths_.history).apply(history); // (not taken yet)
+    auto stats = history.stats(history.size(), static_cast<int64_t>(std::time(nullptr)));
+    learnedStatus_->setText(QStringLiteral("学習した候補: %1 件。選んだ回数の合計: %2 回。"
+                                           "この 1 週間に選んだ候補: %3 件。")
+                                .arg(stats.entries)
+                                .arg(stats.choices)
+                                .arg(stats.lastWeek));
+    if (!force && stats.top == learned_) {
+        return;
+    }
+    learned_ = std::move(stats.top);
+    std::vector<QStringList> rows;
+    rows.reserve(learned_.size());
+    for (const auto &entry : learned_) {
+        rows.push_back({qs(entry.text), qs(entry.reading), QString::number(entry.count)});
+    }
+    learnedTable_->fill(std::move(rows));
+}
+
+// (The input method has the history in memory: it is left the changes.)
+void SettingsWindow::forget() {
+    HistoryChanges changes;
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    for (const size_t row : learnedTable_->selected()) {
+        const auto &entry = learned_[row];
+        changes.forgotten.push_back({entry.reading, entry.text, std::max(now, entry.time)});
+    }
+    if (changes.forgotten.empty()) {
+        return;
+    }
+    if (!changes.leave(paths_.history)) {
+        cannotSave(paths_.history);
+    }
+    loadLearned();
+}
+
+// Words never to offer ----------------------------------------------------------
+
+QWidget *SettingsWindow::blockedPage() {
+    blockedTable_ =
+        new Table({QStringLiteral("読み"), QStringLiteral("語")}, "blocked", this);
+    blockedStatus_ = new QLabel;
+    blockedStatus_->setObjectName(QStringLiteral("blockedStatus"));
+    unblock_ = button("unblock", QStringLiteral("また候補に出す(&U)"));
+    connect(unblock_, &QPushButton::clicked, this, [this] { unblock(); });
+    onSelection(blockedTable_, [this] { unblock_->setEnabled(!blockedTable_->selected().empty()); });
+    return tablePage(blockedTable_, blockedStatus_, {unblock_});
+}
+
+void SettingsWindow::loadBlocked(bool force) {
+    BlockList list;
+    list.setPath(paths_.blocked);
+    list.refresh();
+    std::vector<BlockList::Entry> entries(list.entries().begin(), list.entries().end());
+    if (!force && entries == blocked_) {
+        return;
+    }
+    blocked_ = std::move(entries);
+    std::vector<QStringList> rows;
+    for (const auto &[reading, text] : blocked_) {
+        rows.push_back(
+            {reading.empty() ? QStringLiteral("（すべての読み）") : qs(reading), qs(text)});
+    }
+    blockedTable_->fill(std::move(rows));
+    blockedStatus_->setText(
+        QString::number(blocked_.size()) +
+        QStringLiteral(" 語。変換中に Ctrl+Shift+Delete で候補に出さないようにした語です。"));
+}
+
+void SettingsWindow::unblock() {
+    std::set<BlockList::Entry> entries;
+    for (const size_t row : blockedTable_->selected()) {
+        entries.insert(blocked_[row]);
+    }
+    BlockList list;
+    list.setPath(paths_.blocked);
+    if (!list.change({}, entries)) {
+        cannotSave(paths_.blocked);
+    }
+    loadBlocked();
+}
+
+// Ways to write words ------------------------------------------------------------
+
+QWidget *SettingsWindow::notationPage() {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    if (notationFile_.isEmpty() || !notation_.load(notationFile_.toStdString())) {
+        layout->addWidget(note(QStringLiteral("表記の一覧（notation.tsv）が見つかりません。")));
+        layout->addStretch(1);
+        return page;
+    }
+    layout->addWidget(note(QStringLiteral(
+        "文の途中の語も、選んだ表記を先に出します（元の表記はその次に残ります）。変更はすぐに保存されます。")));
+    auto *list = new QWidget;
+    auto *form = new QFormLayout(list);
+    for (size_t i = 0; i < notation_.groups().size(); ++i) {
+        const auto &group = notation_.groups()[i];
+        QStringList names;
+        auto *combo = new QComboBox;
+        combo->setObjectName(QStringLiteral("notation%1").arg(i));
+        combo->setFocusPolicy(Qt::StrongFocus);
+        combo->installEventFilter(this); // (see eventFilter)
+        combo->addItem(QStringLiteral("（決めない）"));
+        for (const auto &one : group.forms) {
+            combo->addItem(qs(one.name));
+            names << qs(one.name);
+        }
+        connect(combo, &QComboBox::activated, this,
+                [this, i](int chosen) { chooseNotation(i, chosen); });
+        form->addRow(names.join(QStringLiteral(" / ")), combo);
+        notationForms_.push_back(combo);
+    }
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(list);
+    layout->addWidget(scroll, 1);
+    return page;
+}
+
+void SettingsWindow::loadNotation() {
+    notation_.prefer(confValue(readFile(paths_.settings).value_or(""), "Notation"));
+    for (size_t i = 0; i < notationForms_.size(); ++i) {
+        const auto &preferred = notation_.groups()[i].preferred;
+        notationForms_[i]->setCurrentIndex(preferred ? static_cast<int>(*preferred) + 1 : 0);
+    }
+}
+
+void SettingsWindow::chooseNotation(size_t group, int form) {
+    loadNotation(); // (changed elsewhere meanwhile)
+    const auto text = readFile(paths_.settings);
+    const std::string names = notation_.settingWith(
+        group, form > 0 ? std::optional<size_t>(static_cast<size_t>(form) - 1) : std::nullopt);
+    if (!text || !writeFile(paths_.settings, withConfValue(*text, "Notation", names))) {
+        cannotSave(paths_.settings);
+    } else {
+        reloadFcitx();
+    }
+    loadNotation();
+}
+
+// Backup ----------------------------------------------------------------------
+
+QWidget *SettingsWindow::backupPage() {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    layout->addWidget(note(QStringLiteral(
+        "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を、1 つのファイルに保存します。"
+        "ほかのパソコンに移すときや、入れ直すときに使えます。\n\n"
+        "ファイルは暗号化されません。打った言葉（学習した候補）が入るので、置き場所に注意してください。")));
+    auto *save = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
+    auto *restore = button("restore", QStringLiteral("バックアップから戻す(&R)..."));
+    connect(save, &QPushButton::clicked, this, [this] { backUp(); });
+    connect(restore, &QPushButton::clicked, this, [this] { restoreBackup(); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(save);
+    row->addWidget(restore);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addSpacing(16);
+    layout->addWidget(note(QStringLiteral(
+        "入力方式、変換、キーなどの設定は、Fcitx5 の設定（fcitx5-configtool）の Aster にあります。")));
+    layout->addStretch(1);
+    return page;
+}
+
+void SettingsWindow::backUp() {
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("バックアップの保存先"),
+        QDir::homePath() + QStringLiteral("/aster-backup.txt"));
+    if (path.isEmpty()) {
+        return;
+    }
+    switch (backup::save(paths_, path.toStdString())) {
+    case backup::Error::None:
+        QMessageBox::information(this, kTitle, QStringLiteral("バックアップを保存しました。"));
+        break;
+    case backup::Error::CannotWrite:
+        QMessageBox::critical(this, kTitle, QStringLiteral("ファイルに書き込めません。"));
+        break;
+    default:
+        QMessageBox::critical(this, kTitle,
+                              QStringLiteral("Aster の設定か辞書のファイルを読み込めません。"));
+        break;
+    }
+}
+
+void SettingsWindow::restoreBackup() {
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("戻すバックアップ"),
+                                                      QDir::homePath());
+    if (path.isEmpty() ||
+        QMessageBox::question(
+            this, kTitle,
+            QStringLiteral("辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
+                           "設定は、バックアップのものに置き換えます（直前の設定は aster.conf.bak に"
+                           "残ります）。\n\nバックアップから戻しますか？"),
+            QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
+        return;
+    }
+    backup::Restored done;
+    const auto error = backup::restore(paths_, path.toStdString(), &done);
+    if (done.settings) {
+        reloadFcitx();
+    }
+    load();
+    switch (error) {
+    case backup::Error::None:
+        QMessageBox::information(
+            this, kTitle,
+            QStringLiteral("バックアップから戻しました。\n加えたもの: ユーザー辞書 %1 語、用途別の辞書 %2 個、"
+                           "候補に出さない語 %3 語。学習した候補 %4 件を、今あるものと合わせました。")
+                    .arg(done.words)
+                    .arg(done.dictionaries)
+                    .arg(done.blocked)
+                    .arg(done.learned) +
+                (done.otherSettings
+                     ? QStringLiteral("\n設定は、ほかの OS のものなので使いませんでした。")
+                     : QString()));
+        break;
+    case backup::Error::CannotRead:
+        QMessageBox::critical(this, kTitle,
+                              QStringLiteral("バックアップか、Aster の設定か辞書のファイルを読み込めません。"
+                                             "何も変えていません。"));
+        break;
+    case backup::Error::Damaged:
+        QMessageBox::critical(this, kTitle,
+                              QStringLiteral("ファイルが壊れているか、Aster のバックアップではありません。"
+                                             "何も変えていません。"));
+        break;
+    case backup::Error::Newer:
+        QMessageBox::critical(this, kTitle,
+                              QStringLiteral("新しい版の Aster のバックアップです。Aster を更新してください。"
+                                             "何も変えていません。"));
+        break;
+    case backup::Error::CannotWrite:
+        QMessageBox::critical(this, kTitle,
+                              QStringLiteral("一部のファイルに書き込めませんでした。"));
+        break;
+    }
+}
+
+// The wheel goes through the list, not through the forms of the word under
+// the pointer.
+bool SettingsWindow::eventFilter(QObject *object, QEvent *event) {
+    if (event->type() == QEvent::Wheel && qobject_cast<QComboBox *>(object)) {
+        event->ignore();
+        return true;
+    }
+    return QMainWindow::eventFilter(object, event);
+}
+
+} // namespace aster

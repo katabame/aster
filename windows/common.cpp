@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cwctype>
 #include <cstdio>
 #include <filesystem>
@@ -144,6 +145,32 @@ std::wstring serverMutexName() {
 
 std::wstring serverShutdownEventName() {
     return L"Local\\AsterServerShutdown." + userSidString() + instanceSuffix();
+}
+
+std::string toHex(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        out += "0123456789abcdef"[byte >> 4];
+        out += "0123456789abcdef"[byte & 15];
+    }
+    return out;
+}
+
+std::string fromHex(std::string_view hex) {
+    std::string out;
+    if (hex.size() % 2 != 0) {
+        return out;
+    }
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        unsigned byte = 0;
+        const auto end = std::from_chars(hex.data() + i, hex.data() + i + 2, byte, 16);
+        if (end.ec != std::errc() || end.ptr != hex.data() + i + 2) {
+            return {};
+        }
+        out += static_cast<char>(byte);
+    }
+    return out;
 }
 
 bool inAppContainer() {

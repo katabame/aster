@@ -1,0 +1,77 @@
+// aster-settings: the user's dictionary, what was learned and so on, in a
+// window (the settings themselves are in fcitx5-configtool).
+//
+//   aster-settings               the window
+//   aster-settings --edit-word   only changes a word of the user's dictionary:
+//                                its reading and text come on standard input,
+//                                with a tab between them (arguments could be
+//                                seen by other users)
+
+#include "window.h"
+
+#include <QApplication>
+#include <QIcon>
+#include <QMessageBox>
+#include <QStandardPaths>
+
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+namespace {
+
+int editWord(const std::string &path) {
+    std::string line;
+    std::getline(std::cin, line);
+    const size_t tab = line.find('\t');
+    if (tab == std::string::npos) {
+        std::cerr << "aster-settings: no word on standard input\n";
+        return 2;
+    }
+    aster::UserWord word{line.substr(0, tab), line.substr(tab + 1), "名詞", ""};
+    aster::UserDictionary dictionary;
+    dictionary.load(path);
+    for (const auto &known : dictionary.words()) {
+        if (known.reading == word.reading && known.text == word.text) {
+            word = known;
+        }
+    }
+    aster::WordDialog dialog(word, false);
+    while (dialog.exec() == QDialog::Accepted) {
+        if (dialog.word() == word || aster::changeWord(&dialog, path, word, dialog.word())) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const bool edit = argc == 2 && std::strcmp(argv[1], "--edit-word") == 0;
+    if (argc > 1 && !edit && argv[1][0] == '-' && argv[1][1] == '-') {
+        std::cerr << "usage: aster-settings [--edit-word]\n";
+        return 2;
+    }
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("aster-settings"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("aster-settings"));
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("fcitx-aster")));
+    const auto paths = aster::backup::pathsHere();
+    if (paths.userDictionary.empty()) {
+        std::cerr << "aster-settings: no home directory\n";
+        return 1;
+    }
+    if (edit) {
+        return editWord(paths.userDictionary);
+    }
+    const char *notation = std::getenv("ASTER_NOTATION");
+    aster::SettingsWindow window(
+        paths, notation && *notation
+                   ? QString::fromLocal8Bit(notation)
+                   : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                            QStringLiteral("aster/notation.tsv")));
+    window.show();
+    return QApplication::exec();
+}

@@ -45,7 +45,7 @@ jobs:
           printf 'minrate=102400\ntimeout=30\n' >> /etc/dnf/dnf.conf
           dnf install -y --setopt=install_weak_deps=False \
             git cmake gcc-c++ extra-cmake-modules ccache \
-            fcitx5 fcitx5-devel
+            fcitx5 fcitx5-devel qt6-qtbase-devel google-noto-sans-cjk-vf-fonts
 
       # actions/checkout initializes a SHA-1 repository before fetching, which
       # cannot hold this SHA-256 repository, so check out by hand.
@@ -87,7 +87,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
-            -DASTER_BUNDLED_LLAMA=ON \
+            -DASTER_BUNDLED_LLAMA=ON -DASTER_BUILD_SETTINGS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build

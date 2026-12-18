@@ -118,7 +118,7 @@ bool Session::wantsKey(const Key &key) const {
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
     if (action == KeyAction::PauseLearning ||
         (action == KeyAction::UndoCommit && self.canUndo()) ||
-        (action == KeyAction::AddWord && undo_) ||
+        (action == KeyAction::AddWord && (undo_ || added_)) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
         return true;
     }
@@ -392,11 +392,20 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::UndoCommit && undoCommit()) {
         return true;
     }
+    if (action == KeyAction::AddWord && added_) { // asked again: to change it
+        const Learned word = std::move(*added_);
+        added_.reset();
+        if (!host_.editWord(word.reading, word.text)) {
+            tellAddWord("登録した語を直す画面を開けません（登録は済んでいます）");
+        }
+        return true;
+    }
     if (action == KeyAction::AddWord && addWord()) {
         return true;
     }
     if (key.sym != Key::Sym::Other) {
         undo_.reset(); // (Control going down is not yet another key)
+        added_.reset();
     }
     if (action == KeyAction::Reconvert && requestReading()) {
         return true;
@@ -2189,6 +2198,7 @@ void Session::selectAlpha(bool fullWidth) {
 
 void Session::selectCandidate(int index) {
     thumbs_.forgetKey();
+    added_.reset();
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(completions_.size())) {
         acceptCompletion(index);
@@ -2370,7 +2380,9 @@ void Session::saveWord(const std::string &reading) {
     const NewWord word = std::move(newWord_);
     newWord_ = {};
     backend_.addWord(reading, word.stored);
-    tellAddWord("ユーザー辞書に登録しました: " + reading + " → " + word.text);
+    added_ = {reading, word.stored};
+    tellAddWord("ユーザー辞書に登録しました: " + reading + " → " + word.text +
+                "（もう一度押すと、読みや品詞を直せます）");
 }
 
 void Session::onWordReading(const ConversionResult &result) {

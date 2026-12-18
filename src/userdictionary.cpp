@@ -307,6 +307,16 @@ int replaceLines(std::string &text, const std::set<WordKey> &words, const std::s
 
 } // namespace
 
+std::vector<std::string> userWordPos() {
+    std::vector<std::string> names = {"名詞", "固有名詞", "人名", "姓", "名", "組織", "地名",
+                                      "名詞サ変", "名詞形動", "副詞", "数", "短縮よみ", "記号",
+                                      "顔文字", "サジェストのみ"};
+    for (const auto &pos : inflectingPos()) {
+        names.emplace_back(pos.name); // (in the dictionary form)
+    }
+    return names;
+}
+
 int addUserWords(const std::string &path, const std::vector<UserWord> &words) {
     const auto target = pathFromUtf8(path);
     auto text = readText(target); // what is there stays, comments too

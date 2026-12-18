@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Aster Settings
+Name[ja]=Aster の設定
+GenericName=Japanese Input Method Settings
+GenericName[ja]=日本語入力の設定
+Comment=Edit the user dictionary and what Aster has learned
+Comment[ja]=ユーザー辞書、学習した候補、表記の好みを編集し、バックアップを作ります
+Exec=aster-settings
+Icon=fcitx-aster
+Terminal=false
+Categories=Qt;Settings;
+Keywords=ime;dictionary;辞書;

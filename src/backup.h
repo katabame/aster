@@ -24,6 +24,11 @@ struct Paths {
     std::string blocked;
 };
 
+#ifndef _WIN32
+// Those of the Fcitx5 addon. Empty when there is no home directory.
+Paths pathsHere();
+#endif
+
 enum class Error {
     None,
     CannotRead,  // the backup, or a file that is to be added to

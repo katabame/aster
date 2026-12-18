@@ -123,6 +123,10 @@ public:
             SetTimer(service_->messageWindow_, kNoticeTimer, kNoticeMs, nullptr);
         }
     }
+    bool editWord(const std::string &reading, const std::string &stored) override {
+        return service_->openSettings(L"--edit-word " + widen(toHex(reading)) + L" " +
+                                      widen(toHex(stored)));
+    }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool learningDisabled() const override { return service_->learningDisabled_; }
     std::optional<std::string> textBeforeCaret(size_t length) override {
@@ -498,10 +502,10 @@ void TextService::refreshConfig() {
     backend_->setUsageEnabled(discordPresence_);
 }
 
-void TextService::openSettings() {
+bool TextService::openSettings(const std::wstring &arguments) {
     const std::wstring path =
         installDirectory(reinterpret_cast<const void *>(&dllAddRef)) + L"\\aster-settings.exe";
-    std::wstring commandLine = L"\"" + path + L"\"";
+    std::wstring commandLine = L"\"" + path + L"\" " + arguments;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
@@ -509,9 +513,10 @@ void TextService::openSettings() {
         AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-    } else {
-        log(L"tip", "cannot start aster-settings.exe");
+        return true;
     }
+    log(L"tip", "cannot start aster-settings.exe");
+    return false;
 }
 
 void TextService::loadConfig() {

@@ -73,6 +73,10 @@ std::wstring pipeName();
 std::wstring serverMutexName();
 std::wstring serverShutdownEventName();
 
+// Text as an argument of a command line, without anything to quote.
+std::string toHex(std::string_view text);
+std::string fromHex(std::string_view hex); // empty: it is not that
+
 // Whether this process runs in an AppContainer (UWP apps, sandboxed browsers):
 // it cannot start the server.
 bool inAppContainer();

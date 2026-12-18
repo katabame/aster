@@ -19,9 +19,15 @@
 #include <fcitx/userinterface.h>
 #include <fcitx/userinterfacemanager.h>
 
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <tuple>
 #include <utility>
+#include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
@@ -254,6 +260,52 @@ std::optional<std::string> FcitxHost::profile() const { return engine_->profileO
 std::string FcitxHost::program() const { return ic_->program(); }
 
 void FcitxHost::notify(const std::string &text) { engine_->showNotice(text, ic_); }
+
+// Starts aster-settings (a package of its own) with the word on its standard
+// input: arguments can be seen by other users.
+bool FcitxHost::editWord(const std::string &reading, const std::string &stored) {
+    const std::string line = reading + "\t" + stored + "\n";
+    int input[2], status[2];
+    if (line.size() > 4096 || ::pipe2(input, O_CLOEXEC) != 0) { // (a pipe takes that much)
+        return false;
+    }
+    const bool written = ::write(input[1], line.data(), line.size()) ==
+                         static_cast<ssize_t>(line.size());
+    ::close(input[1]);
+    if (!written || ::pipe2(status, O_CLOEXEC) != 0) {
+        ::close(input[0]);
+        return false;
+    }
+    char program[] = "aster-settings", option[] = "--edit-word";
+    char *const arguments[] = {program, option, nullptr};
+    const pid_t child = ::fork();
+    if (child == 0) {
+        // Twice, so that it belongs to init and there is nothing to wait for.
+        if (const pid_t second = ::fork(); second != 0) {
+            ::_exit(second < 0);
+        }
+        ::setsid();
+        sigset_t none;
+        ::sigemptyset(&none);
+        ::sigprocmask(SIG_SETMASK, &none, nullptr);
+        ::dup2(input[0], STDIN_FILENO);
+        ::execvp(program, arguments);
+        [[maybe_unused]] const auto told = ::write(status[1], "x", 1);
+        ::_exit(127);
+    }
+    ::close(input[0]);
+    ::close(status[1]);
+    int exited = -1;
+    while (child > 0 && ::waitpid(child, &exited, 0) < 0 && errno == EINTR) {
+    }
+    // Closed without a word once the program runs.
+    char failed = 0;
+    ssize_t got = 0;
+    while ((got = ::read(status[0], &failed, 1)) < 0 && errno == EINTR) {
+    }
+    ::close(status[0]);
+    return child > 0 && exited == 0 && got == 0;
+}
 
 bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
 

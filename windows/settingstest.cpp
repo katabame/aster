@@ -133,12 +133,13 @@ struct Run {
     PROCESS_INFORMATION process{};
     HWND window = nullptr;
 
-    explicit Run(const std::wstring &program) {
+    explicit Run(const std::wstring &program, const std::wstring &arguments = {},
+                 const wchar_t *type = kSettingsClass) {
         STARTUPINFOW si{sizeof(si)};
-        std::wstring commandLine = L"\"" + program + L"\"";
+        std::wstring commandLine = L"\"" + program + L"\" " + arguments;
         if (CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0,
                            nullptr, nullptr, &si, &process)) {
-            window = waitFor([this] { return windowOf(kSettingsClass, process.dwProcessId); });
+            window = waitFor([this, type] { return windowOf(type, process.dwProcessId); });
         }
     }
     // Waits until it has ended (after OK).
@@ -367,6 +368,18 @@ int wmain(int argc, wchar_t **argv) {
                "0");
         press(run.window, IDCANCEL);
         expect("cancel-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // Only the window of a word that was just added.
+        Run run(program, L"--edit-word " + widen(toHex("かたばめ")) + L" " + widen(toHex("片喰")),
+                kWordClass);
+        expect("edit-word", run.window ? "y" : "n", "y");
+        setText(run.window, kIdReading, L"かたばみ");
+        press(run.window, IDOK);
+        expect("edit-word-closes", run.ended() ? "y" : "n", "y");
+        expect("edit-word-changed", contents(words),
+               "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\n"
+               "やめる\t辞める\t抑制単語\nかたばみ\t片喰\t名詞\t花\n");
     }
     std::filesystem::remove_all(dir);
     if (failures == 0) {

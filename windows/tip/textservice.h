@@ -94,7 +94,8 @@ private:
     void loadConfig();
     // Reads config.ini again if it changed (the settings window).
     void refreshConfig();
-    void openSettings();
+    // False: it could not be started (an application in a sandbox).
+    bool openSettings(const std::wstring &arguments = {});
 
     ComPtr<ITfCompartment> compartment(const GUID &guid) const;
     bool readOpen() const;

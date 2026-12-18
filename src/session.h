@@ -123,6 +123,11 @@ public:
     virtual void forwardKey(const Key &key) = 0;
     // Tells the user something while nothing is composed.
     virtual void notify(const std::string & /*text*/) {}
+    // Opens a window to change a word of the user's dictionary that was just
+    // added (`stored`: as it is there). False: it cannot be opened.
+    virtual bool editWord(const std::string & /*reading*/, const std::string & /*stored*/) {
+        return false;
+    }
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
@@ -219,6 +224,7 @@ public:
     // back any more, and the thumb keys held may go up unseen.
     void forgetCommit() {
         undo_.reset();
+        added_.reset();
         thumbs_.clear();
     }
     // Delivers a backend result. Returns true if it was for this session.
@@ -419,6 +425,7 @@ private:
     // Phrases with the date and so on filled in, and as they are in the
     // dictionary (what is learned: a date would be wrong tomorrow).
     std::unordered_map<std::string, std::string> templates_;
+    std::optional<Learned> added_; // to the user's dictionary, by the last key
     std::string notice_; // shown once, in the status line
     int selected_ = 0;
     size_t convBegin_ = 0;   // kana characters before what is being converted

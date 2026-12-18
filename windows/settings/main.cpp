@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -252,7 +253,13 @@ private:
         constexpr DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         AdjustWindowRectEx(&rc, style, FALSE, WS_EX_DLGMODALFRAME);
         RECT over{};
-        GetWindowRect(owner, &over);
+        if (owner) {
+            GetWindowRect(owner, &over);
+        } else { // the middle of the screen
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &over, 0);
+            over.left += (over.right - over.left - (rc.right - rc.left)) / 2 - px(60);
+            over.top += (over.bottom - over.top - (rc.bottom - rc.top)) / 2 - px(90);
+        }
         hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, kWordClass,
                                 add ? L"単語の追加" : L"単語の編集", style, over.left + px(60),
                                 over.top + px(90), rc.right - rc.left, rc.bottom - rc.top, owner,
@@ -268,12 +275,9 @@ private:
         control(L"STATIC", L"品詞(&P)", 0, 12, 80, 70, 20, -1);
         HWND pos = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 90, 76,
                            276, 300, kIdPos);
-        std::vector<std::wstring> names = {L"名詞",     L"固有名詞", L"人名",     L"姓",
-                                           L"名",       L"組織",     L"地名",     L"名詞サ変",
-                                           L"名詞形動", L"副詞",     L"数",       L"短縮よみ",
-                                           L"記号",     L"顔文字",   L"サジェストのみ"};
-        for (const auto &pos : inflectingPos()) {
-            names.push_back(widen(pos.name)); // (in the dictionary form)
+        std::vector<std::wstring> names;
+        for (const auto &name : userWordPos()) {
+            names.push_back(widen(name));
         }
         const std::wstring current = word_.pos.empty() ? L"名詞" : widen(word_.pos);
         if (std::find(names.begin(), names.end(), current) == names.end()) {
@@ -292,8 +296,11 @@ private:
         control(L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 182, 150, 88, 28, IDOK);
         control(L"BUTTON", L"キャンセル", WS_TABSTOP, 278, 150, 88, 28, IDCANCEL);
 
-        EnableWindow(owner, FALSE);
+        if (owner) {
+            EnableWindow(owner, FALSE);
+        }
         ShowWindow(hwnd_, SW_SHOW);
+        SetForegroundWindow(hwnd_);
         SetFocus(reading);
         MSG msg;
         while (!done_) {
@@ -307,9 +314,13 @@ private:
                 DispatchMessageW(&msg);
             }
         }
-        EnableWindow(owner, TRUE);
+        if (owner) {
+            EnableWindow(owner, TRUE);
+        }
         DestroyWindow(hwnd_);
-        SetForegroundWindow(owner);
+        if (owner) {
+            SetForegroundWindow(owner);
+        }
         return accepted_;
     }
 
@@ -354,16 +365,46 @@ private:
     bool accepted_ = false;
 };
 
+int screenDpi() {
+    HDC screen = GetDC(nullptr);
+    const int dpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(nullptr, screen);
+    return dpi;
+}
+
+HFONT messageFont() {
+    NONCLIENTMETRICSW metrics{};
+    metrics.cbSize = sizeof(metrics);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+    return CreateFontIndirectW(&metrics.lfMessageFont);
+}
+
+// Puts `now` in the place of `old` in the user's dictionary (adds it when that
+// is not there), and tells what went wrong. False: nothing was changed.
+bool changeWord(HWND owner, const UserWord &old, const UserWord &now) {
+    const std::string path = narrow(userDictionaryPath());
+    UserDictionary dictionary;
+    dictionary.load(path);
+    if ((now.reading != old.reading || now.text != old.text) &&
+        dictionary.contains(now.reading, now.text)) {
+        MessageBoxW(owner, L"同じ読みと語がもう登録されています。", L"Aster の設定",
+                    MB_OK | MB_ICONINFORMATION);
+        return false;
+    }
+    if (dictionary.contains(old.reading, old.text) ? !replaceUserWord(path, old, now)
+                                                   : addUserWords(path, {now}) < 0) {
+        MessageBoxW(owner, (L"辞書を保存できません。\n" + userDictionaryPath()).c_str(),
+                    L"Aster の設定", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    return true;
+}
+
 class SettingsWindow {
 public:
     bool create() {
-        HDC screen = GetDC(nullptr);
-        dpi_ = GetDeviceCaps(screen, LOGPIXELSY);
-        ReleaseDC(nullptr, screen);
-        NONCLIENTMETRICSW metrics{};
-        metrics.cbSize = sizeof(metrics);
-        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
-        font_ = CreateFontIndirectW(&metrics.lfMessageFont);
+        dpi_ = screenDpi();
+        font_ = messageFont();
 
         const HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{sizeof(wc)};
@@ -745,21 +786,9 @@ private:
         if (rows.empty() || chosen < 0) {
             return;
         }
-        std::string names;
-        std::vector<std::string> seen; // (良い is a form of two words)
-        for (size_t i = 0; i < notation_.groups().size(); ++i) {
-            const auto &group = notation_.groups()[i];
-            std::string name;
-            if (static_cast<int>(i) == rows.front()) {
-                name = chosen > 0 ? group.forms[static_cast<size_t>(chosen) - 1].name : "";
-            } else if (group.preferred) {
-                name = group.forms[*group.preferred].name;
-            }
-            if (!name.empty() && std::find(seen.begin(), seen.end(), name) == seen.end()) {
-                names += (names.empty() ? "" : ", ") + name;
-                seen.push_back(name);
-            }
-        }
+        const std::string names = notation_.settingWith(
+            static_cast<size_t>(rows.front()),
+            chosen > 0 ? std::optional<size_t>(static_cast<size_t>(chosen) - 1) : std::nullopt);
         SetWindowTextW(fieldNamed("Notation"), widen(names).c_str()); // (and showNotation)
     }
 
@@ -1293,14 +1322,7 @@ private:
         if (!WordWindow::ask(hwnd_, font_, dpi_, word, false) || word == old) {
             return;
         }
-        UserDictionary dictionary;
-        dictionary.load(narrow(userDictionaryPath()));
-        if ((word.reading != old.reading || word.text != old.text) &&
-            dictionary.contains(word.reading, word.text)) {
-            alreadyThere();
-        } else if (!replaceUserWord(narrow(userDictionaryPath()), old, word)) {
-            cannotSave();
-        }
+        changeWord(hwnd_, old, word);
         loadWords();
         selectWord(word);
     }
@@ -1730,7 +1752,44 @@ private:
     bool readable_ = true;
 };
 
+// aster-settings --edit-word <reading> <word> (both as toHex makes them): only
+// changes a word that was just added to the dictionary.
+int editWord(const std::string &reading, const std::string &text) {
+    UserWord word{reading, text, "名詞", ""};
+    if (reading.empty() || text.empty()) {
+        return 2;
+    }
+    UserDictionary dictionary;
+    dictionary.load(narrow(userDictionaryPath()));
+    for (const auto &known : dictionary.words()) {
+        if (known.reading == reading && known.text == text) {
+            word = known;
+        }
+    }
+    const UserWord old = word;
+    HFONT font = messageFont();
+    int result = 1;
+    while (WordWindow::ask(nullptr, font, screenDpi(), word, false)) {
+        if (word == old || changeWord(nullptr, old, word)) {
+            result = 0;
+            break;
+        }
+    }
+    DeleteObject(font);
+    return result;
+}
+
 int run() {
+    int count = 0;
+    if (wchar_t **arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        const bool edit = count == 4 && lstrcmpW(arguments[1], L"--edit-word") == 0;
+        const std::string reading = edit ? fromHex(narrow(arguments[2])) : std::string();
+        const std::string text = edit ? fromHex(narrow(arguments[3])) : std::string();
+        LocalFree(arguments);
+        if (edit) {
+            return editWord(reading, text);
+        }
+    }
     // One window: bring the one that is open to the front.
     if (instanceSuffix().empty()) {
         if (HWND open = FindWindowW(kSettingsClass, nullptr)) {

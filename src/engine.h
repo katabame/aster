@@ -249,6 +249,7 @@ public:
     std::optional<std::string> profile() const override;
     std::string program() const override;
     void notify(const std::string &text) override;
+    bool editWord(const std::string &reading, const std::string &stored) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     std::string selectedText() override;
