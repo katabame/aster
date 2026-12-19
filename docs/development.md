@@ -1,0 +1,90 @@
+# 開発
+
+[← README に戻る](../README.md)
+
+- [ソースからビルド](#ソースからビルド)
+- [パッケージとリリース](#パッケージとリリース)
+- [コマンドラインの道具](#コマンドラインの道具)
+- [仕組み](#仕組み)
+
+## ソースからビルド
+
+### 必要なもの
+
+```sh
+sudo dnf install cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
+```
+
+### ビルドとインストール
+
+```sh
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j
+ctest --test-dir build          # 単体テスト + Fcitx5 結合テスト（モデル必須）
+sudo cmake --install build
+./scripts/download-model.sh     # ~/.local/share/aster/ にモデルと辞書を取得
+fcitx5 -rd                      # Fcitx5 を再起動
+```
+
+アイコンが出ない場合は `sudo gtk-update-icon-cache -f /usr/share/icons/hicolor` を実行してください。
+
+その後 `fcitx5-configtool` で入力メソッド「Aster」を追加します。
+
+`-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。`-DASTER_BUILD_SETTINGS=ON` を付けると、設定画面 `aster-settings` も作ります（`qt6-qtbase-devel` が必要）。
+
+### Windows
+
+Visual Studio 2022 以降、CMake、Python、Inno Setup を用意して Git Bash で実行します。
+
+```sh
+bash packaging/windows/build-installer.sh 0.17.1 dist   # ビルド、テスト、インストーラ作成
+```
+
+開発中は `cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON` でビルドし、管理者権限で `regsvr32 build\Release\aster.dll` を実行して登録します。`aster-tip-test.exe` は登録した IME で RichEdit に実際に入力して確認するテストです。
+
+## パッケージとリリース
+
+GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージを、Windows ランナーでインストーラをビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
+
+```sh
+podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
+  sh packaging/build-package.sh fedora 0.17.1 dist   # ubuntu:26.04 / archlinux:latest も同様
+```
+
+## コマンドラインの道具
+
+変換を手で試すときに使います。
+
+```sh
+./build/aster-cli -r kyouhaiitenkidesune
+./build/aster-cli -c "鉄道の歴史を調べた。" きしゃがはしる
+./build/aster-cli -P ありがと      # 読みの続きを予測してから変換
+./build/aster-cli -l 4 へんかんかのうなもじ   # 先頭の 4 文字だけを変換（部分変換）
+./build/aster-cli -M きょうはいいてんきですね # Mozc 方式の変換だけ（区切りとコストを表示）
+./build/aster-cli -C "が良いので散歩した" てんき # カーソルの右の文章（右文脈）を付けて変換
+./build/aster-cli --notation "ください できる" きてください # 先に出す表記を試す
+./build/aster-cli --stats            # 学習の件数と、よく選ぶ候補（~/.local/share/aster のファイルから）
+```
+
+## 仕組み
+
+### 変換
+
+- **モデル**: zenz-v3.2 をビームサーチで動かし、複数の候補を出します。読みと合わない出力（文脈の丸写しなど）は、途中で取り除きます。
+- **文脈**: 左文脈（アプリの surrounding text、なければ直前の確定履歴）とプロファイルを、モデルに渡します。文の途中に書き足すときは、カーソルの右の文章も使います（zenz-v3.2 の右文脈）。Wikipedia の文の途中の語 1,250 件で、正解が 1,032 件から 1,051 件に増えました。
+- **辞書の語**: Mozc のオープンソース辞書の語も候補に加え、zenz で文脈上の確率を評価して並べます。モデルが知らない語を補います（おうと → 嘔吐）。
+- **Mozc 方式との組み合わせ**: Mozc と同じく、辞書の語で読みを覆うラティスを作り、単語と品詞の接続のコストが最小の経路を取ります。このコストで zenz の候補の順位を調整し（しゅくだいをわすれた → 宿代を… より 宿題を…）、zenz が Mozc の最良の結果を出さなかったときは、それを候補に加えます。モデルがないときは、Mozc 方式だけで変換します。
+- **部分変換**: 変換範囲を縮めたときも、後続の読みを含めて変換してから区切るので、文脈を考慮した結果になります。区切りをまたぐ語のない Mozc の経路も候補にします。
+- **予測**: zenz-v3 の入力予測で読みの続きを推測し、それを変換します。
+- **絵文字**: Linux では変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引きます。
+
+### プログラムの構成
+
+- 変換はバックグラウンドで行います。変換中も入力を受け付け、先に打ったキーは結果が届いてから処理します。
+- 入力の状態遷移（キー操作・変換・予測・学習）は `src/session.cpp` にあり、Fcitx5 アドオン（`src/engine.cpp`）と Windows の TSF テキストサービス（`windows/tip/`）が共有します。
+- Windows では、常駐する `aster-server.exe` が変換します。モデルを 1 回だけ読み込み、各アプリの IME から名前付きパイプで依頼を受けます。ログオン時に起動し、止まっていれば IME が起動し直します。IME は、64bit と 32bit の両方のアプリで使えます。
+
+### モデルの扱い
+
+- zenz の GGUF は独自の pre-tokenizer 名 `gpt2-small-japanese-char` を持ち、upstream の llama.cpp では読み込めません。BPE の merges が文字境界をまたがないため、読み込み時に `kv_overrides` で `default` に差し替えています（モデルファイルは変更しません）。
+- プロンプトの形式: `[U+EE03 profile][U+EE02 左文脈][U+EE07 右文脈]U+EE00<カタカナ読み>U+EE01<出力></s>`

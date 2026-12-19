@@ -340,6 +340,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(PROGRAMS scripts/download-model.sh
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
                 data/notation.tsv

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Aster は Zenzai（zenz GPT-2 モデルを llama.cpp で実行）を使う日本語 IME です。Linux（Fcitx5 アドオン）と Windows（TSF テキストサービス）に対応しています。使い方は README.md を参照してください。
+Aster は Zenzai（zenz GPT-2 モデルを llama.cpp で実行）を使う日本語 IME です。Linux（Fcitx5 アドオン）と Windows（TSF テキストサービス）に対応しています。使い方は README.md と `docs/` を参照してください。README.md は入口（できること、インストール、基本の使い方）だけにし、くわしい説明は `docs/` に書きます（`keys`: キー、`input`: 入力方式、`conversion`: 変換と候補、`dictionary`: 辞書と学習、`settings`: すべての設定、`development`: ビルドと仕組み、`licenses`: データの出典）。どちらもパッケージとインストーラに入ります。
 
 ## ビルドとテスト（Linux）
 
@@ -69,7 +69,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - 辞書登録（`KeyAction::AddWord`）: `Backend::addWord` → Windows では `protocol::Type::AddWord`。定型文の印（`{date}` など）は `computed.*` の `expandTemplate` で展開し、学習・削除・登録には元の語に戻したもの（`Session::asStored`、`templates_`）を使います。予測の候補（`predicted_`）は、打った読みが途中までなので、`RequestKind::Reading` で全体の読みを求めてから登録します（`onWordReading`）。「もしかして」の候補は、打った読みではなく `correctedReading_` で学習・登録します。
 - `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`、`AppProfiles`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
-- `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。操作を足すときは、`KeyAction` と `kActions` を同じ順に並べ、`src/engine.*`、設定画面の `keyLabel`、README にも足します。F9 と F10 は、打ったキー（`typed_`）を全角・半角の英数字で出します（分からないときは読みの中の英数字だけ）。BackSpace の後は、残った読みになるところまで `typed_` を縮めます（`trimTyped`。そのときは `typedEdited_` を立て、打ち間違いとキーのずれの補正は行わない）。←/→ は、ほかの操作にも割り当てられていれば、そちらが文節の選択より先に働きます（`Keymap::lookup`）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
+- `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。操作を足すときは、`KeyAction` と `kActions` を同じ順に並べ、`src/engine.*`、設定画面の `keyLabel`、`docs/keys.md` にも足します。F9 と F10 は、打ったキー（`typed_`）を全角・半角の英数字で出します（分からないときは読みの中の英数字だけ）。BackSpace の後は、残った読みになるところまで `typed_` を縮めます（`trimTyped`。そのときは `typedEdited_` を立て、打ち間違いとキーのずれの補正は行わない）。←/→ は、ほかの操作にも割り当てられていれば、そちらが文節の選択より先に働きます（`Keymap::lookup`）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
 - `src/blocklist.*`: 候補に出さない語（`blocked.tsv`。`KeyAction::Block`）。絵文字・記号・計算結果は Session が足すので、サーバーではなく Session が除きます（`SessionHost::blockList`。Fcitx5 はエンジン、Windows は DLL がファイルを読み、更新日時を見て読み直す）。プロトコルは変えていません。Windows の設定画面の「ユーザー辞書」で戻せます。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/evaluation.*`: `aster-cli --eval` の評価データの読み込みと採点。
@@ -86,8 +86,8 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - CMake のターゲット: `aster-input`（llama.cpp に依存しない部分）、`aster-core`（llama.cpp を使う部分）。`ASTER_TIP_ONLY=ON` にすると DLL だけをビルドします（32bit 用）。
 - zenz-v3 の条件のうち、使うのはプロファイルと左文脈、右文脈（v3.2 の U+EE07。カーソルの右の文章の先頭 40 文字。`SessionHost::textAfterCaret`）です。プロンプトは azooKey と同じく プロフィール → 左文脈 → 右文脈 → 入力 の順。v3.1 などは右文脈を知らないので、`Zenz` がモデルのファイル名を見て付けません。右文脈の効果は、文の途中の語の評価データ（`build-eval.py` が作る `wikipedia-middle.tsv`。左右の文章を `左<U+EE07>右` として文脈の列に入れる。`--no-right-context` で比べる）で測りました（正解 1,032 → 1,051）。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。
 - zenz-v3.2 は、左文脈がひらがなだけだと、ひらがなのままの候補を出しやすくなります（きょうはいいてんき の後の しようを確認）。
-- モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README。先に `--eval` で比べます。
-- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14、「ユーザー辞書」は 0.15 で満杯）ので、変換の項目は「補助」（`kMore`）に足し、CI の画像で収まりを確かめます。
+- モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README と `docs/`。先に `--eval` で比べます。
+- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、`docs/settings.md`（既定で無効なら「既定で無効の機能」の表にも）。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14、「ユーザー辞書」は 0.15 で満杯）ので、変換の項目は「補助」（`kMore`）に足し、CI の画像で収まりを確かめます。
 
 ## データ
 
@@ -96,7 +96,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
 - ユーザーのファイル（ユーザー辞書、学習履歴）は、一時ファイルに書いてから置き換えます。シンボリックリンクを壊さないよう、書き込み先は `linkTarget`（`src/utf8.h`）で決めます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
-- リポジトリに入れるデータを足すときは、`CMakeLists.txt` の install と `packaging/windows/build-installer.sh` の一覧にも足します。
+- リポジトリに入れるデータを足すときは、`CMakeLists.txt` の install と `packaging/windows/build-installer.sh` の一覧にも足します。出典とライセンスは `docs/licenses.md` に書きます。
 
 ## Windows
 
@@ -128,7 +128,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 ## リリース
 
-1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。`data/kanji-parts.tsv` も `scripts/build-kanji-parts.py` で作り直す。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
+1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、`docs/development.md` の例）。`data/kanji-parts.tsv` も `scripts/build-kanji-parts.py` で作り直す。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
 2. push して、CI と Release の両方が通るのを待つ。`packaging/` が変わる push（版を上げると必ず変わる）では、`release.yml` がパッケージとインストーラを作り、成果物として残す（リリースには触れない）。ほかのコミットで試すときは `gh workflow run release.yml -f version=X.Y.Z`。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
 4. 公開すると、`release.yml` が 2 で作った同じコミットの成果物を添付します（`packaging/find-packages.sh` が探す。作っている途中なら待つ）。なければ、その場で作って添付します。そのため、タグは 2 で作ったコミットに付けます。

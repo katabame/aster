@@ -1,0 +1,134 @@
+# キー操作
+
+[← README に戻る](../README.md)
+
+- [すべてのキー](#すべてのキー)
+- [文節ごとの変換](#文節ごとの変換)
+- [キーの割り当て](#キーの割り当て)
+
+## すべてのキー
+
+ここにあるのは既定のキーです。[キーの割り当て](#キーの割り当て)で変えられます。
+
+### 入力中
+
+| キー | 動作 |
+|---|---|
+| Space / 変換 | 変換する |
+| Tab / ↓ | 予測候補を選ぶ（予測がまだ届いていなければ待つ） |
+| Enter | ひらがなのまま確定（ライブ変換では、表示どおりに確定） |
+| ← → Home End BS Del | 編集（Ctrl+A/E/B/F/H も可） |
+| Esc | 入力を破棄 |
+| F6 / F7 / F8 | ひらがな / カタカナ / 半角カナ |
+| F9 / F10 | 打ったキーを全角 / 半角の英数字で出す（きょう → ｋｙｏｕ / kyou） |
+| Shift+英字 | 英単語モードを始める（以降の英字はローマ字変換しない） |
+| `:` | 入力の先頭、空白や記号の後で: 絵文字コードを始める |
+
+F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小文字 → 大文字 → 先頭だけ大文字 と変わります。打ったキーが分からないとき（かな入力、親指シフト、文の途中を直した後など）は、読みの中の英数字だけを変えます。
+
+### 英単語と絵文字コード
+
+| キー | 動作 |
+|---|---|
+| Tab / ↓ | 補完候補を選ぶ |
+| 選んでいる間の Tab / ↓ / Space、Shift+Tab / ↑ | 次 / 前の候補 |
+| 選んでいる間の Enter、1–9 | 決定 |
+| 選んでいる間の Esc / BS | 入力どおりに戻す |
+| 選んでいる間のほかのキー | 決定してから入力 |
+| Space | 英単語モードを抜ける（ローマ字入力に戻る） |
+| Shift+Space | 英単語モードで空白を入れる（`New York` など） |
+
+### 変換中
+
+| キー | 動作 |
+|---|---|
+| Space / Tab / ↓、Shift+Tab / ↑ | 次 / 前の候補 |
+| 1–9 | 候補を選んで確定 |
+| → / ← | 最初 / 最後の文節を選ぶ（[文節ごとの変換](#文節ごとの変換)。文節が 1 つだけなら入力に戻る） |
+| Shift+← / Shift+→ | 変換範囲を縮める / 伸ばす |
+| Enter | 確定（残りの読みがあれば続けて変換） |
+| Esc / BS | 変換を取り消して入力に戻る |
+| 文字キー | 確定してから入力を続ける |
+| Ctrl+Delete | 選んでいる候補の学習を削除（学習した候補だけ） |
+| Ctrl+Shift+Delete | 選んでいる候補を、この読みでは今後出さない（[候補に出さない語](dictionary.md#候補に出さない語)） |
+| Ctrl+Shift+D | 選んでいる候補を[ユーザー辞書](dictionary.md#ユーザー辞書)に登録 |
+| Ctrl+Shift+F | 選んでいる候補に[ふりがな](conversion.md#ふりがな)を付ける。続けて押すと形が変わる |
+
+### 確定の直後と、文字の選択中
+
+| キー | 動作 |
+|---|---|
+| Ctrl+BackSpace | 確定を取り消して変換中に戻す |
+| Ctrl+Shift+D | 確定した文字列をユーザー辞書に登録 |
+| Tab | 続きの言葉を選ぶ（[`PredictNext`](conversion.md#続きの予測) を有効にし、出ているときだけ） |
+| Ctrl+Shift+H | 誤変換の指摘のとおりに直す（[`CheckHomophones`](conversion.md#誤変換の指摘) を有効にし、出ているときだけ） |
+| 変換（文字を選択しているとき） | 選択した文字列を再変換 |
+
+Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品詞・コメントを直す画面が開きます。
+
+## 文節ごとの変換
+
+変換中に → を押すと最初の文節、← を押すと最後の文節を選びます。選んでいる間は、次のように働きます。
+
+- ← / →: 隣の文節へ移る
+- Space、↑ / ↓: その文節の候補を選ぶ。数字で選ぶと次の文節へ移る
+- Shift+← / Shift+→: その文節の区切りを変える（変えた文節と隣だけを変換し直す）
+- F6〜F10: その文節だけに効く
+- Enter: 全体を確定する
+- Esc: 文全体の変換に戻る
+
+選び直した文節は、文全体とは別に学習します。← と → を今までのように「入力に戻る」にするには、`PrevSegment` と `NextSegment` を `none` にします（Ctrl+B と Ctrl+F は、いつも入力に戻ります）。
+
+## キーの割り当て
+
+Linux では `fcitx5-configtool` の Aster の設定の「Keys」で、操作ごとにキーを設定します（`~/.config/fcitx5/conf/aster.conf` の `[Keys/Convert]` などの節にも書けます）。Aster のオン/オフは Fcitx5 本体の「グローバルオプション」→「ホットキー」で設定します。
+
+Windows では `%APPDATA%\Aster\config.ini` に `Key` + 操作名で書きます。キーは空白で区切り、`none` でその操作のキーをなくします。書かない操作は既定のままです。
+
+```ini
+[Aster]
+; Ctrl+J / Ctrl+K で候補を移動し、Ctrl+L でも確定する
+KeyNextCandidate=space Henkan Tab Down Control+j
+KeyPrevCandidate=Shift+space Shift+Henkan Shift+Tab Up Control+k
+KeyCommit=Return Control+m Control+l
+; オン/オフ（Windows だけ）。Ctrl+Space でも切り替える
+KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
+```
+
+キーは Fcitx5 と同じ名前で書きます（大文字と小文字は区別しません）。修飾キーは `Control+`（`Ctrl+`）、`Shift+`、`Alt+` です。キーの名前は次のとおりです。
+
+- `space`、`Return`、`BackSpace`、`Delete`、`Tab`、`Escape`
+- `Left`、`Right`、`Up`、`Down`、`Home`、`End`、`Page_Up`、`Page_Down`
+- `Henkan`、`Muhenkan`、`F6`〜`F10`
+- 英数字、記号（`comma`、`period`、`grave` などの名前でも書けます）
+
+修飾キーのない文字キーを割り当てると、そのキーでは文字を入力できなくなります。
+
+| 操作 | 既定のキー | 動作 |
+|---|---|---|
+| `Convert` | space Henkan | 入力中: 変換 |
+| `Predict` | Tab Down | 入力中: 予測候補・補完候補を選ぶ |
+| `Commit` | Return Control+m | 確定（入力中はひらがなのまま） |
+| `Cancel` | Escape | 入力中: 入力を破棄、変換中: 入力に戻る |
+| `Backspace` | BackSpace Control+h | 入力中: 1 文字削除、変換中: 入力に戻る |
+| `Delete` | Delete | 入力中: カーソルの右を削除 |
+| `Left` / `Right` | Left Control+b / Right Control+f | 入力中: カーソル移動、変換中: 入力に戻る（← と → は、`PrevSegment` と `NextSegment` が先に働く） |
+| `Home` / `End` | Home Control+a / End Control+e | 入力中: 先頭 / 末尾へ |
+| `NextCandidate` | space Henkan Tab Down | 変換中: 次の候補 |
+| `PrevCandidate` | Shift+space Shift+Henkan Shift+Tab Up | 変換中: 前の候補 |
+| `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |
+| `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節）。← と → を候補の移動などに割り当てていれば、そちらが先に働く |
+| `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
+| `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
+| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
+| `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
+| `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
+| `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
+| `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列を再変換 |
+| `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |
+| `Furigana` | Control+Shift+f | 変換中: 選んでいる候補にふりがなを付ける |
+| `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す |
+| `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
+| `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |
+
+Shift を付けたキーに何も割り当てていなければ、Shift なしのキーと同じ動作をします（Shift+Return でも確定）。補完候補を選んでいるときは、変換中と同じ `NextCandidate`、`PrevCandidate`、`Commit`、`Cancel` を使います。Windows のオン/オフのキーは、修飾キーを付けずに書くと修飾キーの状態にかかわらず反応します。ほかに `Hiragana_Katakana`、`Eisu_toggle`、`F1`〜`F24` も使えます。

@@ -72,6 +72,7 @@ cp "$src/build/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
 cp "$src/.cache/vulkan/licenses/"*.txt "$stage/licenses/"
 cp "$src/packaging/windows/MODEL-LICENSE.txt" "$stage/licenses/zenz-model-LICENSE.txt"
 cp "$src/README.md" "$src/windows/aster.ico" "$stage/"
+cp -r "$src/docs" "$stage/"
 
 iscc=$(command -v iscc || true)
 if [ -z "$iscc" ]; then

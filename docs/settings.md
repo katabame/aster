@@ -1,0 +1,225 @@
+# 設定
+
+[← README に戻る](../README.md)
+
+- [設定のしかた](#設定のしかた)
+- [既定で無効の機能](#既定で無効の機能)
+- すべての設定: [変換](#変換)、[候補](#候補)、[入力](#入力)、[文字の書き方](#文字の書き方)、[学習と辞書](#学習と辞書)、[候補ウィンドウの色](#候補ウィンドウの色windows)、[そのほか](#そのほか)
+- [アプリごとの設定](#アプリごとの設定)
+- [モデルと辞書の取得](#モデルと辞書の取得)
+- [Discord への表示](#discord-への表示)
+- [更新の確認](#更新の確認)
+
+## 設定のしかた
+
+| | 設定画面 | ファイル |
+|---|---|---|
+| Linux | `fcitx5-configtool` と「Aster の設定」（`aster-settings`） | `~/.config/fcitx5/conf/aster.conf` |
+| Windows | 「Aster の設定」 | `%APPDATA%\Aster\config.ini` |
+
+**Linux** では、このページの設定は `fcitx5-configtool` で変えます。アプリの一覧の「Aster の設定」（パッケージ `fcitx5-aster-settings`）では、ユーザー辞書の編集と取り込み、学習した候補の検索と削除、候補に出さない語、表記の好み、モデルと辞書の取得、バックアップができます。
+
+**Windows** では、スタートメニューの「Aster の設定」か、タスクバーの「あ」の右クリックメニューの「設定...」で開きます。ユーザー辞書の編集と取り込み、学習した候補の検索と削除、バックアップもここでできます。変更は、入力欄に次に移ったときから使われます。
+
+`config.ini` は直接書き換えることもできます（UTF-8。設定画面は、コメントや知らない項目をそのまま残します）。
+
+```ini
+[Aster]
+Profile=山田/エンジニア
+NumCandidates=8
+EnableEmoji=false
+```
+
+## 既定で無効の機能
+
+好みや環境によって合わないことがあるので、最初は無効にしています。
+
+| 機能 | 設定 |
+|---|---|
+| [ライブ変換](input.md#ライブ変換): 入力しながら変換する | `LiveConversion` |
+| [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
+| [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
+| [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
+| 日本語と英数字の間に空白を入れる | `SpaceAroundAlnum` |
+| 数字と英字の幅をそろえる | `AlnumWidth` |
+| ！？〜 を半角で入力する | `HalfWidthSymbols` |
+| [GPU で変換する](#gpu) | `UseGpu` |
+| [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
+| [ほかの端末との共有](dictionary.md#ほかの端末との共有) | `SyncFolder` |
+| [Discord への表示](#discord-への表示) | `DiscordPresence` |
+
+## 変換
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `UseContext` | 有効 | カーソルの前（と後ろ）の文章を変換に使う |
+| `Profile` | 空 | 変換の参考にするプロフィール（例: `山田/エンジニア`） |
+| `AppProfiles` | 空 | アプリごとのプロフィール（例: `Code.exe, foot = 山田/エンジニア; thunderbird = 山田/営業`）。書いていないアプリでは `Profile` を使う |
+| `LiveConversion` | 無効 | [ライブ変換](input.md#ライブ変換)を使う |
+| `EnablePrediction` | 有効 | 入力中に予測候補を出す |
+| `NumPredictions` | 4 | 予測候補の数 |
+| `PredictNext` | 無効 | 確定した後に、[続きの言葉](conversion.md#続きの予測)を出す |
+| `CheckHomophones` | 無効 | 同音の誤変換らしい語を、確定した後に[知らせる](conversion.md#誤変換の指摘) |
+| `NumCandidates` | 6 | モデルが出す候補の数 |
+| `BeamWidth` | 6 | 探索の幅（大きいほど遅い） |
+| `Threads` | 0 | 変換に使うスレッドの数（0 で自動） |
+| `UseGpu` | 無効 | モデルを [GPU](#gpu) で動かす |
+
+### GPU
+
+`UseGpu` を有効にすると、モデルを GPU で動かします。手元の Radeon 8060S では、変換 1 回の時間がおよそ 3 分の 1 になりました。
+
+| 環境 | 使える GPU |
+|---|---|
+| Windows | Vulkan で動くもの |
+| Fedora | AMD（ROCm。Fedora の llama.cpp を使う） |
+| Arch、Ubuntu | なし（CPU だけ） |
+
+GPU で読み込めないときや、正しく変換できないときは CPU で動きます。Windows では、どちらで動いているかを設定画面の「補助」に表示します。GPU を使っている間に変換サーバーが落ちたときは、次から CPU で動かします。もう一度試すには、いったん無効にして適用し、有効に戻します。
+
+## 候補
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `PageSize` | 9 | 1 ページの候補の数 |
+| `ShowMeanings` | 有効 | 選んでいる候補の意味を表示する |
+| `ShowMeaningList` | 有効 | 意味の分かる候補が 2 つ以上並んだとき、候補の横に短い意味を付ける（`ShowMeanings` が有効なときだけ） |
+| `EnableEmoji` | 有効 | 絵文字 |
+| `EnableSymbols` | 有効 | 記号と顔文字（ひだり → ←、にこにこ → (^^) など） |
+| `EnableSingleKanji` | 有効 | 単漢字と旧字体（あい → 藍、学校 → 學校） |
+| `EnableKanjiParts` | 有効 | [部品の名前で探した漢字](conversion.md#漢字を部品で探す)（さんずいあお → 清） |
+| `EnableDateTime` | 有効 | 日付と時刻（きょう → 2026/12/16、いま → 14:05、2026ねん → 令和8年 など） |
+| `EnableCalculator` | 有効 | 計算の結果（`12*3=` → 36）、数字の別の書き方（1234 → 1,234）、単位の換算 |
+| `EnablePostalCode` | 有効 | 郵便番号の住所（1000001 → 東京都千代田区千代田） |
+| `EnableTranslations` | 有効 | 英訳（りんご → apple） |
+| `EnableRomaji` | 有効 | ローマ字（とうきょう → Tokyo、TOKYO、Tōkyō） |
+| `FuriganaStyle` | `paren` | [ふりがな](conversion.md#ふりがな)を付けたとき、最初に出す形。`paren`、`html`、`aozora` |
+
+## 入力
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `RomajiTable` | 空 | [ローマ字表](input.md#ローマ字表)。空なら標準、`azik` なら AZIK、ほかはファイルのパス |
+| `KanaInput` | 無効 | JIS 配列の[かなで入力](input.md#かな入力)する |
+| `ThumbShift` | 無効 | [親指シフト](input.md#親指シフト)（NICOLA）で入力する |
+| `ThumbLeftKey` / `ThumbRightKey` | `Muhenkan` / `Henkan` | 左 / 右の親指キー |
+| `ThumbShiftTime` | 100 | 親指シフトで同時とみなす時間（ミリ秒） |
+| `ChordInput` | 無効 | ローマ字の[同時押し](input.md#同時押し入力)で入力する |
+| `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)を直した候補を出す（arigatuo → ありがとう） |
+| `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |
+| `CorrectEnglish` | 有効 | かなのまま打った英単語を、打ったつづりで出す（へっぉ → hello） |
+| `EnableEnglishCompletion` | 有効 | 英単語モードで英単語を補完する |
+| `EnableEmojiShortcodes` | 有効 | `:+1:` のような[絵文字コード](input.md#絵文字コード)を使う |
+
+キーの割り当ては [キー操作](keys.md#キーの割り当て) にあります。
+
+## 文字の書き方
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `Punctuation` | `、。` | 句読点。`、。`、`，．`、`，。`、`、．` のどれか |
+| `HalfWidthSymbols` | 無効 | ！？〜 を半角の ! ? ~ で入力する |
+| `FullWidthSpace` | 有効 | Space で全角の空白を入れる |
+| `AlnumWidth` | `keep` | 変換した数字と英字の幅。`keep`（変換結果のまま）、`half`（半角）、`full`（全角） |
+| `SpaceAroundAlnum` | 無効 | 日本語と英数字の間に半角の空白を入れる（第3回Linux入門 → 第 3 回 Linux 入門） |
+| `AutoCloseBrackets` | 無効 | [かっこを閉じる](#かっこを閉じる) |
+| `Notation` | 空 | 先に出す[表記](conversion.md#表記の好み)（例: `ください, できる, 子ども`） |
+
+- **`Punctuation`** は、入力中の表示、候補、確定する文字列で使います。学習とユーザー辞書には 、。 で記録するので、切り替えても学習は分かれません。顔文字と記号の候補はそのままです。
+- **`AlnumWidth`** を `full` にしても、英単語モードで打ったつづりは半角のままです。F9 と F10、「1234」の別の書き方のように幅を選んだ候補、記号と顔文字は変えません。ユーザー辞書の語にも効きます。
+- **`SpaceAroundAlnum`** が確定済みの文字との間に空白を入れるのは、アプリがカーソルの前の文字を教えるときだけです。
+- `AlnumWidth`、`SpaceAroundAlnum`、`AutoCloseBrackets` は、パスワード欄では働きません。学習とユーザー辞書には変える前の形で記録するので、切り替えても学習は分かれません。
+
+### かっこを閉じる
+
+`AutoCloseBrackets` を有効にすると、何も入力していないときに 「 を打つと「」を確定し、カーソルを間に置きます。『』（）【】なども同じです。
+
+- すぐ右に同じ閉じかっこがあるときに閉じかっこを打つと、それを飛び越えます。中の言葉と続けて `きょう」` と打って確定しても、閉じかっこは 1 つです（アプリがカーソルの右の文字を教えるときだけ）。
+- `(1+2)/4=` のような式は、`=` を打つと、確定した `()` を消して式全体を計算します。カーソルの前後の文字を教えないアプリでは、`()` の中に答えが入ります。
+
+## 学習と辞書
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `EnableLearning` | 有効 | 選んだ候補を[学習する](dictionary.md#学習のしくみ) |
+| `NoLearningApps` | 空 | 学習しないアプリ（例: `keepassxc, foot`）。学習した候補も表示しない |
+| `AppDictionaries` | 空 | 特定のアプリだけで使う[辞書](dictionary.md#用途別の辞書)（例: `Code.exe = programming; WINWORD.EXE = 医療, 法律`） |
+| `SyncFolder` | 空 | 学習とユーザー辞書をほかの端末と[共有する](dictionary.md#ほかの端末との共有)フォルダー（空なら共有しない） |
+
+## 候補ウィンドウの色（Windows）
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `ColorScheme` | `system` | 配色。`system`（Windows のアプリのモードに合わせる）、`light`、`dark` |
+| `ColorBackground` | 空 | 背景 |
+| `ColorText` | 空 | 文字 |
+| `ColorSelected` | 空 | 選んでいる候補の背景 |
+| `ColorSelectedText` | 空 | 選んでいる候補の文字 |
+| `ColorComment` | 空 | 番号と注釈 |
+| `ColorBorder` | 空 | 枠 |
+
+- 色は `#E4DAF6` のように書き、空なら配色の色を使います。設定画面の「表示」では、見本を見ながら選べます。
+- `ColorScheme` が `system` のときに `ColorBackground` を変えると、残りの色はその背景の明るさに合わせて決まります。
+- Windows のハイコントラストを使っている間は、Windows の色を使います。
+
+Linux では、候補ウィンドウの色は Fcitx5 のテーマで変えます。
+
+## そのほか
+
+| 設定 | 既定 | 内容 |
+|---|---|---|
+| `OffApps` | 空 | オフで始める[アプリ](#アプリごとの設定)。あとから手でオンにできる |
+| `CheckForUpdates` | 有効 | [新しいリリース](#更新の確認)を確認して通知する |
+| `DiscordPresence` | 無効 | [Discord](#discord-への表示) のプロフィールに、Aster を使っていることを表示する |
+| `DiscordAlways` | 無効 | 入力していないときも Discord に表示する |
+| `DiscordClientId` | 空 | 自分で作った Discord のアプリケーションの ID |
+| `ModelPath` | 空 | モデルのパス |
+| `DictionaryPath` | 空 | 単語辞書のパス |
+
+### データを探す場所
+
+`ModelPath` と `DictionaryPath` が空のとき、Linux では環境変数、`~/.local/share/aster/`、`/usr/local/share/aster/`、`/usr/share/aster/` の順に探します。
+
+| データ | ファイル | 環境変数 |
+|---|---|---|
+| モデル | `zenz-v3.2-small.gguf` | `$ASTER_MODEL` |
+| 単語辞書 | `dictionary.tsv` | `$ASTER_DICTIONARY` |
+| 意味 | `meanings.tsv` | `$ASTER_MEANINGS` |
+| 英単語 | `english.txt` | `$ASTER_ENGLISH` |
+
+Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
+
+## アプリごとの設定
+
+`OffApps` と `NoLearningApps`（と `AppProfiles` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
+
+- Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
+- Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。
+
+`OffApps` のアプリでは、入力欄に最初に移ったときだけオフになります。Linux では、Fcitx5 の入力メソッドの一覧で Aster より前にキーボードがあることが必要です。
+
+## モデルと辞書の取得
+
+Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（すべてで約 180 MB）。
+
+- 設定画面の「データ」には、モデル、単語辞書、英単語、意味のそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
+- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
+- モデルがないまま使い始めると、一度だけ通知で知らせます
+
+## Discord への表示
+
+設定の `DiscordPresence` を有効にすると（Windows は `%APPDATA%\Aster\config.ini` に `DiscordPresence=true`）、Aster で入力している間、Discord のプロフィールに「日本語を入力中」と、その日に確定した文字数と変換の回数（例: 今日 1,234 文字・56 回変換）が表示されます。最後に入力してから 5 分たつと消えます。
+
+- 入力した文字や読みは送りません。送るのは文字数と変換の回数だけです。パスワード欄での入力は数えません。
+- 数はその日のもので、日付が変わると 0 に戻ります。Fcitx5 や `aster-server` を再起動したときも 0 に戻ります。
+- 同じパソコンで動いている Discord のデスクトップアプリとだけやり取りします（Linux は `$XDG_RUNTIME_DIR/discord-ipc-0` など、Windows は `\\.\pipe\discord-ipc-0`）。Flatpak と Snap の Discord にも対応しています。
+- Aster の画像の右下に、使っている OS のロゴ（Windows、Arch、Fedora、Ubuntu）が小さく付きます。ほかのディストリビューション（派生版を含む）では付きません。送るのは OS の名前だけで、バージョンは送りません。
+- 表示には、このリポジトリを開く「GitHub」ボタンが付きます（Discord の仕様で、ボタンはほかの人からだけ見えます）。
+- 入力していないときも表示し続けるには、`DiscordAlways` も有効にします。5 分以上入力していない間は「待機中」と表示し、経過時間は表示を始めてからの時間になります。Windows では `aster-server` が動いている間（Aster を使ったアプリがある間）表示します。
+- 自分で作った Discord のアプリケーションを使う場合は、`DiscordClientId` にその Application ID を設定します。
+
+## 更新の確認
+
+Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/katabame/aster/releases/latest`）に最新のリリースを問い合わせ、新しい版があれば 1 度だけ通知します（Linux は Fcitx5 の通知、Windows はタスクバーの通知。クリックでリリースのページを開きます）。最初の確認は起動の 1 分後です。送るのは通常の HTTPS リクエスト（User-Agent は `Aster/<バージョン>`）だけで、入力した内容などは送りません。自動でインストールはしません。
+
+止めるには設定の `CheckForUpdates` を無効にします（Windows は `%APPDATA%\Aster\config.ini` に `CheckForUpdates=false`）。`aster-cli --check-update` で手動で確認できます。

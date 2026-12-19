@@ -50,7 +50,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/aster-settings.deskto
 
 %files
 %license LICENSE
-%doc README.md
+%doc README.md docs
 %{_bindir}/aster-cli
 %{_bindir}/aster-download-model
 %{_libdir}/fcitx5/aster.so

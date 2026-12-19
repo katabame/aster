@@ -58,6 +58,7 @@ Source: "{#SourceDir}\aster-settings.exe"; DestDir: "{app}"; BeforeInstall: Move
 Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; BeforeInstall: MoveAside; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [InstallDelete]
 ; The model of 0.12 and before.
