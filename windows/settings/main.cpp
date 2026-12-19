@@ -964,6 +964,7 @@ private:
         const std::string query = trimmed(windowText(item(kIdSearch)));
         if (query.empty()) {
             found_.clear();
+            SendMessageW(item(kIdFound), LVM_DELETEALLITEMS, 0, 0);
             showPage(page_);
             return;
         }

@@ -216,6 +216,37 @@ void tellLeftOfCaret(ITfThreadMgr *threadMgr, TfClientId clientId, HWND edit) {
     std::cout << std::endl;
 }
 
+// Why no key may arrive: what has the focus, and whether the text service is
+// in this process.
+void tellFocus(const char *when, ITfThreadMgr *threadMgr, ITfKeystrokeMgr *keystrokes, HWND window,
+               HWND edit) {
+    const HWND front = GetForegroundWindow();
+    wchar_t name[128] = {}, title[128] = {};
+    GetClassNameW(front, name, 128);
+    GetWindowTextW(front, title, 128);
+    ITfDocumentMgr *document = nullptr;
+    ITfContext *context = nullptr;
+    if (SUCCEEDED(threadMgr->GetFocus(&document)) && document) {
+        document->GetTop(&context);
+    }
+    BOOL threadFocus = FALSE;
+    threadMgr->IsThreadFocus(&threadFocus);
+    CLSID sink{};
+    const HRESULT foreground = keystrokes->GetForeground(&sink);
+    std::cout << "     " << when << ": in front " << (front == window) << " ('" << narrow(name)
+              << "' '" << narrow(title) << "'), focus " << (GetFocus() == edit) << ", TSF focus "
+              << threadFocus << ", document " << (document != nullptr) << ", context "
+              << (context != nullptr) << ", keys to Aster "
+              << (foreground == S_OK && IsEqualCLSID(sink, kClsid)) << ", DLL loaded "
+              << (GetModuleHandleW(L"aster.dll") != nullptr) << std::endl;
+    if (context) {
+        context->Release();
+    }
+    if (document) {
+        document->Release();
+    }
+}
+
 using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
 
 } // namespace
@@ -342,6 +373,20 @@ int main() {
         return 2;
     }
     std::cout << "Aster is active\n";
+    tellFocus("active", threadMgr, keystrokes, window, edit);
+    if (GetForegroundWindow() != window) {
+        // Windows lets a program come to the front only after some input.
+        INPUT alt[2] = {};
+        alt[0].type = alt[1].type = INPUT_KEYBOARD;
+        alt[0].ki.wVk = alt[1].ki.wVk = VK_MENU;
+        alt[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, alt, sizeof(INPUT));
+        SetForegroundWindow(window);
+        SetFocus(nullptr);
+        SetFocus(edit);
+        pump(500);
+        tellFocus("brought to the front", threadMgr, keystrokes, window, edit);
+    }
 
     Typist typist(keystrokes);
 

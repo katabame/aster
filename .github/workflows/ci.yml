@@ -286,6 +286,27 @@ jobs:
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 
+      # What may have been in the way of the window.
+      - name: Take a picture of the screen
+        if: failure()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($size.Location, [System.Drawing.Point]::Empty, $size.Size)
+          New-Item -ItemType Directory -Force screen | Out-Null
+          $picture.Save("$PWD\screen\screen.png")
+
+      - name: Upload the picture of the screen
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screen${{ matrix.suffix }}
+          path: screen
+          if-no-files-found: ignore
+
       # Works the settings window and checks what it writes.
       - name: Test the settings window
         if: ${{ !cancelled() }}
@@ -318,4 +339,6 @@ jobs:
 
       - name: Show logs
         if: always()
-        run: cat "$LOCALAPPDATA"/Aster/*.log 2>/dev/null || true
+        run: |
+          ls -la "$LOCALAPPDATA/Aster" || true
+          cat "$LOCALAPPDATA"/Aster/*.log 2>/dev/null || true
