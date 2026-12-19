@@ -36,6 +36,12 @@ enum class RequestKind {
                 // and for each kana 1 if it is to stay as it is: the only
                 // candidate is that with a word in other kanji (none: it is
                 // right; servers before 0.17.0 answer both as above)
+    Suggest,    // `kana` has the reading and the text of two commits, one after
+                // the other, with U+EE01 between the four: the only candidate is
+                // the word they make, if it is worth registering and was
+                // written often enough, and `learned` its reading. It neither
+                // supersedes a request nor is superseded (servers before 0.18.0
+                // answer as above)
 };
 
 struct ConversionRequest {

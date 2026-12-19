@@ -397,6 +397,14 @@ bool Session::dispatchKey(const Key &key) {
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
     if (nextSelected_ < 0 && !silent) {
         if (state == KeyState::Idle && wantsAfterCommit(key)) {
+            if (action == KeyAction::AddWord && suggested_) {
+                const Learned word = std::move(*suggested_);
+                dismissAfterCommit();
+                newWord_ = {word.text, word.text, word.reading};
+                saveWord(word.reading);
+                updateUI();
+                return true;
+            }
             if (action != KeyAction::FixCommit) {
                 undo_.reset();
                 added_.reset();
@@ -661,6 +669,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (reviewId_ != 0 && result.id == reviewId_) {
         onReview(result);
+        return true;
+    }
+    if (suggestId_ != 0 && result.id == suggestId_) {
+        onSuggestion(result);
         return true;
     }
     if (furiganaId_ != 0 && result.id == furiganaId_) {

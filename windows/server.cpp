@@ -256,6 +256,19 @@ private:
                 request.program = program;
                 recent.add(request);
                 const uint64_t serverId = nextId_++;
+                if (request.kind == RequestKind::Suggest) { // (beside the others)
+                    {
+                        std::lock_guard lock(mutex_);
+                        if (suggestRoutes_.size() > 64) {
+                            suggestRoutes_.erase(suggestRoutes_.begin());
+                        }
+                        suggestRoutes_[serverId] = {client, request.id, request.kind, request.kana,
+                                                    request.length};
+                    }
+                    request.id = serverId;
+                    backend_.submit(std::move(request));
+                    break;
+                }
                 std::map<uint64_t, Route> dropped;
                 {
                     // The routes and the backend change together: between two
@@ -357,13 +370,14 @@ private:
         std::shared_ptr<Client> client;
         {
             std::lock_guard lock(mutex_);
-            const auto it = routes_.find(result.id);
-            if (it == routes_.end()) {
+            auto &routes = result.kind == RequestKind::Suggest ? suggestRoutes_ : routes_;
+            const auto it = routes.find(result.id);
+            if (it == routes.end()) {
                 return;
             }
             client = it->second.client.lock();
             result.id = it->second.clientId;
-            routes_.erase(it);
+            routes.erase(it);
         }
         if (client) {
             protocol::Message message;
@@ -380,6 +394,7 @@ private:
     std::mutex mutex_;
     std::vector<std::shared_ptr<Client>> clients_;
     std::map<uint64_t, Route> routes_;
+    std::map<uint64_t, Route> suggestRoutes_; // of RequestKind::Suggest: none supersedes another
     discord::Presence presence_{update::currentVersion()};
     LocalBackend backend_; // last: its worker calls deliver()
 };

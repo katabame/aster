@@ -172,6 +172,9 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> checkHomophones{
         this, "CheckHomophones", "Tell when a word just committed may be in the wrong kanji",
         false};
+    fcitx::Option<bool> suggestWords{
+        this, "SuggestWords",
+        "Offer to register words often written one after the other (山田, 花子 → 山田花子)", false};
     fcitx::Option<bool> enableRomaji{
         this, "EnableRomaji", "Offer the word in Roman letters (とうきょう → Tokyo)", true};
     fcitx::Option<bool> enableTranslations{

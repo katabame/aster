@@ -643,7 +643,7 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         fcitx::EventWatcherPhase::PostInputMethod, [this](fcitx::Event &event) {
             auto *ic = static_cast<fcitx::InputContextEvent &>(event).inputContext();
             state(ic)->host.told();
-            if (*config_.predictNext || *config_.checkHomophones) {
+            if (*config_.predictNext || *config_.checkHomophones || *config_.suggestWords) {
                 state(ic)->session.checkOffer();
             }
         });
@@ -896,6 +896,7 @@ void AsterEngine::applyConfig() {
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
     sessionConfig_.predictNext = *config_.predictNext;
     sessionConfig_.checkHomophones = *config_.checkHomophones;
+    sessionConfig_.suggestWords = *config_.suggestWords;
     sessionConfig_.enableRomaji = *config_.enableRomaji;
     sessionConfig_.furiganaStyle =
         parseFuriganaStyle(AsterFuriganaStyleToString(*config_.furiganaStyle));

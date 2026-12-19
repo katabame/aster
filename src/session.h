@@ -45,6 +45,7 @@ struct SessionConfig {
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
     bool predictNext = false;            // what may come next, after a commit
+    bool suggestWords = false;           // 山田, 花子 often: 登録しますか: 山田花子
     bool checkHomophones = false;        // 以外と簡単 → もしかして: 意外と簡単
     bool enableRomaji = true;            // とうきょう → Tokyo
     bool enableTranslations = true;      // りんご → apple
@@ -243,7 +244,7 @@ public:
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);
     // Whether something is offered after a commit (nothing is composed).
-    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_); }
+    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_); }
     // Takes it away, e.g. because the caret moved. True: there was something.
     bool dismissOffer();
     // The same, if the application tells that the caret is elsewhere by now.
@@ -427,6 +428,8 @@ private:
     void noteCommit(const std::string &shown);
     void startAfterCommit();
     void keepPiece();
+    void requestSuggestion();
+    void onSuggestion(const ConversionResult &result);
     void requestReview();
     void onNext(const ConversionResult &result);
     void onReview(const ConversionResult &result);
@@ -535,6 +538,8 @@ private:
         std::string text;    // the same, as it is stored
     };
     std::optional<Fix> fix_;
+    uint64_t suggestId_ = 0;         // request for a word worth registering
+    std::optional<Learned> suggested_; // which is this
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
     // A predicted or a selected word being added to the user's dictionary, once

@@ -47,7 +47,7 @@ std::string nameOf(const KeyBinding &key) {
 
 // Called before the text goes into the application.
 void Session::noteCommit(const std::string &shown) {
-    if (!config_.predictNext && !config_.checkHomophones) {
+    if (!config_.predictNext && !config_.checkHomophones && !config_.suggestWords) {
         return;
     }
     if (host_.sensitive()) {
@@ -73,6 +73,7 @@ void Session::startAfterCommit() {
         host_.learningPaused()) {
         return;
     }
+    requestSuggestion();
     if (config_.predictNext) {
         ConversionRequest request;
         request.id = newRequestId();
@@ -92,7 +93,7 @@ void Session::startAfterCommit() {
 
 // Keeps what was just committed, to look at it again with what follows.
 void Session::keepPiece() {
-    if (!config_.checkHomophones) {
+    if (!config_.checkHomophones && !config_.suggestWords) {
         return;
     }
     // (All of them: a short one alone, 」, may be there by chance. Of the text
@@ -124,6 +125,36 @@ void Session::keepPiece() {
     pieces_.push_back(std::move(piece));
     if (pieces_.size() > kPieces) {
         pieces_.erase(pieces_.begin());
+    }
+}
+
+// Has the last two commits counted: what is often written so may be a word.
+void Session::requestSuggestion() {
+    if (!config_.suggestWords || pieces_.size() < 2 || !canLearn()) {
+        return;
+    }
+    const Piece &first = pieces_[pieces_.size() - 2], &second = pieces_.back();
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Suggest;
+    request.kana = first.reading + kSegmentsSeparator + toU32(first.text) + kSegmentsSeparator +
+                   second.reading + kSegmentsSeparator + toU32(second.text);
+    request.length = request.kana.size();
+    suggestId_ = request.id;
+    submit(std::move(request));
+}
+
+void Session::onSuggestion(const ConversionResult &result) {
+    suggestId_ = 0;
+    if (result.kind != RequestKind::Suggest || result.candidates.empty() ||
+        result.learned.empty() || composing() || nextSelected_ >= 0 || !stillAfterCommit()) {
+        return;
+    }
+    std::vector<std::string> text = {result.candidates[0]};
+    removeBlocked(text, result.learned[0], false);
+    if (!text.empty()) {
+        suggested_ = {result.learned[0], text[0]};
+        updateUI();
     }
 }
 
@@ -204,8 +235,9 @@ void Session::onReview(const ConversionResult &result) {
 
 // Takes away what is offered. False: there was nothing to be seen.
 bool Session::dismissAfterCommit() {
-    const bool seen = !next_.empty() || fix_;
-    nextId_ = reviewId_ = 0;
+    const bool seen = !next_.empty() || fix_ || suggested_;
+    nextId_ = reviewId_ = suggestId_ = 0;
+    suggested_.reset();
     next_.clear();
     nextSelected_ = -1;
     fix_.reset();
@@ -233,7 +265,11 @@ bool Session::wantsAfterCommit(const Key &key) const {
         // (Asking the application what is in it changes nothing here.)
         return const_cast<Session *>(this)->stillAfterCommit();
     }
-    return fix_ && config_.keymap.lookup(key, KeyState::Idle) == KeyAction::FixCommit &&
+    const auto action = config_.keymap.lookup(key, KeyState::Idle);
+    if (suggested_ && action == KeyAction::AddWord) {
+        return true;
+    }
+    return fix_ && action == KeyAction::FixCommit &&
            host_.textBeforeCaret(toU32(fix_->shown).size()) == fix_->shown;
 }
 
@@ -259,6 +295,7 @@ bool Session::checkOffer() { return offering() && !stillAfterCommit() && dismiss
 // The first of the words that may come next is chosen.
 void Session::selectNext(int index) {
     fix_.reset();
+    suggested_.reset();
     nextSelected_ = index;
     composer_.clear();
     typed_.clear();
@@ -376,6 +413,12 @@ void Session::viewAfterCommit(SessionView &view) const {
             return;
         }
         view.aux = "Tab で続きを選択";
+    }
+    if (suggested_) {
+        const auto &keys = config_.keymap.keys(KeyAction::AddWord);
+        const std::string key = keys.empty() ? std::string() : nameOf(keys.front());
+        view.aux = "登録しますか: " + suggested_->text + (key.empty() ? "" : "（" + key + "）") +
+                   (view.aux.empty() ? "" : "  ") + view.aux;
     }
     if (fix_) {
         const auto &keys = config_.keymap.keys(KeyAction::FixCommit);

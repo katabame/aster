@@ -4,6 +4,7 @@
 #include "history.h"
 #include "request.h"
 #include "sync.h"
+#include "wordsuggest.h"
 #include "worker.h"
 
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -120,6 +122,9 @@ private:
     uint64_t latestId_ = 0;
     ConversionRequest latest_;
     RecentRequests recent_;
+    WordCounts counts_;       // of words that may be worth registering
+    uint64_t typed_ = 0;      // requests made because something was typed, and
+    std::map<uint64_t, uint64_t> suggesting_; // how many there were before a Suggest
     bool keepContexts_ = true;
 
     std::string syncFolder_;

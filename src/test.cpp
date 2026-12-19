@@ -17,6 +17,7 @@
 #include "keyshift.h"
 #include "latin.h"
 #include "lattice.h"
+#include "wordsuggest.h"
 #include "worker.h"
 #include "meanings.h"
 #include "protocol.h"
@@ -673,6 +674,140 @@ void furiganaTests() {
     host.committed.clear();
     session.processKey(Key::special(S::Return));
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
+}
+
+void suggestWordTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = config.enableRomaji = false;
+    config.suggestWords = true;
+    Key add = Key::character('D');
+    add.ctrl = add.shift = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        explicit Case(const aster::SessionConfig &config) : session(backend, host, config) {
+            host.tells = true;
+        }
+        void commit(const std::string &keys, const std::string &text) {
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Henkan));
+            auto result = resultFor(backend.submitted.back(), {text});
+            session.onResult(result);
+            session.processKey(Key::special(S::Return));
+        }
+        std::string asked() const {
+            return backend.submitted.empty() ||
+                           backend.submitted.back().kind != RequestKind::Suggest
+                       ? "no" : aster::toU8(backend.submitted.back().kana);
+        }
+        void offer() {
+            commit("yamada", "山田");
+            commit("hanakoha", "花子は");
+            auto result = resultFor(backend.submitted.back(), {"山田花子"}, {"やまだはなこ"});
+            session.onResult(result);
+        }
+    };
+    {
+        Case c(config);
+        c.commit("yamada", "山田");
+        expect("suggest-one", c.asked(), "no");
+        c.commit("hanakoha", "花子は");
+        const std::string at = aster::toU8(std::u32string(1, aster::kSegmentsSeparator));
+        expect("suggest-asked", c.asked(),
+               "やまだ" + at + "山田" + at + "はなこは" + at + "花子は");
+        auto none = resultFor(c.backend.submitted.back(), {});
+        c.session.onResult(none);
+        expect("suggest-none", c.host.view.aux, "");
+    }
+    {
+        Case c(config);
+        c.offer();
+        expect("suggest-shown", c.host.view.aux, "登録しますか: 山田花子（Ctrl+Shift+D）");
+        expect("suggest-wants", std::string(c.session.wantsKey(add) ? "y" : "n") +
+                                    (c.session.wantsKey(Key::special(S::Return)) ? "y" : "n"), "yn");
+        c.session.processKey(add);
+        expect("suggest-added", c.backend.added.empty() ? "" : c.backend.added.back().first + "=" +
+                                                                  c.backend.added.back().second,
+               "やまだはなこ=山田花子");
+        expect("suggest-gone", c.host.view.aux, "");
+        c.session.processKey(add);
+        expect("suggest-edit", c.host.edited, "やまだはなこ=山田花子");
+        expect("suggest-text", c.host.committed, "山田花子は");
+    }
+    {
+        // Another key takes it away, and then the key is for the last commit.
+        Case c(config);
+        c.offer();
+        typeKeys(c.session, "a");
+        expect("suggest-typed", c.host.view.aux.find("登録") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // It came after more was typed, or from an older server.
+        Case c(config);
+        c.commit("yamada", "山田");
+        c.commit("hanakoha", "花子は");
+        auto late = resultFor(c.backend.submitted.back(), {"山田花子"}, {"やまだはなこ"});
+        auto old = late;
+        old.kind = RequestKind::Conversion;
+        c.session.onResult(old);
+        expect("suggest-old-server", c.host.view.aux, "");
+        Case d(config);
+        d.commit("yamada", "山田");
+        d.commit("hanakoha", "花子は");
+        late = resultFor(d.backend.submitted.back(), {"山田花子"}, {"やまだはなこ"});
+        typeKeys(d.session, "a");
+        d.session.onResult(late);
+        expect("suggest-late", d.host.view.aux.find("登録") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        auto off = config;
+        off.suggestWords = false;
+        Case c(off);
+        c.commit("yamada", "山田");
+        c.commit("hanakoha", "花子は");
+        expect("suggest-off", c.asked(), "no");
+        auto unlearned = config;
+        unlearned.enableLearning = false;
+        Case d(unlearned);
+        d.commit("yamada", "山田");
+        d.commit("hanakoha", "花子は");
+        expect("suggest-no-learning", d.asked(), "no");
+    }
+    // The counts.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-counts";
+    fs::remove_all(dir);
+    const std::string path = aster::toU8Path(dir / "word-counts.tsv");
+    auto count = [](aster::WordCounts &counts, int64_t time) {
+        return counts.count("やまだはなこ", "山田花子", time) ? "y" : "n";
+    };
+    {
+        aster::WordCounts counts;
+        counts.setPath(path);
+        expect("counts", std::string(count(counts, 1)) + count(counts, 2), "nn");
+    }
+    aster::WordCounts counts;
+    counts.setPath(path);
+    expect("counts-kept", std::string(count(counts, 3)) + count(counts, 4), "yy");
+    counts.offered("やまだはなこ", "山田花子", 5);
+    counts.setPath(path);
+    expect("counts-offered", count(counts, 6), "n");
+    counts.clear();
+    expect("counts-cleared", fs::exists(dir / "word-counts.tsv") ? "there" : "", "");
+    std::string again;
+    for (const int64_t time : {7, 8, 9}) {
+        again += count(counts, time);
+    }
+    expect("counts-from-none", again, "nny");
+    for (int i = 0; i < 2100; ++i) {
+        counts.count("よみ" + std::to_string(i), "語", 10 + i);
+    }
+    expect("counts-oldest-gone", count(counts, 5000), "n");
+    fs::remove_all(dir);
 }
 
 void afterCommitTests() {
@@ -2736,6 +2871,64 @@ static void segmentTests() {
                    "べんきょう\t勉強\t1000\t6\t6\nます\tます\t100\t5\t5\n"
                    "よむ\t読む\t1000\t4\t4\nを\tを\t100\t3\t3\n";
         }
+        {
+            // Counted by the backend, beside the other requests.
+            std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+            std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+            std::mutex mutex;
+            std::condition_variable arrived;
+            std::map<uint64_t, aster::ConversionResult> results;
+            aster::LocalBackend backend(
+                [&](aster::ConversionResult r) {
+                    std::lock_guard lock(mutex);
+                    const uint64_t id = r.id;
+                    results[id] = std::move(r);
+                    arrived.notify_all();
+                },
+                [](const std::string &) {});
+            aster::ZenzOptions options;
+            options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+            backend.setOptions(options);
+            backend.setHistoryPath(aster::toU8Path(dir / "history.tsv"));
+            auto request = [](uint64_t id, aster::RequestKind kind, const std::u32string &kana) {
+                aster::ConversionRequest r;
+                r.id = id;
+                r.kind = kind;
+                r.kana = kana;
+                r.length = kana.size();
+                return r;
+            };
+            auto result = [&](uint64_t id) {
+                std::unique_lock lock(mutex);
+                if (!arrived.wait_for(lock, std::chrono::seconds(10),
+                                      [&] { return results.count(id) > 0; })) {
+                    return std::string("<timeout>");
+                }
+                const auto &r = results[id];
+                return r.candidates.empty() ? std::string("-") : r.candidates[0];
+            };
+            const std::u32string kana = U"がっこう\uEE01学校\uEE01べんきょうに\uEE01勉強に";
+            std::string told;
+            uint64_t id = 1;
+            for (int i = 0; i < 2; ++i) {
+                backend.submit(request(id, aster::RequestKind::Suggest, kana));
+                told += result(id++);
+            }
+            // More was typed at once: counted, but not offered yet.
+            backend.submit(request(id, aster::RequestKind::Suggest, kana));
+            backend.submit(request(id + 1, aster::RequestKind::Conversion, U"がっこう"));
+            expect("suggest-not-superseding", result(id + 1), "学校");
+            const bool seen = result(id) != "-"; // (which came first is not known)
+            id += 2;
+            for (int i = 0; i < 2; ++i) {
+                backend.submit(request(id, aster::RequestKind::Suggest, kana));
+                told += result(id++);
+            }
+            expect("suggest-backend", told, seen ? "----" : "--学校勉強-");
+            backend.clearHistory();
+            expect("suggest-backend-cleared",
+                   fs::exists(dir / "word-counts.tsv") ? "there" : "", "");
+        }
         { // (the files are in use until it ends)
         aster::Dictionary dictionary;
         aster::Connection connection;
@@ -2754,6 +2947,29 @@ static void segmentTests() {
             }
             return out;
         };
+        {
+            const aster::SegmentData data{&dictionary, &connection, &lattice, &user};
+            auto compound = [&](const char32_t *a, const char32_t *ar, const char32_t *b,
+                                const char32_t *br) {
+                const auto word = aster::compoundOf(a, ar, b, br, data);
+                return word ? aster::toU8(word->text) + "/" + aster::toU8(word->reading) : "none";
+            };
+            expect("compound", compound(U"学校", U"がっこう", U"勉強に", U"べんきょうに"),
+                   "学校勉強/がっこうべんきょう");
+            expect("compound-no-particle", compound(U"勉強", U"べんきょう", U"学校", U"がっこう"),
+                   "勉強学校/べんきょうがっこう");
+            expect("compound-particle-between",
+                   compound(U"学校に", U"がっこうに", U"勉強", U"べんきょう"), "none");
+            expect("compound-verb", compound(U"勉強", U"べんきょう", U"読む", U"よむ"), "none");
+            expect("compound-suru", compound(U"学校", U"がっこう", U"勉強し", U"べんきょうし"),
+                   "none");
+            expect("compound-one-character", compound(U"学校", U"がっこう", U"茶", U"ちゃ"), "none");
+            aster::UserDictionary known;
+            known.assign("がっこうべんきょう\t学校勉強\n");
+            expect("compound-known",
+                   aster::compoundOf(U"学校", U"がっこう", U"勉強", U"べんきょう",
+                                     {&dictionary, &connection, &lattice, &known}) ? "y" : "n", "n");
+        }
         expect("segments-particle", cut("学校に行く", "がっこうにいく"), "学校に/がっこうに 行く/いく ");
         expect("segments-verb", cut("学校を読む行く", "がっこうをよむいく"),
                "学校を/がっこうを 読む行く/よむいく ");
@@ -5871,6 +6087,7 @@ int main() {
     romajiCandidateTests();
     furiganaTests();
     afterCommitTests();
+    suggestWordTests();
     kanjiPartsTests();
     alnumTests();
     bracketTests();

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -108,6 +109,7 @@ public:
 
 private:
     void run();
+    void suggest(const ConversionRequest &request, const UserDictionary *user);
     bool ensureModel(); // worker thread only
 
     ResultCallback onResult_;
@@ -118,6 +120,7 @@ private:
     bool stop_ = false;
     bool preloadRequested_ = false;
     std::optional<ConversionRequest> pending_;
+    std::deque<ConversionRequest> suggesting_; // RequestKind::Suggest: all of them
     ZenzOptions options_;
     uint64_t optionsGeneration_ = 0;
     std::shared_ptr<const UserDictionary> user_;

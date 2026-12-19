@@ -6,6 +6,7 @@
 #include "segments.h"
 #include "typo.h"
 #include "utf8.h"
+#include "wordsuggest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -110,8 +111,15 @@ void ConversionWorker::preload() {
 void ConversionWorker::submit(ConversionRequest request) {
     {
         std::lock_guard lock(mutex_);
-        latestId_ = request.id;
-        pending_ = std::move(request);
+        if (request.kind == RequestKind::Suggest) {
+            constexpr size_t kMaxWaiting = 16;
+            if (suggesting_.size() < kMaxWaiting) {
+                suggesting_.push_back(std::move(request));
+            }
+        } else {
+            latestId_ = request.id;
+            pending_ = std::move(request);
+        }
     }
     cv_.notify_all();
 }
@@ -189,17 +197,27 @@ void ConversionWorker::run() {
         std::shared_ptr<const UserDictionary> user;
         std::shared_ptr<const Notation> notation;
         bool doPreload = false;
+        std::deque<ConversionRequest> suggesting;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [this] { return stop_ || pending_ || preloadRequested_; });
+            cv_.wait(lock, [this] { 
+                return stop_ || pending_ || preloadRequested_ || !suggesting_.empty();
+            });
             if (stop_) {
                 return;
             }
             request.swap(pending_);
+            suggesting.swap(suggesting_);
             user = user_;
             notation = notation_;
             doPreload = preloadRequested_;
             preloadRequested_ = false;
+        }
+        if (!suggesting.empty()) { // (they take no time)
+            ensureModel();
+            for (const auto &item : suggesting) {
+                suggest(item, user.get());
+            }
         }
         if (!request) {
             if (doPreload) {
@@ -297,6 +315,31 @@ void ConversionWorker::run() {
             onResult_(std::move(result));
         }
     }
+}
+
+void ConversionWorker::suggest(const ConversionRequest &request, const UserDictionary *user) {
+    std::vector<std::u32string> parts(1);
+    for (const char32_t c : request.kana) {
+        if (c == kSegmentsSeparator) {
+            parts.emplace_back();
+        } else {
+            parts.back() += c;
+        }
+    }
+    ConversionResult result;
+    result.id = request.id;
+    result.kind = request.kind;
+    result.kana = request.kana;
+    result.length = request.length;
+    if (parts.size() == 4 && dictionary_) {
+        if (const auto word =
+                compoundOf(parts[1], parts[0], parts[3], parts[2],
+                           {dictionary_.get(), connection_.get(), lattice_.get(), user})) {
+            result.candidates.push_back(toU8(word->text));
+            result.learned.push_back(toU8(word->reading));
+        }
+    }
+    onResult_(std::move(result));
 }
 
 void ConversionWorker::preferUserWord(std::vector<ZenzCandidate> &ranked, const std::vector<LatticePath> &paths,

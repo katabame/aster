@@ -134,6 +134,7 @@ constexpr Field kFields[] = {
     {kView, Kind::Color, "ColorComment", L"番号と注釈", ""},
     {kView, Kind::Color, "ColorBorder", L"枠", ""},
 
+    {kWords, Kind::Check, "SuggestWords", L"続けて 3 回打った 2 語を、1 つの語として登録するか尋ねる", "false"},
     {kWords, Kind::Text, "AppDictionaries", L"特定のアプリだけで使う辞書（例: Code.exe = programming; WINWORD.EXE = 医療, 法律）", ""},
 
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
@@ -568,7 +569,7 @@ private:
 
         int y[kPageCount];
         std::fill(std::begin(y), std::end(y), kTop);
-        y[kWords] = kTop + 336; // (below the words)
+        y[kWords] = kTop + 312; // (below the words)
         int colors = 0;
         for (int i = 0; i < kFieldCount; ++i) {
             const Field &field = kFields[i];
@@ -738,14 +739,14 @@ private:
         // The user's words.
         HWND words = add(kWords, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                         kTop, kInner, 266, kIdWordList);
+                         kTop, kInner, 236, kIdWordList);
         addColumns(words, {{L"読み", 150}, {L"語", 180}, {L"品詞", 90}, {L"コメント", 135}});
-        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 276, 100, 28, kIdWordAdd);
-        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 276, 100, 28, kIdWordEdit);
-        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 276, 100, 28, kIdWordRemove);
-        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 276, 180,
+        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 246, 100, 28, kIdWordAdd);
+        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 246, 100, 28, kIdWordEdit);
+        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 246, 100, 28, kIdWordRemove);
+        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 246, 180,
             28, kIdWordImport);
-        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 312, kInner, 20, kIdWordStatus);
+        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 282, kInner, 20, kIdWordStatus);
         // Those for a purpose.
         add(kWords, L"BUTTON", L"用途別の辞書のフォルダーを開く", WS_TABSTOP, kLeft, y[kWords], 240,
             28, kIdOpenDictionaries);

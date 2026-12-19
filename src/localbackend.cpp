@@ -179,8 +179,15 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     }
     historyPath_ = path;
     history_.clear();
+    std::string counts;
     if (!path.empty()) {
         history_.load(path);
+        counts = toU8Path(pathFromUtf8(path).parent_path() / "word-counts.tsv");
+    }
+    counts_.setPath(counts);
+    std::error_code ec;
+    if (!path.empty() && std::filesystem::file_size(pathFromUtf8(path), ec) == 0 && !ec) {
+        counts_.clear(); // (all was cleared by hand)
     }
     historyDirectoryTime_ = {};
     sync_.reset();
@@ -300,7 +307,13 @@ void LocalBackend::submit(ConversionRequest request) {
     {
         std::lock_guard lock(mutex_);
         refreshUserDictionary(request.program);
+        if (request.kind == RequestKind::Suggest) {
+            suggesting_[request.id] = typed_;
+            worker_.submit(std::move(request));
+            return;
+        }
         takeHistoryChanges();
+        typed_ += request.kind != RequestKind::Next && request.kind != RequestKind::Review;
         latestId_ = request.id;
         latest_ = request;
         recent_.add(request);
@@ -375,6 +388,7 @@ void LocalBackend::clearHistory() {
             syncSoon();
         }
         history_.clear();
+        counts_.clear();
         if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }
@@ -417,6 +431,21 @@ void LocalBackend::deliver(ConversionResult result) {
     {
         std::lock_guard lock(mutex_);
         bool latest = result.id == latestId_;
+        if (result.kind == RequestKind::Suggest) {
+            latest = false;
+            const auto asked = suggesting_.find(result.id);
+            if (!result.candidates.empty()) {
+                const std::string &reading = result.learned[0], &text = result.candidates[0];
+                if (counts_.count(reading, text, nowSeconds()) && asked != suggesting_.end() &&
+                    asked->second == typed_) { // (else it would not be seen: the next time)
+                    counts_.offered(reading, text, nowSeconds());
+                } else {
+                    result.candidates.clear();
+                    result.learned.clear();
+                }
+            }
+            suggesting_.erase(result.id);
+        }
         if (result.kind == RequestKind::Reading) {
             // A text chosen before: its reading is known.
             if (result.id == latestId_ && latest_.useHistory) {
