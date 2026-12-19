@@ -87,6 +87,7 @@ private:
         std::string text;   // commit, erase
         std::string right;  // commit: goes right of the caret
         SessionView view;  // update
+        bool notice = false; // `view` is one
     };
     enum class Toggle { None, Toggle, Open, Close };
 
@@ -195,6 +196,7 @@ private:
 
     std::vector<Op> ops_;
     SessionView shownView_;
+    bool noticeShown_ = false; // shownView_ is a notice, which kNoticeTimer takes away
     std::optional<std::string> leftContext_;
     std::string rightContext_; // the text right of the caret
     std::string selectedText_; // as read last

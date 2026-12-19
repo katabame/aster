@@ -627,7 +627,9 @@ int main() {
         clear(edit);
         katakana("kiritannpo");
         check("next: before", edit, L"キリタンポ", 5000);
-        const bool shown = offered(true, 30000), chose = typist.key(VK_TAB);
+        const bool shown = offered(true, 30000);
+        pump(2600); // (what tells of the word added above goes; this stays)
+        const bool kept = offered(true, 0), chose = typist.key(VK_TAB);
         typist.key(VK_RETURN);
         check("next: chosen", edit, L"キリタンポナベ", 5000);
         clear(edit);
@@ -635,8 +637,8 @@ int main() {
         const bool again = offered(true, 30000);
         SendMessageW(edit, EM_SETSEL, 0, 0);
         const bool stays = offered(false, 3000), took = typist.key(VK_TAB);
-        if (!shown || !chose || !again || stays || took) {
-            std::cerr << "FAIL next: shown " << shown << ", chosen " << chose << ", again " << again
+        if (!shown || !kept || !chose || !again || stays || took) {
+            std::cerr << "FAIL next: shown " << shown << ", kept " << kept << ", chosen " << chose << ", again " << again
                       << ", after the caret moved: shown " << stays << ", Tab taken " << took
                       << "\n";
             ++failures;

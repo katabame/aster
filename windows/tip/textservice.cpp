@@ -124,6 +124,7 @@ public:
     std::optional<std::string> profile() const override { return service_->appProfile_; }
     void notify(const std::string &text) override {
         Op op;
+        op.notice = true;
         op.view.aux = text; // without a composition: next to the caret, for a while
         service_->ops_.push_back(std::move(op));
         if (service_->messageWindow_) {
@@ -666,7 +667,8 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
     }
     if (message == WM_TIMER && wParam == kNoticeTimer) {
         KillTimer(hwnd, kNoticeTimer);
-        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+        auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self && self->noticeShown_) { // (not what was shown after it)
             self->hideNotice();
             if (self->session_ && self->session_->dismissOffer()) { // hidden with it
                 self->requestEdit();
@@ -1197,6 +1199,7 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
         } else {
             showComposition(ec, context, op.view);
             shownView_ = op.view;
+            noticeShown_ = op.notice;
         }
     }
     readSurroundings(ec, context);
