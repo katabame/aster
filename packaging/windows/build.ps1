@@ -30,10 +30,14 @@ if ($Arch -eq 'x64') {
     $library = "$(Resolve-Path $BuildDir)\vulkan-1.lib"
     lib /nologo /machine:x64 "/def:$PSScriptRoot\vulkan-1.def" "/out:$library"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    # (Keeps the compiled shaders, as ccache does the objects.)
+    cl /nologo /std:c++20 /O2 /EHsc /W4 "$PSScriptRoot\glslc-cached.cpp" "/Fo$(Resolve-Path $BuildDir)\" `
+        "/Fe$vulkan\bin\glslc-cached.exe" /link bcrypt.lib
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $vulkan = $vulkan.Replace('\', '/')
     $options += '-DASTER_VULKAN=ON', "-DVulkan_INCLUDE_DIR=$vulkan/include",
         "-DVulkan_LIBRARY=$($library.Replace('\', '/'))",
-        "-DVulkan_GLSLC_EXECUTABLE=$vulkan/bin/glslc.exe", "-DSPIRV-Headers_DIR=$vulkan/cmake"
+        "-DVulkan_GLSLC_EXECUTABLE=$vulkan/bin/glslc-cached.exe", "-DSPIRV-Headers_DIR=$vulkan/cmake"
 }
 if ($Version) { $options += "-DASTER_VERSION=$Version" }
 $ccache = Get-Command ccache -ErrorAction SilentlyContinue

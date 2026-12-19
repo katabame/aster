@@ -210,6 +210,13 @@ jobs:
           path: ${{ github.workspace }}/.cache/vulkan
           key: vulkan-windows-${{ hashFiles('packaging/windows/get-vulkan.sh') }}
 
+      - name: Cache compiled shaders
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.cache/vulkan-shaders
+          key: vulkan-shaders-${{ hashFiles('CMakeLists.txt', 'packaging/windows/get-vulkan.sh', 'packaging/windows/glslc-cached.cpp') }}
+          restore-keys: vulkan-shaders-
+
       - name: Get the Vulkan headers and shader compiler
         run: bash packaging/windows/get-vulkan.sh
 
