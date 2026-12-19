@@ -1,0 +1,7 @@
+; The functions llama.cpp links to (it looks up the others at run time).
+; build.ps1 makes an import library of it, so no Vulkan SDK is needed.
+LIBRARY vulkan-1.dll
+EXPORTS
+    vkCmdCopyBuffer
+    vkGetInstanceProcAddr
+    vkGetPhysicalDeviceFeatures2

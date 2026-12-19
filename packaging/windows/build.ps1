@@ -3,6 +3,8 @@
 #   build.ps1 -Arch x64 -BuildDir build      everything, with llama.cpp
 #   build.ps1 -Arch x86 -BuildDir build32    only the text service
 #
+# The first needs what get-vulkan.sh fetches (run it before).
+#
 # CI and build-installer.sh both build with it, with the same directories:
 # what ccache kept of one is then good for the other (it goes by the command
 # line, paths included). Without ccache it builds all the same.
@@ -20,6 +22,19 @@ Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-ar
 
 $options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
 $options += if ($Arch -eq 'x64') { '-DASTER_BUNDLED_LLAMA=ON' } else { '-DASTER_TIP_ONLY=ON' }
+if ($Arch -eq 'x64') {
+    # llama.cpp with Vulkan, without the Vulkan SDK.
+    $vulkan = "$PWD\.cache\vulkan"
+    if (-not (Test-Path "$vulkan\stamp")) { throw 'Run packaging/windows/get-vulkan.sh first.' }
+    New-Item -ItemType Directory -Force $BuildDir | Out-Null
+    $library = "$(Resolve-Path $BuildDir)\vulkan-1.lib"
+    lib /nologo /machine:x64 "/def:$PSScriptRoot\vulkan-1.def" "/out:$library"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $vulkan = $vulkan.Replace('\', '/')
+    $options += '-DASTER_VULKAN=ON', "-DVulkan_INCLUDE_DIR=$vulkan/include",
+        "-DVulkan_LIBRARY=$($library.Replace('\', '/'))",
+        "-DVulkan_GLSLC_EXECUTABLE=$vulkan/bin/glslc.exe", "-DSPIRV-Headers_DIR=$vulkan/cmake"
+}
 if ($Version) { $options += "-DASTER_VERSION=$Version" }
 $ccache = Get-Command ccache -ErrorAction SilentlyContinue
 if ($ccache) {

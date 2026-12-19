@@ -154,7 +154,7 @@ jobs:
   windows:
     name: Build and test (Windows)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # (the shaders take long)
     defaults:
       run:
         shell: bash
@@ -203,6 +203,15 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-windows-${{ github.sha }}
           restore-keys: ccache-windows-
+
+      - name: Cache the Vulkan headers and shader compiler
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.cache/vulkan
+          key: vulkan-windows-${{ hashFiles('packaging/windows/get-vulkan.sh') }}
+
+      - name: Get the Vulkan headers and shader compiler
+        run: bash packaging/windows/get-vulkan.sh
 
       # (release.yml builds the same way, from the cache saved here.)
       - name: Build (64-bit)

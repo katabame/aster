@@ -39,6 +39,8 @@ if ! echo "$model_sha256  $model" | sha256sum -c --status 2>/dev/null; then
 fi
 echo "$model_sha256  $model" | sha256sum -c
 
+bash "$src/packaging/windows/get-vulkan.sh"
+
 echo "Building (64-bit)..."
 build=$(cygpath -w "$src/packaging/windows/build.ps1")
 pwsh -NoProfile -File "$build" -Arch x64 -BuildDir build -Version "$version"
@@ -67,6 +69,7 @@ cp "$src/build/aster.dll" "$src/build/aster-server.exe" "$src/build/aster-settin
 cp "$src/build32/aster.dll" "$stage/x86/"
 cp "$src/LICENSE" "$stage/licenses/Aster-LICENSE.txt"
 cp "$src/build/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
+cp "$src/.cache/vulkan/licenses/"*.txt "$stage/licenses/"
 cp "$src/packaging/windows/MODEL-LICENSE.txt" "$stage/licenses/zenz-model-LICENSE.txt"
 cp "$src/README.md" "$src/windows/aster.ico" "$stage/"
 
