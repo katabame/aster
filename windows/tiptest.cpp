@@ -466,6 +466,49 @@ int main() {
         }
     }
 
+    // Letters typed with Aster off become kana in the same way.
+    {
+        SetWindowTextW(edit, L"前にkyouhaした");
+        SendMessageW(edit, EM_SETSEL, 2, 8);
+        pump(50);
+        const bool took = typist.key(VK_CONVERT);
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("reconvert: letters", edit, L"前にキョウハした");
+        // What is selected goes to the user dictionary, and stays.
+        SetWindowTextW(edit, L"前に嘔吐嘔吐した");
+        SendMessageW(edit, EM_SETSEL, 2, 6);
+        pump(50);
+        const bool add = typist.control('D', true);
+        bool added = false;
+        for (int i = 0; i < 100 && !added; ++i) {
+            pump(100);
+            std::ifstream in(words, std::ios::binary);
+            const std::string all((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            added = all.find("おうとおうと\t嘔吐嘔吐") != std::string::npos;
+        }
+        check("add selected word", edit, L"前に嘔吐嘔吐した", 1000);
+        // Looking at a text again takes the keys, and Escape ends it. (There
+        // may be no dictionary here to find anything with.)
+        pump(500);
+        const bool looked = typist.control('H', true);
+        typist.key(VK_ESCAPE);
+        pump(3000);
+        check("proofread: escape", edit, L"前に嘔吐嘔吐した", 1000);
+        SendMessageW(edit, EM_SETSEL, 0, 0);
+        pump(50);
+        const bool without = typist.control('H', true);
+        if (!took || !add || !added || !looked || without) {
+            std::cerr << "FAIL selection: letters " << took << ", add " << add << ", added "
+                      << added << ", proofread " << looked << ", with nothing selected "
+                      << without << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   selection\n";
+        }
+    }
+
     // Learning stopped (what the menu does, seen by every application):
     // nothing reaches the history.
     {

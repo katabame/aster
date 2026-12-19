@@ -643,9 +643,7 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         fcitx::EventWatcherPhase::PostInputMethod, [this](fcitx::Event &event) {
             auto *ic = static_cast<fcitx::InputContextEvent &>(event).inputContext();
             state(ic)->host.told();
-            if (*config_.predictNext || *config_.checkHomophones || *config_.suggestWords) {
-                state(ic)->session.checkOffer();
-            }
+            state(ic)->session.checkOffer();
         });
     reloadConfig();
 

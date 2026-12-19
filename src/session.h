@@ -244,7 +244,7 @@ public:
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);
     // Whether something is offered after a commit (nothing is composed).
-    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_); }
+    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_ || proof_); }
     // Takes it away, e.g. because the caret moved. True: there was something.
     bool dismissOffer();
     // The same, if the application tells that the caret is elsewhere by now.
@@ -442,6 +442,18 @@ private:
     bool fixCommit();
     void viewAfterCommit(SessionView &view) const;
 
+    // Looking at a selected text (proofread.cpp).
+    enum class ProofKey { Change, Keep, Other, Stop, Nothing };
+    std::string selectedText();
+    bool startProofreading();
+    void proofreadNext();
+    void onProofread(const ConversionResult &result);
+    bool finishProofreading();
+    void chooseWord(bool instead);
+    std::optional<ProofKey> proofKey(const Key &key) const;
+    void handleProofKey(ProofKey key);
+    void viewProof(SessionView &view) const;
+
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
     bool undoCommit();
@@ -540,6 +552,24 @@ private:
     std::optional<Fix> fix_;
     uint64_t suggestId_ = 0;         // request for a word worth registering
     std::optional<Learned> suggested_; // which is this
+    struct Proof {
+        struct Word {
+            size_t begin = 0; // in the text
+            size_t length = 0;
+            std::u32string instead;
+            bool take = false;
+        };
+        std::string shown;    // what is selected
+        std::u32string text;  // the same
+        std::vector<std::pair<size_t, size_t>> sentences;
+        size_t next = 0;      // of them, being looked at
+        ZenzCondition before; // what is left of the text
+        std::vector<Word> words; // likely in the wrong kanji
+        size_t at = 0;        // the one asked about
+        bool keep = false;    // it is to stay (as far as chosen)
+    };
+    std::optional<Proof> proof_; // a selected text being looked at
+    uint64_t proofId_ = 0;       // request for a sentence of it
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
     // A predicted or a selected word being added to the user's dictionary, once

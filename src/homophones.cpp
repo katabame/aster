@@ -1,5 +1,6 @@
 #include "homophones.h"
 
+#include "dictionary.h"
 #include "furigana.h"
 #include "utf8.h"
 
@@ -32,16 +33,20 @@ bool sameWord(std::u32string_view a, std::u32string_view b) {
     return within(x, y) || within(y, x);
 }
 
-} // namespace
+// A part of two conversions of a reading, between places where words of both
+// begin and end.
+struct Part {
+    std::u32string_view mine, theirs, reading;
+    size_t mineBegin = 0; // in the text
+    size_t begin = 0, end = 0; // in the reading
+    bool comparable = false; // of plain words of the dictionary, two at most
+};
 
-std::string withHomophonesOf(std::u32string_view text, std::u32string_view other,
-                             std::u32string_view reading, const SegmentData &data,
-                             std::u32string_view kept) {
+// Words need not begin and end alike (以外|と, 意外と): the shortest parts that do.
+std::vector<Part> partsOf(std::u32string_view text, std::u32string_view other,
+                          std::u32string_view reading, const SegmentData &data) {
     const auto mine = alignWords(text, reading, data), theirs = alignWords(other, reading, data);
-    std::u32string out;
-    bool found = false;
-    // Words need not begin and end alike (以外|と, 意外と): compared are the
-    // shortest pieces that do, of two words at most.
+    std::vector<Part> parts;
     constexpr size_t kMaxWords = 2;
     auto isPlain = [](const AlignedWord &w) { return w.known && !w.user; };
     for (size_t i = 0, j = 0; i < mine.size();) {
@@ -59,26 +64,75 @@ std::string withHomophonesOf(std::u32string_view text, std::u32string_view other
                 break;
             }
         }
-        const size_t begin = mine[firstMine].begin;
-        const auto part =
-            text.substr(mine[firstMine].textBegin, mine[i - 1].textEnd - mine[firstMine].textBegin);
-        if (j > firstTheirs && theirs[j - 1].end == end && theirs[firstTheirs].begin == begin &&
+        Part part;
+        part.mineBegin = mine[firstMine].textBegin;
+        part.mine = text.substr(part.mineBegin, mine[i - 1].textEnd - part.mineBegin);
+        part.begin = mine[firstMine].begin;
+        part.end = end;
+        part.reading = reading.substr(part.begin, end - part.begin);
+        if (j > firstTheirs && theirs[j - 1].end == end && theirs[firstTheirs].begin == part.begin &&
             i - firstMine <= kMaxWords && j - firstTheirs <= kMaxWords &&
             std::all_of(mine.begin() + firstMine, mine.begin() + i, isPlain) &&
-            std::all_of(theirs.begin() + firstTheirs, theirs.begin() + j, isPlain) &&
-            (kept.empty() ||
-             kept.substr(begin, end - begin).find(U'1') == std::u32string_view::npos)) {
-            const auto instead = other.substr(theirs[firstTheirs].textBegin,
-                                              theirs[j - 1].textEnd - theirs[firstTheirs].textBegin);
-            if (hasKanji(part) && hasKanji(instead) && !sameWord(part, instead)) {
-                out += instead;
-                found = true;
-                continue;
-            }
+            std::all_of(theirs.begin() + firstTheirs, theirs.begin() + j, isPlain)) {
+            part.theirs = other.substr(theirs[firstTheirs].textBegin,
+                                       theirs[j - 1].textEnd - theirs[firstTheirs].textBegin);
+            part.comparable = hasKanji(part.mine) && hasKanji(part.theirs) &&
+                              !sameWord(part.mine, part.theirs);
         }
-        out += part;
+        parts.push_back(part);
+    }
+    return parts;
+}
+
+} // namespace
+
+std::string withHomophonesOf(std::u32string_view text, std::u32string_view other,
+                             std::u32string_view reading, const SegmentData &data,
+                             std::u32string_view kept) {
+    std::u32string out;
+    bool found = false;
+    for (const auto &part : partsOf(text, other, reading, data)) {
+        const bool replaces =
+            part.comparable &&
+            (kept.empty() || kept.substr(part.begin, part.end - part.begin).find(U'1') ==
+                                 std::u32string_view::npos);
+        out += replaces ? part.theirs : part.mine;
+        found = found || replaces;
     }
     return found ? toU8(out) : std::string();
+}
+
+std::vector<Homophone> homophonesOf(std::u32string_view text, std::u32string_view other,
+                                    std::u32string_view reading, const SegmentData &data) {
+    // Rare words (精煉, 刳舟) are beyond the model: what it has there is a guess.
+    constexpr int kCommon = 7000;
+    auto isCommon = [&](std::u32string_view word, std::u32string_view read) {
+        const std::string text = toU8(word);
+        const auto entries = data.dictionary->lookup(toU8(read), 2000);
+        return std::any_of(entries.begin(), entries.end(), [&](const auto &entry) {
+            return entry.word == text && entry.cost < kCommon;
+        });
+    };
+    std::vector<Homophone> found;
+    for (const auto &part : partsOf(text, other, reading, data)) {
+        if (!part.comparable) {
+            continue;
+        }
+        // One word for one word, with the particle after it or without.
+        std::u32string_view mine = part.mine, theirs = part.theirs, read = part.reading;
+        bool common = isCommon(mine, read) && isCommon(theirs, read);
+        while (!common && mine.size() > 1 && theirs.size() > 1 && read.size() > 1 &&
+               mine.back() == theirs.back() && mine.back() == read.back()) {
+            mine.remove_suffix(1);
+            theirs.remove_suffix(1);
+            read.remove_suffix(1);
+            common = isCommon(mine, read) && isCommon(theirs, read);
+        }
+        if (common) {
+            found.push_back({part.mineBegin, mine.size(), std::u32string(theirs)});
+        }
+    }
+    return found;
 }
 
 } // namespace aster

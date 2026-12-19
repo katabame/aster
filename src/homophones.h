@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aster {
 
@@ -15,5 +16,18 @@ namespace aster {
 std::string withHomophonesOf(std::u32string_view text, std::u32string_view other,
                              std::u32string_view reading, const SegmentData &data,
                              std::u32string_view kept = {});
+
+// A word of a text that another conversion of it has in other kanji.
+struct Homophone {
+    size_t begin = 0;  // in the text
+    size_t length = 0;
+    std::u32string instead;
+    bool operator==(const Homophone &) const = default;
+};
+
+// Those of `text`, each to be put in its place on its own. Stricter than the
+// above, as the text may be anyone's: only common words for common words.
+std::vector<Homophone> homophonesOf(std::u32string_view text, std::u32string_view other,
+                                    std::u32string_view reading, const SegmentData &data);
 
 } // namespace aster

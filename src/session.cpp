@@ -69,7 +69,8 @@ Session::Session(Backend &backend, SessionHost &host, const SessionConfig &confi
     : backend_(backend), host_(host), config_(config) {}
 
 Session::~Session() {
-    if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0) {
+    if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0 ||
+        proofId_ != 0) {
         backend_.cancel();
     }
 }
@@ -123,7 +124,8 @@ bool Session::wantsKey(const Key &key) const {
     if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
         (action == KeyAction::UndoCommit && self.canUndo()) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
-        (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
+        (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
+        (action == KeyAction::FixCommit && !self.selectedText().empty())) {
         return true;
     }
     if (hasModifier(key)) {
@@ -323,6 +325,10 @@ void Session::typeChord(const std::string &romaji) {
 }
 
 bool Session::processKey(const Key &key) {
+    if (proof_) { // (nothing is typed then: no chords, no thumb keys)
+        thumbs_.forgetKey();
+        return dispatchKey(key);
+    }
     if (isChordKey(key)) {
         chord_.press(key.ch);
         return true;
@@ -396,6 +402,10 @@ bool Session::dispatchKey(const Key &key) {
     // (Shift going down, say. A key without a character may type a kana: を.)
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
     if (nextSelected_ < 0 && !silent) {
+        if (const auto doing = proofKey(key); doing && state == KeyState::Idle) {
+            handleProofKey(*doing);
+            return true;
+        }
         if (state == KeyState::Idle && wantsAfterCommit(key)) {
             if (action == KeyAction::AddWord && suggested_) {
                 const Learned word = std::move(*suggested_);
@@ -450,7 +460,8 @@ bool Session::dispatchKey(const Key &key) {
         undo_.reset(); // (Control going down is not yet another key)
         added_.reset();
     }
-    if (action == KeyAction::Reconvert && requestReading()) {
+    if ((action == KeyAction::Reconvert && requestReading()) ||
+        (action == KeyAction::FixCommit && startProofreading())) {
         return true;
     }
     // (『 is typed z[: there may be a letter already.)
@@ -669,6 +680,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (reviewId_ != 0 && result.id == reviewId_) {
         onReview(result);
+        return true;
+    }
+    if (proofId_ != 0 && result.id == proofId_) {
+        onProofread(result);
         return true;
     }
     if (suggestId_ != 0 && result.id == suggestId_) {
@@ -2527,6 +2542,12 @@ void Session::selectAlpha(bool fullWidth) {
 void Session::selectCandidate(int index) {
     thumbs_.forgetKey();
     added_.reset();
+    if (proof_) {
+        if (proof_->at < proof_->words.size() && (index == 0 || index == 1)) {
+            chooseWord(index == 0);
+        }
+        return;
+    }
     if (index >= 0 && index < static_cast<int>(next_.size())) {
         commitNext(index);
         return;

@@ -1,6 +1,5 @@
 #include "worker.h"
 
-#include "homophones.h"
 #include "kana.h"
 #include "reading.h"
 #include "segments.h"
@@ -263,6 +262,17 @@ void ConversionWorker::run() {
                 if (result.modelAvailable) {
                     if (auto text = review(*zenz_, *request, cancelled, data); !text.empty()) {
                         result.candidates.push_back(std::move(text));
+                    }
+                }
+            } else if (request->kind == RequestKind::Proofread) {
+                // (Nothing can be found without the data for readings.)
+                result.modelAvailable =
+                    result.modelAvailable && data.lattice && data.lattice->available();
+                if (result.modelAvailable) {
+                    for (const auto &word : proofread(*zenz_, *request, cancelled, data)) {
+                        result.candidates.push_back(toU8(word.instead));
+                        result.learned.push_back(std::to_string(word.begin) + " " +
+                                                 std::to_string(word.length));
                     }
                 }
             } else if (request->kind == RequestKind::Reading) {
@@ -683,6 +693,47 @@ std::string ConversionWorker::review(Zenz &zenz, const ConversionRequest &reques
     const auto scores =
         zenz.score(toU8(whole.kana), request.condition, {toU8(text), other}, cancelled);
     return scores.size() == 2 && scores[1] >= scores[0] + kLikelier ? other : std::string();
+}
+
+std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionRequest &request,
+                                                   const std::function<bool()> &cancelled,
+                                                   const ConversionData &data) {
+    if (!data.dictionary || !data.connection || !data.lattice) {
+        return {};
+    }
+    const auto reading =
+        findReading(request.kana, {data.dictionary, data.connection, data.readings, data.user});
+    if (!reading || (cancelled && cancelled())) {
+        return {};
+    }
+    ConversionRequest whole = request;
+    whole.kind = RequestKind::Conversion;
+    whole.kana = *reading;
+    whole.length = reading->size();
+    const auto candidates = convert(&zenz, data, whole, cancelled);
+    if (candidates.empty() || candidates[0] == toU8(request.kana) || (cancelled && cancelled())) {
+        return {};
+    }
+    const auto words = homophonesOf(request.kana, toU32(candidates[0]), *reading,
+                                    {data.dictionary, data.connection, data.lattice, data.user});
+    if (words.empty()) {
+        return {};
+    }
+    std::vector<std::string> texts = {toU8(request.kana)};
+    for (const auto &word : words) {
+        std::u32string text = request.kana;
+        texts.push_back(toU8(text.replace(word.begin, word.length, word.instead)));
+    }
+    // Measured on sentences of Wikipedia and Mozc's tests.
+    constexpr float kLikelier = 2.0f;
+    const auto scores = zenz.score(toU8(*reading), request.condition, texts, cancelled);
+    std::vector<Homophone> likely;
+    for (size_t i = 0; scores.size() == texts.size() && i < words.size(); ++i) {
+        if (scores[i + 1] >= scores[0] + kLikelier) {
+            likely.push_back(words[i]);
+        }
+    }
+    return likely;
 }
 
 } // namespace aster

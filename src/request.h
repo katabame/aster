@@ -36,6 +36,10 @@ enum class RequestKind {
                 // and for each kana 1 if it is to stay as it is: the only
                 // candidate is that with a word in other kanji (none: it is
                 // right; servers before 0.17.0 answer both as above)
+    Proofread,  // `kana` is a sentence as it was written: `candidates` are the
+                // words that may be meant instead of some of it, and `learned`
+                // says where each goes (begin, length: "3 2"; servers before
+                // 0.18.0 answer as above)
     Suggest,    // `kana` has the reading and the text of two commits, one after
                 // the other, with U+EE01 between the four: the only candidate is
                 // the word they make, if it is worth registering and was

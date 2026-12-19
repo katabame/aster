@@ -114,6 +114,7 @@ add_library(aster-input STATIC
   src/history.cpp
   src/session.cpp
   src/aftercommit.cpp
+  src/proofread.cpp
   src/dictionary.cpp
   src/protocol.cpp
   src/wordlist.cpp

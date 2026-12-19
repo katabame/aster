@@ -502,6 +502,24 @@ void setup(TestRunner &t) {
         ic->surroundingText().invalidate();
         return true;
     });
+    // 25b. Control+Shift+H looks at the selected text again. (The dictionary here
+    //      is too small to find anything: the text stays.)
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->surroundingText().setText("前。明日は雨の確立が高い。後", 13, 2);
+        ic->updateSurroundingText();
+        key(f, u, "Control+Shift+H");
+        FCITX_ASSERT(ic->inputPanel().auxUp().toString().find("見直しています") == 0)
+            << ic->inputPanel().auxUp().toString();
+    }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        if (ic->inputPanel().auxUp().toString().find("見直しています") == 0) {
+            FCITX_ASSERT(++*tries < 4000) << "still looking";
+            return false;
+        }
+        FCITX_ASSERT(ic->surroundingText().text() == "前。明日は雨の確立が高い。後");
+        ic->surroundingText().invalidate();
+        return true;
+    });
     // 26. An application to start in with the input method off; the user can
     //     still turn it on.
     t.steps.push_back(step([=, ic = t.ic] {

@@ -676,6 +676,132 @@ void furiganaTests() {
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
 }
 
+void proofreadTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key fix = Key::character('H');
+    fix.ctrl = fix.shift = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前の文。";
+            host.selected = selected;
+        }
+        std::string asked() const {
+            return backend.submitted.empty() ||
+                           backend.submitted.back().kind != RequestKind::Proofread
+                       ? "no" : backend.submitted.back().condition.leftContext + "|" +
+                                    aster::toU8(backend.submitted.back().kana);
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> places) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(places));
+            result.modelAvailable = true;
+            session.onResult(result);
+        }
+        std::string state() const {
+            return host.committed + "|" + host.selected + "|" + candidateTexts(host.view);
+        }
+    };
+    const std::string text = "以外と簡単だ。　そうだ。確立は五分だ！";
+    {
+        Case c(config, text);
+        expect("proof-wants", c.session.wantsKey(fix) ? "y" : "n", "y");
+        c.session.processKey(fix);
+        expect("proof-first", c.asked(), "|以外と簡単だ。");
+        expect("proof-progress", c.host.view.aux, "見直しています… 1/2 文");
+        c.answer({"意外"}, {"0 2"});
+        expect("proof-second", c.asked(), "以外と簡単だ。　そうだ。|確立は五分だ！");
+        expect("proof-shown", c.host.view.aux + " " + candidateTexts(c.host.view),
+               "見直し 1: 【以外】と簡単だ。　そう… 意外,以外,");
+        c.answer({"確率"}, {"0 2"});
+        expect("proof-number", c.host.view.aux.substr(0, 13), "見直し 1/2");
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-next", c.host.view.aux, "見直し 2/2: …単だ。　そうだ。【確立】は五分だ！");
+        expect("proof-nothing-yet", c.state(), "前の文。|" + text + "|確率,確立,");
+        c.session.processKey(Key::special(S::Space));
+        expect("proof-other", std::to_string(c.host.view.selected), "1");
+        c.session.processKey(Key::special(S::Space));
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-done", c.state(), "前の文。意外と簡単だ。　そうだ。確率は五分だ！||");
+        expect("proof-over", c.session.offering() ? "y" : "n", "n");
+    }
+    {
+        // Only some of them, by number; before the rest was looked at.
+        Case c(config, text);
+        c.session.processKey(fix);
+        c.answer({"意外"}, {"0 2"});
+        c.session.processKey(Key::character('2'));
+        expect("proof-waits", c.host.view.aux, "見直しています… 2/2 文");
+        c.answer({"確率"}, {"0 2"});
+        c.session.selectCandidate(0);
+        expect("proof-some", c.state(), "前の文。以外と簡単だ。　そうだ。確率は五分だ！||");
+    }
+    for (const char *end : {"escape", "keep", "letter", "moved", "none", "old", "no model"}) {
+        // The text stays as it is.
+        Case c(config, "以外と簡単だ");
+        c.session.processKey(fix);
+        const std::string how = end;
+        if (how == "none") {
+            c.answer({}, {});
+            expect("proof-none-told", c.host.notified, "誤変換らしい所は見つかりませんでした");
+        } else if (how == "old" || how == "no model") {
+            auto result = resultFor(c.backend.submitted.back(), {"意外"}, {"0 2"});
+            result.modelAvailable = how == "old";
+            result.kind = how == "old" ? RequestKind::Conversion : RequestKind::Proofread;
+            c.session.onResult(result);
+            expect("proof-told " + how, c.host.notified.substr(0, 6) + (c.host.notified.empty() ? "n" : "y"),
+                   how == "old" ? "見直y" : "モデy");
+        } else {
+            c.answer({"意外"}, {"0 2"});
+            if (how == "escape") {
+                c.session.processKey(Key::special(S::Escape));
+            } else if (how == "keep") {
+                c.session.processKey(Key::special(S::Down));
+                c.session.processKey(Key::special(S::Return));
+            } else if (how == "letter") {
+                // (It would take the place of the text.)
+                typeKeys(c.session, "a");
+                expect("proof-letter", c.state(), "前の文。|以外と簡単だ|意外,以外,");
+                Key copy = Key::character('c');
+                copy.ctrl = true;
+                expect("proof-copy", c.session.wantsKey(copy) ? "y" : "n", "n");
+                c.session.keyPassed(copy);
+            } else {
+                c.host.selected = "別の文";
+                c.session.checkOffer();
+            }
+        }
+        expect("proof-stays " + how, c.host.committed + (c.session.offering() ? " offering" : ""),
+               "前の文。");
+    }
+    {
+        Case c(config, "以外と\n簡単");
+        c.session.processKey(fix);
+        expect("proof-lines", c.asked() + (c.host.notified.empty() ? "" : " told"), "no told");
+        for (const char *other : {"", "かな", "abc"}) {
+            c.host.selected = other;
+            expect("proof-not-wanted", c.session.wantsKey(fix) ? "y" : "n", "n");
+        }
+        c.host.selected = "以外と";
+        c.host.isSensitive = true;
+        expect("proof-sensitive", c.session.wantsKey(fix) ? "y" : "n", "n");
+    }
+    {
+        // Places that are none do no harm.
+        Case c(config, "以外と簡単だ");
+        c.session.processKey(fix);
+        c.answer({"意", "外", "x", "y"}, {"9 1", "0 99", "", "a b"});
+        expect("proof-bad-places", c.state(), "前の文。|以外と簡単だ|");
+    }
+}
+
 void suggestWordTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -2969,6 +3095,30 @@ static void segmentTests() {
             expect("compound-known",
                    aster::compoundOf(U"学校", U"がっこう", U"勉強", U"べんきょう",
                                      {&dictionary, &connection, &lattice, &known}) ? "y" : "n", "n");
+        }
+        {
+            // Words in other kanji, the least common of them too rare to compare.
+            std::ofstream(dir / "homophones.tsv", std::ios::binary)
+                << "いがい\t以外\t1000\t1\t1\nいがい\t意外\t1200\t1\t1\n"
+                   "いがい\t遺骸\t8000\t1\t1\nと\tと\t100\t3\t3\n"
+                   "よむ\t読む\t1000\t4\t4\nよむ\t詠む\t3000\t4\t4\n";
+            aster::Dictionary words;
+            words.load(aster::toU8Path(dir / "homophones.tsv"));
+            const aster::LatticeConverter converter(words, connection);
+            auto found = [&](const char32_t *text, const char32_t *other, const char32_t *reading) {
+                std::string out;
+                for (const auto &word : aster::homophonesOf(
+                         text, other, reading, {&words, &connection, &converter, nullptr})) {
+                    out += std::to_string(word.begin) + "+" + std::to_string(word.length) + "=" +
+                           aster::toU8(word.instead) + " ";
+                }
+                return out;
+            };
+            expect("homophones", found(U"以外と読む", U"意外と詠む", U"いがいとよむ"),
+                   "0+2=意外 3+2=詠む ");
+            expect("homophones-same", found(U"以外と読む", U"以外と読む", U"いがいとよむ"), "");
+            expect("homophones-rare", found(U"以外と", U"遺骸と", U"いがいと"), "");
+            expect("homophones-kana", found(U"いがいと", U"意外と", U"いがいと"), "");
         }
         expect("segments-particle", cut("学校に行く", "がっこうにいく"), "学校に/がっこうに 行く/いく ");
         expect("segments-verb", cut("学校を読む行く", "がっこうをよむいく"),
@@ -6088,6 +6238,7 @@ int main() {
     furiganaTests();
     afterCommitTests();
     suggestWordTests();
+    proofreadTests();
     kanjiPartsTests();
     alnumTests();
     bracketTests();

@@ -206,10 +206,11 @@ public:
             }
             ComPtr<ITfRange> range;
             range.attach(selection.range);
-            wchar_t buffer[128] = {}; // longer ones are not converted again
+            std::wstring text(1000, L'\0'); // (more than is converted or looked at)
             ULONG read = 0;
-            if (SUCCEEDED(range->GetText(ec, 0, buffer, 128, &read))) {
-                service_->selectedText_ = narrow(std::wstring_view(buffer, read));
+            if (SUCCEEDED(range->GetText(ec, 0, text.data(), static_cast<ULONG>(text.size()),
+                                         &read))) {
+                service_->selectedText_ = narrow(std::wstring_view(text).substr(0, read));
             }
             service_->readSurroundings(ec, context);
         });

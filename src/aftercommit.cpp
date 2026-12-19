@@ -235,7 +235,12 @@ void Session::onReview(const ConversionResult &result) {
 
 // Takes away what is offered. False: there was nothing to be seen.
 bool Session::dismissAfterCommit() {
-    const bool seen = !next_.empty() || fix_ || suggested_;
+    const bool seen = !next_.empty() || fix_ || suggested_ || proof_;
+    if (proofId_ != 0) {
+        proofId_ = 0;
+        backend_.cancel();
+    }
+    proof_.reset();
     nextId_ = reviewId_ = suggestId_ = 0;
     suggested_.reset();
     next_.clear();
@@ -246,6 +251,9 @@ bool Session::dismissAfterCommit() {
 
 // Whether the caret is still after what was committed, as far as one can tell.
 bool Session::stillAfterCommit() {
+    if (proof_) { // (nothing else is offered then)
+        return host_.selectedText() == proof_->shown;
+    }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());
     if (!before) {
@@ -261,6 +269,9 @@ bool Session::stillAfterCommit() {
 }
 
 bool Session::wantsAfterCommit(const Key &key) const {
+    if (proof_) {
+        return proofKey(key).has_value();
+    }
     if (!next_.empty() && isPlainTab(key)) {
         // (Asking the application what is in it changes nothing here.)
         return const_cast<Session *>(this)->stillAfterCommit();
@@ -398,6 +409,10 @@ bool Session::fixCommit() {
 
 // Shows it, where nothing is composed.
 void Session::viewAfterCommit(SessionView &view) const {
+    if (proof_) {
+        viewProof(view);
+        return;
+    }
     if (!next_.empty()) {
         view.pageSize = static_cast<int>(kNextWords);
         for (const auto &word : next_) {

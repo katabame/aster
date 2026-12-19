@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dictionary.h"
+#include "homophones.h"
 #include "kanjireadings.h"
 #include "lattice.h"
 #include "notation.h"
@@ -100,6 +101,11 @@ public:
     static std::vector<std::pair<std::string, std::string>>
     next(Zenz &zenz, const ConversionRequest &request, const std::function<bool()> &cancelled,
          const ConversionData &data);
+    // The words of a sentence that are likely in the wrong kanji (see
+    // RequestKind::Proofread).
+    static std::vector<Homophone> proofread(Zenz &zenz, const ConversionRequest &request,
+                                            const std::function<bool()> &cancelled,
+                                            const ConversionData &data);
     // What was committed with a word in other kanji (see RequestKind::Review).
     static std::string review(Zenz &zenz, const ConversionRequest &request,
                               const std::function<bool()> &cancelled, const ConversionData &data);
