@@ -19,7 +19,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `aster-cli` の主なオプション: `-l N`（先頭 N 文字だけの部分変換）、`-M`（Mozc 方式の変換だけ。区切りとコストを表示）、`-L`（Mozc 方式を使わない）、`-X`（単漢字の読みでの照合をしない）、`-T`（打ち間違いの補正とコスト）、`-R`（文字列の読み）、`--check-update`。変換の変更は `-L` などで前後を比べて確かめます。
 - `aster-cli --segments <TSV>` は、評価文の正解を文節に分けて表示します（`--notation 表記` を付けると、書き換えた文も）。`src/segments.*` や `data/notation.tsv` を変えたら、`mozc.tsv` と `wikipedia.tsv` で前後を比べます。
 - 変換の精度は `scripts/build-eval.py <出力先>` で評価データを作り、`aster-cli -U --eval <TSV>` で測ります。順位付けの重み（`Ranking`、`src/worker.h`）は `--rank 名前=値` で試せます。調整には `mozc.tsv` と `wikipedia.tsv` を使い、`ajimee.tsv`（AJIMEE-Bench）は最後の確認だけに使います。2026-12-17 の値（zenz-v3.2-small）は、AJIMEE 174/200、Mozc 471/538、Wikipedia 850/1218 です。
-- 精度を測るときの注意: 時間を比べるなら `-DCMAKE_BUILD_TYPE=Release` でビルドし（手元の `build/` は最適化なし）、1 つずつ実行します（並列に走らせるとスレッドを取り合い、数倍遅くなる）。`wikipedia.tsv` は正解の表記が 1 つだけで、読みも自動で付けたものなので、正解率の絶対値ではなく前後の差を見ます。試して効果がなかったもの: ビーム幅を 12 に広げる（BOS の修正前の測定）、探索の途中で単漢字の読みと照合する、Mozc 方式の上位をいつも zenz で採点する（時間だけ約 35% 増える）。
+- 精度を測るときの注意: 時間を比べるなら `-DCMAKE_BUILD_TYPE=Release` でビルドし（手元の `build/` は最適化なし）、1 つずつ実行します（並列に走らせるとスレッドを取り合い、数倍遅くなる）。`wikipedia.tsv` は正解の表記が 1 つだけで、読みも自動で付けたものなので、正解率の絶対値ではなく前後の差を見ます。試して効果がなかったもの: ビーム幅を 12 に広げる（BOS の修正前の測定）、探索の途中で単漢字の読みと照合する、Mozc 方式の上位をいつも zenz で採点する（時間だけ約 35% 増える）。変換の時間の 93% は `llama_decode` なので、ほかの部分を速くしても効きません。1 位より対数確率で 6 以上低いビームを打ち切ると時間は約 3 割減りますが、AJIMEE が 174 → 173 に下がったので見送りました（Mozc 471、Wikipedia 850 → 851、文の途中 1,051 → 1,052）。
 - `-DASTER_BUNDLED_LLAMA=ON` を付けると、固定版の llama.cpp（b9840）を FetchContent で取得して静的に組み込みます。llama.cpp は C++17 でビルドします（C++20 だと u8"" リテラルが通りません）。
 
 ## 構成
