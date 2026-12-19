@@ -1,6 +1,7 @@
 #include "window.h"
 
 #include "conf.h"
+#include "datapage.h"
 #include "utf8.h"
 
 #include <QAbstractItemView>
@@ -244,6 +245,9 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile)
     pages_->addTab(learnedPage(), QStringLiteral("学習"));
     pages_->addTab(blockedPage(), QStringLiteral("候補に出さない語"));
     pages_->addTab(notationPage(), QStringLiteral("表記"));
+    data_ = new DataPage(qs(pathFromUtf8(paths_.userDictionary).parent_path().string()),
+                         [] { reloadFcitx(); });
+    pages_->addTab(data_, QStringLiteral("データ"));
     pages_->addTab(backupPage(), QStringLiteral("バックアップ"));
     setCentralWidget(pages_);
     resize(720, 560);
@@ -267,7 +271,10 @@ void SettingsWindow::load() {
     loadLearned();
     loadBlocked();
     loadNotation();
+    data_->load();
 }
+
+void SettingsWindow::showData() { pages_->setCurrentWidget(data_); }
 
 void SettingsWindow::cannotSave(const std::string &path) {
     QMessageBox::critical(this, kTitle, QStringLiteral("保存できません。\n") + qs(path));

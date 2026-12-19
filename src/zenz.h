@@ -26,6 +26,7 @@ struct ZenzOptions {
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
     bool gpu = false;    // offload layers to the GPU if llama.cpp supports it
+    std::string stamp;   // another: the files changed, so they are loaded again
 
     bool operator==(const ZenzOptions &) const = default;
 };

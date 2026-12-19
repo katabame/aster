@@ -341,6 +341,8 @@ private:
 
     void updateLoop();
     void notifyUpdate(const update::Release &release);
+    // Tells once that there is no model, and where to get it.
+    void notifyNoModel();
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
@@ -363,6 +365,7 @@ private:
     std::unique_ptr<KanjiParts> kanjiParts_ = std::make_unique<KanjiParts>();
     std::string kanjiPartsPath_;
     std::string shortcodesPath_;
+    bool modelMissing_ = false;
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
     fcitx::EventDispatcher dispatcher_;

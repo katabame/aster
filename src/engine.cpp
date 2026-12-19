@@ -20,6 +20,7 @@
 #include <fcitx/userinterfacemanager.h>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -30,6 +31,8 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <thread>
 
 namespace aster {
@@ -477,14 +480,38 @@ std::string expandHome(const std::string &path) {
     return home && path.compare(0, 2, "~/") == 0 ? home + path.substr(1) : path;
 }
 
-std::string updateStatePath() {
+// A file of what the user was told already ("": no home directory).
+std::string statePathOf(const char *name) {
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-        return std::string(xdg) + "/aster/update-notified";
+        return std::string(xdg) + "/aster/" + name;
     }
     if (const char *home = std::getenv("HOME")) {
-        return std::string(home) + "/.local/share/aster/update-notified";
+        return std::string(home) + "/.local/share/aster/" + name;
     }
     return {};
+}
+
+std::string updateStatePath() { return statePathOf("update-notified"); }
+
+// Changes when a file is put in the place of another (aster-download-model).
+std::string stampOf(const std::string &path) {
+    struct stat found {};
+    if (path.empty() || ::stat(path.c_str(), &found) != 0) {
+        return "-;";
+    }
+    return std::to_string(found.st_ino) + "," + std::to_string(found.st_size) + "," +
+           std::to_string(found.st_mtim.tv_sec) + "." + std::to_string(found.st_mtim.tv_nsec) + ";";
+}
+
+bool inPath(const std::string &program) {
+    const char *path = std::getenv("PATH");
+    std::istringstream directories(path ? path : "");
+    for (std::string directory; std::getline(directories, directory, ':');) {
+        if (::access((directory + "/" + program).c_str(), X_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -533,6 +560,33 @@ void AsterEngine::notifyUpdate(const update::Release &release) {
         nullptr);
     update::writeNotified(statePath, release.version);
     FCITX_INFO() << "aster: new release " << release.version << " (" << url << ")";
+}
+
+void AsterEngine::notifyNoModel() {
+    modelMissing_ = false; // (at most once while this runs)
+    const std::string statePath = statePathOf("model-notified");
+    std::error_code ec;
+    if (statePath.empty() || std::filesystem::exists(statePath, ec)) {
+        return;
+    }
+    auto *addon = notifications();
+    if (!addon) {
+        return;
+    }
+    const bool window = inPath("aster-settings");
+    addon->call<fcitx::INotifications::sendNotification>(
+        "Aster", 0, "fcitx-aster", "Aster の変換モデルがありません",
+        window ? "設定画面の「データ」で取得すると、変換の精度が上がります。"
+               : "端末で aster-download-model を実行し、Fcitx5 を再起動してください。",
+        window ? std::vector<std::string>{"open", "設定画面を開く"} : std::vector<std::string>{}, -1,
+        [](const std::string &action) {
+            if (action == "open") {
+                fcitx::startProcess({"aster-settings", "--data"});
+            }
+        },
+        nullptr);
+    std::filesystem::create_directories(std::filesystem::path(statePath).parent_path(), ec);
+    std::ofstream(statePath) << "told\n";
 }
 
 AsterEngine::~AsterEngine() {
@@ -756,7 +810,9 @@ void AsterEngine::applyConfig() {
     const std::string meaningsPath = resolveDataFile("", "ASTER_MEANINGS", "meanings.tsv");
     const std::string japaneseMeaningsPath =
         resolveDataFile("", "ASTER_WIKTIONARY", "wiktionary-meanings.tsv");
-    if (meaningsPath + '\n' + japaneseMeaningsPath != meaningsPath_) {
+    const std::string meaningsNow = meaningsPath + '\n' + japaneseMeaningsPath + '\n' +
+                                    stampOf(meaningsPath) + stampOf(japaneseMeaningsPath);
+    if (meaningsNow != meaningsPath_) {
         meanings_ = std::make_unique<Meanings>();
         if (!meaningsPath.empty() && !meanings_->load(meaningsPath)) {
             FCITX_WARN() << "aster: failed to load " << meaningsPath;
@@ -764,15 +820,15 @@ void AsterEngine::applyConfig() {
         if (!japaneseMeaningsPath.empty() && !meanings_->loadJapanese(japaneseMeaningsPath)) {
             FCITX_WARN() << "aster: failed to load " << japaneseMeaningsPath;
         }
-        meaningsPath_ = meaningsPath + '\n' + japaneseMeaningsPath;
+        meaningsPath_ = meaningsNow;
     }
     const std::string englishPath = resolveDataFile("", "ASTER_ENGLISH", "english.txt");
-    if (englishPath != englishWordsPath_) {
+    if (englishPath + '\n' + stampOf(englishPath) != englishWordsPath_) {
         englishWords_ = WordList();
         if (!englishPath.empty() && !englishWords_.load(englishPath)) {
             FCITX_WARN() << "aster: failed to load " << englishPath;
         }
-        englishWordsPath_ = englishPath;
+        englishWordsPath_ = englishPath + '\n' + stampOf(englishPath);
     }
 
     ZenzOptions options;
@@ -792,6 +848,8 @@ void AsterEngine::applyConfig() {
     }
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
+    options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath);
+    modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
     backend_->setAppDictionaries(*config_.appDictionaries);
@@ -836,6 +894,9 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
     if (*config_.enableLearning) {
         event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
                                                      &learningAction_);
+    }
+    if (modelMissing_) {
+        notifyNoModel();
     }
     // Load the model in the background so the first conversion is fast.
     backend_->preload();

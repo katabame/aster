@@ -23,6 +23,8 @@
 
 namespace aster {
 
+class DataPage;
+
 // Asks for a word: a new one, or what to change about one.
 class WordDialog : public QDialog {
 public:
@@ -59,10 +61,12 @@ private:
 };
 
 // What is not in fcitx5-configtool: the user's words, what was learned, the
-// words never to offer, the ways to write words, and the backup.
+// words never to offer, the ways to write words, the data to convert with, and the
+// backup.
 class SettingsWindow : public QMainWindow {
 public:
     explicit SettingsWindow(backup::Paths paths, const QString &notationFile);
+    void showData(); // that page
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -97,6 +101,7 @@ private:
     const QString notationFile_;
 
     QTabWidget *pages_;
+    DataPage *data_;
     Table *wordTable_, *learnedTable_, *blockedTable_;
     QLabel *wordStatus_, *learnedStatus_, *blockedStatus_;
     QPushButton *wordAdd_, *wordImport_, *wordEdit_, *wordRemove_, *forget_, *unblock_;

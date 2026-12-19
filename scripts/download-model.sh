@@ -12,39 +12,88 @@
 #                         Japanese WordNet (see ejdict-LICENSE.txt and
 #                         wordnet-LICENSE.txt)
 #
-# Usage: aster-download-model [--no-dictionary]  (model only)
+# What was fetched is written to data-version.txt there.
+#
+# Usage: aster-download-model [--only PART[,PART...]] [--versions]
+#   --only PART...   only these: model, dictionary, english, meanings
+#   --no-dictionary  the same as --only model
+#   --versions       only prints what there is to fetch: the name of each part,
+#                    its version and its file, with tabs between them
 set -eu
 
-with_dictionary=1
-for arg in "$@"; do
-    case $arg in
-    --no-dictionary) with_dictionary=0 ;;
-    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "unknown option: $arg" >&2; exit 2 ;;
+# Pinned revisions. (With another way to build a file from the same sources,
+# raise the number after it.)
+model_rev=ef3e66e3665fe6a19598e6578e9b88a994b647fd
+mozc_rev=777d74052f210f307ebab08d7ae052cdba36da19
+wordfreq_rev=798ea9062d6e5aed1fa87deeeda1cd99d5b37903
+ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
+wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
+
+versions() {
+    printf '%s\t%s\t%s\n' \
+        model "$model_rev" zenz-v3.2-small.gguf \
+        dictionary "$mozc_rev-1" dictionary.tsv \
+        english "$wordfreq_rev-1" english.txt \
+        meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv
+}
+
+parts=model,dictionary,english,meanings
+while [ $# -gt 0 ]; do
+    case $1 in
+    --no-dictionary) parts=model ;;
+    --only)
+        [ $# -ge 2 ] || { echo "--only: which part?" >&2; exit 2; }
+        parts=$2
+        shift
+        ;;
+    --versions) versions; exit 0 ;;
+    -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+for part in $(echo "$parts" | tr , ' '); do
+    case $part in
+    model | dictionary | english | meanings) ;;
+    *) echo "unknown part: $part" >&2; exit 2 ;;
     esac
 done
+wants() {
+    case ,$parts, in *",$1,"*) return 0 ;; esac
+    return 1
+}
 
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/aster"
 mkdir -p "$dest"
-
-model_url="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf"
-echo "Downloading the zenz model..."
-curl -fL --progress-bar -o "$dest/zenz-v3.2-small.gguf.part" "$model_url"
-mv "$dest/zenz-v3.2-small.gguf.part" "$dest/zenz-v3.2-small.gguf"
-echo "saved: $dest/zenz-v3.2-small.gguf"
-if [ -e "$dest/zenz-v3.1-small.gguf" ]; then
-    echo "no longer used (unless ModelPath names it): $dest/zenz-v3.1-small.gguf"
-fi
-
-[ "$with_dictionary" = 1 ] || exit 0
-
-# Pinned Mozc revision.
-mozc_rev=777d74052f210f307ebab08d7ae052cdba36da19
-base="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_oss"
 # Next to the data, so that moving a finished file there cannot stop halfway.
 work=$(mktemp -d "$dest/.download.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+
+# Notes the version of a part that is in its place.
+fetched() {
+    {
+        [ ! -f "$dest/data-version.txt" ] || grep -v "^$1	" "$dest/data-version.txt" || true
+        versions | cut -f 1,2 | grep "^$1	"
+    } > "$work/data-version.txt"
+    mv "$work/data-version.txt" "$dest/data-version.txt"
+}
+
+if wants model; then
+model_url="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/$model_rev/ggml-model-Q5_K_M.gguf"
+echo "Downloading the zenz model..."
+curl -fL --progress-bar -o "$work/model.gguf" "$model_url"
+mv "$work/model.gguf" "$dest/zenz-v3.2-small.gguf"
+rm -f "$dest/zenz-v3.2-small.gguf.part" # (left by 0.16 and before)
+fetched model
+echo "saved: $dest/zenz-v3.2-small.gguf"
+if [ -e "$dest/zenz-v3.1-small.gguf" ]; then
+    echo "no longer used (unless ModelPath names it): $dest/zenz-v3.1-small.gguf"
+fi
+fi
+
+if wants dictionary; then
+base="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_oss"
 echo "Downloading the Mozc dictionary..."
 for i in 0 1 2 3 4 5 6 7 8 9; do
     curl -fsSL -o "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
@@ -92,11 +141,13 @@ mv "$work/dictionary.tsv" "$dest/dictionary.tsv"
 mv "$work/connection.txt" "$dest/mozc-connection.txt"
 mv "$work/id.def" "$dest/mozc-pos.txt"
 cp "$work/README.txt" "$dest/dictionary-LICENSE.txt"
+fetched dictionary
 echo "saved: $dest/dictionary.tsv ($(wc -l < "$dest/dictionary.tsv") entries)"
+fi
 
 # English words, most frequent first: plain words of three letters or more and
 # contractions (don't, I'm), without possessives (band's).
-wordfreq_rev=798ea9062d6e5aed1fa87deeeda1cd99d5b37903
+if wants english; then
 wordfreq="https://raw.githubusercontent.com/IlyaSemenov/wikipedia-word-frequency/$wordfreq_rev"
 echo "Downloading English word frequencies..."
 curl -fsSL -o "$work/enwiki.txt" "$wordfreq/results/enwiki-2023-04-13.txt"
@@ -114,15 +165,16 @@ mv "$work/english.txt" "$dest/english.txt"
     echo
     cat "$work/wordfreq-LICENSE"
 } > "$dest/english-LICENSE.txt"
+fetched english
 echo "saved: $dest/english.txt ($(wc -l < "$dest/english.txt") words)"
+fi
 
 # Meanings in Japanese: word<TAB>meaning<TAB>sense number, sorted like the
 # dictionary. English words (lower case) come from EJDict-hand, Japanese words
 # from Japanese WordNet (the first sentence of each definition), two senses a
 # word. packaging/windows/build-data.py builds the same file.
-ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
+if wants meanings; then
 ejdict="https://raw.githubusercontent.com/kujirahand/EJDict/$ejdict_rev"
-wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
 wordnet="https://github.com/bond-lab/wnja"
 echo "Downloading EJDict-hand and Japanese WordNet..."
 for c in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
@@ -184,4 +236,6 @@ mv "$work/meanings.tsv" "$dest/meanings.tsv"
     echo
     cat "$work/wordnet-LICENSE"
 } > "$dest/wordnet-LICENSE.txt"
+fetched meanings
 echo "saved: $dest/meanings.tsv ($(wc -l < "$dest/meanings.tsv") entries)"
+fi

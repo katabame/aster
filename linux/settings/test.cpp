@@ -3,19 +3,23 @@
 //   aster-settings-test [directory for pictures of the pages]
 
 #include "conf.h"
+#include "datapage.h"
 #include "window.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QMessageBox>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 
 namespace {
 
@@ -82,12 +86,109 @@ void confTests() {
     expect("conf-escapes", confValue(withConfValue("", "A", "x \"y\" \\z"), "A"), "x \"y\" \\z");
 }
 
+// Waits until `done` (10 seconds at most).
+void waitFor(const std::function<bool()> &done) {
+    for (int i = 0; i < 500 && !done(); ++i) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(20);
+    }
+}
+
+// With a program in the place of aster-download-model.
+void dataTests() {
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString();
+    const std::string data = dir + "/aster", program = dir + "/bin/aster-download-model";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(dir + "/bin");
+    std::ofstream(program) << R"(#!/bin/sh
+if [ "$1" = --versions ]; then
+    printf '%s\t%s\t%s\n' model 2 zenz-test.gguf dictionary 5 test-dictionary.tsv \
+        english 1 test-english.txt meanings 1 test-meanings.tsv
+    exit 0
+fi
+cd "$(dirname "$0")/../aster"
+echo "$2" >> asked
+case $2 in
+model) printf '### 10.5%%\r##### 42.0%%\r' >&2; echo new > zenz-test.gguf; printf 'model\t2\n' >> data-version.txt ;;
+dictionary) echo started > started; sleep 60 & echo $! > child; wait; echo new > test-dictionary.tsv ;;
+english) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+esac
+)";
+    std::filesystem::permissions(program, std::filesystem::perms::owner_all);
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", QByteArray::fromStdString(dir + "/bin:") + path);
+    std::ofstream(data + "/test-dictionary.tsv") << "old";
+    std::ofstream(data + "/data-version.txt") << "dictionary\t4\n";
+    std::ofstream(data + "/test-meanings.tsv") << "old";
+
+    int changed = 0;
+    auto page = std::make_unique<aster::DataPage>(QString::fromStdString(data), [&] { ++changed; });
+    auto status = [&](const char *name) {
+        return child<QLabel>(*page, name)->text().toStdString() + "/" +
+               child<QPushButton>(*page, std::string(name).replace(
+                                             std::string(name).size() - 6, 6, "Fetch").c_str())
+                   ->text()
+                   .toStdString();
+    };
+    auto message = [&] { return child<QLabel>(*page, "fetchMessage")->text().toStdString(); };
+    expect("data-none", status("modelStatus"), "なし/取得");
+    expect("data-newer", status("dictionaryStatus"), "あり（3 bytes）。新しいものがあります/更新");
+    expect("data-unknown", status("meaningsStatus"), "あり（3 bytes）。版は不明/取得し直す");
+
+    child<QPushButton>(*page, "modelFetch")->click();
+    expect("data-busy", child<QPushButton>(*page, "dictionaryFetch")->isEnabled() ? "y" : "n", "n");
+    waitFor([&] { return !page->busy(); });
+    QApplication::processEvents();
+    expect("data-fetched", status("modelStatus"), "あり（4 bytes）。最新です/取得し直す");
+    expect("data-message", message(), "取得しました。");
+    expect("data-changed", std::to_string(changed), "1");
+
+    // Without a network.
+    child<QPushButton>(*page, "englishFetch")->click();
+    waitFor([&] { return !page->busy(); });
+    QApplication::processEvents();
+    expect("data-failed", message(),
+           "取得できませんでした。今あるデータはそのままです。\ncurl: (6) Could not resolve host");
+
+    // Stopped: what was there stays, and nothing it started goes on.
+    child<QPushButton>(*page, "dictionaryFetch")->click();
+    waitFor([&] { return std::filesystem::exists(data + "/child") && !read(data + "/child").empty(); });
+    child<QPushButton>(*page, "fetchStop")->click();
+    waitFor([&] { return !page->busy(); });
+    QApplication::processEvents();
+    expect("data-stopped", message(), "中止しました。今あるデータはそのままです。");
+    expect("data-kept", read(data + "/test-dictionary.tsv"), "old");
+    const int running = std::stoi(read(data + "/child"));
+    waitFor([&] { return ::kill(running, 0) != 0; });
+    expect("data-children", ::kill(running, 0) == 0 ? "run" : "gone", "gone");
+
+    // All that is missing or old, one after another; the window is closed.
+    std::filesystem::remove(data + "/asked");
+    std::filesystem::remove(data + "/child");
+    std::filesystem::remove(data + "/zenz-test.gguf");
+    std::ofstream(data + "/zenz-old.gguf") << "old";
+    page->load();
+    expect("data-old-model", status("modelStatus"), "以前のモデルがあります/更新");
+    child<QPushButton>(*page, "fetchAll")->click();
+    waitFor([&] { return std::filesystem::exists(data + "/child") && !read(data + "/child").empty(); });
+    expect("data-all", read(data + "/asked"), "model\ndictionary\n");
+    page.reset();
+    expect("data-closed", read(data + "/test-dictionary.tsv"), "old");
+
+    qputenv("PATH", QByteArray::fromStdString(dir));
+    page = std::make_unique<aster::DataPage>(QString::fromStdString(data), [] {});
+    expect("data-no-program", child<QPushButton>(*page, "fetchAll")->isEnabled() ? "y" : "n", "n");
+    qputenv("PATH", path);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const std::string pictures = argc > 1 ? argv[1] : "";
     confTests();
+    dataTests();
 
     QTemporaryDir home;
     const std::string dir = home.path().toStdString();

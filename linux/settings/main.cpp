@@ -2,6 +2,7 @@
 // window (the settings themselves are in fcitx5-configtool).
 //
 //   aster-settings               the window
+//   aster-settings --data        the same, with the data to convert with
 //   aster-settings --edit-word   only changes a word of the user's dictionary:
 //                                its reading and text come on standard input,
 //                                with a tab between them (arguments could be
@@ -51,8 +52,9 @@ int editWord(const std::string &path) {
 
 int main(int argc, char **argv) {
     const bool edit = argc == 2 && std::strcmp(argv[1], "--edit-word") == 0;
-    if (argc > 1 && !edit && argv[1][0] == '-' && argv[1][1] == '-') {
-        std::cerr << "usage: aster-settings [--edit-word]\n";
+    const bool data = argc == 2 && std::strcmp(argv[1], "--data") == 0;
+    if (argc > 1 && !edit && !data && argv[1][0] == '-' && argv[1][1] == '-') {
+        std::cerr << "usage: aster-settings [--data | --edit-word]\n";
         return 2;
     }
     QApplication app(argc, argv);
@@ -73,6 +75,9 @@ int main(int argc, char **argv) {
                    ? QString::fromLocal8Bit(notation)
                    : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                             QStringLiteral("aster/notation.tsv")));
+    if (data) {
+        window.showData();
+    }
     window.show();
     return QApplication::exec();
 }
