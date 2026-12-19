@@ -8,7 +8,7 @@ Aster は Zenzai（zenz GPT-2 モデルを llama.cpp で実行）を使う日本
 cmake -S . -B build && cmake --build build -j
 ctest --test-dir build --output-on-failure   # aster-test（単体）と aster-fcitx-test（結合、モデルが必要）
 ./build/aster-cli -r kyouhaiitenkidesune      # 変換を手で試す
-sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（prefix は /usr）
+sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（prefix は /usr。RPM を入れていれば、そのファイルを上書きする。戻すのは dnf reinstall）
 ```
 
 - モデルと辞書などのデータは `scripts/download-model.sh`（インストール後は `aster-download-model`）で `~/.local/share/aster/` に取得します。モデルは `$ASTER_MODEL` でも指定できます。
@@ -118,11 +118,13 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - 画面が必要なテスト（`aster-candidate-test`、`aster-settings-test`）は、手元の画面に窓を出さずに Wine で実行できます: `dbus-run-session mutter --headless --wayland --virtual-monitor 1280x1024 -- bash <スクリプト>`（`WINEPREFIX` と `XDG_RUNTIME_DIR` は専用のディレクトリにする）。Wine では絵文字がカラーにならず `*-emoji-in-color` が必ず失敗し、設定画面の日本語は □ になるので、この 2 つは CI の結果と成果物の画像（`candidate-window`、`settings-window`）で確かめます。
 - Wine で `aster-test.exe` を実行するときは、ビルドしたときと同じパスにソースを置きます（`ASTER_SOURCE_DIR` から `data/` を読むため。ないと `postal-data` と `azik-load` が失敗します）。
 - `aster-tip-test` の注意: CI の Windows には単語の辞書（`dictionary.tsv`）がないので、辞書の語が必要なテストは、テスト用のユーザー辞書（`ASTER_USER_DICTIONARY`）に語を入れて使います。`data/` のファイルが必要なテストを足すときは、`ci.yml` で `build\data` にコピーします。キーボードは US 配列なので、かな入力のようにキーの位置で決まるものは `keyAt`（スキャンコード）で押します。
+- `aster-tip-test` の窓が前面にないと、TSF はキーを Aster に渡しません（すべての結果が空になる）。windows-11-arm のイメージはデスクトップ版の Windows なので、初回のプライバシー設定、スタートメニュー、OneDrive が前面に出ます。そのため、`ci.yml` の「Close what covers the screen」で画面を閉じ、テストは窓を前面に出してから `ActivateProfile` を呼びます（逆にすると、前面に出たときに元のキーボードに戻る）。途中でほかのプログラムが前面に出ると、名前を出して終了コード 3 で終わり、CI が最初からやり直します（4 回まで）。前面にあるのにキーが効かないときは失敗のままです。失敗したジョブは、画面の画像を成果物 `screen`（ARM は `screen-arm64`）に残します。
 
 ## リポジトリ
 
 - SHA-256 オブジェクト形式のリポジトリなので、`actions/checkout` は使えません。CI では手動で `git init --object-format=sha256` してから fetch します（`.github/workflows/*.yml`）。
-- CI（`ci.yml`）: Fedora 45 のコンテナ、windows-latest、windows-11-arm（`aster-tip-test` を ARM と x64 のアプリとして実行する）。リリース（`release.yml`）: Fedora、Ubuntu 26.04 と 26.10（どれも x86_64 と ARM）、Arch のパッケージと、Windows のインストーラ（x64 と ARM）。ジョブを増やしたら、`find-packages.sh` の成果物の数と、`release.yml` の「Check the packages」の一覧も直します。
+- CI（`ci.yml`）: Fedora 45 のコンテナ、windows-latest、windows-11-arm（`aster-tip-test` を ARM と x64 のアプリとして実行する）。リリース（`release.yml`）: Fedora、Ubuntu 26.04 と 26.10（どれも x86_64 と ARM）、Arch のパッケージと、Windows のインストーラ（x64 と ARM）。ジョブを増やしたら、`find-packages.sh` の成果物の数と、`release.yml` の「Check the packages」の一覧も直します。`matrix` の `-26.10` のような値は、引用符がないと数の `-26.1` になります。
+  - パッケージの中身や名前を変えたら、`podman` で `packaging/build-package.sh` を実行し、同じコンテナで前のリリースのパッケージを入れてから更新できることを確かめます（版を上げないと更新にならない。スクリプトは `git archive HEAD` を使うので、コミットしていない変更は入らない）。Arch の `pacman -U` は `replaces` を見ず、`conflicts` の確認に `y` と答えないと更新されないので、パッケージの名前を変えたらリリースノートに書きます。
   - ARM では Vulkan を使わず、同梱の llama.cpp は `armv8.2-a+dotprod` でビルドします。対応しない CPU では `Zenz::load` がモデルを読まず、Mozc 方式で変換します（`ASTER_NEEDS_DOTPROD`）。
   - CI は同梱の llama.cpp（`-DASTER_BUNDLED_LLAMA=ON`）を ccache を通してビルドし、コンパイル結果を `actions/cache` で引き継ぎます。Fedora の `llama-cpp` は ROCm を引き込む（2 GiB）ためです。Fedora の `llama-cpp-devel` でのビルドはリリースのパッケージ作りで確かめます。Windows は ccache を使うために Ninja と Visual Studio の開発者シェルでビルドするので、出力は `build/Release/` ではなく `build/` に出ます。`packaging/windows/build.ps1` を CI とインストーラ作りの両方が使い、Release は CI が保存した ccache を読みます（読むだけ）。ビルド先（`build/`、`build32/`）やオプションを片方だけ変えると、キャッシュが当たらなくなります。
   - Sanitizers ジョブは、ThreadSanitizer が ASLR を切れるように、コンテナの seccomp を外しています。
