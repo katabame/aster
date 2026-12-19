@@ -270,7 +270,7 @@ int main() {
     const auto settings = std::filesystem::temp_directory_path() / "aster-tip-test-config.ini";
     {
         std::ofstream out(settings, std::ios::binary);
-        out << "[Aster]\r\nOffApps=notepad, aster-tip-test\r\n";
+        out << "[Aster]\r\nOffApps=notepad, aster-tip-test, aster-tip-test-x64\r\n";
     }
     SetEnvironmentVariableW(L"ASTER_CONFIG", settings.wstring().c_str());
 
@@ -328,54 +328,10 @@ int main() {
     }
     pump(200);
 
-    ITfInputProcessorProfileMgr *profiles = nullptr;
-    HRESULT hr = CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                  __uuidof(ITfInputProcessorProfileMgr),
-                                  reinterpret_cast<void **>(&profiles));
-    if (FAILED(hr)) {
-        std::cerr << "no TSF profile manager\n";
-        return 2;
-    }
-    for (const DWORD flags : {DWORD{TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE},
-                              DWORD{TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE}, DWORD{0}}) {
-        hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangId, kClsid, kProfile,
-                                       nullptr, flags);
-        std::printf("ActivateProfile(flags 0x%08lx): 0x%08lx\n", static_cast<unsigned long>(flags),
-                    static_cast<unsigned long>(hr));
-        if (SUCCEEDED(hr)) {
-            break;
-        }
-    }
-    if (FAILED(hr)) {
-        // The older interface.
-        ITfInputProcessorProfiles *legacy = nullptr;
-        if (SUCCEEDED(CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                       __uuidof(ITfInputProcessorProfiles),
-                                       reinterpret_cast<void **>(&legacy)))) {
-            const HRESULT language = legacy->ChangeCurrentLanguage(kLangId);
-            hr = legacy->ActivateLanguageProfile(kClsid, kLangId, kProfile);
-            std::printf("ChangeCurrentLanguage: 0x%08lx, ActivateLanguageProfile: 0x%08lx\n",
-                        static_cast<unsigned long>(language), static_cast<unsigned long>(hr));
-            legacy->Release();
-        }
-    }
-    if (FAILED(hr)) {
-        std::fprintf(stderr, "ActivateProfile failed: 0x%08lx (is aster.dll registered?)\n",
-                     static_cast<unsigned long>(hr));
-        return 2;
-    }
-    pump(500);
-    TF_INPUTPROCESSORPROFILE active{};
-    const GUID keyboard = kCatTipKeyboard;
-    if (FAILED(profiles->GetActiveProfile(keyboard, &active)) ||
-        !IsEqualCLSID(active.clsid, kClsid)) {
-        std::cerr << "Aster is not the active input method\n";
-        return 2;
-    }
-    std::cout << "Aster is active\n";
-    tellFocus("active", threadMgr, keystrokes, window, edit);
     // Windows lets a program come to the front only after some input; on a
     // desktop Windows something else (the first sign-in, Search) may be there.
+    // Before Aster is activated: coming to the front brings back the keyboard
+    // that was used last.
     for (int attempt = 0; attempt < 4 && GetForegroundWindow() != window; ++attempt) {
         auto press = [](WORD vk) {
             INPUT input[2] = {};
@@ -423,6 +379,52 @@ int main() {
         return 2;
     }
 
+    ITfInputProcessorProfileMgr *profiles = nullptr;
+    HRESULT hr = CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                  __uuidof(ITfInputProcessorProfileMgr),
+                                  reinterpret_cast<void **>(&profiles));
+    if (FAILED(hr)) {
+        std::cerr << "no TSF profile manager\n";
+        return 2;
+    }
+    for (const DWORD flags : {DWORD{TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE},
+                              DWORD{TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE}, DWORD{0}}) {
+        hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangId, kClsid, kProfile,
+                                       nullptr, flags);
+        std::printf("ActivateProfile(flags 0x%08lx): 0x%08lx\n", static_cast<unsigned long>(flags),
+                    static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr)) {
+            break;
+        }
+    }
+    if (FAILED(hr)) {
+        // The older interface.
+        ITfInputProcessorProfiles *legacy = nullptr;
+        if (SUCCEEDED(CoCreateInstance(kClsidInputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                       __uuidof(ITfInputProcessorProfiles),
+                                       reinterpret_cast<void **>(&legacy)))) {
+            const HRESULT language = legacy->ChangeCurrentLanguage(kLangId);
+            hr = legacy->ActivateLanguageProfile(kClsid, kLangId, kProfile);
+            std::printf("ChangeCurrentLanguage: 0x%08lx, ActivateLanguageProfile: 0x%08lx\n",
+                        static_cast<unsigned long>(language), static_cast<unsigned long>(hr));
+            legacy->Release();
+        }
+    }
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "ActivateProfile failed: 0x%08lx (is aster.dll registered?)\n",
+                     static_cast<unsigned long>(hr));
+        return 2;
+    }
+    pump(500);
+    TF_INPUTPROCESSORPROFILE active{};
+    const GUID keyboard = kCatTipKeyboard;
+    if (FAILED(profiles->GetActiveProfile(keyboard, &active)) ||
+        !IsEqualCLSID(active.clsid, kClsid)) {
+        std::cerr << "Aster is not the active input method\n";
+        return 2;
+    }
+    std::cout << "Aster is active\n";
+    tellFocus("active", threadMgr, keystrokes, window, edit);
     Typist typist(keystrokes);
 
     if (typist.key('A')) {
