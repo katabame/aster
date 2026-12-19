@@ -202,10 +202,10 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
     const ZenzOptions &options = options_;
     auto mparams = llama_model_default_params();
     mparams.n_gpu_layers = gpu ? 999 : 0;
-    // Without layers on it, llama.cpp would still use a GPU it found for
-    // large batches.
+    // Without layers on it, llama.cpp still uses a GPU it found for large
+    // batches: not one that just failed.
     ggml_backend_dev_t none[] = {nullptr};
-    if (!gpu) {
+    if (!gpu && options.gpu) {
         mparams.devices = none;
     }
     // zenz declares a custom pre-tokenizer ("gpt2-small-japanese-char") that
