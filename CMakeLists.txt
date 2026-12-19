@@ -338,9 +338,9 @@ if(ASTER_BUILD_SETTINGS)
   add_executable(aster-settings linux/settings/main.cpp)
   target_link_libraries(aster-settings PRIVATE aster-settings-window)
   target_compile_options(aster-settings PRIVATE ${ASTER_WARNINGS})
-  install(TARGETS aster-settings DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT settings)
+  install(TARGETS aster-settings DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES linux/settings/aster-settings.desktop
-          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT settings)
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
   # Works the window (an argument: where to put pictures of the pages).
   add_executable(aster-settings-test linux/settings/test.cpp)
@@ -382,16 +382,9 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "fcitx5, curl")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "fcitx5-modules")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
-if(ASTER_BUILD_SETTINGS) # two packages: everything without a component, and it
-  set(CPACK_DEB_COMPONENT_INSTALL ON)
-  set(CPACK_COMPONENTS_ALL Unspecified settings)
-  set(CPACK_DEBIAN_UNSPECIFIED_PACKAGE_NAME "fcitx5-aster")
-  set(CPACK_DEBIAN_UNSPECIFIED_PACKAGE_RECOMMENDS "fcitx5-modules, fcitx5-aster-settings")
-  set(CPACK_DEBIAN_SETTINGS_PACKAGE_NAME "fcitx5-aster-settings")
-  set(CPACK_DEBIAN_SETTINGS_PACKAGE_DEPENDS "fcitx5-aster (= ${PROJECT_VERSION})")
-  set(CPACK_DEBIAN_SETTINGS_PACKAGE_RECOMMENDS "")
-  set(CPACK_DEBIAN_SETTINGS_DESCRIPTION
-    "Settings window of the Aster input method\nEdits the user dictionary and what Aster has learned, and makes a backup.")
-endif()
+# Until 0.18.0 the settings window was a package of its own.
+set(CPACK_DEBIAN_PACKAGE_PROVIDES "fcitx5-aster-settings (= ${PROJECT_VERSION})")
+set(CPACK_DEBIAN_PACKAGE_CONFLICTS "fcitx5-aster-settings")
+set(CPACK_DEBIAN_PACKAGE_REPLACES "fcitx5-aster-settings")
 set(CPACK_STRIP_FILES ON)
 include(CPack)

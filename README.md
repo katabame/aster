@@ -50,10 +50,10 @@ Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator �
    | ディストリビューション | コマンド |
    |---|---|
    | Fedora 45 | `sudo dnf install ./fcitx5-aster-*.rpm` |
-   | Ubuntu 26.04 | `sudo apt install ./fcitx5-aster*.deb` |
+   | Ubuntu 26.04、26.10 | `sudo apt install ./fcitx5-aster_*.deb` |
    | Arch Linux | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
 
-   ファイル名の `x86_64`・`amd64` が Intel・AMD 用、`aarch64`・`arm64` が ARM 用です（Arch Linux は x86_64 だけ）。設定画面の `fcitx5-aster-settings` も一緒にダウンロードしておくと、まとめて入ります（Qt 6 を使います。なくても日本語入力はできます）。
+   ファイル名の `x86_64`・`amd64` が Intel・AMD 用、`aarch64`・`arm64` が ARM 用です（Arch Linux は x86_64 だけ）。Ubuntu では、`ubuntu26.04` か `ubuntu26.10` の、使っている版のものを選びます。設定画面も入っています（Qt 6 を使います）。
 
 2. モデルと辞書（約 180 MB）を取得し、Fcitx5 を再起動します。
 

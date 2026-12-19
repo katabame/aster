@@ -37,8 +37,8 @@ fi
 
 count=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts" \
     --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("package-"))] | length')
-if [ "$count" -ne 7 ]; then # (one for each job of release.yml)
-    echo "Run $run has $count packages, not 7" >&2
+if [ "$count" -ne 9 ]; then # (one for each job of release.yml)
+    echo "Run $run has $count packages, not 9" >&2
     exit 0
 fi
 echo "Run $run has the packages" >&2

@@ -50,7 +50,7 @@ GitHub で Release を公開すると、`.github/workflows/release.yml` が各�
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
-  sh packaging/build-package.sh fedora 0.18.0 dist   # ubuntu:26.04 / archlinux:latest も同様
+  sh packaging/build-package.sh fedora 0.18.0 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
 ```
 
 ## コマンドラインの道具

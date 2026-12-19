@@ -69,8 +69,13 @@ jobs:
             runner: ubuntu-latest
             image: registry.fedoraproject.org/fedora:45
           - distro: ubuntu
+            suffix: "-26.04"
             runner: ubuntu-latest
             image: docker.io/library/ubuntu:26.04
+          - distro: ubuntu
+            suffix: "-26.10"
+            runner: ubuntu-latest
+            image: docker.io/library/ubuntu:26.10
           - distro: arch
             runner: ubuntu-latest
             image: docker.io/library/archlinux:latest
@@ -80,9 +85,13 @@ jobs:
             runner: ubuntu-24.04-arm
             image: registry.fedoraproject.org/fedora:45
           - distro: ubuntu
-            suffix: -arm64
+            suffix: "-26.04-arm64"
             runner: ubuntu-24.04-arm
             image: docker.io/library/ubuntu:26.04
+          - distro: ubuntu
+            suffix: "-26.10-arm64"
+            runner: ubuntu-24.04-arm
+            image: docker.io/library/ubuntu:26.10
     steps:
       # A mirror that stalls mid-download would hold the job until GitHub's
       # six-hour limit: drop a mirror slower than 100 KiB/s for the next one.
@@ -274,15 +283,14 @@ jobs:
           ls -l dist
           version=${TAG#v}
           for pattern in "aster-$version-windows-x64-setup.exe" "aster-$version-windows-arm64-setup.exe" \
-            "fcitx5-aster-$version-*.x86_64.rpm" "fcitx5-aster-settings-$version-*.x86_64.rpm" \
-            "fcitx5-aster-$version-*.aarch64.rpm" "fcitx5-aster-settings-$version-*.aarch64.rpm" \
-            "fcitx5-aster_${version}_ubuntu*_amd64.deb" "fcitx5-aster-settings_${version}_ubuntu*_amd64.deb" \
-            "fcitx5-aster_${version}_ubuntu*_arm64.deb" "fcitx5-aster-settings_${version}_ubuntu*_arm64.deb" \
-            "fcitx5-aster-$version-*.pkg.tar.zst" "fcitx5-aster-settings-$version-*.pkg.tar.zst"; do
+            "fcitx5-aster-$version-*.x86_64.rpm" "fcitx5-aster-$version-*.aarch64.rpm" \
+            "fcitx5-aster_${version}_ubuntu26.04_amd64.deb" "fcitx5-aster_${version}_ubuntu26.04_arm64.deb" \
+            "fcitx5-aster_${version}_ubuntu26.10_amd64.deb" "fcitx5-aster_${version}_ubuntu26.10_arm64.deb" \
+            "fcitx5-aster-$version-*.pkg.tar.zst"; do
             [ "$(find dist -type f -name "$pattern" | wc -l)" -eq 1 ] ||
               { echo "::error::not exactly one $pattern"; exit 1; }
           done
-          [ "$(find dist -type f | wc -l)" -eq 12 ] || { echo "::error::other files"; exit 1; }
+          [ "$(find dist -type f | wc -l)" -eq 9 ] || { echo "::error::other files"; exit 1; }
 
       - name: Upload to the release
         env:

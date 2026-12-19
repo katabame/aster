@@ -447,7 +447,7 @@ std::string FcitxHost::program() const { return ic_->program(); }
 
 void FcitxHost::notify(const std::string &text) { engine_->showNotice(text, ic_); }
 
-// Starts aster-settings (a package of its own) with the word on its standard
+// Starts aster-settings (which a build may not have) with the word on its standard
 // input: arguments can be seen by other users.
 bool FcitxHost::editWord(const std::string &reading, const std::string &stored) {
     const std::string line = reading + "\t" + stored + "\n";

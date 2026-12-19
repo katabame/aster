@@ -1,14 +1,18 @@
 # Arch Linux has no llama.cpp package in its official repositories, so this
 # package builds a pinned llama.cpp release and links it statically.
-pkgbase=fcitx5-aster
-pkgname=(fcitx5-aster fcitx5-aster-settings)
+pkgname=fcitx5-aster
 pkgver=0.18.0
 pkgrel=1
 pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
 arch=('x86_64')
 url="https://github.com/katabame/aster"
 license=('MIT')
-makedepends=('cmake' 'extra-cmake-modules' 'fcitx5' 'qt6-base')
+depends=('fcitx5' 'curl' 'qt6-base' 'gcc-libs' 'glibc')
+makedepends=('cmake' 'extra-cmake-modules')
+# Until 0.18.0 the settings window was a package of its own.
+provides=("fcitx5-aster-settings=${pkgver}")
+conflicts=('fcitx5-aster-settings')
+replaces=('fcitx5-aster-settings')
 options=('!debug')
 _llama=b9840
 source=("aster-${pkgver}.tar.gz"
@@ -33,19 +37,10 @@ check() {
   QT_QPA_PLATFORM=offscreen build/aster-settings-test
 }
 
-package_fcitx5-aster() {
-  depends=('fcitx5' 'curl' 'gcc-libs' 'glibc')
-  optdepends=('fcitx5-aster-settings: edit the user dictionary and what was learned')
-  DESTDIR="${pkgdir}" cmake --install build --component Unspecified
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
   rm -rf "${pkgdir}/usr/share/doc/aster"
   install -Dm644 "aster-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 "aster-${pkgver}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
   install -Dm644 -t "${pkgdir}/usr/share/doc/${pkgname}/docs" "aster-${pkgver}"/docs/*.md
-}
-
-package_fcitx5-aster-settings() {
-  pkgdesc="Settings window of the Aster input method"
-  depends=("fcitx5-aster=${pkgver}" 'qt6-base' 'gcc-libs' 'glibc')
-  DESTDIR="${pkgdir}" cmake --install build --component settings
-  install -Dm644 "aster-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
