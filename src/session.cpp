@@ -2,6 +2,7 @@
 
 #include "kanalayout.h"
 
+#include "hepburn.h"
 #include "kana.h"
 #include "keyshift.h"
 #include "segments.h"
@@ -18,6 +19,7 @@ namespace aster {
 namespace {
 
 constexpr size_t kHistoryLength = 40;
+constexpr size_t kMaxRomaji = 16; // kana: a name or a word, not a sentence
 
 // Request ids are unique within the process: sessions share the backend.
 uint64_t nextRequestId() {
@@ -345,6 +347,12 @@ bool Session::feedKey(const Key &key) {
             } else {
                 updateUI();
             }
+        } else if (key.sym == Key::Sym::Escape && furiganaId_ != 0) {
+            backend_.cancel();
+            pendingId_ = 0;
+            clearFurigana();
+            queuedKeys_.clear();
+            updateUI();
         } else if (key.sym == Key::Sym::Escape) {
             cancelPending();
             queuedKeys_.clear();
@@ -511,6 +519,7 @@ void Session::cancelPending() {
     readingText_.clear();
     newWordId_ = 0;
     newWord_ = {};
+    clearFurigana();
     pendingId_ = 0;
     mode_ = Mode::Input;
     candidates_.clear();
@@ -549,6 +558,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (correctionId_ != 0 && result.id == correctionId_) {
         onCorrection(result);
+        return true;
+    }
+    if (furiganaId_ != 0 && result.id == furiganaId_) {
+        onFurigana(result);
         return true;
     }
     if (segmentsId_ != 0 && result.id == segmentsId_) {
@@ -679,6 +692,15 @@ bool Session::onResult(ConversionResult &result) {
         for (auto &english : translationsOf(merged[0], toU8(result.kana))) {
             verbatim_.insert(english); // (also when it was learned)
             add(std::move(english), "英訳", true);
+        }
+    }
+    if (config_.enableRomaji && result.length == result.kana.size() && segments_.empty() &&
+        result.kana.size() >= 2 && result.kana.size() <= kMaxRomaji) {
+        for (auto &text : hepburn(result.kana)) {
+            if (!listed(text)) {
+                computed_.insert(text);
+                add(std::move(text), "ローマ字", false);
+            }
         }
     }
     if (config_.enableSingleKanji) {
@@ -1588,8 +1610,14 @@ bool Session::handleConversionKey(const Key &key) {
         return true;
     case A::Forget: forgetSelected(); return true;
     case A::Block: blockSelected(); return true;
+    case A::Furigana: nextFurigana(); return true;
     case A::Cancel:
     case A::Backspace:
+        if (*action == A::Cancel && hasFurigana()) {
+            clearFurigana();
+            updateUI();
+            return true;
+        }
         if (!segments_.empty()) {
             leaveSegments();
             return true;
@@ -1629,6 +1657,7 @@ void Session::startConversion(size_t length, bool useModel) {
     liveId_ = 0; // superseded by this conversion
     liveRequestedKana_.clear();
     clearSegments();
+    clearFurigana();
     beginCandidates(kana.substr(0, length), length == kana.size());
     convLength_ = length;
     distinguishCandidates();
@@ -1762,6 +1791,148 @@ void Session::clearSegments() {
     convBegin_ = 0;
     segmentsId_ = 0;
     freshId_ = 0;
+}
+
+bool Session::hasFurigana() const {
+    return furigana_ >= 0 && mode_ == Mode::Conversion && !candidates_.empty() &&
+           (!segments_.empty() || furiganaOf_ == candidates_[selected_]);
+}
+
+void Session::clearFurigana() {
+    furigana_ = -1;
+    furiganaOf_.clear();
+    furiganaParts_.clear();
+    furiganaId_ = 0;
+}
+
+// Adds the readings to what is selected, or writes them in the next way; after
+// the last one, without again.
+void Session::nextFurigana() {
+    const int first = static_cast<int>(config_.furiganaStyle);
+    if (hasFurigana()) {
+        furigana_ = (furigana_ + 1) % kFuriganaStyles;
+        if (furigana_ == first) {
+            clearFurigana();
+        }
+        updateUI();
+        return;
+    }
+    clearFurigana();
+    if (!segments_.empty()) {
+        furigana_ = first; // (their readings are known)
+        updateUI();
+        return;
+    }
+    const std::string &text = candidates_[selected_];
+    const std::u32string plain = toU32(text);
+    if (computed_.count(text) || verbatim_.count(text) || templates_.count(text) ||
+        !hasKanji(plain)) {
+        return;
+    }
+    correctionId_ = 0; // superseded
+    if (predicted_) {
+        // What was typed may be only the start of how it reads.
+        ConversionRequest request;
+        request.id = nextRequestId();
+        request.kind = RequestKind::Reading;
+        request.kana = plain;
+        request.length = plain.size();
+        request.useHistory = canLearn();
+        furiganaId_ = pendingId_ = request.id; // keys typed meanwhile wait
+        submit(std::move(request));
+        updateUI();
+        return;
+    }
+    requestFurigana(!corrected_.empty() && text == corrected_ ? toU32(correctedReading_)
+                                                              : converted());
+}
+
+// Asks for the segments of the candidate, to tell which kanji read what.
+void Session::requestFurigana(const std::u32string &reading) {
+    const std::string &text = candidates_[selected_];
+    furiganaParts_ = {{text, reading}}; // (if it cannot be taken apart)
+    ConversionRequest request;
+    request.id = nextRequestId();
+    request.kind = RequestKind::Segments;
+    request.kana = reading + kSegmentsSeparator + toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = false;
+    furiganaId_ = pendingId_ = request.id;
+    submit(std::move(request));
+    updateUI();
+}
+
+void Session::onFurigana(const ConversionResult &result) {
+    furiganaId_ = 0;
+    pendingId_ = 0;
+    const std::string text = candidates_[selected_];
+    if (furiganaParts_.empty()) { // it was asked how a prediction reads
+        if (result.kind == RequestKind::Reading && !result.candidates.empty() &&
+            !result.candidates[0].empty()) {
+            requestFurigana(toU32(result.candidates[0]));
+            return;
+        }
+        notice_ = "読みが分かりません";
+        updateUI();
+        replayQueuedKeys();
+        return;
+    }
+    if (result.kind == RequestKind::Segments &&
+        result.candidates.size() == result.learned.size()) {
+        std::string texts;
+        std::u32string readings;
+        std::vector<std::pair<std::string, std::u32string>> parts;
+        for (size_t i = 0; i < result.candidates.size(); ++i) {
+            texts += result.candidates[i];
+            parts.emplace_back(result.candidates[i], toU32(result.learned[i]));
+            readings += parts.back().second;
+        }
+        if (texts == text && readings == furiganaParts_[0].second) {
+            furiganaParts_ = std::move(parts);
+        }
+    }
+    furiganaOf_ = text;
+    furigana_ = static_cast<int>(config_.furiganaStyle);
+    updateUI();
+    replayQueuedKeys();
+}
+
+std::string Session::withFurigana(const std::string &text, const std::u32string &reading) const {
+    const auto style = static_cast<FuriganaStyle>(furigana_);
+    std::string out;
+    for (const auto &part : splitFurigana(toU32(text), reading)) {
+        const std::string piece = shown(toU8(part.text), reading);
+        out = joined(out, part.reading.empty()
+                              ? writePlain(piece, style)
+                              : writeFurigana(piece, toU8(part.reading), style));
+    }
+    return out;
+}
+
+std::string Session::shownSelected() const {
+    const std::string &text = candidates_[selected_];
+    if (!hasFurigana()) {
+        return shown(text);
+    }
+    if (!segments_.empty()) {
+        return computed_.count(text) || verbatim_.count(text) || templates_.count(text)
+                   ? writePlain(shown(text), static_cast<FuriganaStyle>(furigana_))
+                   : withFurigana(text, converted());
+    }
+    std::string out;
+    for (const auto &[part, reading] : furiganaParts_) {
+        out = joined(out, withFurigana(part, reading));
+    }
+    return out;
+}
+
+std::string Session::shownSegment(const Segment &segment) const {
+    if (!hasFurigana() || segment.fresh) {
+        return segment.shown;
+    }
+    return segment.computed || templates_.count(segment.text)
+               ? writePlain(segment.shown, static_cast<FuriganaStyle>(furigana_))
+               : withFurigana(segment.text, segment.reading);
 }
 
 // Takes the selected candidate apart into segments. False: it is none of what
@@ -1977,7 +2148,7 @@ void Session::commitSegments() {
     bool computed = false, phrase = false;
     for (const auto &segment : segments_) {
         text += segment.text;
-        display = joined(display, segment.shown);
+        display = joined(display, shownSegment(segment));
         computed = computed || segment.computed;
         phrase = phrase || templates_.count(segment.text) > 0;
     }
@@ -2268,7 +2439,7 @@ void Session::commitSelected(bool continueRest) {
         return;
     }
     const std::string text = candidates_[selected_];
-    const std::string display = afterCaret(shown(text));
+    const std::string display = afterCaret(shownSelected());
     const size_t length = convLength_;
     keyShiftTyped_.clear();
     reconverted_.clear(); // part of it is committed
@@ -2515,7 +2686,7 @@ void Session::commitAll() {
         commitSegments();
         return;
     }
-    if (pendingId_ != 0 && segmentsId_ == 0 && restoreReconverted()) {
+    if (pendingId_ != 0 && segmentsId_ == 0 && furiganaId_ == 0 && restoreReconverted()) {
         updateUI();
         return; // no conversion yet: leave the text as it was
     }
@@ -2526,7 +2697,7 @@ void Session::commitAll() {
         learn(convLength_, candidates_[selected_]);
         const std::string rest = toU8(composer_.kana().substr(convLength_));
         text = candidates_[selected_] + rest;
-        display = joined(shown(candidates_[selected_]), styled(rest));
+        display = joined(shownSelected(), styled(rest));
     } else if (const std::string live = liveConverted(); !live.empty()) {
         learn(liveTextKana_.size(), liveText_);
         composer_.flush();
@@ -2700,6 +2871,7 @@ std::string Session::unstyled(const std::string &text) const {
 
 void Session::clear() {
     cancelPending();
+    clearFurigana();
     committed_ = Undo();
     learning_.clear();
     reconverted_.clear();
@@ -2797,13 +2969,14 @@ void Session::updateUI() {
         for (size_t i = 0; i < segments_.size(); ++i) {
             const bool active = i == active_;
             view.preedit.push_back(
-                {after(active && pendingId_ == 0 ? shown(cand) : segments_[i].shown), active});
+                {after(active && pendingId_ == 0 ? shownSelected() : shownSegment(segments_[i])),
+                 active});
             if (active) {
                 view.cursor = view.preeditText().size();
             }
         }
         if (segments_.empty()) {
-            view.preedit.push_back({shown(cand), true});
+            view.preedit.push_back({shownSelected(), true});
             if (const std::string rest = toU8(composer_.kana().substr(convLength_));
                 !rest.empty()) {
                 view.preedit.push_back({after(styled(rest)), false});

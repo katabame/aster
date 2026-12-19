@@ -135,6 +135,8 @@ add_library(aster-input STATIC
   src/thumbshift.cpp
   src/notation.cpp
   src/segments.cpp
+  src/hepburn.cpp
+  src/furigana.cpp
   src/sync.cpp
 )
 target_include_directories(aster-input PUBLIC src)

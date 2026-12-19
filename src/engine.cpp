@@ -613,6 +613,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Reconvert, &keys.reconvert},
         {KeyAction::AddWord, &keys.addWord},
         {KeyAction::Block, &keys.block},
+        {KeyAction::Furigana, &keys.furigana},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -638,6 +639,9 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
+    sessionConfig_.enableRomaji = *config_.enableRomaji;
+    sessionConfig_.furiganaStyle =
+        parseFuriganaStyle(AsterFuriganaStyleToString(*config_.furiganaStyle));
     sessionConfig_.alnumWidth = parseAlnumWidth(AsterAlnumWidthToString(*config_.alnumWidth));
     sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;

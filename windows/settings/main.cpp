@@ -52,6 +52,7 @@ enum class Kind {
     Color, // "": as the scheme has it
     Punctuation,
     AlnumWidth,
+    FuriganaStyle,
 };
 
 struct Field {
@@ -100,8 +101,10 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
 
     {kMore, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
+    {kMore, Kind::Check, "EnableRomaji", L"ローマ字を候補に出す（とうきょう → Tokyo）", "true"},
     {kMore, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
     {kMore, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
+    {kMore, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
     {kMore, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
     {kMore, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
 
@@ -139,6 +142,9 @@ constexpr const char *kPunctuations[] = {"、。", "，．", "，。", "、．"}
 
 // In the order of the list.
 constexpr const char *kAlnumWidths[] = {"keep", "half", "full"};
+constexpr const char *kFuriganaStyles[] = {"paren", "html", "aozora"};
+constexpr const wchar_t *kFuriganaStyleNames[] = {L"学校（がっこう）", L"<ruby>（HTML）",
+                                                  L"｜学校《がっこう》"};
 constexpr const wchar_t *kAlnumWidthNames[] = {L"変えない", L"半角にそろえる", L"全角にそろえる"};
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
@@ -183,6 +189,7 @@ const wchar_t *keyLabel(KeyAction action) {
     case KeyAction::Reconvert: return L"選択した文字列を再変換";
     case KeyAction::AddWord: return L"ユーザー辞書に登録";
     case KeyAction::Block: return L"選んでいる候補を今後出さない";
+    case KeyAction::Furigana: return L"選んでいる候補にふりがなを付ける";
     }
     return L"";
 }
@@ -622,6 +629,16 @@ private:
                 top += 32;
                 break;
             }
+            case Kind::FuriganaStyle: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 130, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + 140, top, 160, 160, id);
+                for (const wchar_t *name : kFuriganaStyleNames) {
+                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+                }
+                top += 32;
+                break;
+            }
             case Kind::Color:
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
                 add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 200, top, 90, 24,
@@ -861,6 +878,17 @@ private:
                              0);
                 break;
             }
+            case Kind::FuriganaStyle: {
+                const std::string now = settings.get(field.key, field.fallback);
+                const auto it = std::find_if(std::begin(kFuriganaStyles), std::end(kFuriganaStyles),
+                                             [&](const char *name) { return now == name; });
+                SendMessageW(control, CB_SETCURSEL,
+                             it == std::end(kFuriganaStyles)
+                                 ? 0
+                                 : static_cast<WPARAM>(it - std::begin(kFuriganaStyles)),
+                             0);
+                break;
+            }
             case Kind::Punctuation: {
                 const std::string now = settings.get(field.key, field.fallback);
                 const auto it = std::find_if(std::begin(kPunctuations), std::end(kPunctuations),
@@ -931,6 +959,10 @@ private:
         case Kind::AlnumWidth:
             now = kAlnumWidths[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
                                                    std::size(kAlnumWidths) - 1)];
+            break;
+        case Kind::FuriganaStyle:
+            now = kFuriganaStyles[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
+                                                   std::size(kFuriganaStyles) - 1)];
             break;
         case Kind::Punctuation:
             now = kPunctuations[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,

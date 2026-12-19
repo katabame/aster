@@ -541,6 +541,8 @@ void TextService::loadConfig() {
     config_.comma = U'、';
     config_.period = U'。';
     parsePunctuation(s.get("Punctuation"), config_);
+    config_.enableRomaji = s.getBool("EnableRomaji", true);
+    config_.furiganaStyle = parseFuriganaStyle(s.get("FuriganaStyle", "paren"));
     config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
     config_.autoCloseBrackets = s.getBool("AutoCloseBrackets", false);
     config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);

@@ -41,7 +41,8 @@ inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
     return fcitx::KeyListConstrain(fcitx::KeyConstrainFlag::AllowModifierLess);
 }
 
-// How 、 and 。 are shown and committed.
+enum class AsterFuriganaStyle { Paren, Html, Aozora };
+FCITX_CONFIG_ENUM_NAME(AsterFuriganaStyle, "paren", "html", "aozora");
 enum class AsterAlnumWidth { Keep, Half, Full };
 FCITX_CONFIG_ENUM_NAME(AsterAlnumWidth, "keep", "half", "full");
 enum class AsterPunctuation { Japanese, Western, CommaWestern, PeriodWestern };
@@ -109,7 +110,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption addWord{this, "AddWord", keyActionDescription(KeyAction::AddWord),
                               defaultKeys(KeyAction::AddWord), keyConstrain()};
     fcitx::KeyListOption block{this, "Block", keyActionDescription(KeyAction::Block),
-                              defaultKeys(KeyAction::Block), keyConstrain()};);
+                              defaultKeys(KeyAction::Block), keyConstrain()};
+    fcitx::KeyListOption furigana{this, "Furigana", keyActionDescription(KeyAction::Furigana),
+                                  defaultKeys(KeyAction::Furigana), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -159,6 +162,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> enablePostalCode{
         this, "EnablePostalCode", "Offer the address of a postal code (1000001 → 東京都千代田区千代田)",
         true};
+    fcitx::Option<bool> enableRomaji{
+        this, "EnableRomaji", "Offer the word in Roman letters (とうきょう → Tokyo)", true};
     fcitx::Option<bool> enableTranslations{
         this, "EnableTranslations", "Offer the word in English (りんご → apple)", true};
     fcitx::Option<bool> enableKanjiParts{
@@ -208,6 +213,9 @@ FCITX_CONFIGURATION(
         this, "UseGpu", "Run the model on the GPU (if llama.cpp was built for one)", false};
     fcitx::Option<AsterPunctuation> punctuation{this, "Punctuation", "Punctuation",
                                                 AsterPunctuation::Japanese};
+    fcitx::Option<AsterFuriganaStyle> furiganaStyle{
+        this, "FuriganaStyle", "How readings are added to kanji (学校（がっこう）, <ruby>, ｜学校《がっこう》)",
+        AsterFuriganaStyle::Paren};
     fcitx::Option<AsterAlnumWidth> alnumWidth{
         this, "AlnumWidth", "Width of digits and letters in conversions", AsterAlnumWidth::Keep};
     fcitx::Option<bool> autoCloseBrackets{

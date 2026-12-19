@@ -5,6 +5,7 @@
 #include "composer.h"
 #include "computed.h"
 #include "extras.h"
+#include "furigana.h"
 #include "key.h"
 #include "kanjiparts.h"
 #include "keymap.h"
@@ -43,6 +44,7 @@ struct SessionConfig {
     bool enableDateTime = true;          // きょう → 2026/12/16
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
+    bool enableRomaji = true;            // とうきょう → Tokyo
     bool enableTranslations = true;      // りんご → apple
     bool enableKanjiParts = true;        // さんずいあお → 清
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
@@ -65,6 +67,7 @@ struct SessionConfig {
     // Digits and Latin letters in conversions: as they are, or all alike.
     enum class AlnumWidth { Keep, Half, Full };
     AlnumWidth alnumWidth = AlnumWidth::Keep;
+    FuriganaStyle furiganaStyle = FuriganaStyle::Paren; // the first one offered
     bool autoCloseBrackets = false;      // 「 → 「」 with the caret between
     bool spaceAroundAlnum = false;       // 日本語とLinux → 日本語と Linux
     bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
@@ -313,6 +316,16 @@ private:
         size_t active = 0;
         std::shared_ptr<const Converting> whole;
     };
+    // The candidate with the readings of its kanji (学校（がっこう）).
+    void nextFurigana();
+    void requestFurigana(const std::u32string &reading);
+    void onFurigana(const ConversionResult &result);
+    bool hasFurigana() const;
+    void clearFurigana();
+    std::string withFurigana(const std::string &text, const std::u32string &reading) const;
+    // The selected candidate as it is committed.
+    std::string shownSelected() const;
+    std::string shownSegment(const Segment &segment) const;
     Converting saveConverting() const;
     void restoreConverting(Converting state);
     // The reading of what is being converted: all of it, the start of it, or
@@ -427,6 +440,10 @@ private:
     std::unordered_map<std::string, std::string> templates_;
     std::optional<Learned> added_; // to the user's dictionary, by the last key
     std::string notice_; // shown once, in the status line
+    int furigana_ = -1;       // the FuriganaStyle the readings are shown in
+    std::string furiganaOf_;  // the candidate they are for, and
+    std::vector<std::pair<std::string, std::u32string>> furiganaParts_; // its segments
+    uint64_t furiganaId_ = 0; // request for them
     int selected_ = 0;
     size_t convBegin_ = 0;   // kana characters before what is being converted
     size_t convLength_ = 0;  // and number of them being converted

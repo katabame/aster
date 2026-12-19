@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "evaluation.h"
 #include "discord.h"
+#include "hepburn.h"
 #include "history.h"
 #include "inflection.h"
 #include "extras.h"
@@ -454,10 +455,148 @@ void translationTests() {
            "apple");
 }
 
+void romajiCandidateTests() {
+    auto all = [](const char32_t *reading) {
+        std::string out;
+        for (const auto &text : aster::hepburn(reading)) out += (out.empty() ? "" : " ") + text;
+        return out;
+    };
+    expect("hepburn", all(U"とうきょう"), "Tokyo TOKYO Tōkyō");
+    expect("hepburn-n", all(U"しんばし"), "Shimbashi SHIMBASHI Shinbashi");
+    expect("hepburn-n-vowel", all(U"しんや"), "Shinya SHINYA Shin'ya");
+    expect("hepburn-double", all(U"はっちょう"), "Hatcho HATCHO Hacchō");
+    expect("hepburn-double-k", all(U"ほっかいどう"), "Hokkaido HOKKAIDO Hokkaidō");
+    expect("hepburn-oo", all(U"おおの"), "Ono ONO Ōno");
+    expect("hepburn-oo-last", all(U"みそのお"), "Misonoo MISONOO Misonō");
+    expect("hepburn-ii", all(U"にいがた"), "Niigata NIIGATA");
+    expect("hepburn-ei", all(U"へいせい"), "Heisei HEISEI");
+    expect("hepburn-ee", all(U"ねえさん"), "Neesan NEESAN Nēsan");
+    expect("hepburn-bar", all(U"ラーメン"), "Ramen RAMEN Rāmen");
+    expect("hepburn-bar-i", all(U"ビール"), "Biru BIRU Biiru");
+    expect("hepburn-kya", all(U"きゃりあ"), "Kyaria KYARIA");
+    expect("hepburn-foreign", all(U"ファイル"), "Fairu FAIRU");
+    expect("hepburn-others", all(U"きょう。") + all(U"あっ") + all(U"abc") + all(U"ー") + all(U""), "");
+    using aster::Key;
+    using S = aster::Key::Sym;
+    for (const bool on : {true, false}) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.enableRomaji = on;
+        config.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "oono");
+        session.processKey(Key::special(S::Henkan));
+        auto result = resultFor(backend.submitted.back(), {"大野"});
+        session.onResult(result);
+        const std::string shown = candidateTexts(host.view);
+        expect(on ? "romaji" : "romaji-off",
+               shown.find("Ono,ONO,Ōno,") != std::string::npos ? "found" : "none",
+               on ? "found" : "none");
+    }
+}
+
+void furiganaTests() {
+    auto split = [](const char32_t *text, const char32_t *reading) {
+        std::string out;
+        for (const auto &part : aster::splitFurigana(text, reading)) {
+            out += aster::toU8(part.text);
+            if (!part.reading.empty()) out += "[" + aster::toU8(part.reading) + "]";
+        }
+        return out;
+    };
+    expect("furigana-okurigana", split(U"食べる", U"たべる"), "食[た]べる");
+    expect("furigana-between", split(U"聞き手", U"ききて"), "聞[き]き手[て]");
+    expect("furigana-two", split(U"母の日", U"ははのひ"), "母[はは]の日[ひ]");
+    expect("furigana-katakana", split(U"生ビール", U"なまびーる"), "生[なま]ビール");
+    expect("furigana-digits", split(U"3月", U"さんがつ"), "3月[さんがつ]");
+    expect("furigana-month", split(U"一ヶ月", U"いっかげつ"), "一ヶ月[いっかげつ]");
+    expect("furigana-letters", split(U"Linuxの本", U"りなっくすのほん"), "Linuxの本[ほん]");
+    expect("furigana-cannot", split(U"食べる", U"くう"), "食べる[くう]");
+    expect("furigana-kana", split(U"かな", U"かな"), "かな");
+
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key add = Key::character('F');
+    add.ctrl = add.shift = true;
+    FakeBackend backend;
+    FakeHost host;
+    aster::Session session(backend, host, config);
+    auto convert = [&] {
+        typeKeys(session, "gakkouniiku");
+        session.processKey(Key::special(S::Henkan));
+        auto result = resultFor(backend.submitted.back(), {"学校に行く", "学校に逝く"});
+        session.onResult(result);
+    };
+    auto segments = [&] {
+        auto result = resultFor(backend.submitted.back(), {"学校に", "行く"});
+        result.learned = {"がっこうに", "いく"};
+        session.onResult(result);
+    };
+    convert();
+    session.processKey(add);
+    expect("furigana-request",
+           backend.submitted.back().kind == aster::RequestKind::Segments ? "segments" : "other",
+           "segments");
+    session.processKey(add); // (waits for the first)
+    segments();
+    expect("furigana-html", host.view.preeditText(),
+           "<ruby>学校<rt>がっこう</rt></ruby>に<ruby>行<rt>い</rt></ruby>く");
+    session.processKey(add);
+    expect("furigana-aozora", host.view.preeditText(), "｜学校《がっこう》に｜行《い》く");
+    session.processKey(add);
+    expect("furigana-off", host.view.preeditText(), "学校に行く");
+    session.processKey(add);
+    segments();
+    expect("furigana-paren", host.view.preeditText(), "学校（がっこう）に行（い）く");
+    session.processKey(Key::special(S::Down));
+    expect("furigana-other", host.view.preeditText(), "学校に逝く");
+    session.processKey(Key::special(S::Up));
+    session.processKey(Key::special(S::Escape));
+    expect("furigana-escape", host.view.preeditText(), "学校に行く");
+    session.processKey(add);
+    segments();
+    host.committed.clear();
+    backend.recorded.clear();
+    session.processKey(Key::special(S::Return));
+    expect("furigana-commit", host.committed, "学校（がっこう）に行（い）く");
+    expect("furigana-learned", backend.recorded.empty() ? "" : backend.recorded.back().second,
+           "学校に行く");
+    // An older server answers with a conversion: the whole has the reading.
+    convert();
+    session.processKey(add);
+    auto old = resultFor(backend.submitted.back(), {"学校に行く"});
+    old.kind = aster::RequestKind::Conversion;
+    session.onResult(old);
+    expect("furigana-old-server", host.view.preeditText(), "学校（がっこう）に行（い）く");
+    // Escape while it is asked for.
+    session.processKey(add);
+    session.processKey(add);
+    session.processKey(add);
+    session.processKey(add);
+    session.processKey(Key::special(S::Escape));
+    expect("furigana-cancel",
+           host.view.preeditText() + (session.busy() ? " busy" : ""), "学校に行く");
+    // Segment by segment.
+    session.processKey(Key::special(S::Right));
+    segments();
+    auto first = resultFor(backend.submitted.back(), {"学校に"});
+    session.onResult(first);
+    session.processKey(add);
+    expect("furigana-segments", host.view.preeditText(), "学校（がっこう）に行（い）く");
+    host.committed.clear();
+    session.processKey(Key::special(S::Return));
+    expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
+}
+
 void sessionTests() {
     using aster::Key;
     using S = aster::Key::Sym;
     aster::SessionConfig config;
+    config.enableRomaji = false;
     config.enablePrediction = false;
 
     {
@@ -5162,6 +5301,8 @@ static void kanaInputTests() {
 int main() {
     sessionTests();
     translationTests();
+    romajiCandidateTests();
+    furiganaTests();
     kanjiPartsTests();
     alnumTests();
     bracketTests();
