@@ -13,7 +13,6 @@
 #include <QThread>
 #include <QTimer>
 
-#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -160,8 +159,14 @@ esac
     expect("data-stopped", message(), "中止しました。今あるデータはそのままです。");
     expect("data-kept", read(data + "/test-dictionary.tsv"), "old");
     const int running = std::stoi(read(data + "/child"));
-    waitFor([&] { return ::kill(running, 0) != 0; });
-    expect("data-children", ::kill(running, 0) == 0 ? "run" : "gone", "gone");
+    // (Where nothing reaps orphans, as in CI's containers, it stays a zombie.)
+    auto gone = [&] {
+        const auto stat = read("/proc/" + std::to_string(running) + "/stat");
+        const auto name = stat.rfind(')');
+        return name == std::string::npos || stat.compare(name, 3, ") Z") == 0;
+    };
+    waitFor(gone);
+    expect("data-children", gone() ? "gone" : "run", "gone");
 
     // All that is missing or old, one after another; the window is closed.
     std::filesystem::remove(data + "/asked");
