@@ -177,6 +177,8 @@ int wmain(int argc, wchar_t **argv) {
                                 std::filesystem::absolute(spellings).wstring().c_str());
     }
     SetEnvironmentVariableW(L"ASTER_BLOCKED", blocked.wstring().c_str());
+    const auto gpu = dir / "gpu-state.txt";
+    SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpu.wstring().c_str());
     write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
                   "NumCandidates=8\r\nKeyCommit=Return\r\n");
     write(words, "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\nやめる\t辞める\t抑制単語\n");
@@ -298,6 +300,33 @@ int wmain(int argc, wchar_t **argv) {
                "ColorSelected=#0A3C78\r\nKanaInput=true\r\n"
                "KeyConvert=space Control+k\r\nLiveConversion=true\r\n"
                "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
+    }
+    {
+        // What became of the GPU is told, and kept up to date.
+        const std::string before = contents(config);
+        write(config, before + "UseGpu=true\r\n");
+        write(gpu, "gpu\tRadeon Test\n");
+        Run run(program);
+        HWND tabs = GetDlgItem(run.window, kIdTabs);
+        SendMessageW(tabs, TCM_SETCURFOCUS, 2, 0); // 補助
+        auto told = [&] {
+            wchar_t text[300] = {};
+            SendMessageW(GetDlgItem(run.window, kIdGpuStatus), WM_GETTEXT, 300,
+                         reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        expect("gpu-used", told(), "GPU で動いています: Radeon Test");
+        write(gpu, "cpu\tcrashed\n");
+        waitFor([&] { return told().rfind("CPU", 0) == 0 ? run.window : nullptr; });
+        expect("gpu-crashed", told(),
+               "CPU で動いています。GPU を使っている間に止まったためです。もう一度試すには、"
+               "いったん無効にして適用し、有効に戻します。");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-gpu.bmp");
+        }
+        press(run.window, IDCANCEL);
+        expect("gpu-closes", run.ended() ? "y" : "n", "y");
+        write(config, before);
     }
     {
         // The user's words: a new one; then the learned history goes.

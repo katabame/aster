@@ -39,6 +39,7 @@ enum SettingsControl : int {
     kIdOpenDictionaries,
     kIdBackup,
     kIdRestore,
+    kIdGpuStatus,
     // The window of one word.
     kIdReading = 200,
     kIdText,

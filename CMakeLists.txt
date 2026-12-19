@@ -56,6 +56,9 @@ endif()
 option(ASTER_BUNDLED_LLAMA
   "Build llama.cpp from source and link it statically (for systems without a llama.cpp package)" OFF)
 
+option(ASTER_VULKAN
+  "With ASTER_BUNDLED_LLAMA: let llama.cpp run the model on a GPU, through Vulkan" OFF)
+
 if(ASTER_TIP_ONLY)
   # No converter in this build.
 elseif(ASTER_BUNDLED_LLAMA)
@@ -84,6 +87,7 @@ elseif(ASTER_BUNDLED_LLAMA)
     # OpenMP would need vcomp140.dll / libgomp next to the server.
     set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
   endif()
+  set(GGML_VULKAN ${ASTER_VULKAN} CACHE BOOL "" FORCE)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
       set(GGML_${ext} ON CACHE BOOL "" FORCE)
@@ -140,6 +144,7 @@ add_library(aster-input STATIC
   src/furigana.cpp
   src/homophones.cpp
   src/sync.cpp
+  src/gpustate.cpp
 )
 target_include_directories(aster-input PUBLIC src)
 set_source_files_properties(src/update.cpp PROPERTIES
@@ -162,6 +167,14 @@ if(NOT ASTER_TIP_ONLY)
     src/evaluation.cpp
   )
   target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
+  if(ASTER_VULKAN)
+    target_compile_definitions(aster-core PRIVATE ASTER_VULKAN)
+    if(MSVC)
+      # Loaded when it is first used: Windows without a GPU driver has none.
+      target_link_libraries(aster-core INTERFACE delayimp)
+      target_link_options(aster-core INTERFACE /DELAYLOAD:vulkan-1.dll)
+    endif()
+  endif()
   target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})
 
   # Command line tool for testing conversion -------------------------------

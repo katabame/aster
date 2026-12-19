@@ -12,6 +12,7 @@
 
 #include "common.h"
 #include "discord.h"
+#include "gpustate.h"
 #include "localbackend.h"
 #include "pipe.h"
 #include "resource.h"
@@ -23,10 +24,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <csignal>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <vector>
@@ -76,16 +79,49 @@ std::string clientProgram(HANDLE pipe) {
     return narrow(path);
 }
 
+// When the server goes down while it uses the GPU, the next one leaves it
+// alone (until the setting is chosen again). Called in a broken process: only
+// the system is asked.
+std::wstring crashStatePath;
+
+void noteCrash() {
+    const HANDLE file = CreateFileW(crashStatePath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                    FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return; // (the GPU is not wanted)
+    }
+    char kind[3] = {};
+    DWORD n = 0;
+    if (ReadFile(file, kind, sizeof(kind), &n, nullptr) && n == 3 && kind[0] == 'g') { // gpu
+        constexpr char kCrashed[] = "cpu\tcrashed\n";
+        SetFilePointer(file, 0, nullptr, FILE_BEGIN);
+        WriteFile(file, kCrashed, sizeof(kCrashed) - 1, &n, nullptr);
+        SetEndOfFile(file);
+    }
+    CloseHandle(file);
+}
+
+// llama.cpp aborts, and an error of Vulkan ends the program by abort() too.
+void onAbort(int) { noteCrash(); }
+
+LONG WINAPI onCrash(EXCEPTION_POINTERS *) {
+    noteCrash();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 class Server {
 public:
-    Server()
-        : backend_([this](ConversionResult result) { deliver(std::move(result)); },
+    explicit Server(HANDLE shutdown)
+        : shutdown_(shutdown), backend_([this](ConversionResult result) { deliver(std::move(result)); },
                    [](const std::string &error) { log(kLogName, error); }) {
         configure();
+        if (*gpu_) {
+            backend_.preload(); // (the GPU takes a moment to get ready)
+        }
     }
 
     // Accepts clients until `shutdown` is signalled.
-    void run(HANDLE shutdown) {
+    void run() {
         bool first = true;
         HANDLE connected = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         while (true) {
@@ -105,7 +141,7 @@ public:
                 if (error == ERROR_PIPE_CONNECTED) {
                     ok = true;
                 } else if (error == ERROR_IO_PENDING) {
-                    const HANDLE events[] = {connected, shutdown};
+                    const HANDLE events[] = {connected, shutdown_};
                     if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0) {
                         CancelIoEx(pipe, &ov);
                         DWORD ignored;
@@ -137,7 +173,21 @@ private:
 
     void configure() {
         const Settings settings = Settings::load();
+        // Whether a program uses Vulkan is decided once: to change it, this
+        // server ends. The text services start another.
+        const bool gpu = settings.getBool("UseGpu", false);
+        if (gpu_ && *gpu_ != gpu) {
+            log(kLogName, "the setting of the GPU changed");
+            SetEvent(shutdown_);
+            return;
+        }
+        if (!gpu) {
+            DeleteFileW(gpuStatePath().c_str()); // (chosen again, it is tried again)
+        }
+        gpu_ = gpu;
         ZenzOptions options;
+        options.gpu = gpu;
+        options.gpuState = narrow(gpuStatePath());
         for (const char *name : kModelFileNames) {
             options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", name);
             if (!options.modelPath.empty()) {
@@ -323,6 +373,8 @@ private:
         }
     }
 
+    HANDLE shutdown_;
+    std::optional<bool> gpu_; // as this server was started
     std::atomic<uint64_t> nextId_{1};
     std::mutex requestMutex_; // taken before mutex_
     std::mutex mutex_;
@@ -515,10 +567,13 @@ int runServer() {
     HANDLE shutdown = CreateEventW(nullptr, TRUE, FALSE, serverShutdownEventName().c_str());
     SetProcessPriorityBoost(GetCurrentProcess(), FALSE);
     log(kLogName, "started");
+    crashStatePath = gpuStatePath();
+    std::signal(SIGABRT, onAbort);
+    SetUnhandledExceptionFilter(onCrash);
     {
         UpdateChecker updates;
-        Server server;
-        server.run(shutdown);
+        Server server(shutdown);
+        server.run();
     }
     log(kLogName, "stopped");
     CloseHandle(shutdown);

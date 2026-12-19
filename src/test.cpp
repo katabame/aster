@@ -1,4 +1,5 @@
 // Minimal unit tests for the parts that do not need the model.
+#include "gpustate.h"
 #include "composer.h"
 #include "dictionary.h"
 #include "evaluation.h"
@@ -1654,6 +1655,32 @@ void evaluationTests() {
 }
 
 // With the model of $ASTER_MODEL (as in CI), if there is one.
+void gpuStateTests() {
+    using aster::GpuState;
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "aster-gpu-state-test.txt").string();
+    std::filesystem::remove(path);
+    auto show = [&] {
+        const GpuState s = aster::readGpuState(path);
+        return std::to_string(static_cast<int>(s.kind)) + s.detail + (s.unsafe() ? "!" : "");
+    };
+    expect("gpu-state-none", show(), "0");
+    for (const auto &[state, want] : std::vector<std::pair<GpuState, std::string>>{
+             {{GpuState::Kind::Trying, {}}, "1!"},
+             {{GpuState::Kind::Gpu, "AMD Radeon (TM) 8060S"}, "2AMD Radeon (TM) 8060S"},
+             {{GpuState::Kind::Cpu, aster::kGpuCrashed}, "3crashed!"},
+             {{GpuState::Kind::Cpu, aster::kGpuNotFound}, "3no-device"},
+             {{}, "0"}}) {
+        expect("gpu-state-write", aster::writeGpuState(path, state) ? "y" : "n", "y");
+        expect("gpu-state", show(), want);
+    }
+    std::ofstream(path, std::ios::binary) << "something else\n";
+    expect("gpu-state-other", show(), "0");
+    std::filesystem::remove(path);
+    expect("gpu-state-unwritable",
+           aster::writeGpuState(path + ".none/x", {GpuState::Kind::Trying, {}}) ? "y" : "n", "n");
+}
+
 void modelTests() {
     const char *path = std::getenv("ASTER_MODEL");
     if (!path || !*path) {
@@ -1670,6 +1697,26 @@ void modelTests() {
     const auto found = zenz.convert("しゅくだいをわすれた", {}, 3);
     expect("model-convert", found.empty() ? "" : found.front().text, "宿題を忘れた");
     const auto scores = zenz.score("しゅくだいをわすれた", {}, {"宿題を忘れた", "宿代を忘れた"});
+    {
+        // On the GPU, if there is one. If it went down there before, not.
+        const std::string state =
+            (std::filesystem::temp_directory_path() / "aster-model-gpu.txt").string();
+        std::filesystem::remove(state);
+        options.gpu = true;
+        options.gpuState = state;
+        aster::Zenz gpu;
+        expect("model-gpu-load", gpu.load(options, &error) ? "ok" : error, "ok");
+        const auto became = aster::readGpuState(state);
+        expect("model-gpu-state", became.kind == aster::GpuState::Kind::Gpu ? became.detail : "",
+               gpu.gpuName());
+        const auto there = gpu.convert("しゅくだいをわすれた", {}, 3);
+        expect("model-gpu-convert", there.empty() ? "" : there.front().text, "宿題を忘れた");
+        aster::writeGpuState(state, {aster::GpuState::Kind::Trying, {}});
+        expect("model-gpu-unsafe-load", gpu.load(options, &error) ? "ok" : error, "ok");
+        expect("model-gpu-unsafe", gpu.gpuName() + "/" + aster::readGpuState(state).detail,
+               "/crashed");
+        std::filesystem::remove(state);
+    }
     aster::ConversionRequest next;
     next.condition.leftContext = "いつもお世話になって";
     next.numCandidates = 3;
@@ -5788,6 +5835,7 @@ int main() {
         std::filesystem::remove(path);
     }
     evaluationTests();
+    gpuStateTests();
     modelTests();
     historyContextTests();
     backupTests();

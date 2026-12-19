@@ -8,6 +8,7 @@
 
 #include "colors.h"
 #include "common.h"
+#include "gpustate.h"
 #include "discord.h"
 #include "pipe.h"
 #include "pipebackend.h"
@@ -341,6 +342,9 @@ void serverTests(const std::wstring &server) {
             << "[Aster]\r\nAppDictionaries=aster-win-test.exe = asterhere; other.exe = asterthere\r\n";
     }
     SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
+    const auto gpuState = words.parent_path() / "aster-win-test-gpu.txt";
+    std::filesystem::remove(gpuState);
+    SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpuState.wstring().c_str());
 
     Results results;
     {
@@ -462,6 +466,57 @@ void serverTests(const std::wstring &server) {
         backend.submit(request(6, U"にほんご"));
         expect("server-restart-result", results.waitFor(6, result, 60), "no result after restart");
         expect("server-restart-model", result.modelAvailable);
+
+        // The GPU is wanted: the server starts again, and converts on it or,
+        // without one, on the CPU.
+        auto wantGpu = [&](bool wanted) {
+            std::ofstream(config, std::ios::binary)
+                << "[Aster]\r\nUseGpu=" << (wanted ? "true" : "false") << "\r\n";
+            const HANDLE pipe = connectToServer(2000);
+            ULONG before = 0, now = 0;
+            GetNamedPipeServerProcessId(pipe, &before);
+            CloseHandle(pipe);
+            backend.preload();
+            for (int i = 0; i < 200; ++i) {
+                Sleep(100);
+                if (const HANDLE next = connectToServer(200)) {
+                    GetNamedPipeServerProcessId(next, &now);
+                    CloseHandle(next);
+                    if (now != before) {
+                        break;
+                    }
+                }
+            }
+            return now != before && backend.waitConnected(20000);
+        };
+        auto state = [&] { return readGpuState(narrow(gpuState.wstring())); };
+        expect("server-gpu-off", !std::filesystem::exists(gpuState));
+        expect("server-gpu-restart", wantGpu(true), "the same server");
+        backend.submit(request(30, U"にほんご"));
+        expect("server-gpu-result", results.waitFor(30, result, 120) && result.modelAvailable &&
+                                        !result.candidates.empty() &&
+                                        result.candidates[0] == "日本語",
+               join(result.candidates));
+        const GpuState got = state();
+        std::cout << "the GPU: " << (got.kind == GpuState::Kind::Gpu ? "used, " : "not used, ")
+                  << got.detail << "\n";
+        expect("server-gpu-state", got.kind == GpuState::Kind::Gpu ||
+                                       (got.kind == GpuState::Kind::Cpu &&
+                                        (got.detail == kGpuNotFound || got.detail == kGpuFailed)),
+               got.detail);
+        // It went down while trying it: the next server leaves it alone.
+        runServerCommand(server, L"--shutdown");
+        writeGpuState(narrow(gpuState.wstring()), {GpuState::Kind::Trying, {}});
+        Sleep(500);
+        backend.submit(request(31, U"にほんご"));
+        expect("server-gpu-crashed", results.waitFor(31, result, 60) && result.modelAvailable &&
+                                         state() == GpuState{GpuState::Kind::Cpu, kGpuCrashed},
+               state().detail);
+        // Not wanted any more: that is forgotten.
+        expect("server-gpu-off-restart", wantGpu(false), "the same server");
+        backend.submit(request(32, U"にほんご"));
+        expect("server-gpu-off-result", results.waitFor(32, result, 60) && result.modelAvailable);
+        expect("server-gpu-forgotten", !std::filesystem::exists(gpuState));
     }
     std::wifstream check(history);
     expect("server-history-saved", check.good(), "history file not written");
@@ -478,6 +533,8 @@ void serverTests(const std::wstring &server) {
     }
     std::filesystem::remove(history);
     std::filesystem::remove(words);
+    std::filesystem::remove(gpuState);
+    SetEnvironmentVariableW(L"ASTER_GPU_STATE", nullptr);
     SetEnvironmentVariableW(L"ASTER_CONFIG", nullptr);
     std::filesystem::remove(config);
     std::filesystem::remove_all(dictionaries);

@@ -470,6 +470,7 @@ int main(int argc, char **argv) {
         else if (a == "--segments") segmentsPath = next();
         else if (a == "--notation") preferred = next();
         else if (a == "--gpu") options.gpu = true;
+        else if (a == "--gpu-state") options.gpuState = next(); // (for tests)
         else if (a == "--stats") return printStats(userPath);
         else if (a == "--history") {
             return printHistory(i + 1 < argc ? argv[i + 1] : "");

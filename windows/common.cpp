@@ -225,10 +225,11 @@ Settings Settings::parse(std::string_view text) {
 }
 
 // The file the environment variable names, or else `name` of the user's.
-static std::wstring userFile(const wchar_t *variable, const wchar_t *name) {
+static std::wstring userFile(const wchar_t *variable, const wchar_t *name,
+                             std::wstring (*directory)() = roamingDirectory) {
     wchar_t other[MAX_PATH] = {};
     const DWORD n = GetEnvironmentVariableW(variable, other, MAX_PATH);
-    return n > 0 && n < MAX_PATH ? std::wstring(other) : roamingDirectory() + L"\\" + name;
+    return n > 0 && n < MAX_PATH ? std::wstring(other) : directory() + L"\\" + name;
 }
 
 std::wstring historyPath() { return userFile(L"ASTER_HISTORY", L"history.tsv"); }
@@ -247,6 +248,10 @@ std::wstring notationPath() {
 }
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
+
+std::wstring gpuStatePath() {
+    return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);
+}
 
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }
 

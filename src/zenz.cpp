@@ -1,5 +1,6 @@
 #include "zenz.h"
 
+#include "gpustate.h"
 #include "kana.h"
 #include "utf8.h"
 
@@ -8,8 +9,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <unordered_set>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace aster {
 
@@ -63,17 +69,59 @@ struct Beam {
     int logitsIndex = -1;    // index in the last batch whose logits belong to this beam
 };
 
+// Before llama.cpp looks for its backends. Merely asking Vulkan for the GPUs
+// loads every driver: only for those who want it.
+void chooseBackends([[maybe_unused]] bool gpu) {
+#ifdef ASTER_VULKAN
+#ifdef _WIN32
+    // (From the system, so that no other is loaded later.)
+    if (!gpu || !LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        _putenv_s("GGML_DISABLE_VULKAN", "1");
+    }
+#else
+    if (!gpu) {
+        setenv("GGML_DISABLE_VULKAN", "1", 1);
+    }
+#endif
+#endif
+}
+
+// The GPU llama.cpp takes: one with its own memory first. Empty: none.
+std::string findGpu() {
+    std::string integrated;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t device = ggml_backend_dev_get(i);
+        const auto type = ggml_backend_dev_type(device);
+        std::string name = ggml_backend_dev_description(device);
+        if (name.empty()) {
+            name = ggml_backend_dev_name(device);
+        }
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU) {
+            return name;
+        }
+        if (type == GGML_BACKEND_DEVICE_TYPE_IGPU && integrated.empty()) {
+            integrated = name;
+        }
+    }
+    return integrated;
+}
+
 } // namespace
 
 Zenz::Zenz() = default;
 
-Zenz::~Zenz() {
+Zenz::~Zenz() { unload(); }
+
+void Zenz::unload() {
     if (ctx_) {
         llama_free(ctx_);
+        ctx_ = nullptr;
     }
     if (model_) {
         llama_model_free(model_);
+        model_ = nullptr;
     }
+    gpuName_.clear();
 }
 
 // Models before zenz-v3.2 do not know the right context. (Not by way of
@@ -90,35 +138,76 @@ bool Zenz::takesRightContext(std::string_view modelPath) {
 }
 
 bool Zenz::load(const ZenzOptions &options, std::string *error) {
-    std::lock_guard lock(mutex_);
-    static const bool backendReady = [] {
+    std::unique_lock lock(mutex_);
+    static const bool backendReady = [&options] {
         llama_log_set(silentLog, nullptr);
+        chooseBackends(options.gpu);
         llama_backend_init();
         return true;
     }();
     (void)backendReady;
 
-    if (ctx_) {
-        llama_free(ctx_);
-        ctx_ = nullptr;
-    }
-    if (model_) {
-        llama_model_free(model_);
-        model_ = nullptr;
-    }
+    unload();
     options_ = options;
     rightContext_ = takesRightContext(options.modelPath);
-    if (loadOn(options.gpu, error)) {
-        return true;
+    if (options.gpu) {
+        lock.unlock(); // (convert() takes it)
+        std::string why;
+        if (loadOnGpu(&why)) {
+            return true;
+        }
+        lock.lock();
+        unload();
+        if (!options.gpuState.empty()) {
+            writeGpuState(options.gpuState, {GpuState::Kind::Cpu, why});
+        }
     }
-    // No GPU llama.cpp can use (or not enough memory on it): the CPU.
-    return options.gpu && loadOn(false, error);
+    return loadOn(false, error);
+}
+
+bool Zenz::loadOnGpu(std::string *why) {
+    const std::string &state = options_.gpuState;
+    if (!state.empty() && readGpuState(state).unsafe()) {
+        *why = kGpuCrashed;
+        return false;
+    }
+    const std::string name = findGpu();
+    if (name.empty()) {
+        *why = kGpuNotFound;
+        return false;
+    }
+    // A driver may take the program down, now or at the first conversion.
+    if (!state.empty() && !writeGpuState(state, {GpuState::Kind::Trying, {}})) {
+        *why = kGpuUnknown;
+        return false;
+    }
+    *why = kGpuFailed;
+    if (!loadOn(true, nullptr)) {
+        return false; // (not enough memory on it, say)
+    }
+    // It also makes the shaders ready, which takes a moment the first time.
+    // Any zenz knows this word, so another answer is the GPU's fault.
+    const auto found = convert("にほんご", {}, 1);
+    if (found.empty() || found.front().text != "日本語") {
+        return false;
+    }
+    gpuName_ = name;
+    if (!state.empty()) {
+        writeGpuState(state, {GpuState::Kind::Gpu, name});
+    }
+    return true;
 }
 
 bool Zenz::loadOn(bool gpu, std::string *error) {
     const ZenzOptions &options = options_;
     auto mparams = llama_model_default_params();
     mparams.n_gpu_layers = gpu ? 999 : 0;
+    // Without layers on it, llama.cpp would still use a GPU it found for
+    // large batches.
+    ggml_backend_dev_t none[] = {nullptr};
+    if (!gpu) {
+        mparams.devices = none;
+    }
     // zenz declares a custom pre-tokenizer ("gpt2-small-japanese-char") that
     // only azooKey's llama.cpp fork knows. Its BPE merges never cross
     // character boundaries, so the stock GPT-2 pre-tokenizer yields the same

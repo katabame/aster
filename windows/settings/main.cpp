@@ -7,6 +7,7 @@
 #include "blocklist.h"
 #include "colors.h"
 #include "common.h"
+#include "gpustate.h"
 #include "history.h"
 #include "ids.h"
 #include "inflection.h"
@@ -109,6 +110,7 @@ constexpr Field kFields[] = {
     {kMore, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
     {kMore, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
     {kMore, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
+    {kMore, Kind::Check, "UseGpu", L"変換に GPU を使う（Vulkan。使えないときは CPU で動く）", "false"},
 
     {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 
@@ -454,6 +456,7 @@ public:
     HWND hwnd() const { return hwnd_; }
 
 private:
+    static constexpr UINT_PTR kGpuTimer = 1;
     static constexpr int kWidth = 640;
     static constexpr int kHeight = 640;
     static constexpr int kLeft = 28;
@@ -653,6 +656,9 @@ private:
             }
         }
 
+        // (Below the last of them.)
+        add(kMore, L"STATIC", L"", 0, kLeft + 20, y[kMore] + 2, kInner - 20, 40, kIdGpuStatus);
+
         // Spellings.
         HWND spellings = add(kNotation, WC_LISTVIEWW, L"",
                              WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
@@ -812,7 +818,44 @@ private:
         SetWindowTextW(fieldNamed("Notation"), widen(names).c_str()); // (and showNotation)
     }
 
+    // What the server says about the GPU.
+    void showGpu() {
+        std::wstring text;
+        if (Settings::load().getBool("UseGpu", false)) {
+            const GpuState state = readGpuState(narrow(gpuStatePath()));
+            switch (state.kind) {
+            case GpuState::Kind::None: text = L"次に入力を始めたときに GPU を試します。"; break;
+            case GpuState::Kind::Trying: text = L"GPU を試しています..."; break;
+            case GpuState::Kind::Gpu:
+                text = L"GPU で動いています: " + widen(state.detail);
+                break;
+            case GpuState::Kind::Cpu:
+                text = L"CPU で動いています。";
+                if (state.detail == kGpuCrashed) {
+                    text += L"GPU を使っている間に止まったためです。もう一度試すには、"
+                            L"いったん無効にして適用し、有効に戻します。";
+                } else if (state.detail == kGpuNotFound) {
+                    text += L"Vulkan で使える GPU が見つかりません。";
+                } else {
+                    text += L"GPU で正しく動きませんでした。";
+                }
+                break;
+            }
+        }
+        HWND label = item(kIdGpuStatus);
+        if (windowText(label) != text) {
+            SetWindowTextW(label, text.c_str());
+            InvalidateRect(label, nullptr, TRUE);
+        }
+    }
+
     void showPage(int page) {
+        if (page == kMore) {
+            showGpu();
+            SetTimer(hwnd_, kGpuTimer, 1000, nullptr); // (it takes a moment)
+        } else {
+            KillTimer(hwnd_, kGpuTimer);
+        }
         if (page == kWords) {
             loadBlocked(); // (blocked while the window was open)
         } else if (page == kLearning) {
@@ -1737,6 +1780,11 @@ private:
         case WM_NOTIFY:
             if (self) {
                 self->notify(*reinterpret_cast<const NMHDR *>(lParam));
+            }
+            return 0;
+        case WM_TIMER:
+            if (self && wParam == kGpuTimer) {
+                self->showGpu();
             }
             return 0;
         case WM_DRAWITEM:

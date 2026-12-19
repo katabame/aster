@@ -25,7 +25,11 @@ struct ZenzOptions {
     int threads = 4;
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
-    bool gpu = false;    // offload layers to the GPU if llama.cpp supports it
+    // Run on the GPU, if llama.cpp was built for one and it works: else on the
+    // CPU. (What the first model of a program says holds for a Vulkan build:
+    // without it, Vulkan is not even loaded.)
+    bool gpu = false;
+    std::string gpuState; // optional file to keep a GpuState in (gpustate.h)
     std::string stamp;   // another: the files changed, so they are loaded again
 
     bool operator==(const ZenzOptions &) const = default;
@@ -51,6 +55,8 @@ public:
     // By the name of the file (the path is UTF-8, on Windows too).
     static bool takesRightContext(std::string_view modelPath);
     const std::string &modelPath() const { return options_.modelPath; }
+    // The name of the GPU it runs on ("": on the CPU).
+    const std::string &gpuName() const { return gpuName_; }
 
     // Converts `reading` (hiragana / katakana, UTF-8) and returns up to
     // `maxCandidates` conversion results, best first. Thread-safe.
@@ -98,6 +104,9 @@ private:
                           bool withOutputTag = true) const;
     // Loads options_.modelPath, on the GPU or not.
     bool loadOn(bool gpu, std::string *error);
+    // Loads it there, and sees that it converts. `why`: what it did not do.
+    bool loadOnGpu(std::string *why);
+    void unload();
     std::vector<int> tokenize(const std::string &text, bool addSpecial) const;
     std::string detokenize(const std::vector<int> &tokens) const;
     bool decodeBatch(const std::vector<int> &tokens,
@@ -111,6 +120,7 @@ private:
     llama_context *ctx_ = nullptr;
     const llama_vocab *vocab_ = nullptr;
     int nSeq_ = 0;
+    std::string gpuName_;
     std::mutex mutex_;
 };
 
