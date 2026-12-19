@@ -1,15 +1,20 @@
 # Builds Aster with Ninja in the Visual Studio developer shell:
 #
 #   build.ps1 -Arch x64 -BuildDir build      everything, with llama.cpp
+#   build.ps1 -Arch arm64 -BuildDir build-arm64   the same, on Windows on ARM
 #   build.ps1 -Arch x86 -BuildDir build32    only the text service
 #
 # The first needs what get-vulkan.sh fetches (run it before).
+#
+# On ARM the text service holds the code for ARM and for x64 applications, so
+# it is built twice more (windows/arm64x.cmake) and put in the place of the one
+# for ARM alone. aster-tip-test-x64.exe tests it as an x64 application.
 #
 # CI and build-installer.sh both build with it, with the same directories:
 # what ccache kept of one is then good for the other (it goes by the command
 # line, paths included). Without ccache it builds all the same.
 param(
-    [Parameter(Mandatory)] [ValidateSet('x64', 'x86')] [string] $Arch,
+    [Parameter(Mandatory)] [ValidateSet('x64', 'arm64', 'x86')] [string] $Arch,
     [Parameter(Mandatory)] [string] $BuildDir,
     [string] $Version = ''
 )
@@ -17,11 +22,17 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path "$PSScriptRoot\..\..")
 
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+$hostArch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$Arch -host_arch=x64"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$Arch -host_arch=$hostArch"
 
 $options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
-$options += if ($Arch -eq 'x64') { '-DASTER_BUNDLED_LLAMA=ON' } else { '-DASTER_TIP_ONLY=ON' }
+$options += if ($Arch -eq 'x86') { '-DASTER_TIP_ONLY=ON' } else { '-DASTER_BUNDLED_LLAMA=ON' }
+if ($Arch -eq 'arm64') {
+    # llama.cpp does not take Visual C++ for ARM.
+    $options += '-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl',
+        '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc'
+}
 if ($Arch -eq 'x64') {
     # llama.cpp with Vulkan, without the Vulkan SDK.
     $vulkan = "$PWD\.cache\vulkan"
@@ -50,4 +61,29 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $BuildDir
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($ccache) { ccache --show-stats }
+
+if ($Arch -eq 'arm64') {
+    # (With the generator of Visual Studio, which knows where the libraries of
+    # each are.)
+    $inputs = "$(Resolve-Path $BuildDir)\arm64-inputs.rsp"
+    function BuildTip([string] $platform, [string] $target, [string[]] $more) {
+        $dir = "$BuildDir\tip-$platform"
+        $common = @('-DASTER_TIP_ONLY=ON') + $more
+        if ($Version) { $common += "-DASTER_VERSION=$Version" }
+        cmake -S . -B $dir -A $platform @common | Out-Host
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build $dir --config Release --target $target --parallel | Out-Host
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "$dir\Release"
+    }
+    $argument = "-DASTER_ARM64X_INPUTS=$($inputs.Replace('\', '/'))"
+    BuildTip 'ARM64' 'aster-tip' '-DASTER_ARM64X=ARM64', $argument | Out-Null
+    $both = BuildTip 'ARM64EC' 'aster-tip' '-DASTER_ARM64X=ARM64EC', $argument
+    Copy-Item -Force "$both\aster.dll" "$BuildDir\aster.dll"
+    if (-not (dumpbin /nologo /headers "$BuildDir\aster.dll" | Select-String 'ARM64X')) {
+        throw 'aster.dll is not for both ARM and x64 applications'
+    }
+    $x64 = BuildTip 'x64' 'aster-tip-test' @()
+    Copy-Item -Force "$x64\aster-tip-test.exe" "$BuildDir\aster-tip-test-x64.exe"
+}
 exit 0

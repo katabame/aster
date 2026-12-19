@@ -55,10 +55,10 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   package:
-    name: Package (${{ matrix.distro }})
+    name: Package (${{ matrix.distro }}${{ matrix.suffix }})
     needs: find
     if: needs.find.outputs.run == ''
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     container: ${{ matrix.image }}
     strategy:
@@ -66,11 +66,23 @@ jobs:
       matrix:
         include:
           - distro: fedora
+            runner: ubuntu-latest
             image: registry.fedoraproject.org/fedora:45
           - distro: ubuntu
+            runner: ubuntu-latest
             image: docker.io/library/ubuntu:26.04
           - distro: arch
+            runner: ubuntu-latest
             image: docker.io/library/archlinux:latest
+          # (Arch Linux itself has no ARM version.)
+          - distro: fedora
+            suffix: -arm64
+            runner: ubuntu-24.04-arm
+            image: registry.fedoraproject.org/fedora:45
+          - distro: ubuntu
+            suffix: -arm64
+            runner: ubuntu-24.04-arm
+            image: docker.io/library/ubuntu:26.04
     steps:
       # A mirror that stalls mid-download would hold the job until GitHub's
       # six-hour limit: drop a mirror slower than 100 KiB/s for the next one.
@@ -116,16 +128,27 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: package-${{ matrix.distro }}
+          name: package-${{ matrix.distro }}${{ matrix.suffix }}
           path: dist/*
           if-no-files-found: error
 
   windows:
-    name: Package (windows)
+    name: Package (windows${{ matrix.suffix }})
     needs: find
     if: needs.find.outputs.run == ''
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60 # (the shaders take long)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            ccache: ccache-windows
+          - arch: arm64
+            suffix: -arm64
+            runner: windows-11-arm
+            ccache: ccache-winarm64
     defaults:
       run:
         shell: bash
@@ -172,16 +195,18 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-windows-${{ github.sha }}
-          restore-keys: ccache-windows-
+          key: ${{ matrix.ccache }}-${{ github.sha }}
+          restore-keys: ${{ matrix.ccache }}-
 
       - name: Cache the Vulkan headers and shader compiler
+        if: matrix.arch == 'x64'
         uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/vulkan
           key: vulkan-windows-${{ hashFiles('packaging/windows/get-vulkan.sh') }}
 
       - name: Restore compiled shaders
+        if: matrix.arch == 'x64'
         uses: actions/cache/restore@v6
         with:
           path: ${{ github.workspace }}/.cache/vulkan-shaders
@@ -200,19 +225,23 @@ jobs:
           ASTER_MODEL_CACHE: ${{ github.workspace }}/.cache/aster-model
         run: bash packaging/windows/build-installer.sh "${{ steps.version.outputs.version }}" dist
 
-      # Updates an installation in use: it must not ask for a restart.
+      # Updates an installation in use: it must not ask for a restart. (There
+      # is no old one for ARM: it updates itself.)
       - name: Test an update
         shell: pwsh
         run: |
-          $old = "$env:RUNNER_TEMP\aster-old-setup.exe"
-          curl.exe -fsSL --retry 3 -o $old https://github.com/katabame/aster/releases/download/v0.13.0/aster-0.13.0-windows-x64-setup.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./packaging/windows/test-update.ps1 -Old $old -New (Get-Item dist\*.exe).FullName -Stage build-windows\stage
+          $new = $old = (Get-Item dist\*.exe).FullName
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            $old = "$env:RUNNER_TEMP\aster-old-setup.exe"
+            curl.exe -fsSL --retry 3 -o $old https://github.com/katabame/aster/releases/download/v0.13.0/aster-0.13.0-windows-x64-setup.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./packaging/windows/test-update.ps1 -Old $old -New $new -Stage build-windows\stage
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: package-windows
+          name: package-windows${{ matrix.suffix }}
           path: dist/*.exe
           if-no-files-found: error
 
@@ -244,14 +273,16 @@ jobs:
         run: |
           ls -l dist
           version=${TAG#v}
-          for pattern in "aster-$version-windows-x64-setup.exe" "fcitx5-aster-$version-*.rpm" \
-            "fcitx5-aster_${version}_ubuntu*.deb" "fcitx5-aster-$version-*.pkg.tar.zst" \
-            "fcitx5-aster-settings-$version-*.rpm" "fcitx5-aster-settings_${version}_ubuntu*.deb" \
-            "fcitx5-aster-settings-$version-*.pkg.tar.zst"; do
+          for pattern in "aster-$version-windows-x64-setup.exe" "aster-$version-windows-arm64-setup.exe" \
+            "fcitx5-aster-$version-*.x86_64.rpm" "fcitx5-aster-settings-$version-*.x86_64.rpm" \
+            "fcitx5-aster-$version-*.aarch64.rpm" "fcitx5-aster-settings-$version-*.aarch64.rpm" \
+            "fcitx5-aster_${version}_ubuntu*_amd64.deb" "fcitx5-aster-settings_${version}_ubuntu*_amd64.deb" \
+            "fcitx5-aster_${version}_ubuntu*_arm64.deb" "fcitx5-aster-settings_${version}_ubuntu*_arm64.deb" \
+            "fcitx5-aster-$version-*.pkg.tar.zst" "fcitx5-aster-settings-$version-*.pkg.tar.zst"; do
             [ "$(find dist -type f -name "$pattern" | wc -l)" -eq 1 ] ||
               { echo "::error::not exactly one $pattern"; exit 1; }
           done
-          [ "$(find dist -type f | wc -l)" -eq 7 ] || { echo "::error::other files"; exit 1; }
+          [ "$(find dist -type f | wc -l)" -eq 12 ] || { echo "::error::other files"; exit 1; }
 
       - name: Upload to the release
         env:

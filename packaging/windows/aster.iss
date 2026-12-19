@@ -1,9 +1,13 @@
 ; Inno Setup script of the Aster installer for Windows.
 ; Built by build-installer.sh:
-;   iscc /DAppVersion=1.2.3 /DSourceDir=<stage> /DOutputDir=<dir> aster.iss
+;   iscc /DAppVersion=1.2.3 /DArch=x64 /DSourceDir=<stage> /DOutputDir=<dir> aster.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+; x64, or arm64 (whose DLL is for x64 applications, too).
+#ifndef Arch
+  #define Arch "x64"
 #endif
 #ifndef SourceDir
   #error SourceDir (the staged files) is required
@@ -22,8 +26,14 @@ AppPublisherURL=https://github.com/katabame/aster
 AppSupportURL=https://github.com/katabame/aster/issues
 DefaultDirName={autopf}\Aster
 DisableProgramGroupPage=yes
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+; (x64compatible, with ARM, so that InitializeSetup can tell of the other one.)
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 MinVersion=10.0
 PrivilegesRequired=admin
 LicenseFile={#SourceDir}\licenses\Aster-LICENSE.txt
@@ -31,7 +41,7 @@ SetupIconFile={#SourceDir}\aster.ico
 UninstallDisplayIcon={app}\aster-server.exe
 UninstallDisplayName=Aster (Japanese input method)
 OutputDir={#OutputDir}
-OutputBaseFilename=aster-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=aster-{#AppVersion}-windows-{#Arch}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -47,6 +57,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 japanese.EnableKeyboard=Aster をキーボードの一覧に追加しています...
 english.EnableKeyboard=Adding Aster to your keyboards...
+japanese.WrongArch=このインストーラは Intel と AMD のパソコン用です。ARM 版の Windows では、ファイル名に windows-arm64 と付いたインストーラを使ってください。
+english.WrongArch=This installer is for PCs with an Intel or AMD processor. On Windows on ARM, use the one with windows-arm64 in its name.
 japanese.SettingsName=Aster の設定
 english.SettingsName=Aster Settings
 
@@ -92,6 +104,16 @@ Filename: "{app}\aster-server.exe"; Parameters: "--disable"; RunOnceId: "AsterDi
 Filename: "{app}\aster-server.exe"; Parameters: "--shutdown"; RunOnceId: "AsterShutdown"; Flags: waituntilterminated
 
 [Code]
+#if Arch != "arm64"
+{ The DLL for x64 alone would not work in applications for ARM. }
+function InitializeSetup(): Boolean;
+begin
+  Result := not IsArm64;
+  if not Result then
+    SuppressibleMsgBox(CustomMessage('WrongArch'), mbError, MB_OK, IDOK);
+end;
+#endif
+
 { Windows does not let a file in use be replaced, but does let it be renamed:
   programs that have it go on with it, and those started from now on get the
   new one. When that fails, restartreplace replaces the file on restart. }

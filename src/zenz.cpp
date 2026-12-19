@@ -15,6 +15,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(ASTER_NEEDS_DOTPROD)
+#include <sys/auxv.h>
 #endif
 
 namespace aster {
@@ -139,6 +141,23 @@ bool Zenz::takesRightContext(std::string_view modelPath) {
 
 bool Zenz::load(const ZenzOptions &options, std::string *error) {
     std::unique_lock lock(mutex_);
+#ifdef ASTER_NEEDS_DOTPROD
+    // (It would take the application or Fcitx down.)
+#ifdef _WIN32
+    constexpr DWORD kDotProduct = 43; // PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
+    const bool able = IsProcessorFeaturePresent(kDotProduct);
+#else
+    constexpr unsigned long kDotProduct = 1UL << 20; // HWCAP_ASIMDDP
+    const bool able = (getauxval(AT_HWCAP) & kDotProduct) != 0;
+#endif
+    if (!able) {
+        unload();
+        if (error) {
+            *error = "this processor is too old for the model (it needs ARMv8.2 dot products)";
+        }
+        return false;
+    }
+#endif
     static const bool backendReady = [&options] {
         llama_log_set(silentLog, nullptr);
         chooseBackends(options.gpu);

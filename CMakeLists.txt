@@ -92,12 +92,20 @@ elseif(ASTER_BUNDLED_LLAMA)
     foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
       set(GGML_${ext} ON CACHE BOOL "" FORCE)
     endforeach()
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    # The same for ARM: the dot products of ARMv8.2 (2018 and newer; not the
+    # Raspberry Pi 4). Without them conversion would be several times slower.
+    set(GGML_CPU_ARM_ARCH armv8.2-a+dotprod CACHE STRING "" FORCE)
+    set(ASTER_NEEDS_DOTPROD ON)
   endif()
   # llama.cpp is C++17 (its u8"" literals are char8_t in C++20).
   set(CMAKE_CXX_STANDARD 17)
   FetchContent_MakeAvailable(llama)
   set(CMAKE_CXX_STANDARD 20)
   set(ASTER_LLAMA_TARGET llama)
+  if(ASTER_NEEDS_DOTPROD AND NOT HAVE_DOTPROD) # (ggml looked)
+    message(FATAL_ERROR "The compiler does not take -march=${GGML_CPU_ARM_ARCH}")
+  endif()
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(LLAMA REQUIRED IMPORTED_TARGET llama)
@@ -177,6 +185,9 @@ if(NOT ASTER_TIP_ONLY)
       target_link_options(aster-core INTERFACE /DELAYLOAD:vulkan-1.dll)
     endif()
   endif()
+  if(ASTER_NEEDS_DOTPROD)
+    target_compile_definitions(aster-core PRIVATE ASTER_NEEDS_DOTPROD)
+  endif()
   target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})
 
   # Command line tool for testing conversion -------------------------------
@@ -229,6 +240,14 @@ if(ASTER_BUILD_WINDOWS)
   target_link_libraries(aster-tip PRIVATE aster-win gdi32 imm32)
   target_compile_options(aster-tip PRIVATE ${ASTER_WARNINGS})
   set_target_properties(aster-tip PROPERTIES OUTPUT_NAME aster PREFIX "")
+  include(windows/arm64x.cmake)
+
+  # Types into a window through the registered text service (needs
+  # regsvr32 aster.dll and an interactive desktop: run explicitly).
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_executable(aster-tip-test windows/tiptest.cpp)
+    target_link_libraries(aster-tip-test PRIVATE aster-win)
+  endif()
 
   if(NOT ASTER_TIP_ONLY)
     add_executable(aster-server WIN32 windows/server.cpp)
@@ -260,11 +279,6 @@ if(ASTER_BUILD_WINDOWS)
     target_link_libraries(aster-win-test PRIVATE aster-win)
     add_test(NAME aster-win-test
              COMMAND aster-win-test $<TARGET_FILE:aster-server>)
-
-    # Types into a window through the registered text service (needs
-    # regsvr32 aster.dll and an interactive desktop: run explicitly).
-    add_executable(aster-tip-test windows/tiptest.cpp)
-    target_link_libraries(aster-tip-test PRIVATE aster-win)
 
     # Draws the candidate window in each color scheme, with an emoji, and
     # checks its colors (needs a desktop: run explicitly).

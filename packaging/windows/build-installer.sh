@@ -4,7 +4,8 @@
 #
 #   packaging/windows/build-installer.sh <version> <outdir>
 #
-# Builds the 64-bit text service, conversion server and tests, the 32-bit
+# for the processor it runs on: x64, or ARM (which applications for x64 run
+# on, too). Builds the 64-bit text service, conversion server and tests, the 32-bit
 # text service (for 32-bit applications), runs the tests, then packs them
 # with the model and the dictionaries. $ASTER_MODEL_CACHE: a directory to keep
 # the downloaded model in. It builds in build/ and build32/, as CI does: with
@@ -24,6 +25,11 @@ esac
 model_url=https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf
 model_sha256=29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673
 
+case $(pwsh -NoProfile -Command '"$([Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"') in
+Arm64*) arch=arm64 build_dir=build-arm64 ;;
+*) arch=x64 build_dir=build ;;
+esac
+
 src=$(pwd)
 work=${ASTER_WORK:-$src/build-windows}
 cache=${ASTER_MODEL_CACHE:-$work}
@@ -39,16 +45,16 @@ if ! echo "$model_sha256  $model" | sha256sum -c --status 2>/dev/null; then
 fi
 echo "$model_sha256  $model" | sha256sum -c
 
-bash "$src/packaging/windows/get-vulkan.sh"
+[ "$arch" = arm64 ] || bash "$src/packaging/windows/get-vulkan.sh"
 
-echo "Building (64-bit)..."
+echo "Building ($arch)..."
 build=$(cygpath -w "$src/packaging/windows/build.ps1")
-pwsh -NoProfile -File "$build" -Arch x64 -BuildDir build -Version "$version"
+pwsh -NoProfile -File "$build" -Arch "$arch" -BuildDir "$build_dir" -Version "$version"
 echo "Building the text service (32-bit)..."
 pwsh -NoProfile -File "$build" -Arch x86 -BuildDir build32 -Version "$version"
 
 echo "Testing..."
-ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$src/build" --output-on-failure
+ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$src/$build_dir" --output-on-failure
 
 echo "Staging..."
 rm -rf "$stage"
@@ -65,11 +71,11 @@ for license in english ejdict wordnet; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done
 cp "$model" "$stage/data/zenz-v3.2-small.gguf"
-cp "$src/build/aster.dll" "$src/build/aster-server.exe" "$src/build/aster-settings.exe" "$stage/"
+cp "$src/$build_dir/"{aster.dll,aster-server.exe,aster-settings.exe} "$stage/"
 cp "$src/build32/aster.dll" "$stage/x86/"
 cp "$src/LICENSE" "$stage/licenses/Aster-LICENSE.txt"
-cp "$src/build/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
-cp "$src/.cache/vulkan/licenses/"*.txt "$stage/licenses/"
+cp "$src/$build_dir/_deps/llama-src/LICENSE" "$stage/licenses/llama.cpp-LICENSE.txt"
+[ "$arch" = arm64 ] || cp "$src/.cache/vulkan/licenses/"*.txt "$stage/licenses/"
 cp "$src/packaging/windows/MODEL-LICENSE.txt" "$stage/licenses/zenz-model-LICENSE.txt"
 cp "$src/README.md" "$src/windows/aster.ico" "$stage/"
 cp -r "$src/docs" "$stage/"
@@ -80,6 +86,6 @@ if [ -z "$iscc" ]; then
 fi
 echo "Packing..."
 # "-" options: Git Bash rewrites arguments starting with "/" into paths.
-"$iscc" -Q "-DAppVersion=$version" "-DSourceDir=$(cygpath -w "$stage")" \
+"$iscc" -Q "-DAppVersion=$version" "-DArch=$arch" "-DSourceDir=$(cygpath -w "$stage")" \
     "-DOutputDir=$(cygpath -w "$outdir")" "$(cygpath -w "$src/packaging/windows/aster.iss")"
 ls -la "$outdir"

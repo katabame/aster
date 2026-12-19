@@ -66,8 +66,9 @@ build_ubuntu() {
     (cd "$work/build" && cpack -G DEB)
     . /etc/os-release
     for deb in "$work"/build/*.deb; do
-        name=$(basename "$deb" _amd64.deb)
-        cp "$deb" "$out/${name}_ubuntu${VERSION_ID}_amd64.deb"
+        arch=$(dpkg --print-architecture)
+        name=$(basename "$deb" "_$arch.deb")
+        cp "$deb" "$out/${name}_ubuntu${VERSION_ID}_$arch.deb"
     done
 }
 

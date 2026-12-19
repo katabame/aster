@@ -5,3 +5,4 @@ build-windows/
 build32/
 build-sanitize/
 __pycache__/
+build-arm64/

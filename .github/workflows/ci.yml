@@ -152,9 +152,24 @@ jobs:
         run: sh scripts/sanitize.sh /tmp/llama
 
   windows:
-    name: Build and test (Windows)
-    runs-on: windows-latest
+    name: Build and test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60 # (the shaders take long)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            arch: x64
+            runner: windows-latest
+            build: build
+            ccache: ccache-windows
+          - name: Windows on ARM
+            arch: arm64
+            suffix: -arm64
+            runner: windows-11-arm
+            build: build-arm64
+            ccache: ccache-winarm64
     defaults:
       run:
         shell: bash
@@ -201,16 +216,18 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-windows-${{ github.sha }}
-          restore-keys: ccache-windows-
+          key: ${{ matrix.ccache }}-${{ github.sha }}
+          restore-keys: ${{ matrix.ccache }}-
 
       - name: Cache the Vulkan headers and shader compiler
+        if: matrix.arch == 'x64'
         uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/vulkan
           key: vulkan-windows-${{ hashFiles('packaging/windows/get-vulkan.sh') }}
 
       - name: Cache compiled shaders
+        if: matrix.arch == 'x64'
         uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/vulkan-shaders
@@ -218,31 +235,33 @@ jobs:
           restore-keys: vulkan-shaders-
 
       - name: Get the Vulkan headers and shader compiler
+        if: matrix.arch == 'x64'
         run: bash packaging/windows/get-vulkan.sh
 
       # (release.yml builds the same way, from the cache saved here.)
       - name: Build (64-bit)
         shell: pwsh
-        run: ./packaging/windows/build.ps1 -Arch x64 -BuildDir build
+        run: ./packaging/windows/build.ps1 -Arch ${{ matrix.arch }} -BuildDir ${{ matrix.build }}
 
       - name: Build the text service (32-bit)
         shell: pwsh
         run: ./packaging/windows/build.ps1 -Arch x86 -BuildDir build32
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir ${{ matrix.build }} --output-on-failure
 
       # The update check over WinHTTP (informational: the GitHub API limits
       # requests per IP, which runners share).
       - name: Check for updates
         continue-on-error: true
-        run: ./build/aster-cli.exe --check-update
+        run: ./${{ matrix.build }}/aster-cli.exe --check-update
 
       # Registers the DLL with TSF and types into a RichEdit through it.
       - name: Test the text service
         shell: pwsh
         run: |
-          $dll = "$PWD\build\aster.dll"
+          $build = "$PWD\${{ matrix.build }}"
+          $dll = "$build\aster.dll"
           $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "regsvr32 failed: $($p.ExitCode)"; exit 1 }
           # The runner has only English: add Japanese with Aster as its keyboard.
@@ -254,10 +273,16 @@ jobs:
           Set-WinUserLanguageList $languages -Force
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
           # (The DLL looks for its romaji table where the installer puts it.)
-          New-Item -ItemType Directory -Force build\data | Out-Null
-          Copy-Item data\romaji-azik.tsv build\data\
-          .\build\aster-tip-test.exe
+          New-Item -ItemType Directory -Force "$build\data" | Out-Null
+          Copy-Item data\romaji-azik.tsv "$build\data\"
+          & "$build\aster-tip-test.exe"
           $code = $LASTEXITCODE
+          # On ARM, also as an application for x64: the same DLL.
+          if (Test-Path "$build\aster-tip-test-x64.exe") {
+            Write-Host "--- as an x64 application (exit code so far: $code)"
+            & "$build\aster-tip-test-x64.exe"
+            if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+          }
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 
@@ -266,13 +291,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p settings-window
-          ./build/aster-settings-test.exe settings-window
+          ./${{ matrix.build }}/aster-settings-test.exe settings-window
 
       - name: Upload the settings window
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: settings-window
+          name: settings-window${{ matrix.suffix }}
           path: settings-window
           if-no-files-found: ignore
 
@@ -281,13 +306,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p candidate-window
-          ./build/aster-candidate-test.exe candidate-window
+          ./${{ matrix.build }}/aster-candidate-test.exe candidate-window
 
       - name: Upload the candidate window
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: candidate-window
+          name: candidate-window${{ matrix.suffix }}
           path: candidate-window
           if-no-files-found: ignore
 
