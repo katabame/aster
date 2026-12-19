@@ -3055,6 +3055,20 @@ static void segmentTests() {
             expect("suggest-backend-cleared",
                    fs::exists(dir / "word-counts.tsv") ? "there" : "", "");
         }
+        // Cleared by hand, as docs/dictionary.md tells: the file is emptied or deleted.
+        for (const std::string how : {"kept", "emptied", "deleted"}) {
+            const fs::path place = dir / ("cleared-" + how);
+            fs::create_directories(place);
+            std::ofstream(place / "word-counts.tsv") << "がっこうべんきょう\t学校勉強\t2\t1\n";
+            if (how != "deleted") {
+                std::ofstream(place / "history.tsv")
+                    << (how == "kept" ? "がっこう\t学校\t1\t1\t\n" : "");
+            }
+            aster::LocalBackend backend([](aster::ConversionResult) {}, {});
+            backend.setHistoryPath(aster::toU8Path(place / "history.tsv"));
+            expect("suggest-" + how, fs::exists(place / "word-counts.tsv") ? "there" : "",
+                   how == "kept" ? "there" : "");
+        }
         { // (the files are in use until it ends)
         aster::Dictionary dictionary;
         aster::Connection connection;

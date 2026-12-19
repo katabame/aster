@@ -186,7 +186,8 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     }
     counts_.setPath(counts);
     std::error_code ec;
-    if (!path.empty() && std::filesystem::file_size(pathFromUtf8(path), ec) == 0 && !ec) {
+    const auto size = path.empty() ? 1 : std::filesystem::file_size(pathFromUtf8(path), ec);
+    if (size == 0 || ec == std::errc::no_such_file_or_directory) {
         counts_.clear(); // (all was cleared by hand)
     }
     historyDirectoryTime_ = {};

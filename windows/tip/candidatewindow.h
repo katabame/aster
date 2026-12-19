@@ -47,10 +47,10 @@ private:
 
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     bool ensureWindow();
-    void layout(SIZE &size);
+    void layout(SIZE &size, int points);
     void paint(HDC dc);
     int hitTest(POINT pt) const;
-    void updateFonts(UINT dpi);
+    void updateFonts(UINT dpi, int points);
     // A line of text drawn by paint().
     struct TextItem {
         const std::wstring *text;
@@ -73,6 +73,7 @@ private:
     UINT fontDpi_ = 0;
     std::wstring fontFamily_ = kCandidateFont;
     int fontPoints_ = kCandidatePoints;
+    int shownPoints_ = 0; // smaller where that does not fit the screen
     std::wstring aux_;
     std::wstring description_; // meaning of the selected candidate
     std::vector<Row> rows_;

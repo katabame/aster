@@ -73,7 +73,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/apps.*`: アプリ名の照合（設定 `OffApps`、`NoLearningApps`、`AppProfiles`）。Fcitx5 は `InputContext::program()`、Windows は exe のパスを渡します。空白を含む名前があるので、カンマで区切った全体と、空白で区切った語の両方と比べます。
 - 学習の一時停止は `SessionHost::learningPaused`。Fcitx5 はエンジンの状態（ステータス領域の `learningAction_`）、Windows は全アプリ共通の TSF のグローバル compartment（`kCompartmentLearningPaused`）です。
 - `src/keymap.*`: キーの割り当て（操作 `KeyAction` ごとのキー、既定値、キー名の解析）。操作を足すときは、`KeyAction` と `kActions` を同じ順に並べ、`src/engine.*`、設定画面の `keyLabel`、`docs/keys.md` にも足します。F9 と F10 は、打ったキー（`typed_`）を全角・半角の英数字で出します（分からないときは読みの中の英数字だけ）。BackSpace の後は、残った読みになるところまで `typed_` を縮めます（`trimTyped`。そのときは `typedEdited_` を立て、打ち間違いとキーのずれの補正は行わない）。←/→ は、ほかの操作にも割り当てられていれば、そちらが文節の選択より先に働きます（`Keymap::lookup`）。Session は入力中・変換中のキーをこれで引きます。Fcitx5 は設定の `Keys` 節（`KeyListOption`）、Windows は `config.ini` の `Key<操作名>` から作ります。Windows のオン/オフのキー（`KeyToggle` など）は `windows/common.*` の `Hotkey` です。
-- `src/blocklist.*`: 候補に出さない語（`blocked.tsv`。`KeyAction::Block`）。絵文字・記号・計算結果は Session が足すので、サーバーではなく Session が除きます（`SessionHost::blockList`。Fcitx5 はエンジン、Windows は DLL がファイルを読み、更新日時を見て読み直す）。プロトコルは変えていません。Windows は設定画面の「ユーザー辞書」、Linux は「Aster の設定」の「候補に出さない語」で戻せます。
+- `src/blocklist.*`: 候補に出さない語（`blocked.tsv`。`KeyAction::Block`）。絵文字・記号・計算結果は Session が足すので、サーバーではなく Session が除きます（`SessionHost::blockList`。Fcitx5 はエンジン、Windows は DLL がファイルを読み、更新日時を見て読み直す）。プロトコルは変えていません。設定画面（Linux は「Aster の設定」）の「候補に出さない語」で戻せます。
 - `src/wordlist.*`: 英単語の補完（`english.txt`: 小文字の単語を頻度順に 1 行 1 語）。
 - `src/evaluation.*`: `aster-cli --eval` の評価データの読み込みと採点。
 - `src/update.*`: 更新の確認（GitHub の releases/latest を Linux は curl コマンド、Windows は WinHTTP で取得。通知済みの版を記録して 1 版 1 回だけ通知）。Fcitx5 はエンジンのスレッド、Windows は `aster-server` が 1 時間ごとに確認します。

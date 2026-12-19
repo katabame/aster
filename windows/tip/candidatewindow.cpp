@@ -81,11 +81,11 @@ void CandidateWindow::setFont(const std::wstring &family, int points) {
     }
 }
 
-void CandidateWindow::updateFonts(UINT dpi) {
-    if (font_ && dpi == fontDpi_) {
+void CandidateWindow::updateFonts(UINT dpi, int points) {
+    if (font_ && dpi == fontDpi_ && points == shownPoints_) {
         if (!renderer_.available()) {
             // Made again after the drawing failed (or fails again quickly).
-            renderer_.setFonts(fontFamily_.c_str(), fontPoints_, smallPoints(fontPoints_), dpi);
+            renderer_.setFonts(fontFamily_.c_str(), points, smallPoints(points), dpi);
         }
         return;
     }
@@ -95,15 +95,16 @@ void CandidateWindow::updateFonts(UINT dpi) {
     if (smallFont_) {
         DeleteObject(smallFont_);
     }
-    auto make = [this, dpi](int points) {
-        return CreateFontW(-MulDiv(points, static_cast<int>(dpi), 72), 0, 0, 0, FW_NORMAL, FALSE,
+    auto make = [this, dpi](int size) {
+        return CreateFontW(-MulDiv(size, static_cast<int>(dpi), 72), 0, 0, 0, FW_NORMAL, FALSE,
                            FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, DEFAULT_PITCH, fontFamily_.c_str());
     };
-    font_ = make(fontPoints_);
-    smallFont_ = make(smallPoints(fontPoints_));
+    font_ = make(points);
+    smallFont_ = make(smallPoints(points));
     fontDpi_ = dpi;
-    renderer_.setFonts(fontFamily_.c_str(), fontPoints_, smallPoints(fontPoints_), dpi);
+    shownPoints_ = points;
+    renderer_.setFonts(fontFamily_.c_str(), points, smallPoints(points), dpi);
 }
 
 int CandidateWindow::measure(HDC dc, const std::wstring &text, bool smallText) const {
@@ -149,18 +150,34 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
         rows_.push_back(std::move(row));
     }
 
-    SIZE size;
-    layout(size);
-
-    // Below the composition, kept inside the monitor's work area; above it
-    // when there is no room below.
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
     const RECT &work = monitor.rcWork;
+    const int workWidth = work.right - work.left, workHeight = work.bottom - work.top;
+
+    SIZE size;
+    layout(size, fontPoints_);
+    // Large letters that do not fit the screen: as large as do.
+    for (int points = fontPoints_;
+         (size.cx > workWidth || size.cy > workHeight) && points > kCandidatePoints;) {
+        const double fits = std::min(static_cast<double>(workWidth) / size.cx,
+                                     static_cast<double>(workHeight) / size.cy);
+        points = std::clamp(static_cast<int>(points * fits), kCandidatePoints, points - 1);
+        layout(size, points);
+    }
+
+    // Below the composition, kept inside the monitor's work area; above it
+    // when there is no room below, and beside it when there is none above.
     int x = anchor.left;
     int y = anchor.bottom + 2;
-    if (y + size.cy > work.bottom && anchor.top - size.cy - 2 >= work.top) {
-        y = anchor.top - size.cy - 2;
+    if (y + size.cy > work.bottom) {
+        if (anchor.top - size.cy - 2 >= work.top) {
+            y = anchor.top - size.cy - 2;
+        } else if (anchor.right + 2 + size.cx <= work.right) {
+            x = anchor.right + 2;
+        } else if (anchor.left - size.cx - 2 >= work.left) {
+            x = anchor.left - size.cx - 2;
+        }
     }
     x = std::clamp<int>(x, work.left, std::max<int>(work.left, work.right - size.cx));
     y = std::clamp<int>(y, work.top, std::max<int>(work.top, work.bottom - size.cy));
@@ -177,9 +194,9 @@ void CandidateWindow::hide() {
 
 bool CandidateWindow::visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
 
-void CandidateWindow::layout(SIZE &size) {
+void CandidateWindow::layout(SIZE &size, int points) {
     const UINT dpi = windowDpi(hwnd_);
-    updateFonts(dpi);
+    updateFonts(dpi, points);
     const int scale = static_cast<int>(dpi);
     padding_ = MulDiv(5, scale, 96);
     const int gap = MulDiv(10, scale, 96);
@@ -211,7 +228,7 @@ void CandidateWindow::layout(SIZE &size) {
     const int auxWidth = measure(dc, aux_, true);
     auxHeight_ = aux_.empty() ? 0 : smallLineHeight + MulDiv(6, scale, 96);
     // The meaning below the candidates, cut off with "..." past a width.
-    const int widest = MulDiv(std::max(420, 420 * fontPoints_ / kCandidatePoints), scale, 96);
+    const int widest = MulDiv(std::max(420, 420 * points / kCandidatePoints), scale, 96);
     const int descriptionWidth = std::min(measure(dc, description_, true), widest);
     descriptionHeight_ = description_.empty() ? 0 : smallLineHeight + MulDiv(8, scale, 96);
     ReleaseDC(hwnd_, dc);

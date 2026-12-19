@@ -193,6 +193,35 @@ void check(const std::string &name, const aster::win::ColorSettings &settings,
     window.hide();
 }
 
+// Large letters: all of the candidates are on the screen, and not over the
+// composition.
+void checkPlace() {
+    aster::win::CandidateWindow window([](int) {});
+    window.setFont(L"Yu Gothic UI", aster::win::kMaxCandidatePoints);
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const RECT work = monitor.rcWork;
+    auto placed = [&](size_t count, const std::string &text, const RECT &anchor, bool beside) {
+        aster::SessionView v = view(std::vector<std::string>(count, text));
+        v.pageSize = static_cast<int>(count);
+        window.show(v, anchor);
+        pumpMessages(50);
+        RECT at{}, both{};
+        GetWindowRect(FindWindowW(L"AsterCandidateWindow", nullptr), &at);
+        std::printf("     %ld,%ld-%ld,%ld of %ld,%ld\n", at.left, at.top, at.right, at.bottom,
+                    work.right, work.bottom);
+        return at.left >= work.left && at.top >= work.top && at.right <= work.right &&
+               at.bottom <= work.bottom && !(beside && IntersectRect(&both, &at, &anchor));
+    };
+    const LONG middle = (work.top + work.bottom) / 2;
+    const RECT left{work.left + 50, middle - 10, work.left + 150, middle + 10};
+    const RECT right{work.right - 150, middle - 10, work.right - 50, middle + 10};
+    expect("place-beside", placed(9, "橋", left, true));
+    expect("place-beside-left", placed(9, "橋", right, true));
+    expect("place-many", placed(22, "橋", left, false));
+    expect("place-long", placed(3, "今日はいい天気なので少し遠くの公園まで歩いて行くことにしました", left, false));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -210,5 +239,6 @@ int main(int argc, char **argv) {
     settings.selectedText = RGB(0xff, 0xff, 0xff);
     settings.border = RGB(0x00, 0x3c, 0x79);
     check("own", settings, directory);
+    checkPlace();
     return failures == 0 ? 0 : 1;
 }
