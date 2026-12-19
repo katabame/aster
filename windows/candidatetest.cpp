@@ -178,6 +178,18 @@ void check(const std::string &name, const aster::win::ColorSettings &settings,
     window.show(view({"林檎"}), anchor);
     pumpMessages(100);
     expect(name + "-changed", capture(plain) && pixels(plain, RGB(1, 2, 3)) > 100);
+    const LONG height = plain.height;
+    window.setFont(L"Yu Gothic UI", 24);
+    window.show(view({"林檎"}), anchor);
+    pumpMessages(100);
+    expect(name + "-larger", capture(plain) && plain.height > height * 3 / 2);
+    if (!directory.empty()) {
+        window.show(view({"橋", "箸", "端"}), anchor);
+        pumpMessages(100);
+        if (capture(plain)) {
+            saveBmp(plain, (directory + "/candidates-" + name + "-large.bmp").c_str());
+        }
+    }
     window.hide();
 }
 

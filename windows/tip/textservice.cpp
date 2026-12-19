@@ -626,6 +626,9 @@ void TextService::loadConfig() {
     }
     if (candidateWindow_) {
         candidateWindow_->setColors(colors);
+        candidateWindow_->setFont(widen(s.get("CandidateFont", narrow(kCandidateFont))),
+                                  s.getInt("CandidateFontSize", kCandidatePoints,
+                                           kMinCandidatePoints, kMaxCandidatePoints));
     }
 }
 

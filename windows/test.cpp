@@ -12,6 +12,7 @@
 #include "discord.h"
 #include "pipe.h"
 #include "pipebackend.h"
+#include "settings/search.h"
 #include "utf8.h"
 
 #include <windows.h>
@@ -78,6 +79,10 @@ void colorTests() {
     expect("color-dark", dark.background != light.background);
 
     CandidateColors c = resolveColors(read("ColorSelected=#000080\nColorSelectedText=#FFFF00"), false);
+    expect("search", findsSetting("ライブ変換 LiveConversion", "らいぶ") &&
+                         findsSetting("ライブ変換 LiveConversion", "ＬＩＶＥ　変換") &&
+                         !findsSetting("ライブ変換 LiveConversion", "live かな") &&
+                         !findsSetting("ライブ変換", "　"));
     expect("color-selected", c.selected == RGB(0, 0, 0x80) && c.selectedText == RGB(0xff, 0xff, 0) &&
                                  c.selectedComment == c.selectedText && c.text == light.text &&
                                  c.comment == light.comment);

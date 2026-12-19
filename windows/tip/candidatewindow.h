@@ -25,6 +25,9 @@ public:
     // Used from the next time the window appears.
     void setColors(const ColorSettings &settings) { colorSettings_ = settings; }
 
+    // Used from the next time it is shown.
+    void setFont(const std::wstring &family, int points);
+
     // Shows the view's candidates and status line next to `anchor` (screen
     // coordinates of the composition). Hides the window if there is nothing.
     void show(const SessionView &view, const RECT &anchor);
@@ -68,6 +71,8 @@ private:
     HFONT smallFont_ = nullptr;
     TextRenderer renderer_; // color emoji; GDI when it is not available
     UINT fontDpi_ = 0;
+    std::wstring fontFamily_ = kCandidateFont;
+    int fontPoints_ = kCandidatePoints;
     std::wstring aux_;
     std::wstring description_; // meaning of the selected candidate
     std::vector<Row> rows_;

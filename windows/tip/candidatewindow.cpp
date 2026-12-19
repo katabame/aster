@@ -28,10 +28,6 @@ UINT windowDpi(HWND hwnd) {
     return dpi;
 }
 
-constexpr wchar_t kFontFamily[] = L"Yu Gothic UI";
-constexpr int kFontPoints = 12;
-constexpr int kSmallFontPoints = 9;
-
 } // namespace
 
 CandidateWindow::CandidateWindow(SelectCallback onSelect) : onSelect_(std::move(onSelect)) {}
@@ -77,11 +73,19 @@ bool CandidateWindow::ensureWindow() {
     return hwnd_ != nullptr;
 }
 
+void CandidateWindow::setFont(const std::wstring &family, int points) {
+    if (family != fontFamily_ || points != fontPoints_) {
+        fontFamily_ = family;
+        fontPoints_ = points;
+        fontDpi_ = 0; // made again
+    }
+}
+
 void CandidateWindow::updateFonts(UINT dpi) {
     if (font_ && dpi == fontDpi_) {
         if (!renderer_.available()) {
             // Made again after the drawing failed (or fails again quickly).
-            renderer_.setFonts(kFontFamily, kFontPoints, kSmallFontPoints, dpi);
+            renderer_.setFonts(fontFamily_.c_str(), fontPoints_, smallPoints(fontPoints_), dpi);
         }
         return;
     }
@@ -91,15 +95,15 @@ void CandidateWindow::updateFonts(UINT dpi) {
     if (smallFont_) {
         DeleteObject(smallFont_);
     }
-    auto make = [dpi](int points) {
+    auto make = [this, dpi](int points) {
         return CreateFontW(-MulDiv(points, static_cast<int>(dpi), 72), 0, 0, 0, FW_NORMAL, FALSE,
                            FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                           CLEARTYPE_QUALITY, DEFAULT_PITCH, kFontFamily);
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, fontFamily_.c_str());
     };
-    font_ = make(kFontPoints);
-    smallFont_ = make(kSmallFontPoints);
+    font_ = make(fontPoints_);
+    smallFont_ = make(smallPoints(fontPoints_));
     fontDpi_ = dpi;
-    renderer_.setFonts(kFontFamily, kFontPoints, kSmallFontPoints, dpi);
+    renderer_.setFonts(fontFamily_.c_str(), fontPoints_, smallPoints(fontPoints_), dpi);
 }
 
 int CandidateWindow::measure(HDC dc, const std::wstring &text, bool smallText) const {
@@ -207,7 +211,8 @@ void CandidateWindow::layout(SIZE &size) {
     const int auxWidth = measure(dc, aux_, true);
     auxHeight_ = aux_.empty() ? 0 : smallLineHeight + MulDiv(6, scale, 96);
     // The meaning below the candidates, cut off with "..." past a width.
-    const int descriptionWidth = std::min(measure(dc, description_, true), MulDiv(420, scale, 96));
+    const int widest = MulDiv(std::max(420, 420 * fontPoints_ / kCandidatePoints), scale, 96);
+    const int descriptionWidth = std::min(measure(dc, description_, true), widest);
     descriptionHeight_ = description_.empty() ? 0 : smallLineHeight + MulDiv(8, scale, 96);
     ReleaseDC(hwnd_, dc);
 

@@ -9,7 +9,7 @@ constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
-    kIdTabs = 100,
+    kIdPages = 100,
     kIdApply,
     kIdKeyList,
     kIdKeyEdit,
@@ -40,6 +40,9 @@ enum SettingsControl : int {
     kIdBackup,
     kIdRestore,
     kIdGpuStatus,
+    kIdSearch,
+    kIdFound,
+    kIdFoundStatus,
     // The window of one word.
     kIdReading = 200,
     kIdText,

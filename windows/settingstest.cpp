@@ -74,6 +74,17 @@ void setText(HWND window, int id, const wchar_t *text) {
     SendMessageW(GetDlgItem(window, id), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
 }
 
+// Shows the page with this name.
+void showPage(HWND window, const wchar_t *name) {
+    HWND pages = GetDlgItem(window, kIdPages);
+    const LRESULT row = SendMessageW(pages, LB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                     reinterpret_cast<LPARAM>(name));
+    expect("page " + narrow(name), row >= 0 ? "y" : "n", "y");
+    SendMessageW(pages, LB_SETCURSEL, static_cast<WPARAM>(row), 0);
+    SendMessageW(window, WM_COMMAND, MAKEWPARAM(kIdPages, LBN_SELCHANGE),
+                 reinterpret_cast<LPARAM>(pages));
+}
+
 // The field with this label (a check box, or what follows its label).
 HWND field(HWND window, const std::wstring &label) {
     for (int i = 0; i < 100; ++i) {
@@ -209,10 +220,12 @@ int wmain(int argc, wchar_t **argv) {
             expect("label-background", std::to_string(inside), std::to_string(around));
         }
         if (argc > 1) {
-            HWND tabs = GetDlgItem(run.window, kIdTabs);
-            for (int page = 0; page < static_cast<int>(SendMessageW(tabs, TCM_GETITEMCOUNT, 0, 0));
+            HWND pages = GetDlgItem(run.window, kIdPages);
+            for (int page = 0; page < static_cast<int>(SendMessageW(pages, LB_GETCOUNT, 0, 0));
                  ++page) {
-                SendMessageW(tabs, TCM_SETCURFOCUS, static_cast<WPARAM>(page), 0);
+                SendMessageW(pages, LB_SETCURSEL, static_cast<WPARAM>(page), 0);
+                SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdPages, LBN_SELCHANGE),
+                             reinterpret_cast<LPARAM>(pages));
                 capture(run.window, std::filesystem::path(argv[1]) /
                                         ("settings-" + std::to_string(page) + ".bmp"));
             }
@@ -259,7 +272,7 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(field(run.window, L"配色"), CB_SETCURSEL, 2, 0);
         setText(run.window, GetDlgCtrlID(field(run.window, L"選んでいる候補の背景")), L"0a3c78");
         if (argc > 1) {
-            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 3, 0);
+            showPage(run.window, L"候補ウィンドウ");
             InvalidateRect(run.window, nullptr, TRUE);
             capture(run.window, std::filesystem::path(argv[1]) / "settings-colors.bmp");
         }
@@ -279,7 +292,7 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdNotationForm, CBN_SELCHANGE),
                      reinterpret_cast<LPARAM>(forms));
         if (argc > 1) {
-            SendMessageW(GetDlgItem(run.window, kIdTabs), TCM_SETCURFOCUS, 2, 0);
+            showPage(run.window, L"表記");
             capture(run.window, std::filesystem::path(argv[1]) / "settings-notation.bmp");
         }
         // The key of an action (the fourth row: 変換).
@@ -302,13 +315,53 @@ int wmain(int argc, wchar_t **argv) {
                "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
     }
     {
+        // Searching: what is found is listed, and Enter goes to it.
+        Run run(program);
+        auto rows = [&] {
+            return std::to_string(SendMessageW(GetDlgItem(run.window, kIdFound), LVM_GETITEMCOUNT, 0, 0)) +
+                   (IsWindowVisible(GetDlgItem(run.window, kIdFound)) ? "" : " hidden");
+        };
+        setText(run.window, kIdSearch, L"らいぶ");
+        expect("search", rows(), "1");
+        setText(run.window, kIdSearch, L"liveconversion");
+        expect("search-name", rows(), "1");
+        setText(run.window, kIdSearch, L"そんな設定はない");
+        expect("search-none", rows(), "0");
+        setText(run.window, kIdSearch, L"にゅうりょくほうしき かな入力");
+        expect("search-reading", rows(), "0"); // (not by how it is read)
+        setText(run.window, kIdSearch, L"入力方式 カナ入力");
+        expect("search-choice", rows(), "1");
+        setText(run.window, kIdSearch, L"かな");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-search.bmp");
+        }
+        setText(run.window, kIdSearch, L"");
+        expect("search-empty", rows(), "0 hidden");
+        expect("search-back", IsWindowVisible(field(run.window, L"入力方式")) ? "y" : "n", "y");
+        setText(run.window, kIdSearch, L"文字の大きさ");
+        HWND list = GetDlgItem(run.window, kIdFound);
+        const DWORD here = GetCurrentThreadId(),
+                    there = GetWindowThreadProcessId(run.window, nullptr);
+        AttachThreadInput(here, there, TRUE);
+        SetFocus(list);
+        AttachThreadInput(here, there, FALSE);
+        SendMessageW(run.window, WM_COMMAND, IDOK, 0);
+        HWND size = field(run.window, L"文字の大きさ");
+        expect("search-goes", IsWindowVisible(size) && !IsWindowVisible(list) ? "y" : "n", "y");
+        setText(run.window, GetDlgCtrlID(size), L"24");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-font.bmp");
+        }
+        press(run.window, IDCANCEL);
+        expect("search-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
         // What became of the GPU is told, and kept up to date.
         const std::string before = contents(config);
         write(config, before + "UseGpu=true\r\n");
         write(gpu, "gpu\tRadeon Test\n");
         Run run(program);
-        HWND tabs = GetDlgItem(run.window, kIdTabs);
-        SendMessageW(tabs, TCM_SETCURFOCUS, 2, 0); // 補助
+        showPage(run.window, L"変換");
         auto told = [&] {
             wchar_t text[300] = {};
             SendMessageW(GetDlgItem(run.window, kIdGpuStatus), WM_GETTEXT, 300,

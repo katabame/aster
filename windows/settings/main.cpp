@@ -15,6 +15,7 @@
 #include "notation.h"
 #include "pipe.h"
 #include "romaji.h"
+#include "search.h"
 #include "resource.h"
 #include "update.h"
 #include "userdictionary.h"
@@ -38,9 +39,14 @@
 namespace aster::win {
 namespace {
 
-enum Page { kInput, kConversion, kMore, kNotation, kView, kKeys, kWords, kLearning, kOther, kPageCount };
-constexpr const wchar_t *kPageNames[kPageCount] = {
-    L"入力", L"変換", L"補助", L"表記", L"表示", L"キー", L"ユーザー辞書", L"学習", L"その他"};
+// (As docs/settings.md has them. The last is what a search found, not in the list.)
+enum Page {
+    kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
+    kLearning, kOther, kFound, kPageCount
+};
+constexpr const wchar_t *kPageNames[kFound] = {
+    L"入力", L"変換", L"候補", L"文字の書き方", L"表記", L"候補ウィンドウ", L"キー",
+    L"ユーザー辞書", L"候補に出さない語", L"学習", L"その他"};
 
 enum class Kind {
     Check,
@@ -50,6 +56,7 @@ enum class Kind {
     KanaInput,
     RomajiTable,
     ColorScheme,
+    Font,
     Color, // "": as the scheme has it
     Punctuation,
     AlnumWidth,
@@ -74,46 +81,51 @@ constexpr Field kFields[] = {
     {kInput, Kind::Short, "ThumbLeftKey", L"左親指キー", "Muhenkan"},
     {kInput, Kind::Short, "ThumbRightKey", L"右親指キー（US 配列では space など）", "Henkan"},
     {kInput, Kind::Number, "ThumbShiftTime", L"親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500},
-    {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
     {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
+    {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
     {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を、そのつづりで出す（へっぉ → hello）", "true"},
-    {kInput, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
-    {kInput, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
-    {kInput, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
     {kInput, Kind::Check, "EnableEnglishCompletion", L"英単語を補完する（Shift+英字で始めた語）", "true"},
     {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
-    {kInput, Kind::Check, "FullWidthSpace", L"Space で全角の空白を入れる", "true"},
-    {kInput, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
 
     {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
-    {kConversion, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
-    {kConversion, Kind::Check, "ShowMeaningList", L"候補の横に短い意味を並べる（同音異義語の使い分け）", "true"},
-    {kConversion, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},
-    {kConversion, Kind::Check, "EnableSymbols", L"記号と顔文字を候補に出す", "true"},
-    {kConversion, Kind::Check, "EnableSingleKanji", L"単漢字と旧字体を候補に出す", "true"},
-    {kConversion, Kind::Check, "EnableDateTime", L"日付と時刻を候補に出す（きょう → 2026/12/16）", "true"},
-    {kConversion, Kind::Check, "EnableCalculator", L"計算の結果と数字の書き方を候補に出す（12*3= → 36）", "true"},
-    {kConversion, Kind::Check, "EnablePostalCode", L"郵便番号の住所を候補に出す", "true"},
+    {kConversion, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
+    {kConversion, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
+    {kConversion, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
+    {kConversion, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},
+    {kConversion, Kind::Check, "CheckHomophones", L"同音の誤変換らしい語を、確定した後に知らせる", "false"},
     {kConversion, Kind::Number, "NumCandidates", L"モデルが出す候補の数", "6", 1, 16},
-    {kConversion, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 9},
     {kConversion, Kind::Number, "BeamWidth", L"探索の幅（大きいほど遅い）", "6", 1, 16},
     {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
     {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
+    {kConversion, Kind::Check, "UseGpu", L"変換に GPU を使う（Vulkan。使えないときは CPU で動く）", "false"},
 
-    {kMore, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
-    {kMore, Kind::Check, "EnableRomaji", L"ローマ字を候補に出す（とうきょう → Tokyo）", "true"},
-    {kMore, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
-    {kMore, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
-    {kMore, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},
-    {kMore, Kind::Check, "CheckHomophones", L"同音の誤変換らしい語を、確定した後に知らせる", "false"},
-    {kMore, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
-    {kMore, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
-    {kMore, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
-    {kMore, Kind::Check, "UseGpu", L"変換に GPU を使う（Vulkan。使えないときは CPU で動く）", "false"},
+    {kCandidates, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 9},
+    {kCandidates, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
+    {kCandidates, Kind::Check, "ShowMeaningList", L"候補の横に短い意味を並べる（同音異義語の使い分け）", "true"},
+    {kCandidates, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},
+    {kCandidates, Kind::Check, "EnableSymbols", L"記号と顔文字を候補に出す", "true"},
+    {kCandidates, Kind::Check, "EnableSingleKanji", L"単漢字と旧字体を候補に出す", "true"},
+    {kCandidates, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
+    {kCandidates, Kind::Check, "EnableDateTime", L"日付と時刻を候補に出す（きょう → 2026/12/16）", "true"},
+    {kCandidates, Kind::Check, "EnableCalculator", L"計算の結果と数字の書き方を候補に出す（12*3= → 36）", "true"},
+    {kCandidates, Kind::Check, "EnablePostalCode", L"郵便番号の住所を候補に出す", "true"},
+    {kCandidates, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
+    {kCandidates, Kind::Check, "EnableRomaji", L"ローマ字を候補に出す（とうきょう → Tokyo）", "true"},
+    {kCandidates, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
+
+    {kStyle, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
+    {kStyle, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
+    {kStyle, Kind::Check, "FullWidthSpace", L"Space で全角の空白を入れる", "true"},
+    {kStyle, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
+    {kStyle, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
+    {kStyle, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
 
     {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
 
+    {kView, Kind::Number, "CandidateFontSize", L"文字の大きさ（ポイント）", "12", kMinCandidatePoints,
+     kMaxCandidatePoints},
+    {kView, Kind::Font, "CandidateFont", L"フォント", "Yu Gothic UI"},
     {kView, Kind::ColorScheme, "ColorScheme", L"配色", "system"},
     {kView, Kind::Color, "ColorBackground", L"背景", ""},
     {kView, Kind::Color, "ColorText", L"文字", ""},
@@ -122,14 +134,13 @@ constexpr Field kFields[] = {
     {kView, Kind::Color, "ColorComment", L"番号と注釈", ""},
     {kView, Kind::Color, "ColorBorder", L"枠", ""},
 
+    {kWords, Kind::Text, "AppDictionaries", L"特定のアプリだけで使う辞書（例: Code.exe = programming; WINWORD.EXE = 医療, 法律）", ""},
+
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
     {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
 
-    {kWords, Kind::Text, "AppDictionaries", L"特定のアプリだけで使う辞書（例: Code.exe = programming; WINWORD.EXE = 医療, 法律）", ""},
-
-    {kOther, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
-    {kOther, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
+    {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
     {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
     {kOther, Kind::Check, "DiscordAlways", L"入力していないときも Discord に表示する", "false"},
@@ -448,19 +459,18 @@ public:
 
     ~SettingsWindow() {
         DeleteObject(font_);
-        if (pageBrush_) {
-            DeleteObject(pageBrush_);
-        }
     }
 
     HWND hwnd() const { return hwnd_; }
 
 private:
     static constexpr UINT_PTR kGpuTimer = 1;
-    static constexpr int kWidth = 640;
+    static constexpr UINT kShowPreview = WM_APP + 1, kGoToFound = WM_APP + 2;
+    static constexpr int kWidth = 822;
     static constexpr int kHeight = 640;
-    static constexpr int kLeft = 28;
-    static constexpr int kTop = 56;
+    static constexpr int kPagesWidth = 170;
+    static constexpr int kLeft = 214;
+    static constexpr int kTop = 20;
     static constexpr int kInner = 584;
 
     int px(int n) const { return MulDiv(n, dpi_, 96); }
@@ -535,21 +545,31 @@ private:
     }
 
     void createControls() {
-        // The tabs come first in the tab order; siblings above them are drawn
-        // over their page.
-        HWND tabs = add(-1, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, 10, 10, kWidth - 20,
-                        kHeight - 60, kIdTabs);
-        for (int i = 0; i < kPageCount; ++i) {
-            TCITEMW tab{};
-            tab.mask = TCIF_TEXT;
-            tab.pszText = const_cast<wchar_t *>(kPageNames[i]);
-            SendMessageW(tabs, TCM_INSERTITEMW, static_cast<WPARAM>(i),
-                         reinterpret_cast<LPARAM>(&tab));
+        // (The tab order is that of creation.)
+        HWND search = add(-1, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 16, kTop, kPagesWidth, 24,
+                          kIdSearch);
+        SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"設定を検索"));
+        HWND list = add(-1, L"LISTBOX", L"",
+                        WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED |
+                            LBS_HASSTRINGS,
+                        16, kTop + 36, kPagesWidth, kHeight - 52 - (kTop + 36), kIdPages);
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, px(30));
+        for (const wchar_t *name : kPageNames) {
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
         }
+        HWND found = add(kFound, WC_LISTVIEWW, L"",
+                         WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                             LVS_NOSORTHEADER,
+                         kLeft, kTop, kInner, kHeight - 90 - kTop, kIdFound);
+        addColumns(found, {{L"設定", 430}, {L"ページ", 130}});
+        SendMessageW(found, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
+                     LVS_EX_FULLROWSELECT);
+        add(kFound, L"STATIC", L"", 0, kLeft, kHeight - 82, kInner, 20, kIdFoundStatus);
 
         int y[kPageCount];
         std::fill(std::begin(y), std::end(y), kTop);
-        y[kWords] = kTop + 236; // (below the words)
+        y[kWords] = kTop + 336; // (below the words)
+        int colors = 0;
         for (int i = 0; i < kFieldCount; ++i) {
             const Field &field = kFields[i];
             int &top = y[field.page];
@@ -602,9 +622,16 @@ private:
                 top += 34;
                 break;
             }
+            case Kind::Font: {
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
+                HWND combo = add(field.page, L"COMBOBOX", L"",
+                                 WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_SORT | CBS_AUTOHSCROLL,
+                                 kLeft + 280, top, 280, 300, id);
+                listFonts(combo);
+                top += 34;
+                break;
+            }
             case Kind::ColorScheme: {
-                add(field.page, L"STATIC", L"候補ウィンドウの色", 0, kLeft, top, kInner, 20, -1);
-                top += 28;
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
                 HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
                                  kLeft + 200, top, 200, 120, id);
@@ -646,18 +673,21 @@ private:
                 break;
             }
             case Kind::Color:
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
-                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 200, top, 90, 24,
+            { // two in a line
+                const int left = kLeft + (colors % 2) * 296;
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, left, top, 140, 24, label);
+                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, left + 142, top, 72, 24,
                     id);
-                add(field.page, L"BUTTON", L"選択...", WS_TABSTOP | BS_OWNERDRAW, kLeft + 300,
-                    top - 1, 100, 26, kIdFirstColorButton + i);
-                top += 32;
+                add(field.page, L"BUTTON", L"選択...", WS_TABSTOP | BS_OWNERDRAW, left + 220,
+                    top - 1, 64, 26, kIdFirstColorButton + i);
+                top += colors++ % 2 * 32;
                 break;
+            }
             }
         }
 
         // (Below the last of them.)
-        add(kMore, L"STATIC", L"", 0, kLeft + 20, y[kMore] + 2, kInner - 20, 40, kIdGpuStatus);
+        add(kConversion, L"STATIC", L"", 0, kLeft + 20, y[kConversion] + 2, kInner - 20, 40, kIdGpuStatus);
 
         // Spellings.
         HWND spellings = add(kNotation, WC_LISTVIEWW, L"",
@@ -687,49 +717,50 @@ private:
             kLeft, y[kView] + 6, kInner, 20, -1);
         add(kView, L"BUTTON", L"色をすべて既定に戻す", WS_TABSTOP, kLeft, y[kView] + 34, 180, 28,
             kIdColorReset);
-        add(kView, L"STATIC", L"見本", 0, kLeft, y[kView] + 80, kInner, 20, -1);
-        add(kView, L"STATIC", L"", SS_OWNERDRAW, kLeft, y[kView] + 104, 240, 132, kIdColorPreview);
+        add(kView, L"STATIC", L"見本", 0, kLeft, y[kView] + 74, kInner, 20, -1);
+        add(kView, L"STATIC", L"", SS_OWNERDRAW, kLeft, y[kView] + 96, kInner,
+            kHeight - 56 - (y[kView] + 96), kIdColorPreview);
 
         // Keys.
         HWND keys = add(kKeys, WC_LISTVIEWW, L"",
                         WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                             LVS_NOSORTHEADER,
-                        kLeft, kTop, kInner, 330, kIdKeyList);
+                        kLeft, kTop, kInner, 430, kIdKeyList);
         addColumns(keys, {{L"操作", 240}, {L"キー", 310}});
-        add(kKeys, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, kTop + 342, 340, 24, kIdKeyEdit);
-        add(kKeys, L"BUTTON", L"割り当てる", WS_TABSTOP, kLeft + 350, kTop + 341, 110, 26, kIdKeySet);
-        add(kKeys, L"BUTTON", L"既定に戻す", WS_TABSTOP, kLeft + 470, kTop + 341, 110, 26,
+        add(kKeys, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, kTop + 442, 340, 24, kIdKeyEdit);
+        add(kKeys, L"BUTTON", L"割り当てる", WS_TABSTOP, kLeft + 350, kTop + 441, 110, 26, kIdKeySet);
+        add(kKeys, L"BUTTON", L"既定に戻す", WS_TABSTOP, kLeft + 470, kTop + 441, 110, 26,
             kIdKeyDefault);
         add(kKeys, L"STATIC",
             L"操作を選び、キーを空白で区切って書きます（例: space Control+j F7）。none でキーなしにします。",
-            0, kLeft, kTop + 376, kInner, 40, -1);
+            0, kLeft, kTop + 476, kInner, 40, -1);
 
         // The user's words.
         HWND words = add(kWords, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                         kTop, kInner, 166, kIdWordList);
+                         kTop, kInner, 266, kIdWordList);
         addColumns(words, {{L"読み", 150}, {L"語", 180}, {L"品詞", 90}, {L"コメント", 135}});
-        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 176, 100, 28, kIdWordAdd);
-        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 176, 100, 28, kIdWordEdit);
-        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 176, 100, 28, kIdWordRemove);
-        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 176, 180,
+        add(kWords, L"BUTTON", L"追加...", WS_TABSTOP, kLeft, kTop + 276, 100, 28, kIdWordAdd);
+        add(kWords, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 108, kTop + 276, 100, 28, kIdWordEdit);
+        add(kWords, L"BUTTON", L"削除", WS_TABSTOP, kLeft + 216, kTop + 276, 100, 28, kIdWordRemove);
+        add(kWords, L"BUTTON", L"ファイルから取り込む...", WS_TABSTOP, kLeft + 404, kTop + 276, 180,
             28, kIdWordImport);
-        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 212, kInner, 20, kIdWordStatus);
+        add(kWords, L"STATIC", L"", 0, kLeft, kTop + 312, kInner, 20, kIdWordStatus);
         // Those for a purpose.
         add(kWords, L"BUTTON", L"用途別の辞書のフォルダーを開く", WS_TABSTOP, kLeft, y[kWords], 240,
             28, kIdOpenDictionaries);
         add(kWords, L"STATIC", L"1 つのファイルが 1 つの辞書です。上に書かない辞書は、いつも使います。",
             0, kLeft + 250, y[kWords], kInner - 250, 34, -1);
         // The candidates not to show.
-        add(kWords, L"STATIC", L"候補に出さない語（変換中に Ctrl+Shift+Delete で加えます）", 0,
-            kLeft, kTop + 346, kInner, 20, -1);
-        HWND blocked = add(kWords, WC_LISTVIEWW, L"",
+        add(kBlocked, L"STATIC", L"候補に出さない語（変換中に Ctrl+Shift+Delete で加えます）", 0,
+            kLeft, kTop, kInner, 20, -1);
+        HWND blocked = add(kBlocked, WC_LISTVIEWW, L"",
                            WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, kLeft,
-                           kTop + 368, kInner, 86, kIdBlockedList);
+                           kTop + 28, kInner, 450, kIdBlockedList);
         addColumns(blocked, {{L"読み", 200}, {L"語", 355}});
-        add(kWords, L"BUTTON", L"出すようにする", WS_TABSTOP, kLeft, kTop + 462, 140, 28,
+        add(kBlocked, L"BUTTON", L"出すようにする", WS_TABSTOP, kLeft, kTop + 490, 140, 28,
             kIdBlockedRemove);
-        add(kWords, L"STATIC", L"", SS_CENTERIMAGE, kLeft + 152, kTop + 462, kInner - 152, 28,
+        add(kBlocked, L"STATIC", L"", SS_CENTERIMAGE, kLeft + 152, kTop + 490, kInner - 152, 28,
             kIdBlockedStatus);
 
         // Learning.
@@ -850,35 +881,135 @@ private:
     }
 
     void showPage(int page) {
-        if (page == kMore) {
+        if (page == kConversion) {
             showGpu();
             SetTimer(hwnd_, kGpuTimer, 1000, nullptr); // (it takes a moment)
         } else {
             KillTimer(hwnd_, kGpuTimer);
         }
-        if (page == kWords) {
+        if (page == kBlocked) {
             loadBlocked(); // (blocked while the window was open)
         } else if (page == kLearning) {
             showHistory(); // (learned meanwhile)
         }
-        SendMessageW(item(kIdTabs), TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
+        if (page != kFound) {
+            page_ = page;
+        }
+        SendMessageW(item(kIdPages), LB_SETCURSEL,
+                     page == kFound ? static_cast<WPARAM>(-1) : static_cast<WPARAM>(page), 0);
         for (int i = 0; i < kPageCount; ++i) {
             for (const HWND control : pages_[i]) {
                 ShowWindow(control, i == page ? SW_SHOW : SW_HIDE);
-                if (i == page) {
-                    SetWindowPos(control, HWND_TOP, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
             }
         }
-        // (The buttons after the page in the tab order.)
-        for (const int id : {IDOK, IDCANCEL, static_cast<int>(kIdApply)}) {
-            SetWindowPos(item(id), HWND_BOTTOM, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-        SetWindowPos(item(kIdTabs), HWND_BOTTOM, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+
+    // Searching -----------------------------------------------------------------
+
+    struct Place {
+        std::wstring label;
+        int page;
+        int control;
+        int row = -1; // in the list of keys
+    };
+
+    // What is in the window besides the settings.
+    std::vector<Place> places() const {
+        std::vector<Place> all;
+        for (int i = 0; i < kFieldCount; ++i) {
+            all.push_back({kFields[i].label, kFields[i].page, kIdFirstField + i});
+        }
+        for (const auto &[label, page, control] :
+             {std::tuple<const wchar_t *, int, int>{L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
+              {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
+              {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
+              {L"候補に出さない語をまた出すようにする", kBlocked, kIdBlockedList},
+              {L"学習をすべて消去する", kLearning, kIdClearHistory},
+              {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
+              {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
+              {L"バックアップをファイルに保存する", kOther, kIdBackup},
+              {L"バックアップをファイルから戻す", kOther, kIdRestore}}) {
+            all.push_back({label, page, control});
+        }
+        for (size_t i = 0; i < keys_.size(); ++i) {
+            all.push_back({L"キー: " + keys_[i].label, kKeys, kIdKeyList, static_cast<int>(i)});
+        }
+        return all;
+    }
+
+    // What can be chosen in a list (かな入力), but not the fonts.
+    std::string choicesOf(int id) const {
+        std::string all;
+        HWND control = item(id);
+        wchar_t type[32] = {};
+        GetClassNameW(control, type, 32);
+        if (lstrcmpiW(type, L"COMBOBOX") == 0 &&
+            kFields[id - kIdFirstField].kind != Kind::Font) {
+            const LRESULT count = SendMessageW(control, CB_GETCOUNT, 0, 0);
+            for (LRESULT i = 0; i < count; ++i) {
+                std::wstring text(
+                    static_cast<size_t>(std::max<LRESULT>(
+                        SendMessageW(control, CB_GETLBTEXTLEN, static_cast<WPARAM>(i), 0), 0)) + 1,
+                    L'\0');
+                SendMessageW(control, CB_GETLBTEXT, static_cast<WPARAM>(i),
+                             reinterpret_cast<LPARAM>(text.data()));
+                all += " " + narrow(text.c_str());
+            }
+        }
+        return all;
+    }
+
+    void search() {
+        const std::string query = trimmed(windowText(item(kIdSearch)));
+        if (query.empty()) {
+            found_.clear();
+            showPage(page_);
+            return;
+        }
+        found_.clear();
+        for (auto &place : places()) {
+            std::string text = narrow(place.label);
+            if (place.control >= kIdFirstField) { // by its name in config.ini too
+                text += std::string(" ") + kFields[place.control - kIdFirstField].key;
+                text += choicesOf(place.control);
+            } else if (place.row >= 0) {
+                text += " " + keys_[static_cast<size_t>(place.row)].key;
+            }
+            if (findsSetting(text + " " + narrow(kPageNames[place.page]), query)) {
+                found_.push_back(std::move(place));
+            }
+        }
+        HWND list = item(kIdFound);
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t i = 0; i < found_.size(); ++i) {
+            addRow(list, static_cast<int>(i), {found_[i].label, kPageNames[found_[i].page]});
+        }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        if (!found_.empty()) {
+            selectRow(list, 0);
+        }
+        SetWindowTextW(item(kIdFoundStatus), found_.empty()
+                                                 ? L"見つかりません。"
+                                                 : L"選ぶと、その設定に移ります。");
+        showPage(kFound);
+    }
+
+    // Goes to what was chosen among the found ones.
+    void goToFound() {
+        const auto rows = selectedRows(item(kIdFound));
+        if (rows.empty() || static_cast<size_t>(rows.front()) >= found_.size()) {
+            return;
+        }
+        const Place place = found_[static_cast<size_t>(rows.front())];
+        showPage(place.page);
+        if (place.row >= 0) {
+            selectRow(item(kIdKeyList), place.row);
+        }
+        SetFocus(item(place.control));
+    }
+
+    bool searching() const { return IsWindowVisible(item(kIdFound)); }
 
     // Settings ----------------------------------------------------------------
 
@@ -904,6 +1035,9 @@ private:
             case Kind::Text:
             case Kind::Short:
             case Kind::Color:
+                SetWindowTextW(control, widen(settings.get(field.key, field.fallback)).c_str());
+                break;
+            case Kind::Font:
                 SetWindowTextW(control, widen(settings.get(field.key, field.fallback)).c_str());
                 break;
             case Kind::ColorScheme:
@@ -1140,6 +1274,42 @@ private:
         }));
     }
 
+    // Those that have kana, without those for vertical writing (@).
+    static void listFonts(HWND combo) {
+        LOGFONTW want{};
+        want.lfCharSet = SHIFTJIS_CHARSET;
+        HDC dc = GetDC(nullptr);
+        EnumFontFamiliesExW(
+            dc, &want,
+            [](const LOGFONTW *font, const TEXTMETRICW *, DWORD, LPARAM to) -> int {
+                HWND list = reinterpret_cast<HWND>(to);
+                const auto name = reinterpret_cast<LPARAM>(font->lfFaceName);
+                if (font->lfFaceName[0] != L'@' &&
+                    SendMessageW(list, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1), name) ==
+                        CB_ERR) {
+                    SendMessageW(list, CB_ADDSTRING, 0, name);
+                }
+                return 1;
+            },
+            reinterpret_cast<LPARAM>(combo), 0);
+        ReleaseDC(nullptr, dc);
+    }
+
+    // The fonts as the candidate window will have them.
+    HFONT candidateFont(bool small_) const {
+        const std::wstring family = trimmedWide(windowText(fieldNamed("CandidateFont")));
+        const int typed = _wtoi(windowText(fieldNamed("CandidateFontSize")).c_str());
+        const int points = typed < kMinCandidatePoints || typed > kMaxCandidatePoints
+                               ? kCandidatePoints
+                               : typed;
+        return CreateFontW(-MulDiv(small_ ? smallPoints(points) : points, dpi_, 72), 0, 0, 0,
+                           FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
+                           family.empty() ? kCandidateFont : family.c_str());
+    }
+
+    static std::wstring trimmedWide(const std::wstring &text) { return widen(trimmed(text)); }
+
     static COLORREF colorOf(const CandidateColors &colors, const std::string &key) {
         return key == "ColorBackground"     ? colors.background
                : key == "ColorText"         ? colors.text
@@ -1205,33 +1375,68 @@ private:
         HGDIOBJ old = SelectObject(draw.hDC, font_);
         SetBkMode(draw.hDC, TRANSPARENT);
         if (id == kIdColorPreview) {
-            fill(draw.hDC, rc, c.background);
-            frame(draw.hDC, rc, c.border);
+            fill(draw.hDC, rc, GetSysColor(COLOR_BTNFACE));
+            HFONT normal = candidateFont(false), comments = candidateFont(true);
             const struct {
                 const wchar_t *number, *text, *comment;
             } rows[] = {{L"1.", L"橋", L"川に架ける"}, {L"2.", L"箸", L"食事に使う"},
                         {L"3.", L"端", L"物のへり"}};
-            int top = rc.top + px(6);
-            for (const auto &row : rows) {
-                const bool selected = &row == rows;
-                const RECT line{rc.left + 1, top, rc.right - 1, top + px(28)};
+            constexpr wchar_t kMeaning[] = L"川や道の上に渡した通路";
+            auto measure = [&](HFONT font, const wchar_t *text) {
+                SelectObject(draw.hDC, font);
+                SIZE size{};
+                GetTextExtentPoint32W(draw.hDC, text, lstrlenW(text), &size);
+                return size;
+            };
+            const SIZE number = measure(normal, L"1. "), word = measure(normal, L"橋"),
+                       comment = measure(comments, rows[0].comment),
+                       meaning = measure(comments, kMeaning);
+            const int row = word.cy + px(6), edge = px(6);
+            const int width = std::max({number.cx + word.cx + px(10) + comment.cx, meaning.cx,
+                                        static_cast<LONG>(px(140))}) + 2 * edge;
+            rc.right = std::min<LONG>(rc.right, rc.left + width);
+            rc.bottom = std::min<LONG>(rc.bottom, rc.top + 3 * row + meaning.cy + px(8) + 2 * edge);
+            fill(draw.hDC, rc, c.background);
+            frame(draw.hDC, rc, c.border);
+            int top = rc.top + edge;
+            for (const auto &line : rows) {
+                const bool selected = &line == rows;
                 if (selected) {
-                    fill(draw.hDC, line, c.selected);
+                    fill(draw.hDC, {rc.left + 1, top, rc.right - 1, top + row}, c.selected);
                 }
-                const COLORREF comment = selected ? c.selectedComment : c.comment;
-                const RECT inside{line.left + px(6), line.top, line.right - px(6), line.bottom};
-                drawText(draw.hDC, row.number, inside, comment, DT_LEFT);
-                drawText(draw.hDC, row.text,
-                         {inside.left + px(22), inside.top, inside.right, inside.bottom},
+                const COLORREF faint = selected ? c.selectedComment : c.comment;
+                const RECT inside{rc.left + edge, top, rc.right - edge, top + row};
+                SelectObject(draw.hDC, normal);
+                drawText(draw.hDC, line.number, inside, faint, DT_LEFT);
+                drawText(draw.hDC, line.text,
+                         {inside.left + number.cx, inside.top, inside.right, inside.bottom},
                          selected ? c.selectedText : c.text, DT_LEFT);
-                drawText(draw.hDC, row.comment, inside, comment, DT_RIGHT);
-                top += px(28);
+                SelectObject(draw.hDC, comments);
+                drawText(draw.hDC, line.comment, inside, faint, DT_RIGHT);
+                top += row;
             }
-            fill(draw.hDC, {rc.left + px(6), top + px(3), rc.right - px(6), top + px(3) + 1},
+            fill(draw.hDC, {rc.left + edge, top + px(3), rc.right - edge, top + px(3) + 1},
                  c.border);
-            drawText(draw.hDC, L"川や道の上に渡した通路",
-                     {rc.left + px(6), top + px(5), rc.right - px(6), rc.bottom - px(4)}, c.text,
+            drawText(draw.hDC, kMeaning,
+                     {rc.left + edge, top + px(5), rc.right - edge, rc.bottom - px(4)}, c.text,
                      DT_LEFT);
+            SelectObject(draw.hDC, font_);
+            DeleteObject(normal);
+            DeleteObject(comments);
+        } else if (id == kIdPages) {
+            if (draw.itemID == static_cast<UINT>(-1)) {
+                SelectObject(draw.hDC, old);
+                return;
+            }
+            const bool selected = draw.itemState & ODS_SELECTED;
+            fill(draw.hDC, rc, GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+            drawText(draw.hDC, kPageNames[draw.itemID],
+                     {rc.left + px(10), rc.top, rc.right, rc.bottom},
+                     GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT), DT_LEFT);
+            if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
+                SetTextColor(draw.hDC, GetSysColor(COLOR_WINDOWTEXT));
+                DrawFocusRect(draw.hDC, &rc);
+            }
         } else if (id >= kIdFirstColorButton && id < kIdFirstColorButton + kFieldCount) {
             const COLORREF color = colorOf(c, kFields[id - kIdFirstColorButton].key);
             const bool light = GetRValue(color) * 299 + GetGValue(color) * 587 +
@@ -1639,44 +1844,18 @@ private:
 
     // ---------------------------------------------------------------------------
 
-    // The background of the controls on a page: the theme draws the tabs in
-    // a color of its own.
-    HBRUSH pageBrush(HDC dc) {
-        if (!pageBrush_) {
-            HWND tabs = item(kIdTabs);
-            RECT rc{};
-            GetClientRect(tabs, &rc);
-            HDC memory = CreateCompatibleDC(dc);
-            HBITMAP bitmap = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-            HGDIOBJ old = SelectObject(memory, bitmap);
-            FillRect(memory, &rc, GetSysColorBrush(COLOR_BTNFACE));
-            SendMessageW(tabs, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(memory), PRF_CLIENT);
-            const COLORREF color = GetPixel(memory, rc.right / 2, rc.bottom / 2);
-            SelectObject(memory, old);
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            pageColor_ = color == CLR_INVALID ? GetSysColor(COLOR_BTNFACE) : color;
-            pageBrush_ = CreateSolidBrush(pageColor_);
-        }
-        SetBkColor(dc, pageColor_);
-        return pageBrush_;
-    }
-
-    bool onPage(HWND control) const {
-        for (const auto &page : pages_) {
-            if (std::find(page.begin(), page.end(), control) != page.end()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     void command(int id, int code) {
         if (id >= kIdFirstField && id < kIdFirstField + kFieldCount) {
             const Kind kind = kFields[id - kIdFirstField].kind;
             if ((kind == Kind::Color && code == EN_CHANGE) ||
                 (kind == Kind::ColorScheme && code == CBN_SELCHANGE)) {
                 showColors();
+            }
+            if ((kind == Kind::Font && (code == CBN_EDITCHANGE || code == CBN_SELCHANGE)) ||
+                (code == EN_CHANGE &&
+                 std::string_view(kFields[id - kIdFirstField].key) == "CandidateFontSize")) {
+                // (The text is there only after the choice.)
+                PostMessageW(hwnd_, kShowPreview, 0, 0);
             }
             if (code == EN_CHANGE && std::string_view(kFields[id - kIdFirstField].key) == "Notation") {
                 showNotation();
@@ -1689,11 +1868,29 @@ private:
         }
         switch (id) {
         case IDOK:
-            if (apply()) {
+            if (searching() && (GetFocus() == item(kIdSearch) || GetFocus() == item(kIdFound))) {
+                goToFound(); // (Enter)
+            } else if (apply()) {
                 DestroyWindow(hwnd_);
             }
             break;
-        case IDCANCEL: DestroyWindow(hwnd_); break;
+        case IDCANCEL:
+            if (code == 0 && GetFocus() == item(kIdSearch) && searching()) { // Escape
+                SetWindowTextW(item(kIdSearch), L"");
+            } else {
+                DestroyWindow(hwnd_);
+            }
+            break;
+        case kIdPages:
+            if (code == LBN_SELCHANGE) {
+                showPage(static_cast<int>(SendMessageW(item(kIdPages), LB_GETCURSEL, 0, 0)));
+            }
+            break;
+        case kIdSearch:
+            if (code == EN_CHANGE) {
+                search();
+            }
+            break;
         case kIdApply: apply(); break;
         case kIdKeySet: setKey(trimmed(windowText(item(kIdKeyEdit)))); break;
         case kIdKeyDefault: setKey(""); break;
@@ -1746,8 +1943,8 @@ private:
     }
 
     void notify(const NMHDR &header) {
-        if (header.idFrom == kIdTabs && header.code == TCN_SELCHANGE) {
-            showPage(static_cast<int>(SendMessageW(header.hwndFrom, TCM_GETCURSEL, 0, 0)));
+        if (header.idFrom == kIdFound && (header.code == NM_CLICK || header.code == NM_DBLCLK)) {
+            PostMessageW(hwnd_, kGoToFound, 0, 0); // (once the list is done with the click)
         } else if (header.idFrom == kIdKeyList && header.code == LVN_ITEMCHANGED) {
             showKey();
         } else if (header.idFrom == kIdWordList && header.code == LVN_ITEMCHANGED) {
@@ -1797,20 +1994,16 @@ private:
                 self->showColors();
             }
             return DefWindowProcW(hwnd, message, wParam, lParam);
-        case WM_CTLCOLORSTATIC:
-        case WM_CTLCOLORBTN:
-            if (self && self->onPage(reinterpret_cast<HWND>(lParam))) {
-                return reinterpret_cast<LRESULT>(self->pageBrush(reinterpret_cast<HDC>(wParam)));
+        case kShowPreview:
+            if (self) {
+                InvalidateRect(self->item(kIdColorPreview), nullptr, TRUE);
             }
-            return DefWindowProcW(hwnd, message, wParam, lParam);
-        case WM_THEMECHANGED:
-        case WM_SYSCOLORCHANGE:
-            if (self && self->pageBrush_) {
-                DeleteObject(self->pageBrush_);
-                self->pageBrush_ = nullptr;
+            return 0;
+        case kGoToFound:
+            if (self && self->searching()) {
+                self->goToFound();
             }
-            InvalidateRect(hwnd, nullptr, TRUE);
-            return DefWindowProcW(hwnd, message, wParam, lParam);
+            return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
         default: return DefWindowProcW(hwnd, message, wParam, lParam);
         }
@@ -1819,8 +2012,8 @@ private:
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     int dpi_ = 96;
-    HBRUSH pageBrush_ = nullptr;
-    COLORREF pageColor_ = 0;
+    int page_ = 0; // shown, or shown before the search
+    std::vector<Place> found_;
     COLORREF customColors_[16] = {}; // of the window that chooses a color
     std::vector<HWND> pages_[kPageCount];
     std::string loaded_[kFieldCount]; // as in config.ini
@@ -1885,7 +2078,7 @@ int run() {
             return 0;
         }
     }
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES |
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES |
                                                         ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
     SettingsWindow window;
