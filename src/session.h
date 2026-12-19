@@ -264,6 +264,11 @@ private:
     bool dispatchKey(const Key &key);
     bool isChordKey(const Key &key) const;
     void typeChord(const std::string &romaji);
+    size_t closedBrackets(const std::string &text);
+    // What is composed was in the application with its closing bracket: that
+    // right of the caret is another.
+    bool ownBracket_ = false;
+    bool closedLast_ = false; // what was committed last went over a bracket
     void closeBracket();
     void takeBackBrackets();
     void replayQueuedKeys();
@@ -413,6 +418,7 @@ private:
         bool pieces = false;     // committed piece by piece: converted again
         bool predicted = false;  // a prediction (also one that was clicked)
         bool computed = false;   // it is, or has, a date or a result
+        bool known = false;      // a live conversion that was learned before
         Converting state;
     };
     static uint64_t newRequestId();

@@ -300,8 +300,15 @@ void FcitxHost::commitAround(const std::string &left, const std::string &right) 
 
 void FcitxHost::moveRight() {
     goOn();
+    const auto *around = surrounding();
+    const Around before = around ? aroundOf(*around) : Around();
     ic_->forwardKey(kRightKey, false);
     ic_->forwardKey(kRightKey, true);
+    if (around) {
+        Around after = before;
+        after.cursor = after.anchor = before.cursor + 1;
+        expect(before, std::move(after));
+    }
 }
 
 void FcitxHost::forwardKey(const Key &key) {

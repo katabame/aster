@@ -255,6 +255,49 @@ void bracketTests() {
     expect("bracket-over", type("[a$]"), "「あ」||");
     expect("bracket-nested", type("[(a$)]"), "「(あ)」||");
     expect("bracket-alone", type("]"), "||」");
+    // Typed together with what is within, it is there only once too.
+    expect("bracket-over-together", type("[a]$"), "「あ」||");
+    expect("bracket-over-next", type("[a]$i"), "「あ」||い");
+    expect("bracket-together-own", type("[a[i]$"), "「あ「い」|」|");
+    expect("bracket-over-two", type("[(a)]$"), "「(あ)」||");
+    expect("bracket-over-one-of-two", type("[(a)i]$"), "「(あ)い」|)」|");
+    expect("bracket-together-alone", type("a]$"), "あ」||");
+    expect("bracket-together-secret", type("[a]$", true), "「あ」||");
+    {
+        // Taken back, and converted again, with another one around it.
+        struct Around : Host {
+            std::string selected;
+            std::string textAfterCaret() override { return after; }
+            std::string selectedText() override { return selected; }
+            void deleteSelection() override { selected.clear(); }
+        };
+        FakeBackend backend;
+        Around host;
+        host.tells = true;
+        host.committed = "「「";
+        host.after = "」」";
+        aster::Session session(backend, host, config);
+        typeKeys(session, "a]");
+        session.processKey(Key::special(S::Return));
+        expect("bracket-around", host.committed + "|" + host.after, "「「あ」|」");
+        Key back = Key::special(S::BackSpace);
+        back.ctrl = true;
+        for (int i = 0; i < 2; ++i) {
+            session.processKey(back);
+            expect("bracket-around-undo", host.committed + "|" + host.after, "「「|」");
+            session.processKey(Key::special(S::Return));
+            expect("bracket-around-again", host.committed + "|" + host.after, "「「あ」|」");
+        }
+        host.committed = "「「";
+        host.selected = "亜」";
+        session.processKey(Key::special(S::Henkan));
+        auto reading = resultFor(backend.submitted.back(), {"あ」"});
+        session.onResult(reading);
+        auto converted = resultFor(backend.submitted.back(), {"亜」"});
+        session.onResult(converted);
+        session.processKey(Key::special(S::Return));
+        expect("bracket-around-reconverted", host.committed + "|" + host.after, "「「亜」|」");
+    }
     expect("bracket-two-keys", type("z["), "『|』|");
     expect("bracket-two-keys-over", type("z[z]"), "『』||");
     expect("bracket-composing", type("a["), "||あ「");
@@ -849,6 +892,78 @@ void afterCommitTests() {
                                           : std::vector<std::string>());
         const std::string kana = aster::toU8(c.backend.submitted.back().kana);
         expect("review-chosen", kana.substr(kana.size() - 8), "11100000");
+    }
+    {
+        // So is what was learned, in a live conversion.
+        Case c(false, true);
+        c.config.liveConversion = true;
+        for (const bool first : {true, false}) {
+            typeKeys(*c.session, first ? "igai" : "tokanntann");
+            first ? c.answer({"以外"}, {"以外"}) : c.answer({"と簡単"});
+            c.session->processKey(enter);
+        }
+        expect("review-live-learned", c.asked(RequestKind::Review)
+                                          ? aster::toU8(c.backend.submitted.back().kana) : "other",
+               "いがいとかんたん\uEE01以外と簡単\uEE01111000" "00");
+    }
+    {
+        // Taken back and committed again, it is looked at again.
+        Case c(false, true);
+        wrong(c);
+        Key back = Key::special(S::BackSpace);
+        back.ctrl = true;
+        c.session->processKey(back);
+        expect("review-undo", c.host.committed, "以外");
+        c.session->processKey(enter);
+        expect("review-undo-again", c.asked(RequestKind::Review) &&
+                                            c.backend.submitted.back().kana.substr(0, 8) ==
+                                                U"いがいとかんたん" ? "asked" : "no", "asked");
+        // The caret moved before the answer: it is not for that place.
+        c.host.committed = "別の";
+        c.answer({"意外と簡単"});
+        expect("review-late", c.host.view.aux, "");
+    }
+    {
+        // 」 was there by chance: what came before it is elsewhere.
+        Case c(false, true);
+        c.commit("igai", {"以外"});
+        typeKeys(*c.session, "]");
+        c.session->processKey(enter);
+        c.host.committed = "別の」";
+        c.commit("tokanntann", {"と簡単"});
+        if (c.asked(RequestKind::Review)) {
+            c.answer({"★"});
+        }
+        expect("review-elsewhere", c.host.view.aux, "");
+    }
+    {
+        // The words that come next, by kana keys: the digits type kana.
+        Case c(true, false);
+        c.config.kanaInput = true;
+        Key a = Key::character('3'), one = Key::character('1'), wo = Key::special(S::Other);
+        a.code = 4;
+        one.code = 2;
+        wo.code = 11;
+        wo.shift = true;
+        for (const Key &key : {one, wo}) {
+            c.host.committed.clear();
+            c.session->processKey(a);
+            c.session->processKey(enter);
+            c.answer({"おります", "いる"}, {"おります", "いる"});
+            c.session->processKey(tab);
+            c.session->processKey(key);
+            expect("next-kana", c.state(), std::string("あおります|") +
+                                               (key.code == 2 ? "ぬ" : "を") + "|");
+            c.session->processKey(Key::special(S::Escape));
+        }
+    }
+    {
+        // The caret moved before they are known.
+        Case c(true, false);
+        c.commit("osewaninatte", {"お世話になって"});
+        c.host.committed = "別の";
+        c.answer({"おります"}, {"おります"});
+        expect("next-late-moved", c.state(), "別の||");
     }
     {
         // Another sentence.

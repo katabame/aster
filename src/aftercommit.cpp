@@ -95,8 +95,15 @@ void Session::keepPiece() {
     if (!config_.checkHomophones) {
         return;
     }
+    // (All of them: a short one alone, 」, may be there by chance. Of the text
+    // before the caret only the end is known.)
+    std::string kept;
+    for (const auto &piece : pieces_) {
+        kept += piece.shown;
+    }
     if (!pieces_.empty() &&
-        (endsSentence(pieces_.back().shown) || !endsWith(beforeCommit_, pieces_.back().shown))) {
+        (endsSentence(pieces_.back().shown) || beforeCommit_.size() < pieces_.back().shown.size() ||
+         !(endsWith(beforeCommit_, kept) || endsWith(kept, beforeCommit_)))) {
         pieces_.clear(); // another sentence, or place
     }
     if (!undo_ || undo_->shown != shownCommit_ || undo_->pieces || undo_->computed ||
@@ -104,7 +111,7 @@ void Session::keepPiece() {
         pieces_.clear();
         return;
     }
-    Piece piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, false, undo_->learned};
+    Piece piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, undo_->known, undo_->learned};
     if (undo_->converting) {
         // What the user chose, now or before, is what is meant.
         const Converting &state = undo_->state;
@@ -151,6 +158,9 @@ void Session::requestReview() {
 
 void Session::onNext(const ConversionResult &result) {
     nextId_ = 0;
+    if (!stillAfterCommit()) {
+        return; // the caret was moved meanwhile
+    }
     if (result.kind == RequestKind::Next && result.candidates.size() == result.learned.size()) {
         for (size_t i = 0; i < result.candidates.size() && next_.size() < kNextWords; ++i) {
             std::vector<std::string> text = {result.candidates[i]};
@@ -168,7 +178,8 @@ void Session::onNext(const ConversionResult &result) {
 
 void Session::onReview(const ConversionResult &result) {
     reviewId_ = 0;
-    if (result.kind != RequestKind::Review || result.candidates.empty() || pieces_.empty()) {
+    if (result.kind != RequestKind::Review || result.candidates.empty() || pieces_.empty() ||
+        !stillAfterCommit()) {
         return;
     }
     std::u32string reading;
@@ -177,6 +188,9 @@ void Session::onReview(const ConversionResult &result) {
         reading += piece.reading;
         text += piece.text;
         now += piece.shown;
+    }
+    if (const auto before = host_.textBeforeCaret(toU32(now).size()); before && *before != now) {
+        return; // it could not be put right
     }
     // It is written as it was (，．, spaces ...), or left alone.
     const std::string plain = shown(text, reading);
@@ -200,11 +214,12 @@ bool Session::dismissAfterCommit() {
 
 // Whether the caret is still after what was committed, as far as one can tell.
 bool Session::stillAfterCommit() {
-    auto before = host_.textBeforeCaret(toU32(shownCommit_).size());
+    std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
+    auto before = host_.textBeforeCaret(toU32(text).size());
     if (!before) {
         return true;
     }
-    std::string told = std::move(*before), text = shownCommit_;
+    std::string told = std::move(*before);
     for (std::string *s : {&told, &text}) { // (RichEdit may show ⏎ for a line break)
         for (size_t at = 0; (at = s->find('\n', at)) != std::string::npos;) {
             s->replace(at, 1, "⏎");
@@ -218,7 +233,8 @@ bool Session::wantsAfterCommit(const Key &key) const {
         // (Asking the application what is in it changes nothing here.)
         return const_cast<Session *>(this)->stillAfterCommit();
     }
-    return fix_ && config_.keymap.lookup(key, KeyState::Idle) == KeyAction::FixCommit;
+    return fix_ && config_.keymap.lookup(key, KeyState::Idle) == KeyAction::FixCommit &&
+           host_.textBeforeCaret(toU32(fix_->shown).size()) == fix_->shown;
 }
 
 bool Session::keyPassed(const Key &key) {
@@ -269,11 +285,13 @@ void Session::commitNext(int index) {
 }
 
 bool Session::handleNextSelectKey(const Key &key) {
-    if (key.sym == Key::Sym::Other) {
+    const bool kana = kanaOf(key) != 0;
+    if (key.sym == Key::Sym::Other && !kana) {
         return true;
     }
     const int total = static_cast<int>(next_.size());
-    if (key.sym == Key::Sym::Char && !key.ctrl && !key.alt && key.ch >= '1' && key.ch < '1' + total) {
+    // (In kana input the digits of the main keyboard type kana.)
+    if (key.sym == Key::Sym::Char && !kana && !key.ctrl && !key.alt && key.ch >= '1' && key.ch < '1' + total) {
         commitNext(key.ch - '1');
         return true;
     }

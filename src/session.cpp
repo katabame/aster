@@ -393,7 +393,9 @@ bool Session::dispatchKey(const Key &key) {
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
     const auto action = config_.keymap.lookup(key, state);
-    if (nextSelected_ < 0 && key.sym != Key::Sym::Other) {
+    // (Shift going down, say. A key without a character may type a kana: を.)
+    const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
+    if (nextSelected_ < 0 && !silent) {
         if (state == KeyState::Idle && wantsAfterCommit(key)) {
             if (action != KeyAction::FixCommit) {
                 undo_.reset();
@@ -434,7 +436,7 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::AddWord && addWord()) {
         return true;
     }
-    if (key.sym != Key::Sym::Other) {
+    if (!silent) {
         undo_.reset(); // (Control going down is not yet another key)
         added_.reset();
     }
@@ -451,13 +453,52 @@ bool Session::dispatchKey(const Key &key) {
     return handled;
 }
 
+namespace {
+
+constexpr std::pair<char32_t, char32_t> kPairs[] = {
+    {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
+    {U'(', U')'}}; // (as romaji input types them)
+
+} // namespace
+
+// How many closing brackets at the end of a text to be committed are there
+// already, right of the caret (「 went first, then きょう」 was typed).
+size_t Session::closedBrackets(const std::string &text) {
+    if (!config_.autoCloseBrackets || text.empty() || host_.sensitive()) {
+        return 0;
+    }
+    const std::u32string chars = toU32(text);
+    // Those that close nothing within the text.
+    std::u32string open;
+    size_t closing = 0;
+    for (const char32_t c : chars) {
+        bool counts = false;
+        for (const auto &[left, right] : kPairs) {
+            if (c == left) {
+                open += right;
+            } else if (c == right) {
+                counts = open.empty() || open.back() != c;
+                if (!counts) {
+                    open.pop_back();
+                }
+            }
+        }
+        closing = counts ? closing + 1 : 0;
+    }
+    if (closing == 0) {
+        return 0;
+    }
+    const std::u32string after = toU32(host_.textAfterCaret());
+    while (closing > 0 && after.substr(0, closing) != chars.substr(chars.size() - closing)) {
+        --closing;
+    }
+    return closing;
+}
+
 // A bracket typed with nothing before it goes into the application at once:
 // an opening one with its other half, and the latter over the one that is
 // there already.
 void Session::closeBracket() {
-    static constexpr std::pair<char32_t, char32_t> kPairs[] = {
-        {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
-        {U'(', U')'}}; // (as romaji input types them)
     const std::u32string typed = composer_.kana();
     // (It is not in the composition any more, to be typed again.)
     auto leave = [this] {
@@ -1507,6 +1548,7 @@ bool Session::handleInputKey(const Key &key) {
     }
 
     if (c.empty()) {
+        ownBracket_ = false;
         if (hasModifier(key)) {
             return false;
         }
@@ -2394,6 +2436,10 @@ void Session::selectVariant(int variant) {
     default: target = toU8(toHalfWidth(reading)); break;
     }
     auto it = std::find(candidates_.begin(), candidates_.end(), target);
+    if (it == candidates_.end()) { // (？ that is shown as ? looks the same)
+        it = std::find_if(candidates_.begin(), candidates_.end(),
+                          [&](const std::string &text) { return shown(text) == shown(target); });
+    }
     if (it == candidates_.end()) {
         candidates_.push_back(target);
         it = candidates_.end() - 1;
@@ -2680,12 +2726,16 @@ bool Session::undoCommit() {
     Undo undo = std::move(*undo_);
     undo_.reset();
     host_.deleteBeforeCaret(undo.shown);
+    if (!pieces_.empty() && pieces_.back().shown == undo.shown) {
+        pieces_.pop_back(); // those before it are looked at with what follows
+    }
     const size_t length = toU32(undo.shown).size();
     history_.erase(history_.size() - std::min(history_.size(), length));
     for (const auto &item : undo.learned) {
         backend_.forget(item.reading, item.text);
     }
     clear();
+    ownBracket_ = closedLast_; // (the one it went over was taken back with it)
     composer_.insertLiteral(undo.kana);
     if (undo.pieces) {
         startConversion(undo.kana.size());
@@ -2744,6 +2794,7 @@ void Session::onReading(const ConversionResult &result) {
         clear();
         composer_.insertLiteral(toU32(result.candidates.front()));
         reconverted_ = text;
+        ownBracket_ = true;
         startConversion(composer_.kana().size());
     }
     replayQueuedKeys();
@@ -2775,7 +2826,7 @@ void Session::commitAll() {
     }
     std::string text;
     std::string display;
-    bool converted = true;
+    bool converted = true, known = false;
     if (mode_ == Mode::Conversion && !candidates_.empty()) {
         learn(convLength_, candidates_[selected_]);
         const std::string rest = toU8(composer_.kana().substr(convLength_));
@@ -2783,6 +2834,8 @@ void Session::commitAll() {
         display = joined(shownSelected(), styled(rest));
     } else if (const std::string live = liveConverted(); !live.empty()) {
         learn(liveTextKana_.size(), liveText_);
+        known = std::find(liveLearned_.begin(), liveLearned_.end(), liveText_) !=
+                liveLearned_.end();
         composer_.flush();
         text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
         display = shownLive(text);
@@ -2793,6 +2846,9 @@ void Session::commitAll() {
     }
     display = afterCaret(display);
     auto undo = undoFor(text, display);
+    if (undo) {
+        undo->known = known;
+    }
     clear();
     if (!text.empty()) {
         commitText(display, converted);
@@ -2803,7 +2859,16 @@ void Session::commitAll() {
 
 void Session::commitText(const std::string &text, bool converted) {
     noteCommit(text);
-    host_.commit(text);
+    const bool own = std::exchange(ownBracket_, false);
+    const size_t closed = own ? 0 : closedBrackets(text);
+    closedLast_ = own || closed != 0;
+    const std::u32string chars = toU32(text);
+    if (closed < chars.size()) {
+        host_.commit(toU8(chars.substr(0, chars.size() - closed)));
+    }
+    for (size_t i = 0; i < closed; ++i) {
+        host_.moveRight();
+    }
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
     }
