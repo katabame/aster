@@ -33,6 +33,10 @@ std::optional<std::string> expandTemplate(const std::string &text, const std::tm
 // The value of a formula ending in "=" (12*3= → 36).
 std::vector<Computed> calculatorCandidates(std::u32string_view reading);
 
+// How many "(" are missing at the start of what would be a formula with them
+// (1+2)/4= → 1). 0: none, or it is no formula anyway.
+size_t missingBrackets(std::u32string_view reading);
+
 // Other ways to write a number (1234 → 1,234, 千二百三十四).
 std::vector<Computed> numberCandidates(std::u32string_view reading);
 

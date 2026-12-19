@@ -559,7 +559,7 @@ void setup(TestRunner &t) {
         aster->setConfig(config);
     }));
     // Brackets are closed, and digits are written alike.
-    t.steps.push_back(step([=] {
+    t.steps.push_back(step([=, ic = t.ic] {
         RawConfig config;
         config.setValueByPath("AutoCloseBrackets", "True");
         config.setValueByPath("AlnumWidth", "full");
@@ -569,8 +569,35 @@ void setup(TestRunner &t) {
         expect("１２");
         typeString(f, u, "12");
         key(f, u, "Return");
-        config.setValueByPath("AutoCloseBrackets", "False");
         config.setValueByPath("AlnumWidth", "keep");
+        aster->setConfig(config);
+        // A formula takes its bracket back from an application that tells.
+        auto flags = ic->capabilityFlags();
+        ic->setCapabilityFlags(flags | CapabilityFlag::SurroundingText);
+        expect("()");
+        typeString(f, u, "(");
+        ic->surroundingText().setText("前()後", 2, 2);
+        ic->updateSurroundingText();
+        typeString(f, u, "1+2)*2=");
+        FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
+        key(f, u, "space");
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        expect("6");
+        key(f, u, "space");
+        key(f, u, "Return");
+        ic->surroundingText().invalidate();
+        // Another does not: the value goes between the brackets.
+        expect("()");
+        typeString(f, u, "(1+2)*3=");
+        key(f, u, "space");
+    }));
+    t.steps.push_back(step([=] {
+        expect("9");
+        key(f, u, "space");
+        key(f, u, "Return");
+        RawConfig config;
+        config.setValueByPath("AutoCloseBrackets", "False");
         aster->setConfig(config);
     }));
     // 28. Thumb-shift input: a kana alone, one with a thumb key after it, one

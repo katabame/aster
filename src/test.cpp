@@ -257,6 +257,43 @@ void bracketTests() {
     expect("bracket-two-keys-over", type("z[z]"), "『』||");
     expect("bracket-composing", type("a["), "||あ「");
     expect("bracket-secret", type("[", true), "||「");
+    {
+        // A formula that starts with one takes it back, once it is a formula.
+        struct Around : Host {
+            std::optional<std::string> surroundingText() override {
+                return tells ? std::optional<std::string>(committed) : std::nullopt;
+            }
+            std::string textAfterCaret() override { return tells ? after : ""; }
+            void deleteAround(const std::string &left, const std::string &right) override {
+                expect("bracket-formula-hidden", view.preeditText(), "");
+                deleteBeforeCaret(left);
+                after.erase(0, right.size());
+            }
+        };
+        auto calc = [&](const std::string &keys, bool tells, const std::string &before = "") {
+            FakeBackend backend;
+            Around host;
+            host.tells = tells;
+            host.committed = before;
+            aster::Session session(backend, host, config);
+            typeKeys(session, keys);
+            const std::string typed =
+                host.committed + "|" + host.after + "|" + host.view.preeditText();
+            session.processKey(Key::special(S::Henkan));
+            const auto &request = backend.submitted.back();
+            auto result = resultFor(request, {aster::toU8(request.kana)});
+            session.onResult(result);
+            session.processKey(Key::special(S::Henkan));
+            session.processKey(Key::special(S::Return));
+            return typed + " " + host.committed + "|" + host.after;
+        };
+        expect("bracket-formula", calc("(1+2)/4=", true), "||(1+2)・4= 0.75|");
+        expect("bracket-formula-after", calc("(1+2)*2=", true, "あ("), "あ(||(1+2)*2= あ(6|");
+        expect("bracket-formula-two", calc("((1+2)*3)/2=", true), "||((1+2)*3)・2= 4.5|");
+        expect("bracket-formula-within", calc("(1+2=", true), "(|)|1+2= (3|)");
+        expect("bracket-formula-untold", calc("(1+2)/4=", false), "(|)|1+2)・4= (0.75|)");
+        expect("bracket-no-formula", calc("(a)=", true).substr(0, 9), "(|)|あ)=");
+    }
     // With thumb-shift keys: 「 is 4 with the left one, before or after it.
     for (const bool before : {true, false}) {
         config.thumbShift = true;
@@ -4170,6 +4207,15 @@ void computedTests() {
                             U"999999999*999999999=", U"1・99999999999999="}) {
         expect("calc-bad " + aster::toU8(bad), calc(bad), "");
     }
+    auto missing = [](const std::u32string &reading) {
+        return std::to_string(aster::missingBrackets(reading));
+    };
+    expect("calc-missing", missing(U"1+2)・4="), "1");
+    expect("calc-missing-two", missing(U"1+2)*3)・2="), "2");
+    expect("calc-missing-none", missing(U"(1+2)・4="), "0");
+    expect("calc-missing-unfinished", missing(U"1+2)・4"), "0");
+    expect("calc-missing-text", missing(U"あ)="), "0");
+    expect("calc-missing-many", missing(U"1+2" + std::u32string(60, U')') + U"="), "0");
     expect("calc-long", calc(std::u32string(100, U'(') + U"1+1="), "");
 
     auto number = [&](const std::u32string &reading) {

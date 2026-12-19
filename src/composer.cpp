@@ -79,6 +79,11 @@ void Composer::del() {
     }
 }
 
+void Composer::insertFront(std::u32string_view text) {
+    kana_.insert(0, text);
+    cursor_ += text.size();
+}
+
 void Composer::moveLeft() {
     flush();
     if (cursor_ > 0) {

@@ -85,7 +85,7 @@ private:
         bool erase = false; // delete `text` left of the caret
         bool moveRight = false; // the caret, by a character
         std::string text;   // commit, erase
-        std::string right;  // commit: goes right of the caret
+        std::string right;  // commit: goes right of the caret; erase: is there
         SessionView view;  // update
         bool notice = false; // `view` is one
     };
@@ -132,6 +132,7 @@ private:
     void readSurroundings(TfEditCookie ec, ITfContext *context);
     // Reads the document now (false when the application does not let us).
     bool readNow(const std::function<void(TfEditCookie, ITfContext *)> &read);
+    void eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
     void eraseBeforeCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
 
     bool createMessageWindow();

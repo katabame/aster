@@ -102,6 +102,21 @@ public:
             key(static_cast<WPARAM>(LOBYTE(VkKeyScanW(static_cast<wchar_t>(*p)))));
         }
     }
+    // The same, with Shift held for the characters that need it.
+    void typeShifted(const char *ascii) {
+        for (const char *p = ascii; *p; ++p) {
+            const SHORT scanned = VkKeyScanW(static_cast<wchar_t>(*p));
+            BYTE before[256], state[256];
+            GetKeyboardState(before);
+            std::copy(std::begin(before), std::end(before), state);
+            if (HIBYTE(scanned) & 1) {
+                state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+            }
+            SetKeyboardState(state);
+            key(static_cast<WPARAM>(LOBYTE(scanned)));
+            SetKeyboardState(before);
+        }
+    }
 
 private:
     ITfKeystrokeMgr *keystrokes_;
@@ -565,6 +580,17 @@ int main() {
         typist.type("]");
         typist.key(VK_RETURN);
         check("settings: brackets, caret moved", edit, L"「」」", 5000);
+        // A formula takes its bracket back.
+        clear(edit);
+        typist.typeShifted("(");
+        check("settings: formula, bracket", edit, L"()", 5000);
+        typist.typeShifted("1+2)*2=");
+        check("settings: formula", edit, L"(1+2)*2=", 5000);
+        typist.key(VK_SPACE);
+        pump(3000); // the conversion
+        typist.key(VK_SPACE);
+        typist.key(VK_RETURN);
+        check("settings: formula, value", edit, L"6", 5000);
 
         // A phrase with a line break.
         refocus("[Aster]\r\n");

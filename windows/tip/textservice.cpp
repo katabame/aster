@@ -186,6 +186,13 @@ public:
             left->resize(left->size() - text.size());
         }
     }
+    void deleteAround(const std::string &left, const std::string &right) override {
+        deleteBeforeCaret(left);
+        service_->ops_.back().right = right;
+        if (auto &after = service_->rightContext_; after.compare(0, right.size(), right) == 0) {
+            after.erase(0, right.size());
+        }
+    }
     std::string selectedText() override {
         // (When a result arrives the application may not let us read: what
         // was selected when the key was pressed still is.)
@@ -1187,6 +1194,9 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
     }
     for (const auto &op : ops) {
         if (op.erase) {
+            if (!op.right.empty()) {
+                eraseAfterCaret(ec, context, widen(op.right));
+            }
             eraseBeforeCaret(ec, context, widen(op.text));
         } else if (op.commit) {
             std::wstring text = widen(op.text);
@@ -1226,6 +1236,27 @@ bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> 
     context->RequestEditSession(clientId_, session, TF_ES_SYNC | TF_ES_READ, &result);
     session->Release();
     return done;
+}
+
+void TextService::eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text) {
+    TF_SELECTION selection{};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+        fetched != 1) {
+        return;
+    }
+    ComPtr<ITfRange> range;
+    range.attach(selection.range);
+    range->Collapse(ec, TF_ANCHOR_END);
+    const LONG length = static_cast<LONG>(text.size());
+    LONG moved = 0;
+    std::wstring found(text.size(), L'\0');
+    ULONG read = 0;
+    if (SUCCEEDED(range->ShiftEnd(ec, length, &moved, nullptr)) &&
+        SUCCEEDED(range->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) &&
+        read == text.size() && found == text) {
+        range->SetText(ec, 0, L"", 0);
+    }
 }
 
 void TextService::eraseBeforeCaret(TfEditCookie ec, ITfContext *context,

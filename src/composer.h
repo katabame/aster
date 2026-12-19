@@ -19,6 +19,8 @@ public:
     void setTable(std::shared_ptr<const RomajiTable> table) { table_ = std::move(table); }
     // Inserts text verbatim (no romaji conversion).
     void insertLiteral(std::u32string_view text);
+    // Puts text before everything else; the caret stays where it is in the text.
+    void insertFront(std::u32string_view text);
     // Replaces the `n` characters left of the caret with `text`.
     void replaceBeforeCursor(size_t n, std::u32string_view text);
 

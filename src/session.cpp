@@ -494,6 +494,39 @@ void Session::closeBracket() {
     }
 }
 
+// A formula that starts with a bracket ((1+2)/4=): its "(" went into the
+// application with a ")", and is needed once "=" is typed.
+void Session::takeBackBrackets() {
+    const size_t missing =
+        config_.autoCloseBrackets && mode_ == Mode::Input && pendingId_ == 0 && !host_.sensitive()
+            ? missingBrackets(composer_.kana())
+            : 0;
+    if (missing == 0) {
+        return;
+    }
+    // (The application may not tell, or have other text there.)
+    const std::u32string before = toU32(host_.surroundingText().value_or(std::string()));
+    const std::u32string after = toU32(host_.textAfterCaret());
+    if (before.size() < missing || after.size() < missing) {
+        return;
+    }
+    const std::u32string left = before.substr(before.size() - missing);
+    const std::u32string right = after.substr(0, missing);
+    for (size_t i = 0; i < missing; ++i) {
+        const char32_t open = left[missing - 1 - i];
+        if (!(open == U'(' && right[i] == U')') && !(open == U'（' && right[i] == U'）')) {
+            return;
+        }
+    }
+    host_.update(SessionView()); // nothing is composed while the text around it changes
+    host_.deleteAround(toU8(left), toU8(right));
+    if (history_.size() >= missing && history_.compare(history_.size() - missing, missing, left) == 0) {
+        history_.erase(history_.size() - missing);
+    }
+    composer_.insertFront(left);
+    typed_.insert(0, toU8(left));
+}
+
 void Session::replayQueuedKeys() {
     while (!queuedKeys_.empty() && pendingId_ == 0) {
         const Key key = queuedKeys_.front();
@@ -929,7 +962,16 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         }
     }
     if (config_.enableCalculator) {
-        at = insert(at, calculatorCandidates(reading));
+        auto results = calculatorCandidates(reading);
+        if (results.empty() && config_.autoCloseBrackets) {
+            // The "(" is in the application, which did not let us take it
+            // back (takeBackBrackets): the value goes between the brackets.
+            if (const size_t missing = missingBrackets(reading)) {
+                results = calculatorCandidates(std::u32string(missing, U'(') + reading);
+                results.pop_back(); // (the formula has these brackets itself)
+            }
+        }
+        at = insert(at, results);
         // Units are typed in letters that romaji may take for kana (5mi).
         const auto units = unitCandidates(
             !typed_.empty() && !config_.romajiTable && readingOf(typed_) == reading ? typed_
@@ -1412,6 +1454,9 @@ void Session::insertChar(char ch) {
     }
     typed_ += ch;
     composer_.insert(ch);
+    if (ch == '=') {
+        takeBackBrackets();
+    }
     updateUI();
 }
 

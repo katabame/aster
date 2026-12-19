@@ -149,6 +149,8 @@ public:
     // the application tells and nothing is selected; and deletes it.
     virtual std::optional<std::string> textBeforeCaret(size_t /*length*/) { return std::nullopt; }
     virtual void deleteBeforeCaret(const std::string & /*text*/) {}
+    // Deletes `left` and `right`, which are on the two sides of the caret.
+    virtual void deleteAround(const std::string & /*left*/, const std::string & /*right*/) {}
     // The text selected in the application (empty: none, or it does not
     // tell), and deletes it: what is composed next takes its place.
     virtual std::string selectedText() { return {}; }
@@ -261,6 +263,7 @@ private:
     bool isChordKey(const Key &key) const;
     void typeChord(const std::string &romaji);
     void closeBracket();
+    void takeBackBrackets();
     void replayQueuedKeys();
     void cancelPending();
     void requestPrediction();

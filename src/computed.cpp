@@ -749,6 +749,25 @@ std::vector<Computed> calculatorCandidates(std::u32string_view reading) {
     return out;
 }
 
+size_t missingBrackets(std::u32string_view reading) {
+    constexpr size_t kMaxBrackets = 8;
+    const std::string text = toAscii(reading);
+    if (text.empty() || text.back() != '=') {
+        return 0;
+    }
+    int depth = 0, lowest = 0;
+    for (const char c : text) {
+        depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+        lowest = std::min(lowest, depth);
+    }
+    const auto missing = static_cast<size_t>(-lowest);
+    if (missing == 0 || missing > kMaxBrackets ||
+        calculatorCandidates(std::u32string(missing, U'(') + std::u32string(reading)).empty()) {
+        return 0;
+    }
+    return missing;
+}
+
 std::vector<Computed> numberCandidates(std::u32string_view reading) {
     const std::string text = toAscii(reading);
     const size_t point = std::min(text.find('.'), text.size());

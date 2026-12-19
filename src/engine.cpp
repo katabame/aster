@@ -242,6 +242,11 @@ void FcitxHost::deleteBeforeCaret(const std::string &text) {
     deleteSurrounding(-static_cast<int>(length), static_cast<unsigned int>(length));
 }
 
+void FcitxHost::deleteAround(const std::string &left, const std::string &right) {
+    const auto before = toU32(left).size(), after = toU32(right).size();
+    deleteSurrounding(-static_cast<int>(before), static_cast<unsigned int>(before + after));
+}
+
 std::string FcitxHost::selectedText() {
     const auto *around = surrounding();
     return around ? around->selectedText() : std::string();

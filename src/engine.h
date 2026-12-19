@@ -267,6 +267,7 @@ public:
     bool editWord(const std::string &reading, const std::string &stored) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
+    void deleteAround(const std::string &left, const std::string &right) override;
     std::string selectedText() override;
     void deleteSelection() override;
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
