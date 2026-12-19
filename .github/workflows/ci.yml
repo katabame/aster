@@ -300,13 +300,23 @@ jobs:
           # (The DLL looks for its romaji table where the installer puts it.)
           New-Item -ItemType Directory -Force "$build\data" | Out-Null
           Copy-Item data\romaji-azik.tsv "$build\data\"
-          & "$build\aster-tip-test.exe"
-          $code = $LASTEXITCODE
+          # 3: another program came to the front while typing. Only a run from
+          # the start to the end counts.
+          function Test-Typing($program) {
+            for ($i = 1; $i -le 4; ++$i) {
+              & $program | Out-Host
+              if ($LASTEXITCODE -ne 3) { break }
+              Write-Host "--- interrupted (run $i)"
+              Start-Sleep -Seconds 5
+            }
+            return $LASTEXITCODE
+          }
+          $code = Test-Typing "$build\aster-tip-test.exe"
           # On ARM, also as an application for x64: the same DLL.
           if (Test-Path "$build\aster-tip-test-x64.exe") {
             Write-Host "--- as an x64 application (exit code so far: $code)"
-            & "$build\aster-tip-test-x64.exe"
-            if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+            $x64 = Test-Typing "$build\aster-tip-test-x64.exe"
+            if ($x64) { $code = $x64 }
           }
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code

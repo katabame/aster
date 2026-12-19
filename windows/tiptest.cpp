@@ -25,6 +25,48 @@ namespace {
 
 int failures = 0;
 
+// Another program that came to the front while typing: TSF then gives the keys
+// to the keyboard that was used there, and nothing after that tells anything
+// about Aster. The test ends with kInterrupted, to be run again from the start.
+constexpr int kInterrupted = 3;
+std::wstring interruptedBy;
+
+void CALLBACK onForeground(HWINEVENTHOOK, DWORD, HWND window, LONG, LONG, DWORD, DWORD) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    if (!process || process == GetCurrentProcessId() || !interruptedBy.empty()) {
+        return;
+    }
+    wchar_t path[MAX_PATH] = L"(unknown)";
+    DWORD length = MAX_PATH;
+    if (HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process)) {
+        QueryFullProcessImageNameW(handle, 0, path, &length);
+        CloseHandle(handle);
+    }
+    interruptedBy = std::filesystem::path(path).filename().wstring();
+}
+
+void stopServer() {
+    if (HANDLE event =
+            OpenEventW(EVENT_MODIFY_STATE, FALSE, serverShutdownEventName().c_str())) {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+}
+
+void endIfInterrupted() {
+    if (interruptedBy.empty()) {
+        return;
+    }
+    // (Aster's own windows must never take the focus: that is a failure.)
+    const bool own = interruptedBy.rfind(L"aster", 0) == 0;
+    std::cout << (own ? "FAIL " : "INTERRUPTED: ") << narrow(interruptedBy)
+              << " came to the front" << std::endl;
+    stopServer();
+    std::fflush(nullptr);
+    ExitProcess(own ? 1 : kInterrupted);
+}
+
 void pump(DWORD ms) {
     const ULONGLONG end = GetTickCount64() + ms;
     do {
@@ -35,6 +77,7 @@ void pump(DWORD ms) {
         }
         MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
     } while (GetTickCount64() < end);
+    endIfInterrupted();
 }
 
 std::wstring text(HWND edit) {
@@ -376,7 +419,7 @@ int main() {
     if (GetForegroundWindow() != window) {
         // (Each of the checks would wait for its time.)
         std::cerr << "FAIL the window does not come to the front: nothing can be typed\n";
-        return 2;
+        return kInterrupted;
     }
 
     ITfInputProcessorProfileMgr *profiles = nullptr;
@@ -425,6 +468,15 @@ int main() {
     }
     std::cout << "Aster is active\n";
     tellFocus("active", threadMgr, keystrokes, window, edit);
+    const HWINEVENTHOOK foregroundHook =
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, onForeground, 0,
+                        0, WINEVENT_OUTOFCONTEXT);
+    if (!foregroundHook) {
+        std::cout << "     (cannot tell when another program comes to the front)\n";
+    }
+    if (GetForegroundWindow() != window) { // (since the last look)
+        onForeground(nullptr, 0, GetForegroundWindow(), 0, 0, 0, 0);
+    }
     Typist typist(keystrokes);
 
     if (typist.key('A')) {
@@ -808,6 +860,12 @@ int main() {
         }
     }
 
+    if (foregroundHook) { // closing the window brings another to the front
+        UnhookWinEvent(foregroundHook);
+    }
+    if (failures) {
+        tellFocus("after the failures", threadMgr, keystrokes, window, edit);
+    }
     keystrokes->Release();
     threadMgr->Deactivate();
     threadMgr->Release();
@@ -817,11 +875,7 @@ int main() {
     CoUninitialize();
 
     // Stop the private server.
-    if (HANDLE event =
-            OpenEventW(EVENT_MODIFY_STATE, FALSE, serverShutdownEventName().c_str())) {
-        SetEvent(event);
-        CloseHandle(event);
-    }
+    stopServer();
     std::filesystem::remove(history);
     std::filesystem::remove(settings);
     std::filesystem::remove(words);
