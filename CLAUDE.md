@@ -31,6 +31,12 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。Mozc のコストは上位 300 経路から引き（`latticePaths`）、zenz で採点するのは、zenz が Mozc 方式の 1 位を出さなかったときの上位 4 経路だけです（`scoredPaths`。部分変換では、zenz が出していないものをいつも採点する）。部分変換は読み全体を変換してから区切ります。
 - `src/lattice.*`: Mozc 方式の変換（辞書の語のラティスと、品詞の接続コスト `mozc-connection.txt` による N-best）。`dictionary.tsv` の 4・5 列目（左右の品詞 ID）を使い、`mozc-connection.txt` と `mozc-pos.txt`（Mozc の `id.def`）は辞書と同じディレクトリから読みます。`ConversionWorker` が zenz の候補の順位付けに Mozc のコストを加え、部分変換の候補とモデルがないときの変換にも使います。
 - `src/kanjireadings.*`: 単漢字の読み（`mozc-extras.tsv` の kanji）で、候補が読みを 1 字ずつ説明できるかを調べます（連濁・促音化・々、熟字訓は辞書の語で許す）。説明できない候補は順位を下げ、文節の区切りでは使いません（返還可 → へんかん を防ぐ）。
+- `src/kanjiparts.*`: 部品の名前で漢字を探す（設定 `EnableKanjiParts`。データ `data/kanji-parts.tsv`）。読み全体が部品の名前に分かれ、部首の名前を 1 つ以上含むときだけ働きます。部首の名前を足すときは、`mozc.tsv` と `wikipedia.tsv` の読みで誤って働かないことを確かめます（しんにゅう、しょうへん などは普通の語と重なるので外した）。
+- 英訳の候補（設定 `EnableTranslations`）: `data/translations.tsv` を、読みではなく上位の候補で引きます（`Session::translationsOf`）。
+- 数字と英字の書き方（設定 `AlnumWidth`、`SpaceAroundAlnum`）: `Session::styled` と `shown` で表示も確定も同じ形にし、`candidates_` と学習は元のままにします。確定済みの文字との間の空白は `afterCaret` が確定のときだけ付けます（Windows では変換中の文字列が `textBeforeCaret` に入るので、`surroundingText` で調べる）。ユーザー辞書の語かどうかは Session には分からないので、その語にも効きます。
+- かっこの自動補完（設定 `AutoCloseBrackets`）: `Session::closeBracket`。カーソルの移動は `SessionHost::commitAround` と `moveRight`（Fcitx5 は `commitStringWithCursor`、対応しないアプリでは ← キーを転送。Windows は選択範囲を置く）。
+- 登録した語の編集: `KeyAction::AddWord` を続けて 2 回押すと `SessionHost::editWord`。Linux は `aster-settings --edit-word` に標準入力で（引数はほかのユーザーから見えるため）、Windows は `aster-settings.exe --edit-word` に 16 進の引数で渡します。
+- `linux/settings/`: Linux の設定画面 `aster-settings`（Qt 6 Widgets。`-DASTER_BUILD_SETTINGS=ON`、パッケージは `fcitx5-aster-settings`）。`fcitx5-configtool` にあるものは足しません。`history.tsv` は書かずに `HistoryChanges::leave` を使い、`Notation` は `aster.conf` の 1 行だけを書き換えて（`conf.*`）D-Bus の `ReloadAddonConfig` で読み直させます。テストは `aster-settings-test`（`QT_QPA_PLATFORM=offscreen`。引数のディレクトリに画像を保存する）。Qt がない環境では、Fedora のコンテナに `qt6-qtbase-devel` を入れ、`-DASTER_TIP_ONLY=ON -DASTER_BUILD_FCITX=OFF -DASTER_BUILD_SETTINGS=ON` で設定画面だけをビルドできます。
 - `src/meanings.*`: 候補の意味（`meanings.tsv`: 語、意味、番号のタブ区切り。EJDict-hand と日本語 WordNet から作る）。日本語の語は `data/wiktionary-meanings.tsv`（同じ形式。ウィクショナリー日本語版のダンプから `scripts/build-wiktionary.py` で作ってリポジトリに入れる。CC BY-SA 4.0）を優先します。`SessionView::description` に入れ、Fcitx5 は auxDown、Windows は候補ウィンドウの下に出します。
 - ローマ字表: `RomajiTable`（`src/romaji.*`）。標準の表はコードに、AZIK は `data/romaji-azik.tsv`（`scripts/build-azik.py` で作る。CC0 の表が元）にあります。ファイルは Mozc のローマ字テーブルと同じ形式で、母音が 5 つそろっていれば単独の表、そうでなければ標準の表への追加です（単独の表では、子音の重ね打ち → っ などの暗黙の規則を使わない）。`SessionConfig::romajiTable` が空でないときは、同時押しとキーのずれの補正を使いません。
 - `src/kanalayout.*`: JIS かな入力（設定 `KanaInput`）。`Key::code`（evdev の番号。Fcitx5 は XKB のコード − 8、Windows はスキャンコードから作る）でかなを決めます。番号が 0（不明）のときだけ文字から推測します。Fcitx5 の `keyEvent.key()` は、文字を出すキー（`#` や `E`）から Shift を落とすので、Shift は `rawKey()` で調べます。テンキーは範囲外の番号にして、数字の入力と候補の選択に使います。
@@ -74,12 +80,12 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - zenz-v3 の条件のうち、使うのはプロファイルと左文脈、右文脈（v3.2 の U+EE07。カーソルの右の文章の先頭 40 文字。`SessionHost::textAfterCaret`）です。プロンプトは azooKey と同じく プロフィール → 左文脈 → 右文脈 → 入力 の順。v3.1 などは右文脈を知らないので、`Zenz` がモデルのファイル名を見て付けません。右文脈の効果は、文の途中の語の評価データ（`build-eval.py` が作る `wikipedia-middle.tsv`。左右の文章を `左<U+EE07>右` として文脈の列に入れる。`--no-right-context` で比べる）で測りました（正解 1,032 → 1,051）。topic と style は、zenz-v3.1-small で変換を壊したので（慎重に検討する → 慎院医療。BOS を誤って付けていたときの結果）、設定にしていません。
 - zenz-v3.2 は、左文脈がひらがなだけだと、ひらがなのままの候補を出しやすくなります（きょうはいいてんき の後の しようを確認）。
 - モデルを替えるときに変えるところ: `kModelFileNames`（`src/zenz.h`）、`src/fcitxtest.cpp`、`scripts/download-model.sh`、`packaging/windows/`（`build-installer.sh` の URL と SHA-256、`MODEL-LICENSE.txt`、`aster.iss` の `[InstallDelete]`）、`.github/workflows/`（URL とキャッシュのキー）、README。先に `--eval` で比べます。
-- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14、「ユーザー辞書」は 0.15 で満杯）ので、足すときは CI の画像で収まりを確かめます。
+- 設定を足すときに変えるところ: `SessionConfig`（`src/session.h`）、`AsterConfig` と `applyConfig`（`src/engine.*`）、`TextService::loadConfig`（`windows/tip/textservice.cpp`）、`kFields`（`windows/settings/main.cpp`）、README。Windows の表示だけの設定（`Color*` など）は `SessionConfig` と `src/engine.*` には足しません。設定画面の「入力」と「変換」のページは項目で埋まっている（「入力」は 0.14、「ユーザー辞書」は 0.15 で満杯）ので、変換の項目は「補助」（`kMore`）に足し、CI の画像で収まりを確かめます。
 
 ## データ
 
 - 取得するもの（Linux は `aster-download-model` が `~/.local/share/aster/` に、Windows は `packaging/windows/build-data.py` がインストーラの `data\` に作る）: `dictionary.tsv`、`mozc-connection.txt`、`mozc-pos.txt`、`english.txt`、`meanings.tsv`、モデル。2 つのスクリプトは同じファイルを作ります。片方を変えたらもう片方も変え、両方を実行して出力が一致することを確かめてください（Mozc などの取得元はリビジョンを固定しています）。
-- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`romaji-azik.tsv`、`notation.tsv`（Aster のために手で書いたもので、ライセンスのファイルはない）、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
+- リポジトリに入れるもの（`data/`。パッケージとインストーラに含める）: `emoji-shortcodes.tsv`、`mozc-extras.tsv`、`romaji-azik.tsv`、`translations.tsv`、`kanji-parts.tsv`（EDRDG のライセンスが定期的な更新を求めるので、リリースごとに `scripts/build-kanji-parts.py` で作り直す）、`notation.tsv`（Aster のために手で書いたもので、ライセンスのファイルはない）、`postal-codes.tsv`（日本郵便のデータ。毎月更新されるので、ときどき `scripts/build-postal.py` で作り直す）、`wiktionary-meanings.tsv` と、それぞれの `-LICENSE.txt`。`scripts/build-*.py` で作り直します。
 - Fcitx5 はデータを `$XDG_DATA_HOME/aster` → `/usr/local/share/aster` → `/usr/share/aster` の順に探します（`resolveDataFile`）。`mozc-connection.txt` と `mozc-pos.txt` は辞書と同じディレクトリから読みます。
 - ユーザーのファイル（ユーザー辞書、学習履歴）は、一時ファイルに書いてから置き換えます。シンボリックリンクを壊さないよう、書き込み先は `linkTarget`（`src/utf8.h`）で決めます。
 - データの形式を変えるときは、古いデータでも動くようにします（例: 3 列の古い `dictionary.tsv` では Mozc 方式を使わない）。
@@ -115,7 +121,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 ## リリース
 
-1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
+1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、README の例）。`data/kanji-parts.tsv` も `scripts/build-kanji-parts.py` で作り直す。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
 2. push して、CI と Release の両方が通るのを待つ。`packaging/` が変わる push（版を上げると必ず変わる）では、`release.yml` がパッケージとインストーラを作り、成果物として残す（リリースには触れない）。ほかのコミットで試すときは `gh workflow run release.yml -f version=X.Y.Z`。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
 4. 公開すると、`release.yml` が 2 で作った同じコミットの成果物を添付します（`packaging/find-packages.sh` が探す。作っている途中なら待つ）。なければ、その場で作って添付します。そのため、タグは 2 で作ったコミットに付けます。

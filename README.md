@@ -19,7 +19,7 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 - 親指シフト（NICOLA）と JIS かな入力
 - 用途別の辞書（アプリごとに使い分けられる）と、設定・辞書・学習のバックアップ
 - 学習とユーザー辞書をほかの端末と共有（Syncthing などで同期しているフォルダーを使う。Aster は通信しない）
-- ユーザー辞書（変換中や確定の直後に Ctrl+Shift+D で登録。登録した語を候補の先頭に。文の途中でも使われ、Mozc・Google 日本語入力・MS-IME から書き出した辞書も取り込めます）
+- ユーザー辞書（変換中や確定の直後に Ctrl+Shift+D で登録。もう一度押すと読みや品詞を直せる。登録した語を候補の先頭に。文の途中でも使われ、Mozc・Google 日本語入力・MS-IME から書き出した辞書も取り込めます）
 - 絵文字変換（例: ねこ → 🐱、すし → 🍣。Linux では Zenzai の変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）を、Windows では Mozc の絵文字データを読みで引く）
 - Mozc のデータによる追加の候補（説明つき）
   - 記号: ひだり → ←、ほし → ☆、やじるし → → ← ↑ ↓
@@ -27,6 +27,9 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
   - 誤読の訂正: ふいんき → 雰囲気（もしかして: ふんいき）
   - 旧字体: 学校 → 學校
   - 単漢字（候補の最後）: あい → 藍、曖、娃 …
+- 漢字を部品の名前で探す（さんずいあお → 清、にんべんてら → 侍。画数も足せる）
+- 英訳の候補（りんご → apple）
+- 数字と英字の幅をそろえる、日本語と英数字の間に空白を入れる、かっこを閉じる（どれも設定で有効にします）
 - Slack / Discord 風の絵文字コード入力（`:+1:` → 👍、`:thu` まで打つと 👍 👎 … を候補に表示）
 - Shift+英字で英単語入力（変換後も綴りをそのまま保持）。英単語は 2 文字目から補完候補を表示（例: Bea → Beautiful。英語版 Wikipedia の頻出 5 万語から頻度順）
 - zenz-v3.2 によるニューラルかな漢字変換（ビームサーチで複数候補）
@@ -48,9 +51,11 @@ Linux（Fcitx5）と Windows（TSF）用の日本語入力メソッド（IME）�
 
 | ディストリビューション | ファイル | インストール |
 |---|---|---|
-| Fedora 45 | `fcitx5-aster-*.fc45.x86_64.rpm` | `sudo dnf install ./fcitx5-aster-*.rpm` |
-| Ubuntu 26.04 | `fcitx5-aster_*_ubuntu26.04_amd64.deb` | `sudo apt install ./fcitx5-aster_*.deb` |
-| Arch Linux | `fcitx5-aster-*-x86_64.pkg.tar.zst` | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
+| Fedora 45 | `fcitx5-aster-*.fc45.x86_64.rpm`、`fcitx5-aster-settings-*.rpm` | `sudo dnf install ./fcitx5-aster-*.rpm` |
+| Ubuntu 26.04 | `fcitx5-aster_*_ubuntu26.04_amd64.deb`、`fcitx5-aster-settings_*.deb` | `sudo apt install ./fcitx5-aster*.deb` |
+| Arch Linux | `fcitx5-aster-*-x86_64.pkg.tar.zst`、`fcitx5-aster-settings-*.pkg.tar.zst` | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
+
+`fcitx5-aster-settings` は設定画面（下の「設定」を参照。Qt 6 を使います）です。入れなくても日本語入力は使えます。
 
 インストール後に `aster-download-model` でモデルと辞書を取得し、`fcitx5 -rd` で Fcitx5 を再起動して、`fcitx5-configtool` で「Aster」を追加します。
 
@@ -98,7 +103,7 @@ fcitx5 -rd                      # Fcitx5 を再起動
 
 その後 `fcitx5-configtool` で入力メソッド「Aster」を追加します。
 
-`-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。
+`-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。`-DASTER_BUILD_SETTINGS=ON` を付けると、設定画面 `aster-settings` も作ります（`qt6-qtbase-devel` が必要）。
 
 ### Windows
 
@@ -146,7 +151,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 | 変換中 | Esc / BS | 変換を取り消して入力に戻る |
 | 変換中 | 文字キー | 確定してから入力を続ける |
 | 確定の直後 | Ctrl+BackSpace | 確定を取り消して変換中に戻す |
-| 変換中・確定の直後 | Ctrl+Shift+D | 選んでいる候補 / 確定した文字列をユーザー辞書に登録 |
+| 変換中・確定の直後 | Ctrl+Shift+D | 選んでいる候補 / 確定した文字列をユーザー辞書に登録。続けてもう一度押すと、登録した語の読み・品詞・コメントを直す画面を開く |
 | 文字を選択中 | 変換 | 選択した文字列を再変換 |
 
 キーの割り当ては下の「キーの割り当て」で変えられます（表は既定の割り当て）。
@@ -208,7 +213,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
-| `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、ユーザー辞書に登録 |
+| `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
 | `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列を再変換 |
 | `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
@@ -218,7 +223,7 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 
 ## 設定
 
-- Linux: `fcitx5-configtool`、または `~/.config/fcitx5/conf/aster.conf`
+- Linux: `fcitx5-configtool`、または `~/.config/fcitx5/conf/aster.conf`。ユーザー辞書の編集と取り込み、学習した候補の検索と削除、候補に出さない語、表記の好み、バックアップは、アプリの一覧の「Aster の設定」（`aster-settings`。パッケージ `fcitx5-aster-settings`）でできます
 - Windows: 設定画面。スタートメニューの「Aster の設定」か、タスクバーの「あ」の右クリックメニューの「設定...」で開きます。ユーザー辞書の編集と取り込み、学習した候補の検索と削除、バックアップもここでできます。設定は `%APPDATA%\Aster\config.ini` に保存され、直接書き換えることもできます（設定画面は、コメントや知らない項目をそのまま残します）。変更は、入力欄に次に移ったときから使われます。
 
 - `ModelPath`: モデルのパス。空なら `$ASTER_MODEL` → `~/.local/share/aster/` → `/usr/local/share/aster/` → `/usr/share/aster/` の順に探します
@@ -237,6 +242,8 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 - `EnableEmoji`: 変換候補に絵文字を含めるか
 - `EnableSymbols`: 変換候補に記号と顔文字（ひだり → ←、にこにこ → (^^) など）を含めるか
 - `EnableSingleKanji`: 変換候補に単漢字と旧字体（あい → 藍、学校 → 學校）を含めるか
+- `EnableKanjiParts`: 変換候補に、部品の名前で探した漢字（さんずいあお → 清）を含めるか（既定で有効）。下の「漢字を部品で探す」を参照
+- `EnableTranslations`: 変換候補に英訳（りんご → apple）を含めるか（既定で有効）。読み全体を変換したとき、上位の候補の訳を最大 3 つ、後ろのほうに出します。短い訳語だけなので、意味がいくつもある語では合わないことがあります
 - `EnableDateTime`: 変換候補に日付と時刻（きょう → 2026/12/16、いま → 14:05、2026ねん → 令和8年 など）を含めるか
 - `EnableCalculator`: 変換候補に計算結果（`12*3=` → 36）と数字の別の書き方（1234 → 1,234）、単位の換算を含めるか
 - `EnablePostalCode`: 変換候補に郵便番号の住所（1000001 → 東京都千代田区千代田）を含めるか
@@ -259,6 +266,11 @@ Shift を付けたキーに何も割り当てていなければ、Shift なし�
 - `UseGpu`（Linux のみ）: モデルを GPU で動かすか（既定で無効）。GPU に対応した llama.cpp を使っているときだけ効きます（Fedora のパッケージは Fedora の llama.cpp を使い、AMD の GPU（ROCm）に対応します。Arch と Ubuntu のパッケージ、Windows 版は CPU だけです）。手元の Radeon 8060S では、変換 1 回の時間がおよそ 3 分の 1 になりました。GPU で読み込めないときは CPU で動きます
 - `Punctuation`: 句読点。`、。`（既定）、`，．`、`，。`、`、．` のどれか。入力中の表示、候補、確定する文字列で使います（学習とユーザー辞書には 、。 で記録するので、切り替えても学習は分かれません。顔文字と記号の候補はそのまま）
 - `HalfWidthSymbols`: ！？〜 を半角の ! ? ~ で入力するか（既定で無効）
+- `AlnumWidth`: 変換した数字と英字の幅。`keep`（既定。変換結果のまま）、`half`（半角にそろえる）、`full`（全角にそろえる）。全角にそろえるときも、英単語モードで打ったつづりは半角のままです。F9 と F10、「1234」の別の書き方のように幅を選んだ候補、記号と顔文字は変えません。ユーザー辞書の語にも効きます
+- `SpaceAroundAlnum`: 日本語と英数字の間に半角の空白を入れるか（既定で無効。第3回Linux入門 → 第 3 回 Linux 入門）。確定済みの文字との間には、アプリがカーソルの前の文字を教えるときだけ入れます
+- `AutoCloseBrackets`: かっこを閉じるか（既定で無効）。何も入力していないときに 「 を打つと「」を確定し、カーソルを間に置きます（『』（）【】なども同じ）。すぐ右に同じ閉じかっこがあるときに閉じかっこを打つと、それを飛び越えます（アプリがカーソルの右の文字を教えるときだけ）
+
+  この 3 つはパスワード欄では働きません。学習とユーザー辞書には変える前の形で記録するので、切り替えても学習は分かれません
 - `ColorScheme`（Windows のみ）: 候補ウィンドウの配色。`system`（既定。Windows のアプリのモードに合わせる）、`light`、`dark`
 - `ColorBackground`（背景）、`ColorText`（文字）、`ColorSelected`（選んでいる候補の背景）、`ColorSelectedText`（選んでいる候補の文字）、`ColorComment`（番号と注釈）、`ColorBorder`（枠）（Windows のみ）: 候補ウィンドウの色を 1 つずつ変えます。`#E4DAF6` のように書き、空なら配色の色を使います。設定画面の「表示」では、見本を見ながら選べます
   `ColorScheme` が `system` のときは、`ColorBackground` を変えると、残りの色はその背景の明るさに合わせて決まります。Windows のハイコントラストを使っている間は、Windows の色を使います
@@ -319,6 +331,19 @@ tt	っ	t
 | `5km`、`10kg`、`30cm`、`100F` など | マイル、ポンド、インチ、℃ などに換算した値 |
 | `1000001`、`100-0001` | 東京都千代田区千代田 |
 
+## 漢字を部品で探す
+
+読み方の分からない漢字は、部品の名前を続けて打って変換すると、2 番目からの候補に出ます。説明には読みが付きます。
+
+| 入力 | 候補の例 |
+|---|---|
+| さんずいあお | 清 |
+| にんべんてら | 侍 |
+| さんずいあお11かく | 清（画数でしぼる） |
+
+- 部首の名前（さんずい、くさかんむり、しんにょう など）を 1 つ以上含む、2 つ以上の部品を打ってください。ほかの部品は、その漢字の読みで書きます（青は「あお」、寺は「てら」）。
+- 探せるのは JIS 第 1・第 2 水準の漢字（6,355 字）です。この候補は学習しません。
+
 ## ユーザー辞書
 
 よく使う名前や用語を登録すると、その読みを変換したときに先頭の候補になります（その読みで前に選んだ候補があれば、その次）。文の途中に出てきたときも使われます。
@@ -335,21 +360,23 @@ tt	っ	t
 ```
 
 - 品詞は Mozc と同じ名前です。`固有名詞`、`人名`、`姓`、`名`、`組織`、`地名`、`名詞サ変`、`名詞形動`、`副詞`、`数` のほかは名詞として扱います。動詞と形容詞（`動詞ラ行五段`、`動詞一段`、`動詞サ変`、`形容詞` など）は、終止形で登録すると活用した形でも変換できます（`ぐぐる`、`ググる`、`動詞ラ行五段` → ググった、ググれば、ググらない）。Ctrl+Shift+D では名詞として登録します。`短縮よみ`、`記号`、`顔文字` は読み全体が一致したときだけ、`サジェストのみ` は予測にだけ使います。`抑制単語` は読み飛ばします。
-- Mozc、Google 日本語入力、MS-IME から書き出したファイルはそのまま置けます。Windows では設定画面の「ユーザー辞書」で、今の辞書に取り込めます。Linux では `aster-cli` で追加できます。
+- Mozc、Google 日本語入力、MS-IME から書き出したファイルはそのまま置けます。設定画面の「ユーザー辞書」で、今の辞書に取り込めます。Linux では `aster-cli` でも追加できます。
 
 ```sh
 aster-cli --add-word あすた Aster
 aster-cli --import-dictionary 書き出したファイル.txt
 ```
 
-変換中に Ctrl+Shift+D を押すと、選んでいる候補をその読みで登録します。予測から選んだ語は、読みを最後まで調べて登録します（「きょ」で選んだ「今日」は「きょう」）。分からないときは、打ったところまでの読みになります。確定の直後に押すと、確定した文字列の全体を登録するので、分けて変換した名前も 1 語にできます。パスワード欄では登録しません。
+変換中に Ctrl+Shift+D を押すと、選んでいる候補をその読みで登録します。予測から選んだ語は、読みを最後まで調べて登録します（「きょ」で選んだ「今日」は「きょう」）。分からないときは、打ったところまでの読みになります。確定の直後に押すと、確定した文字列の全体を登録するので、分けて変換した名前も 1 語にできます。登録した直後に続けてもう一度押すと、その語の読み・語・品詞・コメントを直す画面が開きます（Linux では `fcitx5-aster-settings` が必要です。サンドボックスで動く一部の Windows のアプリでは開けませんが、登録は残ります）。パスワード欄では登録しません。
 
 ### 用途別の辞書
 
 ユーザー辞書と同じ場所に `dictionaries` というフォルダーを作り、そこに辞書のファイルを置くと、ユーザー辞書の次に使います。1 つのファイルが 1 つの辞書で、名前は拡張子を除いたファイル名です。形式はユーザー辞書と同じです（Mozc、Google 日本語入力、MS-IME の書き出しも置けます）。辞書の中身は付いていません。
 
 - Linux: `~/.local/share/aster/dictionaries/`
-- Windows: `%APPDATA%\Aster\dictionaries\`（設定画面の「ユーザー辞書」から開けます）
+- Windows: `%APPDATA%\Aster\dictionaries\`
+
+どちらも、設定画面の「ユーザー辞書」から開けます。
 
 ふつうは、どのアプリでも使います。決まったアプリだけで使うには、設定の `AppDictionaries` に `アプリ = 辞書` の形で書きます。`;` で区切ると組を、`,` で区切るとアプリや辞書をいくつでも書けます。
 
@@ -383,7 +410,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 
 設定の `Notation` に書いた表記を、文の途中でも先に出します。たとえば `ください, できる, 子ども` と書くと、「来て下さい」より「来てください」が先になります。元の表記は次の候補に残ります。自分で選んで学習した候補とユーザー辞書の語は、この設定より優先します。
 
-選べる語は [`data/notation.tsv`](data/notation.tsv) にあります（ください / 下さい、できる / 出来る、いただく / 頂く、こと / 事、とき / 時、子ども / 子供 など）。Windows では設定画面の「表記」で一覧から選べます。「出来事」や「時間」のような別の語は変えません。
+選べる語は [`data/notation.tsv`](data/notation.tsv) にあります（ください / 下さい、できる / 出来る、いただく / 頂く、こと / 事、とき / 時、子ども / 子供 など）。設定画面の「表記」で一覧から選べます。「出来事」や「時間」のような別の語は変えません。
 
 ## 打ち間違いの補正
 
@@ -407,7 +434,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 変換中に候補を選んで Ctrl+Shift+Delete を押すと、その読みでは今後その候補を出しません（予測にも出しません）。いらない絵文字や記号、変換するたびに出る誤った語を消すのに使います。学習していた候補なら、学習も消します。読みと同じひらがなの候補は消せません。
 
 - 消した語は `blocked.tsv`（Linux は `~/.local/share/aster/`、Windows は `%APPDATA%\Aster\`）に、読みと語をタブで区切って 1 行ずつ入ります。すべてのアプリで共通で、ファイルを書き換えると次の変換から使われます。読みを空にした行（タブで始まる行）は、すべての読みでその語を出しません。
-- 元に戻すには、Windows は設定画面の「ユーザー辞書」で選んで「出すようにする」を押し、Linux はファイルからその行を消します。
+- 元に戻すには、Windows は設定画面の「ユーザー辞書」で選んで「出すようにする」を押し、Linux は「Aster の設定」の「候補に出さない語」で選んで「また候補に出す」を押します（ファイルからその行を消しても同じです）。
 - `SyncFolder` を使っていれば、加えた語も元に戻した語も、ほかの端末に伝わります。
 
 ## 確定の取り消しと再変換
@@ -428,21 +455,21 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 
 ## 使用状況
 
-学習した候補の件数、選んだ回数の合計、この 1 週間に選んだ候補の数、ユーザー辞書と候補に出さない語の数、よく選ぶ候補を見られます。Windows は設定画面の「学習」、Linux は `aster-cli --stats` です（どちらもファイルを読むだけで、どこにも送りません）。
+学習した候補の件数、選んだ回数の合計、この 1 週間に選んだ候補の数、ユーザー辞書と候補に出さない語の数、よく選ぶ候補は、設定画面の「学習」で見られます。Linux では `aster-cli --stats` でも見られます（どちらもファイルを読むだけで、どこにも送りません）。
 
 ### 学習した候補の一覧
 
 学習した候補を、回数の多い順に全部見て、要らないものを消せます。
 
 - Windows: 設定画面の「学習」。語か読みで探し、選んで（複数選べます）「選んだ候補の学習を削除」を押します。
-- Linux: `aster-cli --history`（`aster-cli --history きょう` のように、語か読みで絞り込めます）で見て、`aster-cli --forget きょう 京` で消します。Fcitx5 を動かしたまま使えます。
+- Linux: 「Aster の設定」の「学習」。`aster-cli --history`（`aster-cli --history きょう` のように、語か読みで絞り込めます）で見て、`aster-cli --forget きょう 京` で消します。Fcitx5 を動かしたまま使えます。
 
 ## バックアップ
 
 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を 1 つのファイルに保存し、別のパソコンや入れ直した環境に戻せます。
 
 - Windows: 設定画面の「その他」の「ファイルに保存...」と「ファイルから戻す...」
-- Linux: `aster-cli --backup ファイル` と `aster-cli --restore ファイル`（設定は、Fcitx5 を `fcitx5 -rd` で再起動すると使われます）
+- Linux: 「Aster の設定」の「バックアップ」。`aster-cli --backup ファイル` と `aster-cli --restore ファイル` でもできます（コマンドで戻した設定は、Fcitx5 を `fcitx5 -rd` で再起動すると使われます）
 
 戻すとき、辞書、学習した候補、候補に出さない語は、今あるものに加えるだけで、消しません。設定は置き換えて、直前のものを `aster.conf.bak`（Windows は `config.ini.bak`）に残します。設定を戻せるのは同じ OS の間だけですが、ほかのデータは Linux と Windows の間でも移せます。モデルや辞書のパス、`SyncFolder`、`Threads`、`UseGpu`、ローマ字表のファイルのパスはパソコンごとに違うので、保存しません。
 
@@ -497,4 +524,4 @@ Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/kat
 
 Aster のソースコードは [MIT License](LICENSE) です。
 
-zenz モデル（Miwa-Keita/zenz-v3.2-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。郵便番号の住所（`data/postal-codes.tsv`）は[日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分。日本郵便は著作権を主張せず、自由に配布できるとしています。`data/postal-codes-LICENSE.txt`）から `scripts/build-postal.py` で作っています。AZIK のローマ字表（`data/romaji-azik.tsv`）は [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（CC0 1.0）から `scripts/build-azik.py` で作っています（`data/romaji-azik-LICENSE.txt`。AZIK の公式の配布物ではありません）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
+zenz モデル（Miwa-Keita/zenz-v3.2-small-gguf）は CC-BY-SA-4.0 です。単語辞書は Mozc のオープンソース辞書（IPAdic ベース。ライセンスは取得時に `dictionary-LICENSE.txt` として保存されます）から作ります。英単語リストは [wikipedia-word-frequency](https://github.com/IlyaSemenov/wikipedia-word-frequency)（MIT License、英語版 Wikipedia の単語頻度）から作ります（`english-LICENSE.txt`）。記号・顔文字・単漢字・異体字・誤読の一覧（`data/mozc-extras.tsv`）は Mozc のデータから `scripts/build-mozc-extras.py` で作っています（`data/mozc-extras-LICENSE.txt`）。単語辞書には Mozc の手動追加語（`dictionary_manual`）も含めます。Mozc 方式の変換には、同じ Mozc の辞書データの品詞の接続コスト（`connection_single_column.txt`）と品詞の一覧（`id.def`）をそのまま使います（`mozc-connection.txt`、`mozc-pos.txt`）。郵便番号の住所（`data/postal-codes.tsv`）は[日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分。日本郵便は著作権を主張せず、自由に配布できるとしています。`data/postal-codes-LICENSE.txt`）から `scripts/build-postal.py` で作っています。AZIK のローマ字表（`data/romaji-azik.tsv`）は [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（CC0 1.0）から `scripts/build-azik.py` で作っています（`data/romaji-azik-LICENSE.txt`。AZIK の公式の配布物ではありません）。漢字の部品（`data/kanji-parts.tsv`）は、[EDRDG](https://www.edrdg.org/) の [KRADFILE](https://www.edrdg.org/krad/kradinf.html) と [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project)（CC BY-SA 4.0、`data/kanji-parts-LICENSE.txt`）から `scripts/build-kanji-parts.py` で作っています。英訳（`data/translations.tsv`）は EJDict-hand から `scripts/build-translations.py` で作っています（`data/translations-LICENSE.txt`）。絵文字コードの一覧（`data/emoji-shortcodes.tsv`）は [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と GitHub の [gemoji](https://github.com/github/gemoji) の別名から `scripts/build-shortcodes.py` で作っています（どちらも MIT License、`data/emoji-shortcodes-LICENSE.txt`）。意味の表示には、英単語は [EJDict-hand](https://github.com/kujirahand/EJDict)（パブリックドメイン、`ejdict-LICENSE.txt`）、日本語は[ウィクショナリー日本語版](https://ja.wiktionary.org/)（CC BY-SA 4.0、`data/wiktionary-meanings-LICENSE.txt`。2026 年 12 月 1 日のダンプから `scripts/build-wiktionary.py` で作った `data/wiktionary-meanings.tsv`）を使い、ウィクショナリーにない語は [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT、`wordnet-LICENSE.txt`）で補います。日本語 WordNet の説明は英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラはモデル（無改変）、辞書、Mozc の絵文字データ、英単語リスト、意味のデータを同梱し、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）のライセンスを `licenses\` に入れています。
