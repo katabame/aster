@@ -443,12 +443,16 @@ private:
     bool canUndo();
     bool undoCommit();
     bool addWord();
+    bool addSelected(const std::string &text);
     void tellAddWord(const std::string &told);
     void saveWord(const std::string &reading);
     void onWordReading(const ConversionResult &result);
+    std::string selectedWord();
+    std::u32string kanaOfLetters(const std::string &text) const;
     std::string reconvertible();
     bool requestReading();
     void onReading(const ConversionResult &result);
+    void convertAgain(const std::string &text, const std::u32string &kana);
     bool restoreReconverted();
     void clear();
     void updateUI();
@@ -533,12 +537,12 @@ private:
     std::optional<Fix> fix_;
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
-    // A predicted word being added to the user's dictionary, once its whole
-    // reading is found.
+    // A predicted or a selected word being added to the user's dictionary, once
+    // its whole reading is found.
     struct NewWord {
         std::string text;   // as shown
         std::string stored; // as it goes into the dictionary
-        std::string typed;  // the reading, as far as typed
+        std::string typed;  // the reading, as far as typed (empty: selected)
     };
     NewWord newWord_;
     uint64_t newWordId_ = 0;        // the request

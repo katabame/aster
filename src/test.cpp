@@ -5182,6 +5182,98 @@ void reconversionTests() {
         expect("reconvert-after", host.view.preeditText(), "あ");
     }
     {
+        // Letters typed while the input method was off.
+        auto wants = [&](const std::string &selected, const aster::SessionConfig &with) {
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session(backend, host, with);
+            setUp(host, selected);
+            if (!session.wantsKey(henkan)) {
+                return std::string("-");
+            }
+            session.processKey(henkan);
+            session.releaseKey(henkan); // (with thumb-shift it does its work then)
+            if (backend.submitted.empty()) {
+                return std::string("nothing");
+            }
+            const auto &request = backend.submitted.back();
+            return (request.kind == K::Conversion ? "" : "?") + aster::toU8(request.kana) +
+                   std::to_string(host.deletedSelections);
+        };
+        expect("letters", wants("kyouhaiitenki", config), "きょうはいいてんき1");
+        expect("letters-n", wants("nihon", config), "にほん1");
+        expect("letters-marks", wants("ko-hi-,", config), "こーひー、1");
+        for (const char *bad : {"apple", "hello", "ka ki", " ka", "123", "-", "kak", "ka\nki"}) {
+            expect(std::string("letters-bad-") + bad, wants(bad, config), "-");
+        }
+        expect("letters-long", wants(std::string(82, 'a'), config), "-");
+        aster::SessionConfig other = config;
+        other.kanaInput = true;
+        expect("letters-kana", wants("t@s", other), "がと1");
+        expect("letters-kana-mark", wants("y@", other), "-");
+        other.thumbShift = true;
+        expect("letters-thumb", wants("kisha", other), "きしゃ1");
+        other = config;
+        other.romajiTable = aster::RomajiTable::load(std::string(ASTER_SOURCE_DIR) + "/data/romaji-azik.tsv");
+        expect("letters-azik", wants("kzji", other), "かんじ1");
+
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        setUp(host, "kisha");
+        session.processKey(henkan);
+        session.processKey(Key::special(S::Escape));
+        expect("letters-escape", host.committed + "/" + host.view.preeditText(), "kisha/");
+        host.committed.clear();
+        setUp(host, "kisha");
+        session.processKey(henkan);
+        auto result = resultFor(backend.submitted.back(), {"記者"});
+        session.onResult(result);
+        session.processKey(Key::special(S::Return));
+        expect("letters-commit", host.committed, "記者");
+    }
+    {
+        // The selected text goes into the user's dictionary.
+        Key add = Key::character('d');
+        add.ctrl = add.shift = true;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        expect("add-selected-none", session.wantsKey(add) ? "y" : "n", "n");
+        setUp(host, "apple");
+        expect("add-selected-letters", session.wantsKey(add) ? "y" : "n", "n");
+        setUp(host, "潟爽");
+        host.isSensitive = true;
+        expect("add-selected-secret", session.wantsKey(add) ? "y" : "n", "n");
+        host.isSensitive = false;
+        expect("add-selected-wants", session.wantsKey(add) ? "y" : "n", "y");
+        session.processKey(add);
+        expect("add-selected-asks", backend.submitted.back().kind == K::Reading
+                                        ? aster::toU8(backend.submitted.back().kana) : "", "潟爽");
+        reading(session, backend, "かたそう");
+        expect("add-selected", backend.added.size() == 1
+                   ? backend.added[0].first + "/" + backend.added[0].second : "", "かたそう/潟爽");
+        expect("add-selected-stays", host.selected + std::to_string(host.deletedSelections), "潟爽0");
+        session.processKey(add);
+        expect("add-selected-edit", host.edited, "かたそう=潟爽");
+        setUp(host, "潟爽子"); // another one is another word
+        session.processKey(add);
+        setUp(host, "別子");
+        reading(session, backend, "かたそうこ");
+        session.processKey(add);
+        reading(session, backend, "べっし");
+        expect("add-selected-another", std::to_string(backend.added.size()), "3");
+        session.processKey(Key::special(S::Left));
+        for (const char *none : {"", "ひらがな"}) { // not known, or of no use
+            setUp(host, "ひらがな");
+            session.processKey(add);
+            reading(session, backend, none);
+        }
+        expect("add-selected-useless", std::to_string(backend.added.size()), "3");
+        typeKeys(session, "a");
+        expect("add-selected-after", host.view.preeditText(), "あ");
+    }
+    {
         // An application where nothing is to be learned.
         FakeBackend backend;
         FakeHost host;

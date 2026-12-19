@@ -122,7 +122,7 @@ bool Session::wantsKey(const Key &key) const {
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
     if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
         (action == KeyAction::UndoCommit && self.canUndo()) ||
-        (action == KeyAction::AddWord && (undo_ || added_)) ||
+        (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
         return true;
     }
@@ -425,7 +425,9 @@ bool Session::dispatchKey(const Key &key) {
         added_.reset();
         return true;
     }
-    if (action == KeyAction::AddWord && added_) { // asked again: to change it
+    const std::string chosen = action == KeyAction::AddWord ? unstyled(selectedWord()) : "";
+    if (action == KeyAction::AddWord && added_ && (chosen.empty() || chosen == added_->text)) {
+        // Asked again: to change it.
         const Learned word = std::move(*added_);
         added_.reset();
         if (!host_.editWord(word.reading, word.text)) {
@@ -433,7 +435,7 @@ bool Session::dispatchKey(const Key &key) {
         }
         return true;
     }
-    if (action == KeyAction::AddWord && addWord()) {
+    if (action == KeyAction::AddWord && (addSelected(chosen) || addWord())) {
         return true;
     }
     if (!silent) {
@@ -2711,12 +2713,40 @@ void Session::onWordReading(const ConversionResult &result) {
     std::string reading = newWord_.typed;
     if (result.kind == RequestKind::Reading && !result.candidates.empty()) {
         const std::string &whole = result.candidates.front();
+        if (reading.empty() && whole == newWord_.text) {
+            newWord_ = {};
+            tellAddWord("読みと同じなので登録しません");
+            replayQueuedKeys();
+            return;
+        }
         if (whole.compare(0, reading.size(), reading) == 0 && whole != newWord_.text) {
             reading = whole;
         }
     }
-    saveWord(reading);
+    if (reading.empty()) { // of a selected text
+        newWord_ = {};
+        tellAddWord("読みが分からないので登録できません");
+    } else {
+        saveWord(reading);
+    }
     replayQueuedKeys();
+}
+
+// Adds the selected text, once its reading is found. False: none is.
+bool Session::addSelected(const std::string &text) {
+    if (text.empty() || composing()) {
+        return false;
+    }
+    newWord_ = {text, text, {}};
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Reading;
+    request.kana = toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = canLearn();
+    newWordId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    submit(std::move(request));
+    return true;
 }
 
 bool Session::undoCommit() {
@@ -2749,8 +2779,8 @@ bool Session::undoCommit() {
     return true;
 }
 
-// The selected text, if it is something to convert again.
-std::string Session::reconvertible() {
+// The selected text, if it is Japanese: what has a reading to be found.
+std::string Session::selectedWord() {
     constexpr size_t kMaxLength = 40;
     const std::string text = host_.selectedText();
     if (host_.sensitive()) { // (known once the application was read)
@@ -2765,10 +2795,58 @@ std::string Session::reconvertible() {
     return japanese && !control && chars.size() <= kMaxLength ? text : std::string();
 }
 
+// The kana of a text of letters that was meant to be Japanese, typed while the
+// input method was off (kyouha). Empty: it is not all kana.
+std::u32string Session::kanaOfLetters(const std::string &text) const {
+    constexpr size_t kMaxLength = 80; // (about 40 kana)
+    auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    if (text.size() > kMaxLength || std::none_of(text.begin(), text.end(), letter) ||
+        std::any_of(text.begin(), text.end(), [](char c) { return c <= ' ' || c > '~'; })) {
+        return {};
+    }
+    std::u32string kana;
+    if (config_.kanaInput && !config_.thumbShift) {
+        for (const char c : text) {
+            const char32_t typed = kanaOfCharacter(c);
+            const char32_t voiced = kana.empty() ? 0 : addVoicedMark(kana.back(), typed);
+            if (voiced != 0) {
+                kana.back() = voiced;
+            } else {
+                kana += typed;
+            }
+        }
+    } else {
+        kana = readingOf(text, config_.thumbShift ? nullptr : config_.romajiTable);
+        if (!isNaturalReading(kana)) { // hello: へっぉ
+            return {};
+        }
+    }
+    const bool whole = std::all_of(kana.begin(), kana.end(), [](char32_t c) {
+        return c != 0 && !isAsciiLetter(c) && c != U'゛' && c != U'゜';
+    });
+    return whole ? kana : std::u32string();
+}
+
+// The selected text, if it is something to convert again.
+std::string Session::reconvertible() {
+    std::string text = selectedWord();
+    if (text.empty() && !host_.sensitive()) {
+        text = host_.selectedText();
+        if (kanaOfLetters(text).empty()) {
+            text.clear();
+        }
+    }
+    return text;
+}
+
 bool Session::requestReading() {
     std::string text = reconvertible();
     if (text.empty()) {
         return false;
+    }
+    if (const std::u32string kana = kanaOfLetters(text); !kana.empty()) {
+        convertAgain(text, kana);
+        return true;
     }
     ConversionRequest request;
     request.id = newRequestId();
@@ -2790,14 +2868,19 @@ void Session::onReading(const ConversionResult &result) {
     // (Not known, or the selection changed meanwhile: leave the text alone.)
     if (result.kind == RequestKind::Reading && !result.candidates.empty() &&
         !result.candidates.front().empty() && host_.selectedText() == text) {
-        host_.deleteSelection();
-        clear();
-        composer_.insertLiteral(toU32(result.candidates.front()));
-        reconverted_ = text;
-        ownBracket_ = true;
-        startConversion(composer_.kana().size());
+        convertAgain(text, toU32(result.candidates.front()));
     }
     replayQueuedKeys();
+}
+
+// Converts `kana` in the place of `text`, which is selected.
+void Session::convertAgain(const std::string &text, const std::u32string &kana) {
+    host_.deleteSelection();
+    clear();
+    composer_.insertLiteral(kana);
+    reconverted_ = text;
+    ownBracket_ = true;
+    startConversion(composer_.kana().size());
 }
 
 // Gives up converting a text again: puts it back as it was.
