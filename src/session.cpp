@@ -22,7 +22,7 @@ constexpr size_t kHistoryLength = 40;
 constexpr size_t kMaxRomaji = 16; // kana: a name or a word, not a sentence
 
 // Request ids are unique within the process: sessions share the backend.
-uint64_t nextRequestId() {
+uint64_t nextId() {
     static std::atomic<uint64_t> next{1};
     return next++;
 }
@@ -63,11 +63,13 @@ bool SessionView::operator==(const SessionView &other) const {
            pageSize == other.pageSize && description == other.description;
 }
 
+uint64_t Session::newRequestId() { return nextId(); }
+
 Session::Session(Backend &backend, SessionHost &host, const SessionConfig &config)
     : backend_(backend), host_(host), config_(config) {}
 
 Session::~Session() {
-    if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0) {
+    if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0) {
         backend_.cancel();
     }
 }
@@ -118,7 +120,7 @@ bool Session::wantsKey(const Key &key) const {
     // (Asking the application what is in it changes nothing in the session.)
     auto &self = const_cast<Session &>(*this);
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
-    if (action == KeyAction::PauseLearning ||
+    if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
         (action == KeyAction::UndoCommit && self.canUndo()) ||
         (action == KeyAction::AddWord && (undo_ || added_)) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty())) {
@@ -391,6 +393,22 @@ bool Session::dispatchKey(const Key &key) {
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
     const auto action = config_.keymap.lookup(key, state);
+    if (nextSelected_ < 0 && key.sym != Key::Sym::Other) {
+        if (state == KeyState::Idle && wantsAfterCommit(key)) {
+            if (action != KeyAction::FixCommit) {
+                undo_.reset();
+                added_.reset();
+                selectNext(0);
+                return true;
+            }
+            if (fixCommit()) {
+                return true;
+            }
+        }
+        if (dismissAfterCommit() && state == KeyState::Idle) {
+            updateUI();
+        }
+    }
     if (action == KeyAction::PauseLearning) {
         host_.setLearningPaused(!host_.learningPaused());
         if (mode_ == Mode::Input && pendingId_ == 0) {
@@ -490,6 +508,7 @@ void Session::replayQueuedKeys() {
 void Session::reset() {
     chord_.clear();
     thumbs_.clear();
+    dismissOffer();
     commitAll();
     queuedKeys_.clear();
 }
@@ -558,6 +577,14 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (correctionId_ != 0 && result.id == correctionId_) {
         onCorrection(result);
+        return true;
+    }
+    if (nextId_ != 0 && result.id == nextId_) {
+        onNext(result);
+        return true;
+    }
+    if (reviewId_ != 0 && result.id == reviewId_) {
+        onReview(result);
         return true;
     }
     if (furiganaId_ != 0 && result.id == furiganaId_) {
@@ -796,7 +823,7 @@ void Session::requestCorrection() {
         return;
     }
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kind = RequestKind::Correction;
     request.kana = toU32(typed_);
     request.length = request.kana.size();
@@ -1060,7 +1087,7 @@ bool Session::requestLive() {
     predictionId_ = 0;
     requestedKana_.clear();
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kana = kana;
     request.length = kana.size();
     request.numCandidates = config_.numCandidates;
@@ -1131,7 +1158,7 @@ void Session::requestPrediction() {
         suggestionKana_.clear();
     }
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kind = RequestKind::Prediction;
     request.kana = kana;
     request.length = kana.size();
@@ -1427,6 +1454,9 @@ bool Session::handleInputKey(const Key &key) {
     auto &c = composer_;
     using S = Key::Sym;
 
+    if (nextSelected_ >= 0) {
+        return handleNextSelectKey(key);
+    }
     if (completionSelected_ >= 0) {
         return handleCompletionSelectKey(key);
     }
@@ -1664,7 +1694,7 @@ void Session::startConversion(size_t length, bool useModel) {
 
     if (useModel) {
         ConversionRequest request;
-        request.id = nextRequestId();
+        request.id = newRequestId();
         request.kana = kana;
         request.length = length;
         request.numCandidates = config_.numCandidates;
@@ -1833,7 +1863,7 @@ void Session::nextFurigana() {
     if (predicted_) {
         // What was typed may be only the start of how it reads.
         ConversionRequest request;
-        request.id = nextRequestId();
+        request.id = newRequestId();
         request.kind = RequestKind::Reading;
         request.kana = plain;
         request.length = plain.size();
@@ -1852,7 +1882,7 @@ void Session::requestFurigana(const std::u32string &reading) {
     const std::string &text = candidates_[selected_];
     furiganaParts_ = {{text, reading}}; // (if it cannot be taken apart)
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kind = RequestKind::Segments;
     request.kana = reading + kSegmentsSeparator + toU32(text);
     request.length = request.kana.size();
@@ -1958,7 +1988,7 @@ bool Session::requestSegments(bool last) {
     }
     const bool corrected = !corrected_.empty() && text == corrected_;
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kind = RequestKind::Segments;
     request.kana = (corrected ? toU32(correctedReading_) : kana) + kSegmentsSeparator + toU32(text);
     request.length = request.kana.size();
@@ -2035,7 +2065,7 @@ void Session::activateSegment(size_t index) {
     beginCandidates(reading, reading.size() == composer_.kana().size());
     distinguishCandidates();
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kana = reading;
     request.length = reading.size();
     request.numCandidates = config_.numCandidates;
@@ -2108,7 +2138,7 @@ bool Session::convertFresh() {
             continue;
         }
         ConversionRequest request;
-        request.id = nextRequestId();
+        request.id = newRequestId();
         request.kana = segments_[i].reading;
         request.length = request.kana.size();
         request.numCandidates = config_.numCandidates;
@@ -2392,6 +2422,10 @@ void Session::selectAlpha(bool fullWidth) {
 void Session::selectCandidate(int index) {
     thumbs_.forgetKey();
     added_.reset();
+    if (index >= 0 && index < static_cast<int>(next_.size())) {
+        commitNext(index);
+        return;
+    }
     if (mode_ == Mode::Input && pendingId_ == 0 && index >= 0 &&
         index < static_cast<int>(completions_.size())) {
         acceptCompletion(index);
@@ -2546,7 +2580,7 @@ bool Session::addWord() {
         }
         // きょ → 今日: きょう is how it reads.
         ConversionRequest request;
-        request.id = nextRequestId();
+        request.id = newRequestId();
         request.kind = RequestKind::Reading;
         request.kana = toU32(text);
         request.length = request.kana.size();
@@ -2642,7 +2676,7 @@ bool Session::requestReading() {
         return false;
     }
     ConversionRequest request;
-    request.id = nextRequestId();
+    request.id = newRequestId();
     request.kind = RequestKind::Reading;
     request.kana = toU32(unstyled(text));
     request.length = request.kana.size();
@@ -2682,6 +2716,10 @@ bool Session::restoreReconverted() {
 }
 
 void Session::commitAll() {
+    if (nextSelected_ >= 0) {
+        commitNext(nextSelected_);
+        return;
+    }
     if (!segments_.empty()) {
         commitSegments();
         return;
@@ -2719,6 +2757,7 @@ void Session::commitAll() {
 }
 
 void Session::commitText(const std::string &text, bool converted) {
+    noteCommit(text);
     host_.commit(text);
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
@@ -2872,6 +2911,7 @@ std::string Session::unstyled(const std::string &text) const {
 void Session::clear() {
     cancelPending();
     clearFurigana();
+    dismissAfterCommit();
     committed_ = Undo();
     learning_.clear();
     reconverted_.clear();
@@ -2952,7 +2992,9 @@ void Session::updateUI() {
     // Every change of the composition passes through here: keep the
     // predictions in step with it.
     updateCompletions();
-    if (completions_.empty() && !shortcodeMode_) {
+    if (nextSelected_ >= 0) {
+        // (Chosen already: nothing to predict.)
+    } else if (completions_.empty() && !shortcodeMode_) {
         requestPrediction();
     } else if (mode_ == Mode::Input && pendingId_ == 0) {
         clearPrediction(); // the completions take their place
@@ -2960,7 +3002,9 @@ void Session::updateUI() {
 
     SessionView view;
     view.pageSize = std::max(config_.pageSize, 1);
-    if (mode_ == Mode::Conversion && !candidates_.empty()) {
+    if (nextSelected_ >= 0 || (composer_.empty() && mode_ == Mode::Input)) {
+        viewAfterCommit(view);
+    } else if (mode_ == Mode::Conversion && !candidates_.empty()) {
         const std::string &cand = candidates_[selected_];
         auto after = [&](const std::string &text) {
             const std::string before = view.preeditText();
@@ -3090,6 +3134,7 @@ void Session::updateUI() {
     }
     notice_.clear();
     host_.update(view);
+    startAfterCommit();
 }
 
 } // namespace aster

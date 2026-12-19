@@ -643,6 +643,59 @@ void setup(TestRunner &t) {
     t.steps.push_back(step([=] {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
     }));
+    // 31. What was written there before is offered after a commit: Return is
+    //     the application's and takes it away, Tab chooses it.
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("PredictNext", "True");
+        config.setValueByPath("CheckHomophones", "True");
+        aster->setConfig(config);
+        for (const auto &[keys, text] : {std::pair("kiritannpo", "キリタンポ"),
+                                         std::pair("nabe", "ナベ"),
+                                         std::pair("kiritannpo", "キリタンポ")}) {
+            expect(text);
+            typeString(f, u, keys);
+            key(f, u, "F7");
+            key(f, u, "Return");
+        }
+    }));
+    auto offered = [ic = t.ic](const char *first) {
+        const auto list = ic->inputPanel().candidateList();
+        if (!list || list->empty()) {
+            return false;
+        }
+        FCITX_ASSERT(ic->inputPanel().clientPreedit().empty());
+        FCITX_ASSERT(list->candidate(0).text().toString() == first)
+            << list->candidate(0).text().toString();
+        return true;
+    };
+    t.steps.push_back([=, ic = t.ic] {
+        if (!offered("ナベ")) {
+            return false;
+        }
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Return"), false));
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Tab"), false));
+        expect("キリタンポ");
+        typeString(f, u, "kiritannpo");
+        key(f, u, "F7");
+        key(f, u, "Return");
+        return true;
+    });
+    t.steps.push_back([=] {
+        if (!offered("キリタンポ")) { // written after itself just now
+            return false;
+        }
+        key(f, u, "Tab");
+        key(f, u, "Tab");
+        expect("ナベ");
+        key(f, u, "Return");
+        RawConfig config;
+        config.setValueByPath("PredictNext", "False");
+        config.setValueByPath("CheckHomophones", "False");
+        aster->setConfig(config);
+        return true;
+    });
 }
 
 } // namespace

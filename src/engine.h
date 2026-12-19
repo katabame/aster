@@ -112,7 +112,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption block{this, "Block", keyActionDescription(KeyAction::Block),
                               defaultKeys(KeyAction::Block), keyConstrain()};
     fcitx::KeyListOption furigana{this, "Furigana", keyActionDescription(KeyAction::Furigana),
-                                  defaultKeys(KeyAction::Furigana), keyConstrain()};);
+                                  defaultKeys(KeyAction::Furigana), keyConstrain()};
+    fcitx::KeyListOption fixCommit{this, "FixCommit", keyActionDescription(KeyAction::FixCommit),
+                                   defaultKeys(KeyAction::FixCommit), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -162,6 +164,11 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> enablePostalCode{
         this, "EnablePostalCode", "Offer the address of a postal code (1000001 → 東京都千代田区千代田)",
         true};
+    fcitx::Option<bool> predictNext{
+        this, "PredictNext", "Offer what may come next after a commit (Tab takes it)", false};
+    fcitx::Option<bool> checkHomophones{
+        this, "CheckHomophones", "Tell when a word just committed may be in the wrong kanji",
+        false};
     fcitx::Option<bool> enableRomaji{
         this, "EnableRomaji", "Offer the word in Roman letters (とうきょう → Tokyo)", true};
     fcitx::Option<bool> enableTranslations{
@@ -356,6 +363,8 @@ private:
     std::unique_ptr<KanjiParts> kanjiParts_ = std::make_unique<KanjiParts>();
     std::string kanjiPartsPath_;
     std::string shortcodesPath_;
+    // What is offered after a commit goes when the caret moves.
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<discord::Presence> presence_;
     std::unique_ptr<LocalBackend> backend_;

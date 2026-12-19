@@ -429,7 +429,28 @@ void LocalBackend::deliver(ConversionResult result) {
             }
             latest = false;
         }
-        if (result.kind == RequestKind::Segments) {
+        if (result.kind == RequestKind::Segments || result.kind == RequestKind::Review) {
+            latest = false;
+        }
+        if (result.kind == RequestKind::Next) {
+            if (latest && latest_.useHistory) {
+                // What the user wrote there before comes first.
+                std::vector<std::string> texts, readings;
+                for (auto &entry : history_.next(latest_.condition.leftContext,
+                                                 static_cast<size_t>(latest_.numCandidates))) {
+                    texts.push_back(std::move(entry.text));
+                    readings.push_back(std::move(entry.reading));
+                }
+                for (size_t i = 0; i < result.candidates.size(); ++i) {
+                    if (std::find(texts.begin(), texts.end(), result.candidates[i]) ==
+                        texts.end()) {
+                        texts.push_back(std::move(result.candidates[i]));
+                        readings.push_back(std::move(result.learned[i]));
+                    }
+                }
+                result.candidates = std::move(texts);
+                result.learned = std::move(readings);
+            }
             latest = false;
         }
         if (result.kind == RequestKind::Correction) {

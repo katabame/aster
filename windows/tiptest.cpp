@@ -600,6 +600,49 @@ int main() {
         } else {
             std::cout << "ok   add word\n";
         }
+
+        // What was written there before is offered after a commit. Tab takes
+        // it; it goes when the caret moves.
+        refocus("[Aster]\r\nPredictNext=true\r\n");
+        auto katakana = [&](const char *keys) {
+            typist.type(keys);
+            typist.key(VK_F7);
+            typist.key(VK_RETURN);
+            pump(100);
+        };
+        auto offered = [](bool want, DWORD ms) {
+            for (const ULONGLONG end = GetTickCount64() + ms;; pump(50)) {
+                bool shown = false;
+                for (HWND w = nullptr;
+                     (w = FindWindowExW(nullptr, w, L"AsterCandidateWindow", nullptr));) {
+                    shown = shown || IsWindowVisible(w);
+                }
+                if (shown == want || GetTickCount64() >= end) {
+                    return shown;
+                }
+            }
+        };
+        katakana("kiritannpo");
+        katakana("nabe");
+        clear(edit);
+        katakana("kiritannpo");
+        check("next: before", edit, L"キリタンポ", 5000);
+        const bool shown = offered(true, 30000), chose = typist.key(VK_TAB);
+        typist.key(VK_RETURN);
+        check("next: chosen", edit, L"キリタンポナベ", 5000);
+        clear(edit);
+        katakana("kiritannpo");
+        const bool again = offered(true, 30000);
+        SendMessageW(edit, EM_SETSEL, 0, 0);
+        const bool stays = offered(false, 3000), took = typist.key(VK_TAB);
+        if (!shown || !chose || !again || stays || took) {
+            std::cerr << "FAIL next: shown " << shown << ", chosen " << chose << ", again " << again
+                      << ", after the caret moved: shown " << stays << ", Tab taken " << took
+                      << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   next\n";
+        }
     }
 
     keystrokes->Release();

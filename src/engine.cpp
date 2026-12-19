@@ -444,6 +444,14 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         [this](fcitx::InputContext *ic) { setLearningPaused(!learningPaused_, ic); });
     learningAction_.registerAction("aster-pause-learning", &instance_->userInterfaceManager());
     instance_->inputContextManager().registerProperty("asterState", &factory_);
+    surroundingWatch_ = instance_->watchEvent(
+        fcitx::EventType::InputContextSurroundingTextUpdated,
+        fcitx::EventWatcherPhase::PostInputMethod, [this](fcitx::Event &event) {
+            auto *ic = static_cast<fcitx::InputContextEvent &>(event).inputContext();
+            if (*config_.predictNext || *config_.checkHomophones) {
+                state(ic)->session.checkOffer();
+            }
+        });
     reloadConfig();
 
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
@@ -614,6 +622,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::AddWord, &keys.addWord},
         {KeyAction::Block, &keys.block},
         {KeyAction::Furigana, &keys.furigana},
+        {KeyAction::FixCommit, &keys.fixCommit},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -639,6 +648,8 @@ void AsterEngine::applyConfig() {
     sessionConfig_.enableEmoji = *config_.enableEmoji;
     sessionConfig_.fullWidthSpace = *config_.fullWidthSpace;
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
+    sessionConfig_.predictNext = *config_.predictNext;
+    sessionConfig_.checkHomophones = *config_.checkHomophones;
     sessionConfig_.enableRomaji = *config_.enableRomaji;
     sessionConfig_.furiganaStyle =
         parseFuriganaStyle(AsterFuriganaStyleToString(*config_.furiganaStyle));

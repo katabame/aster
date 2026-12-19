@@ -50,6 +50,9 @@ public:
     // text first, then most recent first.
     std::vector<std::string> predict(const std::string &prefix, size_t limit,
                                      const std::string &leftContext = {}) const;
+    // What was chosen after the same text as `leftContext` (more than its last
+    // few characters), best match first.
+    std::vector<Entry> next(const std::string &leftContext, size_t limit) const;
     // What is kept of the text left of a choice: the end of its sentence.
     static std::string contextOf(const std::string &leftContext);
     // Puts the learned texts for `reading` first, keeping the rest in order.

@@ -75,6 +75,16 @@ public:
                                int maxChars, float minProbability = 0.3f,
                                const std::function<bool()> &cancelled = {});
 
+    // Predicts the reading that comes next when nothing is typed yet: up to
+    // `count` beginnings, likeliest first, each as long as the model is sure.
+    struct Next {
+        std::string reading;
+        float probability = 0.0f; // of all of it
+    };
+    std::vector<Next> predictNext(const ZenzCondition &condition, int count, int maxChars,
+                                  float minFirst, float minProbability = 0.3f,
+                                  const std::function<bool()> &cancelled = {});
+
     // Builds the prompt (exposed for testing / debugging). Without the output
     // tag it is the input-prediction prompt.
     static std::string buildPrompt(const std::string &reading,

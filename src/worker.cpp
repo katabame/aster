@@ -1,5 +1,6 @@
 #include "worker.h"
 
+#include "homophones.h"
 #include "kana.h"
 #include "reading.h"
 #include "segments.h"
@@ -207,7 +208,8 @@ void ConversionWorker::run() {
             continue;
         }
 
-        if (request->kind == RequestKind::Prediction) {
+        if (request->kind == RequestKind::Prediction || request->kind == RequestKind::Next ||
+            request->kind == RequestKind::Review) {
             // Wait briefly: while the user keeps typing, each key supersedes
             // the previous prediction and nothing needs to be computed.
             std::unique_lock lock(mutex_);
@@ -231,6 +233,19 @@ void ConversionWorker::run() {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
                     result.candidates = predict(*zenz_, *request, cancelled, data);
+                }
+            } else if (request->kind == RequestKind::Next) {
+                if (result.modelAvailable) {
+                    for (auto &[text, reading] : next(*zenz_, *request, cancelled, data)) {
+                        result.candidates.push_back(std::move(text));
+                        result.learned.push_back(std::move(reading));
+                    }
+                }
+            } else if (request->kind == RequestKind::Review) {
+                if (result.modelAvailable) {
+                    if (auto text = review(*zenz_, *request, cancelled, data); !text.empty()) {
+                        result.candidates.push_back(std::move(text));
+                    }
                 }
             } else if (request->kind == RequestKind::Reading) {
                 if (const auto reading = findReading(
@@ -554,6 +569,77 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
         }
     }
     return candidates;
+}
+
+std::vector<std::pair<std::string, std::string>>
+ConversionWorker::next(Zenz &zenz, const ConversionRequest &request,
+                       const std::function<bool()> &cancelled, const ConversionData &data) {
+    // Measured by cutting sentences (Wikipedia, Mozc's tests) between two
+    // segments: with one this likely, it is right 37% and 50% of the time.
+    constexpr float kLikely = 0.2f; // the best of them
+    constexpr float kLeast = 0.1f;  // and the others
+    constexpr int kMaxKana = 20;
+    std::vector<std::pair<std::string, std::string>> out;
+    const auto found =
+        zenz.predictNext(request.condition, request.numCandidates, kMaxKana, kLeast, 0.5f, cancelled);
+    auto fits = [](const Zenz::Next &n, float least) {
+        return n.probability >= least && toU32(n.reading).size() >= 2;
+    };
+    if (std::none_of(found.begin(), found.end(),
+                     [&](const Zenz::Next &n) { return fits(n, kLikely); })) {
+        return out;
+    }
+    for (const auto &item : found) {
+        if (!fits(item, kLeast) || (cancelled && cancelled())) {
+            continue;
+        }
+        std::vector<std::string> texts;
+        for (auto &c : zenz.convert(item.reading, request.condition, 1, cancelled)) {
+            texts.push_back(std::move(c.text));
+        }
+        applyNotation(texts, toU32(item.reading), data);
+        if (!texts.empty() && std::none_of(out.begin(), out.end(), [&](const auto &other) {
+                return other.first == texts[0];
+            })) {
+            out.emplace_back(texts[0], item.reading);
+        }
+    }
+    return out;
+}
+
+std::string ConversionWorker::review(Zenz &zenz, const ConversionRequest &request,
+                                     const std::function<bool()> &cancelled,
+                                     const ConversionData &data) {
+    const size_t first = request.kana.find(kSegmentsSeparator);
+    const size_t second = first == std::u32string::npos
+                              ? first
+                              : request.kana.find(kSegmentsSeparator, first + 1);
+    if (second == std::u32string::npos || !data.connection || !data.lattice) {
+        return {};
+    }
+    ConversionRequest whole = request;
+    whole.kind = RequestKind::Conversion;
+    whole.kana = request.kana.substr(0, first);
+    whole.length = whole.kana.size();
+    const std::u32string text = request.kana.substr(first + 1, second - first - 1);
+    const std::u32string kept = request.kana.substr(second + 1);
+    const auto candidates = convert(&zenz, data, whole, cancelled);
+    if (candidates.empty() || candidates[0] == toU8(text) || (cancelled && cancelled())) {
+        return {};
+    }
+    std::string other = withHomophonesOf(
+        text, toU32(candidates[0]), whole.kana,
+        {data.dictionary, data.connection, data.lattice, data.user}, kept);
+    if (other.empty()) {
+        return {};
+    }
+    // Only if the model finds it likelier, too. Measured on sentences of
+    // Wikipedia and Mozc's tests, committed segment by segment: what is right
+    // is found fault with 0.5% of the time.
+    constexpr float kLikelier = 0.5f;
+    const auto scores =
+        zenz.score(toU8(whole.kana), request.condition, {toU8(text), other}, cancelled);
+    return scores.size() == 2 && scores[1] >= scores[0] + kLikelier ? other : std::string();
 }
 
 } // namespace aster

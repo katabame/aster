@@ -346,6 +346,8 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void **ppv) {
         *ppv = static_cast<ITfDisplayAttributeProvider *>(this);
     } else if (IsEqualIID(riid, __uuidof(ITfCompartmentEventSink))) {
         *ppv = static_cast<ITfCompartmentEventSink *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfTextEditSink))) {
+        *ppv = static_cast<ITfTextEditSink *>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -447,6 +449,7 @@ STDMETHODIMP TextService::Deactivate() {
         session_->reset();
         requestEdit();
     }
+    watchCaret(nullptr);
     session_.reset();
     host_.reset();
     backend_.reset(); // no more results are posted after this
@@ -541,6 +544,8 @@ void TextService::loadConfig() {
     config_.comma = U'、';
     config_.period = U'。';
     parsePunctuation(s.get("Punctuation"), config_);
+    config_.predictNext = s.getBool("PredictNext", false);
+    config_.checkHomophones = s.getBool("CheckHomophones", false);
     config_.enableRomaji = s.getBool("EnableRomaji", true);
     config_.furiganaStyle = parseFuriganaStyle(s.get("FuriganaStyle", "paren"));
     config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
@@ -663,6 +668,9 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
         KillTimer(hwnd, kNoticeTimer);
         if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
             self->hideNotice();
+            if (self->session_ && self->session_->dismissOffer()) { // hidden with it
+                self->requestEdit();
+            }
         }
         return 0;
     }
@@ -674,6 +682,38 @@ void TextService::hideNotice() {
         shownView_ = SessionView();
         candidateWindow_->hide();
     }
+}
+
+void TextService::watchCaret(ITfContext *context) {
+    if (watchedContext_.get() == context) {
+        return;
+    }
+    if (watchedContext_) {
+        ComPtr<ITfSource> source;
+        if (editCookie_ != TF_INVALID_COOKIE && SUCCEEDED(watchedContext_.as(source))) {
+            source->UnadviseSink(editCookie_);
+        }
+        editCookie_ = TF_INVALID_COOKIE;
+        watchedContext_.reset();
+    }
+    if (context) {
+        watchedContext_ = ComPtr<ITfContext>(context);
+        ComPtr<ITfSource> source;
+        if (FAILED(watchedContext_.as(source)) ||
+            FAILED(source->AdviseSink(__uuidof(ITfTextEditSink),
+                                      static_cast<ITfTextEditSink *>(this), &editCookie_))) {
+            editCookie_ = TF_INVALID_COOKIE;
+        }
+    }
+}
+
+STDMETHODIMP TextService::OnEndEdit(ITfContext *, TfEditCookie, ITfEditRecord *record) {
+    BOOL moved = FALSE;
+    if (record && SUCCEEDED(record->GetSelectionStatus(&moved)) && moved && session_ &&
+        ops_.empty() && session_->dismissOffer()) {
+        requestEdit();
+    }
+    return S_OK;
 }
 
 void TextService::onResult(ConversionResult &result) {
@@ -818,6 +858,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
         }
         if (auto key = translateKey(wParam, lParam)) {
             *eaten = session_->wantsKey(*key);
+            if (!*eaten) { // it never gets to processKey
+                if (session_->keyPassed(*key)) {
+                    requestEdit();
+                }
+            }
         }
     }
     return S_OK;
@@ -1064,6 +1109,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     if (session_) {
         session_->forgetCommit();
     }
+    watchCaret(nullptr);
     selectedText_.clear();
     focusContext_.reset();
     if (focus) {
@@ -1155,6 +1201,7 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
     }
     readSurroundings(ec, context);
     updateCandidateWindow(ec, context);
+    watchCaret(session_ && session_->offering() ? context : nullptr);
     return S_OK;
 }
 

@@ -481,6 +481,109 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     return results;
 }
 
+std::vector<Zenz::Next> Zenz::predictNext(const ZenzCondition &condition, int count,
+                                          int maxChars, float minFirst, float minProbability,
+                                          const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    if (!ctx_ || condition.leftContext.empty() || count <= 0 || maxChars <= 0) {
+        return {};
+    }
+    const std::vector<int> prompt = tokenize(promptFor("", condition, false), true);
+    if (static_cast<int>(prompt.size()) + count * maxChars >= options_.nCtx || count >= nSeq_) {
+        return {};
+    }
+    auto *mem = llama_get_memory(ctx_);
+    llama_memory_clear(mem, true);
+    const int n = static_cast<int>(prompt.size());
+    {
+        std::vector<int> pos(prompt.size()), seq(prompt.size(), 0);
+        std::vector<bool> logits(prompt.size(), false);
+        for (int i = 0; i < n; ++i) {
+            pos[i] = i;
+        }
+        logits[n - 1] = true;
+        if (!decodeBatch(prompt, pos, seq, logits)) {
+            llama_memory_clear(mem, true);
+            return {};
+        }
+    }
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    // The kana a token stands for (empty: something else).
+    auto kanaOf = [this](int token) {
+        std::u32string piece;
+        if (!llama_vocab_is_eog(vocab_, token) && !llama_vocab_is_control(vocab_, token)) {
+            piece = toU32(detokenize({token}));
+        }
+        const bool kana = std::all_of(piece.begin(), piece.end(), [](char32_t c) {
+            return (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
+        });
+        return kana ? piece : std::u32string();
+    };
+    auto probabilities = [&](int index) {
+        std::vector<std::pair<float, int>> out;
+        const float *logits = llama_get_logits_ith(ctx_, index);
+        if (!logits) {
+            return out;
+        }
+        const float most = *std::max_element(logits, logits + nVocab);
+        double sum = 0.0;
+        for (int t = 0; t < nVocab; ++t) {
+            sum += std::exp(static_cast<double>(logits[t] - most));
+        }
+        for (int t = 0; t < nVocab; ++t) {
+            const auto p = static_cast<float>(std::exp(static_cast<double>(logits[t] - most)) / sum);
+            if (p >= std::min(minFirst, minProbability)) {
+                out.emplace_back(p, t);
+            }
+        }
+        std::sort(out.rbegin(), out.rend());
+        return out;
+    };
+    std::vector<Next> found;
+    std::vector<int> tokens;
+    std::vector<std::u32string> readings;
+    for (const auto &[p, token] : probabilities(n - 1)) {
+        if (p < minFirst || static_cast<int>(found.size()) == count) {
+            break;
+        }
+        if (auto kana = kanaOf(token); !kana.empty()) {
+            found.push_back({"", p});
+            tokens.push_back(token);
+            readings.push_back(std::move(kana));
+        }
+    }
+    for (size_t i = 0; i < found.size(); ++i) {
+        const int seq = static_cast<int>(i) + 1;
+        llama_memory_seq_cp(mem, 0, seq, -1, -1);
+        int token = tokens[i], position = n;
+        bool ended = false; // (not cut short in the middle of a word)
+        while (static_cast<int>(readings[i].size()) < maxChars) {
+            if ((cancelled && cancelled()) || !decodeBatch({token}, {position++}, {seq}, {true})) {
+                break;
+            }
+            const auto next = probabilities(0);
+            ended = next.empty() || next[0].first < minProbability;
+            if (ended) {
+                break;
+            }
+            token = next[0].second;
+            const auto kana = kanaOf(token);
+            ended = kana.empty();
+            if (ended) {
+                break;
+            }
+            readings[i] += kana;
+            found[i].probability *= next[0].first;
+        }
+        if (ended) {
+            found[i].reading = toU8(katakanaToHiragana(readings[i]));
+        }
+    }
+    std::erase_if(found, [](const Next &next) { return next.reading.empty(); });
+    llama_memory_clear(mem, true);
+    return found;
+}
+
 std::string Zenz::predictReading(const std::string &reading, const ZenzCondition &condition,
                                  int maxChars, float minProbability,
                                  const std::function<bool()> &cancelled) {

@@ -592,6 +592,254 @@ void furiganaTests() {
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
 }
 
+void afterCommitTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    Key fix = Key::character('H');
+    fix.ctrl = fix.shift = true;
+    const Key tab = Key::special(S::Tab), enter = Key::special(S::Return);
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        Case(bool next, bool homophones) {
+            config.enablePrediction = false;
+            config.enableRomaji = false;
+            config.predictNext = next;
+            config.checkHomophones = homophones;
+            host.tells = true;
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        // Types, converts, and takes the candidate `down` steps from the first.
+        void commit(const std::string &keys, std::vector<std::string> candidates, int down = 0,
+                    std::vector<std::string> learned = {}) {
+            typeKeys(*session, keys);
+            session->processKey(Key::special(S::Henkan));
+            answer(std::move(candidates), std::move(learned));
+            for (int i = 0; i < down; ++i) session->processKey(Key::special(S::Down));
+            session->processKey(Key::special(S::Return));
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates),
+                                    std::move(learned));
+            session->onResult(result);
+        }
+        bool asked(RequestKind kind) const {
+            return !backend.submitted.empty() && backend.submitted.back().kind == kind;
+        }
+        std::string state() const {
+            return host.committed + "|" + host.view.preeditText() + "|" +
+                   candidateTexts(host.view);
+        }
+    };
+    auto offered = [&](Case &c) {
+        c.commit("osewaninatte", {"お世話になって"});
+        expect("next-asked", c.asked(RequestKind::Next)
+                                 ? c.backend.submitted.back().condition.leftContext : "other",
+               "お世話になって");
+        c.answer({"おります", "いる"}, {"おります", "いる"});
+    };
+    {
+        Case c(true, false);
+        offered(c);
+        expect("next-shown", c.state(), "お世話になって||おります,いる,");
+        expect("next-wants-tab", c.session->wantsKey(tab) ? "y" : "n", "y");
+        expect("next-wants-others",
+               std::string(c.session->wantsKey(enter) ? "y" : "n") +
+                   (c.session->wantsKey(Key::special(S::Right)) ? "y" : "n") +
+                   (c.session->wantsKey(Key::special(S::Escape)) ? "y" : "n"), "nnn");
+        c.session->processKey(tab);
+        expect("next-chosen", c.state(), "お世話になって|おります|おります,いる,");
+        c.session->processKey(tab);
+        expect("next-second", c.state(), "お世話になって|いる|おります,いる,");
+        c.session->processKey(Key::special(S::Escape));
+        expect("next-escape", c.state(), "お世話になって||");
+        expect("next-tab-gone", c.session->wantsKey(tab) ? "y" : "n", "n");
+    }
+    {
+        Case c(true, false);
+        offered(c);
+        c.backend.recorded.clear();
+        c.session->processKey(tab);
+        c.session->processKey(enter);
+        expect("next-commit", c.host.committed, "お世話になっております");
+        expect("next-learned", c.backend.recorded.size() == 1
+                                   ? c.backend.recorded[0].second : "other", "おります");
+        expect("next-again", c.asked(RequestKind::Next) ? "y" : "n", "y");
+        Key back = Key::special(S::BackSpace);
+        back.ctrl = true;
+        c.session->processKey(back);
+        expect("next-undo", c.host.committed, "お世話になって");
+    }
+    {
+        // Any other key after Tab takes the word, and does what it does.
+        Case c(true, false);
+        offered(c);
+        c.session->processKey(tab);
+        const bool taken = c.session->processKey(Key::special(S::Left));
+        expect("next-then-left", (taken ? "taken " : "") + std::to_string(c.host.forwarded.size()),
+               "taken 1");
+    }
+    {
+        Case c(true, false);
+        offered(c);
+        c.session->processKey(tab);
+        typeKeys(*c.session, "a");
+        expect("next-then-letter", c.state(), "お世話になっております|あ|");
+    }
+    {
+        Case c(true, false);
+        offered(c);
+        c.session->selectCandidate(1);
+        expect("next-click", c.host.committed, "お世話になっている");
+    }
+    for (const auto &key : {enter, Key::special(S::Right), Key::special(S::BackSpace)}) {
+        // Every other key is the application's, and takes the offer away.
+        Case c(true, false);
+        offered(c);
+        const bool taken = c.session->processKey(key);
+        expect("next-other-key", (taken ? "taken " : "") + c.state(), "お世話になって||");
+        expect("next-other-key-tab", c.session->wantsKey(tab) ? "y" : "n", "n");
+    }
+    {
+        Case c(true, false);
+        offered(c);
+        expect("next-shift-alone", c.session->keyPassed(Key::special(S::Other)) ? "y" : "n", "n");
+        expect("next-key-passed", c.session->keyPassed(enter) ? c.state() : "kept",
+               "お世話になって||");
+    }
+    {
+        Case c(true, false);
+        offered(c);
+        typeKeys(*c.session, "a");
+        expect("next-letter", c.state(), "お世話になって|あ|");
+    }
+    {
+        // Late: a key was pressed meanwhile.
+        Case c(true, false);
+        c.commit("osewaninatte", {"お世話になって"});
+        c.session->keyPassed(enter);
+        c.answer({"おります"}, {"おります"});
+        expect("next-late", c.state(), "お世話になって||");
+    }
+    {
+        // The caret moved.
+        Case c(true, false);
+        offered(c);
+        expect("next-caret-here", c.session->checkOffer() ? "gone" : "kept", "kept");
+        c.host.committed = "別の";
+        expect("next-caret-tab", c.session->wantsKey(tab) ? "y" : "n", "n");
+        expect("next-caret-moved", c.session->checkOffer() ? c.state() : "kept", "別の||");
+    }
+    {
+        // An old server takes it for a conversion.
+        Case c(true, false);
+        c.commit("osewaninatte", {"お世話になって"});
+        auto old = resultFor(c.backend.submitted.back(), {"お"}, {"お"});
+        old.kind = RequestKind::Conversion;
+        c.session->onResult(old);
+        expect("next-old-server", c.state(), "お世話になって||");
+    }
+    for (const int what : {0, 1, 2, 3}) {
+        Case c(what != 3, false);
+        c.host.isSensitive = what == 0;
+        c.host.noLearning = what == 1;
+        c.host.paused = what == 2;
+        c.commit("osewaninatte", {"お世話になって"});
+        expect("next-not-asked", c.asked(RequestKind::Next) ? "asked" : "no", "no");
+    }
+
+    auto wrong = [&](Case &c, int down = 0, std::vector<std::string> learned = {}) {
+        c.host.committed.clear();
+        c.commit("igai", {"以外", "意外"}, down, std::move(learned));
+        c.commit("tokanntann", {"と簡単"});
+    };
+    {
+        Case c(false, true);
+        wrong(c);
+        expect("review-asked", c.asked(RequestKind::Review)
+                                   ? aster::toU8(c.backend.submitted.back().kana) : "other",
+               "いがいとかんたん\uEE01以外と簡単\uEE010000000" "0");
+        c.backend.forgotten.clear();
+        c.backend.recorded.clear();
+        c.answer({"意外と簡単"});
+        expect("review-told", c.host.view.aux, "もしかして: 意外と簡単（Ctrl+Shift+H で直す）");
+        expect("review-wants", c.session->wantsKey(fix) ? "y" : "n", "y");
+        c.session->processKey(fix);
+        expect("review-fixed", c.host.committed + "|" + c.host.view.aux, "意外と簡単|");
+        expect("review-forgotten", c.backend.forgotten.size() == 1
+                                       ? c.backend.forgotten[0].second : "other", "以外");
+        expect("review-learned", c.backend.recorded.size() == 1
+                                     ? c.backend.recorded[0].first + c.backend.recorded[0].second
+                                     : "other", "いがい意外");
+        expect("review-once", c.session->wantsKey(fix) ? "y" : "n", "n");
+    }
+    {
+        // The text is another by now.
+        Case c(false, true);
+        wrong(c);
+        c.answer({"意外と簡単"});
+        c.host.committed = "別の文";
+        c.session->processKey(fix);
+        expect("review-moved", c.host.committed, "別の文");
+    }
+    {
+        // Another key: it is as it was.
+        Case c(false, true);
+        wrong(c);
+        c.answer({"意外と簡単"});
+        c.session->processKey(enter);
+        expect("review-dismissed", c.host.committed + "|" + c.host.view.aux +
+                                       (c.session->wantsKey(fix) ? "y" : "n"), "以外と簡単|n");
+    }
+    for (const bool learned : {false, true}) {
+        // What the user chose, or chose before, is to stay.
+        Case c(false, true);
+        wrong(c, learned ? 0 : 1, learned ? std::vector<std::string>{"以外"}
+                                          : std::vector<std::string>());
+        const std::string kana = aster::toU8(c.backend.submitted.back().kana);
+        expect("review-chosen", kana.substr(kana.size() - 8), "11100000");
+    }
+    {
+        // Another sentence.
+        Case c(false, true);
+        c.commit("igai.", {"以外。"});
+        c.commit("tokanntann", {"と簡単"});
+        expect("review-sentence", c.asked(RequestKind::Review) ? "asked" : "no", "no");
+    }
+    {
+        // Nothing of a password is kept.
+        Case c(false, true);
+        c.host.isSensitive = true;
+        c.commit("igai", {"以外"});
+        c.host.isSensitive = false;
+        c.commit("tokanntann", {"と簡単"});
+        expect("review-password", c.asked(RequestKind::Review) ? "asked" : "no", "no");
+    }
+    {
+        // Both: the words first.
+        Case c(true, true);
+        wrong(c);
+        expect("both-next", c.asked(RequestKind::Next) ? "y" : "n", "y");
+        c.answer({"だった"}, {"だった"});
+        expect("both-review", c.asked(RequestKind::Review) ? "y" : "n", "y");
+        c.answer({"意外と簡単"});
+        expect("both-shown", c.state(), "以外と簡単||だった,");
+        c.session->processKey(fix);
+        expect("both-fixed", c.state(), "意外と簡単||");
+    }
+    {
+        aster::UserHistory history;
+        history.record("おります", "おります", "お世話になって", 1);
+        history.record("いる", "居る", "って", 2);
+        const auto next = history.next("いつもお世話になって", 3);
+        expect("next-history", next.size() == 1 ? next[0].text : "other", "おります");
+        expect("next-history-other", history.next("取って", 3).empty() ? "none" : "some", "none");
+    }
+}
+
 void sessionTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -1422,6 +1670,15 @@ void modelTests() {
     const auto found = zenz.convert("しゅくだいをわすれた", {}, 3);
     expect("model-convert", found.empty() ? "" : found.front().text, "宿題を忘れた");
     const auto scores = zenz.score("しゅくだいをわすれた", {}, {"宿題を忘れた", "宿代を忘れた"});
+    aster::ConversionRequest next;
+    next.condition.leftContext = "いつもお世話になって";
+    next.numCandidates = 3;
+    const auto words = aster::ConversionWorker::next(zenz, next, {}, {});
+    expect("model-next", words.empty() ? "" : words[0].first + "/" + words[0].second,
+           "おります/おります");
+    next.condition.leftContext = "三角形の";
+    expect("model-next-unsure",
+           std::to_string(aster::ConversionWorker::next(zenz, next, {}, {}).size()), "0");
     expect("model-score", scores[0] > -0.5f && scores[0] > scores[1] + 2.0f ? "ok" : "ng", "ok");
 }
 
@@ -5303,6 +5560,7 @@ int main() {
     translationTests();
     romajiCandidateTests();
     furiganaTests();
+    afterCommitTests();
     kanjiPartsTests();
     alnumTests();
     bracketTests();

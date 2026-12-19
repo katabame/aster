@@ -31,7 +31,8 @@ class TextService final : public ITfTextInputProcessorEx,
                           public ITfKeyEventSink,
                           public ITfCompositionSink,
                           public ITfDisplayAttributeProvider,
-                          public ITfCompartmentEventSink {
+                          public ITfCompartmentEventSink,
+                          public ITfTextEditSink {
 public:
     TextService();
 
@@ -74,6 +75,9 @@ public:
     // ITfCompartmentEventSink
     STDMETHODIMP OnChange(REFGUID guid) override;
 
+    // ITfTextEditSink (only while something is offered after a commit)
+    STDMETHODIMP OnEndEdit(ITfContext *context, TfEditCookie ec, ITfEditRecord *record) override;
+
 private:
     class Host;
     struct Op {
@@ -110,6 +114,8 @@ private:
     void onResult(ConversionResult &result);
     void onCandidateClicked(int index);
     void hideNotice();
+    // Watches the caret in the document, or stops to.
+    void watchCaret(ITfContext *context);
 
     // Applies the queued commits and composition updates in an edit session.
     void requestEdit();
@@ -136,6 +142,8 @@ private:
     TfClientId clientId_ = TF_CLIENTID_NULL;
     DWORD threadMgrCookie_ = TF_INVALID_COOKIE;
     DWORD compartmentCookie_ = TF_INVALID_COOKIE;
+    ComPtr<ITfContext> watchedContext_;
+    DWORD editCookie_ = TF_INVALID_COOKIE;
     bool keySinkAdvised_ = false;
     TfGuidAtom inputAtom_ = TF_INVALID_GUIDATOM;
     TfGuidAtom convertedAtom_ = TF_INVALID_GUIDATOM;

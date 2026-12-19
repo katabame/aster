@@ -217,6 +217,39 @@ std::vector<UserHistory::Found> UserHistory::find(const std::string &reading,
     return fitting;
 }
 
+std::vector<UserHistory::Entry> UserHistory::next(const std::string &leftContext,
+                                                  size_t limit) const {
+    // (って or では alone says nothing; a short sentence so far does.)
+    constexpr size_t kTelling = 4, kShort = 3;
+    const std::u32string context = toU32(contextOf(leftContext));
+    std::vector<std::pair<size_t, const Entry *>> found;
+    for (const auto &entry : entries_) {
+        size_t best = 0;
+        for (const auto &known : entry.contexts) {
+            const std::u32string other = toU32(known);
+            const size_t common = commonEnd(other, context);
+            if (common >= kTelling ||
+                (common >= kShort && common == other.size() && common == context.size())) {
+                best = std::max(best, common);
+            }
+        }
+        if (best > 0 && toU32(entry.reading).size() >= 2) {
+            found.emplace_back(best, &entry);
+        }
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto &a, const auto &b) { return a.first > b.first; });
+    std::vector<Entry> out;
+    for (const auto &[match, entry] : found) {
+        if (out.size() < limit && std::none_of(out.begin(), out.end(), [&](const Entry &other) {
+                return other.text == entry->text;
+            })) {
+            out.push_back(*entry);
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> UserHistory::predict(const std::string &prefix, size_t limit,
                                               const std::string &leftContext) const {
     std::vector<std::string> out;

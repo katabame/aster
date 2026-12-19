@@ -104,6 +104,8 @@ constexpr Field kFields[] = {
     {kMore, Kind::Check, "EnableRomaji", L"ローマ字を候補に出す（とうきょう → Tokyo）", "true"},
     {kMore, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
     {kMore, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
+    {kMore, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},
+    {kMore, Kind::Check, "CheckHomophones", L"同音の誤変換らしい語を、確定した後に知らせる", "false"},
     {kMore, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
     {kMore, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
     {kMore, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
@@ -189,6 +191,7 @@ const wchar_t *keyLabel(KeyAction action) {
     case KeyAction::Reconvert: return L"選択した文字列を再変換";
     case KeyAction::AddWord: return L"ユーザー辞書に登録";
     case KeyAction::Block: return L"選んでいる候補を今後出さない";
+    case KeyAction::FixCommit: return L"誤変換の指摘のとおりに直す";
     case KeyAction::Furigana: return L"選んでいる候補にふりがなを付ける";
     }
     return L"";

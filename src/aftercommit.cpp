@@ -1,0 +1,370 @@
+// The part of the session for when text was just committed and nothing is typed
+// yet: what may come next (設定 PredictNext), and a word in the wrong kanji
+// among what was committed (設定 CheckHomophones).
+
+#include "session.h"
+
+#include "segments.h"
+#include "utf8.h"
+
+#include <algorithm>
+
+namespace aster {
+
+namespace {
+
+constexpr size_t kPieces = 3;        // commits looked at together
+constexpr size_t kMaxReviewed = 40;  // kana of them
+constexpr size_t kNextWords = 3;
+
+bool endsWith(const std::string &text, const std::string &end) {
+    return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
+// Whether a sentence ends there.
+bool endsSentence(const std::string &text) {
+    const std::u32string chars = toU32(text);
+    return !chars.empty() && std::u32string_view(U"。．！？!?\n").find(chars.back()) !=
+                                 std::u32string_view::npos;
+}
+
+bool isPlainTab(const Key &key) {
+    return key.sym == Key::Sym::Tab && !key.shift && !key.ctrl && !key.alt;
+}
+
+// A key as it is called in a message: Ctrl+Shift+H.
+std::string nameOf(const KeyBinding &key) {
+    std::string out = std::string(key.ctrl ? "Ctrl+" : "") + (key.alt ? "Alt+" : "") +
+                      (key.shift ? "Shift+" : "");
+    if (key.sym != Key::Sym::Char) {
+        return {}; // (no name for it here)
+    }
+    const char c = key.ch >= 'a' && key.ch <= 'z' ? static_cast<char>(key.ch - 'a' + 'A') : key.ch;
+    return out + c;
+}
+
+} // namespace
+
+// Called before the text goes into the application.
+void Session::noteCommit(const std::string &shown) {
+    if (!config_.predictNext && !config_.checkHomophones) {
+        return;
+    }
+    if (host_.sensitive()) {
+        pieces_.clear();
+        afterCommit_ = false;
+        return;
+    }
+    // (The application tells what was committed only after a while: two
+    // commits by one key follow each other.)
+    beforeCommit_ = afterCommit_ ? beforeCommit_ + shownCommit_ : leftContext();
+    shownCommit_ = shown;
+    afterCommit_ = true;
+}
+
+// Nothing is composed (any more).
+void Session::startAfterCommit() {
+    if (!afterCommit_ || !composer_.empty() || mode_ != Mode::Input || pendingId_ != 0) {
+        return;
+    }
+    afterCommit_ = false;
+    keepPiece();
+    if (!config_.useContext || host_.sensitive() || host_.learningDisabled() ||
+        host_.learningPaused()) {
+        return;
+    }
+    if (config_.predictNext) {
+        ConversionRequest request;
+        request.id = newRequestId();
+        request.kind = RequestKind::Next;
+        request.kana = std::u32string(1, kSegmentsSeparator); // (there is no reading)
+        request.length = request.kana.size();
+        request.numCandidates = static_cast<int>(kNextWords);
+        request.condition = condition();
+        request.condition.leftContext = beforeCommit_ + shownCommit_;
+        request.useHistory = canLearn();
+        nextId_ = request.id;
+        submit(std::move(request));
+    } else {
+        requestReview();
+    }
+}
+
+// Keeps what was just committed, to look at it again with what follows.
+void Session::keepPiece() {
+    if (!config_.checkHomophones) {
+        return;
+    }
+    if (!pieces_.empty() &&
+        (endsSentence(pieces_.back().shown) || !endsWith(beforeCommit_, pieces_.back().shown))) {
+        pieces_.clear(); // another sentence, or place
+    }
+    if (!undo_ || undo_->shown != shownCommit_ || undo_->pieces || undo_->computed ||
+        undo_->predicted || !undo_->templates.empty()) {
+        pieces_.clear();
+        return;
+    }
+    Piece piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, false, undo_->learned};
+    if (undo_->converting) {
+        // What the user chose, now or before, is what is meant.
+        const Converting &state = undo_->state;
+        piece.chosen = state.selected != 0 ||
+                       std::find(state.learned.begin(), state.learned.end(), piece.text) !=
+                           state.learned.end() ||
+                       std::any_of(state.segments.begin(), state.segments.end(),
+                                   [](const Segment &segment) { return segment.chosen; });
+    }
+    pieces_.push_back(std::move(piece));
+    if (pieces_.size() > kPieces) {
+        pieces_.erase(pieces_.begin());
+    }
+}
+
+void Session::requestReview() {
+    if (!config_.checkHomophones || pieces_.size() < 2 ||
+        std::all_of(pieces_.begin(), pieces_.end(), [](const Piece &p) { return p.chosen; })) {
+        return;
+    }
+    std::u32string reading, kept;
+    std::string text;
+    for (const auto &piece : pieces_) {
+        reading += piece.reading;
+        text += piece.text;
+        kept += std::u32string(piece.reading.size(), piece.chosen ? U'1' : U'0');
+    }
+    if (reading.size() > kMaxReviewed) {
+        return;
+    }
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Review;
+    request.kana = reading + kSegmentsSeparator + toU32(text) + kSegmentsSeparator + kept;
+    request.length = request.kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.condition.leftContext = pieces_.front().before;
+    request.condition.rightContext.clear();
+    request.useHistory = false;
+    reviewId_ = request.id;
+    submit(std::move(request));
+}
+
+void Session::onNext(const ConversionResult &result) {
+    nextId_ = 0;
+    if (result.kind == RequestKind::Next && result.candidates.size() == result.learned.size()) {
+        for (size_t i = 0; i < result.candidates.size() && next_.size() < kNextWords; ++i) {
+            std::vector<std::string> text = {result.candidates[i]};
+            removeBlocked(text, result.learned[i], false);
+            if (!text.empty() && !text[0].empty() && !result.learned[i].empty()) {
+                next_.push_back({result.learned[i], text[0]});
+            }
+        }
+    }
+    if (!next_.empty()) {
+        updateUI();
+    }
+    requestReview();
+}
+
+void Session::onReview(const ConversionResult &result) {
+    reviewId_ = 0;
+    if (result.kind != RequestKind::Review || result.candidates.empty() || pieces_.empty()) {
+        return;
+    }
+    std::u32string reading;
+    std::string text, now;
+    for (const auto &piece : pieces_) {
+        reading += piece.reading;
+        text += piece.text;
+        now += piece.shown;
+    }
+    // It is written as it was (，．, spaces ...), or left alone.
+    const std::string plain = shown(text, reading);
+    if (plain.empty() || !endsWith(now, plain) || result.candidates[0] == text) {
+        return;
+    }
+    fix_ = Fix{now, now.substr(0, now.size() - plain.size()) + shown(result.candidates[0], reading),
+               result.candidates[0]};
+    updateUI();
+}
+
+// Takes away what is offered. False: there was nothing to be seen.
+bool Session::dismissAfterCommit() {
+    const bool seen = !next_.empty() || fix_;
+    nextId_ = reviewId_ = 0;
+    next_.clear();
+    nextSelected_ = -1;
+    fix_.reset();
+    return seen;
+}
+
+// Whether the caret is still after what was committed, as far as one can tell.
+bool Session::stillAfterCommit() {
+    auto before = host_.textBeforeCaret(toU32(shownCommit_).size());
+    if (!before) {
+        return true;
+    }
+    std::string told = std::move(*before), text = shownCommit_;
+    for (std::string *s : {&told, &text}) { // (RichEdit may show ⏎ for a line break)
+        for (size_t at = 0; (at = s->find('\n', at)) != std::string::npos;) {
+            s->replace(at, 1, "⏎");
+        }
+    }
+    return told == text;
+}
+
+bool Session::wantsAfterCommit(const Key &key) const {
+    if (!next_.empty() && isPlainTab(key)) {
+        // (Asking the application what is in it changes nothing here.)
+        return const_cast<Session *>(this)->stillAfterCommit();
+    }
+    return fix_ && config_.keymap.lookup(key, KeyState::Idle) == KeyAction::FixCommit;
+}
+
+bool Session::keyPassed(const Key &key) {
+    if (key.sym == Key::Sym::Other || composing() || !dismissAfterCommit()) {
+        return false;
+    }
+    updateUI();
+    return true;
+}
+
+bool Session::dismissOffer() {
+    if (!offering()) {
+        return false;
+    }
+    dismissAfterCommit();
+    updateUI();
+    return true;
+}
+
+bool Session::checkOffer() { return offering() && !stillAfterCommit() && dismissOffer(); }
+
+// The first of the words that may come next is chosen.
+void Session::selectNext(int index) {
+    fix_.reset();
+    nextSelected_ = index;
+    composer_.clear();
+    typed_.clear();
+    composer_.insertLiteral(toU32(next_[static_cast<size_t>(index)].reading));
+    updateUI();
+}
+
+void Session::commitNext(int index) {
+    const Learned word = next_[static_cast<size_t>(index)];
+    composer_.clear();
+    composer_.insertLiteral(toU32(word.reading));
+    if (canLearn()) {
+        backend_.record(word.reading, word.text);
+    }
+    const std::string display = afterCaret(shown(word.text, composer_.kana()));
+    auto undo = undoFor(word.text, display);
+    if (undo) {
+        undo->pieces = true; // (converted, when it is taken back)
+    }
+    clear();
+    commitText(display, true);
+    undo_ = std::move(undo);
+    updateUI();
+}
+
+bool Session::handleNextSelectKey(const Key &key) {
+    if (key.sym == Key::Sym::Other) {
+        return true;
+    }
+    const int total = static_cast<int>(next_.size());
+    if (key.sym == Key::Sym::Char && !key.ctrl && !key.alt && key.ch >= '1' && key.ch < '1' + total) {
+        commitNext(key.ch - '1');
+        return true;
+    }
+    using A = KeyAction;
+    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(A::Convert)) {
+    case A::NextCandidate: selectNext((nextSelected_ + 1) % total); return true;
+    case A::PrevCandidate: selectNext((nextSelected_ + total - 1) % total); return true;
+    case A::Commit: commitNext(nextSelected_); return true;
+    case A::Cancel:
+    case A::Backspace:
+        clear();
+        updateUI();
+        return true;
+    case A::Forget:
+    case A::Block:
+    case A::Furigana: return true;
+    default: break;
+    }
+    // Anything else takes the word and then does what it does.
+    commitNext(nextSelected_);
+    if (!dispatchKey(key)) {
+        host_.forwardKey(key); // (it was taken from the application already)
+    }
+    return true;
+}
+
+// Puts the other kanji in the place of what was committed.
+bool Session::fixCommit() {
+    if (!fix_) {
+        return false;
+    }
+    const Fix fix = std::move(*fix_);
+    const auto before = host_.textBeforeCaret(toU32(fix.shown).size());
+    if (!before || *before != fix.shown) {
+        return false;
+    }
+    host_.deleteBeforeCaret(fix.shown);
+    history_.erase(history_.size() - std::min(history_.size(), toU32(fix.shown).size()));
+    host_.commit(fix.instead);
+    history_ += toU32(fix.instead);
+    // What was learned of the piece that changed was the wrong word (one alone:
+    // else it is not known which is which).
+    size_t first = 0, last = pieces_.size(), begin = 0, end = fix.text.size();
+    while (first < last && fix.text.compare(begin, pieces_[first].text.size(),
+                                            pieces_[first].text) == 0) {
+        begin += pieces_[first++].text.size();
+    }
+    while (last > first && end - begin >= pieces_[last - 1].text.size() &&
+           fix.text.compare(end - pieces_[last - 1].text.size(), pieces_[last - 1].text.size(),
+                            pieces_[last - 1].text) == 0) {
+        end -= pieces_[--last].text.size();
+    }
+    for (size_t i = first; i < last; ++i) {
+        for (const auto &item : pieces_[i].learned) {
+            backend_.forget(item.reading, item.text);
+        }
+    }
+    if (last == first + 1 && end > begin && canLearn()) {
+        backend_.record(toU8(pieces_[first].reading), fix.text.substr(begin, end - begin));
+    }
+    pieces_.clear();
+    undo_.reset();
+    dismissAfterCommit();
+    updateUI();
+    return true;
+}
+
+// Shows it, where nothing is composed.
+void Session::viewAfterCommit(SessionView &view) const {
+    if (!next_.empty()) {
+        view.pageSize = static_cast<int>(kNextWords);
+        for (const auto &word : next_) {
+            view.candidates.push_back({shown(word.text, toU32(word.reading)), ""});
+        }
+        if (nextSelected_ >= 0) {
+            view.conversion = true;
+            view.selected = nextSelected_;
+            view.preedit.push_back({view.candidates[static_cast<size_t>(nextSelected_)].text, true});
+            view.cursor = view.preeditText().size();
+            view.aux = "続き  [" + std::to_string(nextSelected_ + 1) + "/" +
+                       std::to_string(next_.size()) + "]";
+            return;
+        }
+        view.aux = "Tab で続きを選択";
+    }
+    if (fix_) {
+        const auto &keys = config_.keymap.keys(KeyAction::FixCommit);
+        const std::string key = keys.empty() ? std::string() : nameOf(keys.front());
+        view.aux = "もしかして: " + fix_->instead + (key.empty() ? "" : "（" + key + " で直す）") +
+                   (view.aux.empty() ? "" : "  ") + view.aux;
+    }
+}
+
+} // namespace aster

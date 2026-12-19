@@ -109,6 +109,7 @@ add_library(aster-input STATIC
   src/composer.cpp
   src/history.cpp
   src/session.cpp
+  src/aftercommit.cpp
   src/dictionary.cpp
   src/protocol.cpp
   src/wordlist.cpp
@@ -137,6 +138,7 @@ add_library(aster-input STATIC
   src/segments.cpp
   src/hepburn.cpp
   src/furigana.cpp
+  src/homophones.cpp
   src/sync.cpp
 )
 target_include_directories(aster-input PUBLIC src)

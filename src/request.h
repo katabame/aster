@@ -30,6 +30,12 @@ enum class RequestKind {
     Segments,   // `kana` has a reading, U+EE01 and what it was converted to:
                 // `candidates` are its segments and `learned` their readings
                 // (servers before 0.15.0 answer as above)
+    Next,       // nothing is typed (`kana` is only U+EE01): `candidates` are
+                // what may come after the left context, `learned` their readings
+    Review,     // `kana` has a reading, U+EE01, what was committed for it, U+EE01
+                // and for each kana 1 if it is to stay as it is: the only
+                // candidate is that with a word in other kanji (none: it is
+                // right; servers before 0.17.0 answer both as above)
 };
 
 struct ConversionRequest {

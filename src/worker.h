@@ -95,6 +95,13 @@ public:
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {},
                                             const ConversionData &data = {});
+    // What may come next after the left context, with the readings.
+    static std::vector<std::pair<std::string, std::string>>
+    next(Zenz &zenz, const ConversionRequest &request, const std::function<bool()> &cancelled,
+         const ConversionData &data);
+    // What was committed with a word in other kanji (see RequestKind::Review).
+    static std::string review(Zenz &zenz, const ConversionRequest &request,
+                              const std::function<bool()> &cancelled, const ConversionData &data);
     // Writes the candidates for `reading` as the user prefers.
     static void applyNotation(std::vector<std::string> &candidates, std::u32string_view reading,
                               const ConversionData &data);

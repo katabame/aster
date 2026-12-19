@@ -113,6 +113,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Block, "Block", "Control+Shift+Delete", "Never show the candidate again", false,
          true),
     info(A::Furigana, "Furigana", "Control+Shift+f", "Add the readings of the kanji", false, true),
+    info(A::FixCommit, "FixCommit", "Control+Shift+h",
+         "Correct the kanji just committed, when others are offered", false, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -127,7 +129,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::Furigana) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::FixCommit) + 1 == kKeyActionCount);
     return kActions;
 }
 

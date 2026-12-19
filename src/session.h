@@ -44,6 +44,8 @@ struct SessionConfig {
     bool enableDateTime = true;          // きょう → 2026/12/16
     bool enableCalculator = true;        // 12*3= → 36, 1234 → 1,234
     bool enablePostalCode = true;        // 1000001 → 東京都千代田区千代田
+    bool predictNext = false;            // what may come next, after a commit
+    bool checkHomophones = false;        // 以外と簡単 → もしかして: 意外と簡単
     bool enableRomaji = true;            // とうきょう → Tokyo
     bool enableTranslations = true;      // りんご → apple
     bool enableKanjiParts = true;        // さんずいあお → 清
@@ -229,7 +231,19 @@ public:
         undo_.reset();
         added_.reset();
         thumbs_.clear();
+        afterCommit_ = false;
+        pieces_.clear();
+        dismissAfterCommit();
     }
+    // A key that wantsKey did not want went to the application: what is offered
+    // after a commit goes. True when there is something to redraw.
+    bool keyPassed(const Key &key);
+    // Whether something is offered after a commit (nothing is composed).
+    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_); }
+    // Takes it away, e.g. because the caret moved. True: there was something.
+    bool dismissOffer();
+    // The same, if the application tells that the caret is elsewhere by now.
+    bool checkOffer();
     // Delivers a backend result. Returns true if it was for this session.
     bool onResult(ConversionResult &result);
 
@@ -396,6 +410,24 @@ private:
         bool computed = false;   // it is, or has, a date or a result
         Converting state;
     };
+    static uint64_t newRequestId();
+
+    // After a commit (aftercommit.cpp).
+    void noteCommit(const std::string &shown);
+    void startAfterCommit();
+    void keepPiece();
+    void requestReview();
+    void onNext(const ConversionResult &result);
+    void onReview(const ConversionResult &result);
+    bool dismissAfterCommit();
+    bool stillAfterCommit();
+    bool wantsAfterCommit(const Key &key) const;
+    void selectNext(int index);
+    void commitNext(int index);
+    bool handleNextSelectKey(const Key &key);
+    bool fixCommit();
+    void viewAfterCommit(SessionView &view) const;
+
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
     bool undoCommit();
@@ -466,6 +498,28 @@ private:
     std::optional<Undo> undo_;      // the last commit, until another key
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made
+    bool afterCommit_ = false;  // something was committed by this key
+    std::string beforeCommit_;  // what was left of it, and
+    std::string shownCommit_;   // the text
+    uint64_t nextId_ = 0;       // request for what may come next
+    std::vector<Learned> next_; // which is this
+    int nextSelected_ = -1;     // the one chosen, not yet committed
+    struct Piece {
+        std::u32string reading;
+        std::string text;
+        std::string shown;
+        std::string before;  // the text left of it
+        bool chosen = false; // by the user, not only accepted
+        std::vector<Learned> learned;
+    };
+    std::vector<Piece> pieces_; // the last commits of the sentence
+    uint64_t reviewId_ = 0;     // request to look at them again
+    struct Fix {
+        std::string shown;   // what was committed
+        std::string instead; // what to put there
+        std::string text;    // the same, as it is stored
+    };
+    std::optional<Fix> fix_;
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
     // A predicted word being added to the user's dictionary, once its whole
