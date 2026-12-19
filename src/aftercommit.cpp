@@ -361,7 +361,8 @@ void Session::viewAfterCommit(SessionView &view) const {
     }
     if (fix_) {
         const auto &keys = config_.keymap.keys(KeyAction::FixCommit);
-        const std::string key = keys.empty() ? std::string() : nameOf(keys.front());
+        const std::string key =
+            keys.empty() || !host_.canReplace() ? std::string() : nameOf(keys.front());
         view.aux = "もしかして: " + fix_->instead + (key.empty() ? "" : "（" + key + " で直す）") +
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }

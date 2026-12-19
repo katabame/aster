@@ -11,6 +11,7 @@
 
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/iniparser.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx/action.h>
@@ -22,8 +23,10 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -267,9 +270,15 @@ public:
     bool editWord(const std::string &reading, const std::string &stored) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
+    bool canReplace() override { return surrounding() != nullptr; }
     void deleteAround(const std::string &left, const std::string &right) override;
     std::string selectedText() override;
     void deleteSelection() override;
+    // The application (or the user in it) may have changed the text.
+    void forgetExpected() { told_.reset(); }
+    void told();
+    // Does what waits for the application to tell what is in it.
+    void goOn();
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::optional<size_t> englishRank(const std::string &word) override;
@@ -284,11 +293,45 @@ public:
                                                                       size_t limit) override;
 
 private:
-    const fcitx::SurroundingText *surrounding() const; // null: not known
+    struct Around {
+        std::string text;
+        unsigned int cursor = 0, anchor = 0;
+        bool operator==(const Around &) const = default;
+    };
+    static Around aroundOf(const fcitx::SurroundingText &text) {
+        return {text.text(), text.cursor(), text.anchor()};
+    }
+
+    const fcitx::SurroundingText *surrounding(); // null: not known
     void deleteSurrounding(int offset, unsigned int size);
+    // `insert` puts the text at the caret, which goes between the two.
+    void insertInto(const std::string &left, const std::string &right,
+                    const std::function<void()> &insert);
+    void expect(const Around &before, Around after);
+    bool onWayland() const;
+    bool waiting() const { return !waiting_.empty(); }
+    void waitFor(uint64_t microseconds);
+    void showPreedit(const std::string &text);
+    static std::u32string leftOf(const Around &around);
+    static bool sameEnd(const std::u32string &a, const std::u32string &b);
+    void askToTell(const std::string &text);
 
     AsterEngine *engine_;
     fcitx::InputContext *ic_;
+    // What the application told before text was committed or deleted, and what
+    // it will tell (told_ is empty: it did).
+    std::optional<Around> told_;
+    Around expected_;
+    // A deletion and what follows it, until the application told; and what is
+    // around the caret after them.
+    std::vector<std::function<void()>> waiting_;
+    fcitx::SurroundingText held_;
+    enum class Wait { No, ToAsk, Asked, Told, Inserted };
+    Wait wait_ = Wait::No;
+    bool settled_ = false; // deletes now
+    std::string probe_;    // the character put there to make it tell
+    int extra_ = 0;        // and to delete, where that is not done anyway
+    std::unique_ptr<fcitx::EventSourceTime> waitTimer_;
 };
 
 struct AsterState : public fcitx::InputContextProperty {
@@ -331,6 +374,7 @@ public:
     bool learningDisabled(const std::string &program) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
     std::optional<std::string> profileOf(const std::string &program) const;
+    fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
 
 private:

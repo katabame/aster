@@ -144,30 +144,169 @@ fcitx::KeySym keypadSym(fcitx::KeySym sym) {
 
 // FcitxHost ----------------------------------------------------------------
 
+// For deleting in Chrome, in microseconds.
+constexpr uint64_t kSettleTime = 20000; // nothing more is told by then
+constexpr uint64_t kMaxWait = 200000;
+
 // (Some applications get the code rather than the symbol.)
 static const fcitx::Key kLeftKey(FcitxKey_Left, fcitx::KeyStates(), 113);
 static const fcitx::Key kRightKey(FcitxKey_Right, fcitx::KeyStates(), 114);
 
-void FcitxHost::commit(const std::string &text) { ic_->commitString(text); }
+void FcitxHost::commit(const std::string &text) {
+    insertInto(text, "", [this, text] { ic_->commitString(text); });
+}
 
-void FcitxHost::commitAround(const std::string &left, const std::string &right) {
-    if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
-        ic_->commitStringWithCursor(left + right, toU32(left).size());
+void FcitxHost::insertInto(const std::string &left, const std::string &right,
+                           const std::function<void()> &insert) {
+    const auto *around = surrounding();
+    if (!around) {
+        insert();
         return;
     }
-    ic_->commitString(left + right);
-    for (size_t i = 0; i < toU32(right).size(); ++i) {
-        ic_->forwardKey(kLeftKey, false);
-        ic_->forwardKey(kLeftKey, true);
+    const Around before = aroundOf(*around);
+    std::u32string text = toU32(before.text);
+    const size_t begin = std::min<size_t>(std::min(before.cursor, before.anchor), text.size());
+    const size_t end = std::min<size_t>(std::max(before.cursor, before.anchor), text.size());
+    text.replace(begin, end - begin, toU32(left + right));
+    const auto caret = static_cast<unsigned int>(begin + toU32(left).size());
+    Around after{toU8(text), caret, caret};
+    if (waiting()) {
+        held_.setText(after.text, after.cursor, after.anchor);
+        waiting_.push_back([this, left, right, insert] { insertInto(left, right, insert); });
+        askToTell(left + right);
+        return;
+    }
+    insert();
+    expect(before, std::move(after));
+}
+
+// Chrome (159) tells what there is when the caret moves, and a commit alone
+// does not move it: it stays where it was behind the composition. It deletes
+// nothing while something is composed, and by what it told last, where it takes
+// what was composed then to be there still. So a character is composed
+// (Wait::Asked: it tells), and committed (Wait::Inserted: that moves no caret
+// either), to be deleted along with the rest. What was asked for after the
+// deletion waits with it.
+void FcitxHost::askToTell(const std::string &text) {
+    if (wait_ != Wait::ToAsk || text.empty()) {
+        return;
+    }
+    wait_ = Wait::Asked;
+    probe_ = toU8(toU32(text).substr(0, 1));
+    showPreedit(probe_);
+}
+
+void FcitxHost::showPreedit(const std::string &text) {
+    fcitx::Text preedit(text, fcitx::TextFormatFlag::Underline);
+    preedit.setCursor(static_cast<int>(text.size()));
+    ic_->inputPanel().setClientPreedit(preedit);
+    ic_->updatePreedit();
+}
+
+void FcitxHost::waitFor(uint64_t microseconds) {
+    waitTimer_ = engine_->instance()->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
+        [this](fcitx::EventSourceTime *, uint64_t) {
+            if (wait_ == Wait::Told) {
+                wait_ = Wait::Inserted;
+                showPreedit("");
+                ic_->commitString(probe_);
+                waitFor(kSettleTime);
+            } else {
+                goOn();
+            }
+            return true;
+        });
+}
+
+void FcitxHost::goOn() {
+    const auto steps = std::exchange(waiting_, {});
+    if (steps.empty()) {
+        return;
+    }
+    if (wait_ == Wait::Asked || wait_ == Wait::Told) {
+        showPreedit("");
+    }
+    // An application that told of the character deletes as much as it is asked.
+    const std::u32string left = leftOf(aroundOf(ic_->surroundingText()));
+    const std::u32string probe = toU32(probe_), want = leftOf(expected_);
+    const bool counts = wait_ == Wait::Inserted && sameEnd(left, want + probe);
+    wait_ = Wait::No;
+    told_.reset();
+    extra_ = counts ? static_cast<int>(probe.size()) : 0;
+    settled_ = true;
+    for (const auto &step : steps) {
+        step();
+    }
+    settled_ = false;
+}
+
+// The application told what is around the caret (or Fcitx repeated it).
+void FcitxHost::told() {
+    if (told_ && !waiting() && !(aroundOf(ic_->surroundingText()) == *told_)) {
+        told_.reset(); // it tells by itself, as most do
+        return;
+    }
+    if ((wait_ == Wait::Asked || wait_ == Wait::Told) && told_) {
+        const Around now = aroundOf(ic_->surroundingText());
+        if (!(now == *told_) && now.cursor == now.anchor &&
+            sameEnd(leftOf(now), leftOf(expected_))) {
+            wait_ = Wait::Told;
+            waitFor(kSettleTime);
+        }
     }
 }
 
+std::u32string FcitxHost::leftOf(const Around &around) {
+    const auto text = toU32(around.text);
+    return text.substr(0, std::min<size_t>(around.cursor, text.size()));
+}
+
+// (An application tells a part of a long text.)
+bool FcitxHost::sameEnd(const std::u32string &a, const std::u32string &b) {
+    const size_t length = std::min({a.size(), b.size(), kContextLength});
+    return length != 0 && a.substr(a.size() - length) == b.substr(b.size() - length);
+}
+
+// `before` was changed to `after`. Chrome tells what is around the caret only
+// once the next text is composed, and Fcitx repeats what it told last at every
+// key: until something else is told, it is known from what was done.
+void FcitxHost::expect(const Around &before, Around after) {
+    auto &cached = ic_->surroundingText();
+    if (!cached.isValid() || !(aroundOf(cached) == before)) {
+        told_.reset(); // it told already
+        return;
+    }
+    if (!told_) {
+        told_ = before;
+    }
+    cached.setText(after.text, after.cursor, after.anchor);
+    expected_ = std::move(after);
+}
+
+void FcitxHost::commitAround(const std::string &left, const std::string &right) {
+    insertInto(left, right, [this, left, right] {
+        if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
+            ic_->commitStringWithCursor(left + right, toU32(left).size());
+            return;
+        }
+        ic_->commitString(left + right);
+        for (size_t i = 0; i < toU32(right).size(); ++i) {
+            ic_->forwardKey(kLeftKey, false);
+            ic_->forwardKey(kLeftKey, true);
+        }
+    });
+}
+
 void FcitxHost::moveRight() {
+    goOn();
     ic_->forwardKey(kRightKey, false);
     ic_->forwardKey(kRightKey, true);
 }
 
 void FcitxHost::forwardKey(const Key &key) {
+    goOn();
+    forgetExpected();
     const fcitx::Key fkey(static_cast<fcitx::KeySym>(key.native),
                           fcitx::KeyStates(static_cast<uint32_t>(key.nativeState)));
     ic_->forwardKey(fkey, false);
@@ -175,13 +314,11 @@ void FcitxHost::forwardKey(const Key &key) {
 }
 
 std::optional<std::string> FcitxHost::surroundingText() {
-    if (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText)) {
+    const auto *around = surrounding();
+    if (!around) {
         return std::nullopt;
     }
-    const auto &surrounding = ic_->surroundingText();
-    if (!surrounding.isValid()) {
-        return std::nullopt;
-    }
+    const auto &surrounding = *around;
     const auto text = toU32(surrounding.text());
     // (What is typed takes the place of a selection, so its text is no context.)
     const size_t cursor = std::min<size_t>(std::min(surrounding.cursor(), surrounding.anchor()),
@@ -191,13 +328,11 @@ std::optional<std::string> FcitxHost::surroundingText() {
 }
 
 std::string FcitxHost::textAfterCaret() {
-    if (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText)) {
+    const auto *around = surrounding();
+    if (!around) {
         return {};
     }
-    const auto &surrounding = ic_->surroundingText();
-    if (!surrounding.isValid()) {
-        return {};
-    }
+    const auto &surrounding = *around;
     const auto text = toU32(surrounding.text());
     const size_t end = std::min<size_t>(std::max(surrounding.cursor(), surrounding.anchor()),
                                         text.size());
@@ -208,22 +343,53 @@ bool FcitxHost::sensitive() const {
     return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
 }
 
-const fcitx::SurroundingText *FcitxHost::surrounding() const {
+bool FcitxHost::onWayland() const { return ic_->frontendName().substr(0, 7) == "wayland"; }
+
+const fcitx::SurroundingText *FcitxHost::surrounding() {
+    auto &cached = ic_->surroundingText();
     if (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText) ||
-        !ic_->surroundingText().isValid()) {
+        !cached.isValid()) {
+        told_.reset();
         return nullptr;
     }
-    return &ic_->surroundingText();
+    if (waiting()) {
+        return &held_;
+    }
+    if (told_) {
+        const Around now = aroundOf(cached);
+        if (now == *told_) {
+            cached.setText(expected_.text, expected_.cursor, expected_.anchor);
+        } else if (!(now == expected_)) {
+            told_.reset();
+        }
+    }
+    return &cached;
 }
 
 void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
-    auto &cached = ic_->surroundingText();
-    const std::string before = cached.text();
-    ic_->deleteSurroundingText(offset, size);
-    if (cached.isValid() && cached.text() == before) {
-        // The application tells what is left only later.
-        cached.deleteText(offset, size);
+    const auto *around = surrounding();
+    if (!around) {
+        return;
     }
+    if (const int extra = settled_ ? std::exchange(extra_, 0) : 0; extra != 0) {
+        offset -= extra;
+        size += static_cast<unsigned int>(extra);
+    }
+    const Around before = aroundOf(*around);
+    fcitx::SurroundingText left;
+    left.setText(before.text, before.cursor, before.anchor);
+    left.deleteText(offset, size);
+    if (waiting() || (onWayland() && told_ && !settled_)) {
+        if (!waiting()) {
+            wait_ = Wait::ToAsk;
+            waitFor(kMaxWait); // it may not tell at all
+        }
+        held_ = left;
+        waiting_.push_back([this, offset, size] { deleteSurrounding(offset, size); });
+        return;
+    }
+    ic_->deleteSurroundingText(offset, size);
+    expect(before, aroundOf(left));
 }
 
 std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {
@@ -253,6 +419,11 @@ std::string FcitxHost::selectedText() {
 }
 
 void FcitxHost::deleteSelection() {
+    if (onWayland()) {
+        // What is composed takes its place. (The lengths to delete do not
+        // count what is selected: Chrome would delete that much more.)
+        return;
+    }
     if (const auto *around = surrounding()) {
         const unsigned int cursor = around->cursor(), anchor = around->anchor();
         const unsigned int begin = std::min(cursor, anchor);
@@ -374,8 +545,16 @@ std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
 }
 
 void FcitxHost::update(const SessionView &view) {
+    if (waiting()) {
+        waiting_.push_back([this, view] { update(view); });
+        askToTell(view.preeditText());
+        return;
+    }
     auto &panel = ic_->inputPanel();
     panel.reset();
+    if (!view.preedit.empty()) {
+        forgetExpected(); // it tells now
+    }
 
     fcitx::Text preedit;
     for (const auto &segment : view.preedit) {
@@ -456,6 +635,7 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         fcitx::EventType::InputContextSurroundingTextUpdated,
         fcitx::EventWatcherPhase::PostInputMethod, [this](fcitx::Event &event) {
             auto *ic = static_cast<fcitx::InputContextEvent &>(event).inputContext();
+            state(ic)->host.told();
             if (*config_.predictNext || *config_.checkHomophones) {
                 state(ic)->session.checkOffer();
             }
@@ -910,8 +1090,10 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
 void AsterEngine::deactivate(const fcitx::InputMethodEntry &,
                              fcitx::InputContextEvent &event) {
     auto &session = state(event.inputContext())->session;
+    state(event.inputContext())->host.goOn();
     session.reset();
     session.forgetCommit();
+    state(event.inputContext())->host.forgetExpected();
 }
 
 void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
@@ -958,6 +1140,8 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     }
     if (state(keyEvent.inputContext())->session.processKey(key)) {
         keyEvent.filterAndAccept();
+    } else if (!keyEvent.key().isModifier()) {
+        state(keyEvent.inputContext())->host.forgetExpected(); // it may change the text
     }
 }
 

@@ -125,6 +125,8 @@ struct FakeHost : aster::SessionHost {
         if (tellsSigns) std::replace(text.begin(), text.end(), U'\n', U'⏎');
         return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
     }
+    bool replaces = true;
+    bool canReplace() override { return replaces; }
     void deleteBeforeCaret(const std::string &text) override {
         committed.resize(committed.size() - text.size());
     }
@@ -804,6 +806,14 @@ void afterCommitTests() {
         c.backend.recorded.clear();
         c.answer({"意外と簡単"});
         expect("review-told", c.host.view.aux, "もしかして: 意外と簡単（Ctrl+Shift+H で直す）");
+        {
+            // Where it cannot be put right, the key is not told.
+            Case other(false, true);
+            other.host.replaces = false;
+            wrong(other);
+            other.answer({"意外と簡単"});
+            expect("review-told-only", other.host.view.aux, "もしかして: 意外と簡単");
+        }
         expect("review-wants", c.session->wantsKey(fix) ? "y" : "n", "y");
         c.session->processKey(fix);
         expect("review-fixed", c.host.committed + "|" + c.host.view.aux, "意外と簡単|");

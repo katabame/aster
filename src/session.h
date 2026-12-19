@@ -149,6 +149,8 @@ public:
     // the application tells and nothing is selected; and deletes it.
     virtual std::optional<std::string> textBeforeCaret(size_t /*length*/) { return std::nullopt; }
     virtual void deleteBeforeCaret(const std::string & /*text*/) {}
+    // Whether these two work in this field, as far as is known.
+    virtual bool canReplace() { return true; }
     // Deletes `left` and `right`, which are on the two sides of the caret.
     virtual void deleteAround(const std::string & /*left*/, const std::string & /*right*/) {}
     // The text selected in the application (empty: none, or it does not

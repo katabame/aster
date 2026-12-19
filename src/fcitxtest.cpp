@@ -447,7 +447,7 @@ void setup(TestRunner &t) {
         key(f, u, "Return");
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Control+BackSpace"), false))
             << "taken without knowing the text";
-        ic->surroundingText().setText("前あいう", 4, 4);
+        ic->surroundingText().setText("前", 1, 1);
         ic->updateSurroundingText();
         expect("あいう");
         typeString(f, u, "aiu");
@@ -461,6 +461,29 @@ void setup(TestRunner &t) {
         expect("あいうえ");
         typeString(f, u, "e");
         key(f, u, "Return");
+        // Chrome says nothing after a commit until the next text is composed.
+        FCITX_ASSERT(ic->surroundingText().text() == "前あいうえ") << ic->surroundingText().text();
+        FCITX_ASSERT(ic->surroundingText().cursor() == 5);
+        // Fcitx repeats what was told last at every key.
+        ic->surroundingText().setText("前", 1, 1);
+        ic->updateSurroundingText();
+        key(f, u, "Control+BackSpace");
+        FCITX_ASSERT(ic->surroundingText().text() == "前") << ic->surroundingText().text();
+        expect("あいうえ");
+        key(f, u, "Return");
+        // In the place of a selection.
+        ic->surroundingText().setText("前後", 2, 1);
+        ic->updateSurroundingText();
+        expect("い");
+        typeString(f, u, "i");
+        key(f, u, "Return");
+        FCITX_ASSERT(ic->surroundingText().text() == "前い") << ic->surroundingText().text();
+        // A key of the application may have changed it: what it tells counts.
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Left"), false));
+        ic->surroundingText().setText("前後", 2, 1);
+        ic->updateSurroundingText();
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Control+BackSpace"), false));
+        FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
     }));
     // 25. 変換 converts the selected text again.
     t.steps.push_back(step([=, ic = t.ic] {
@@ -574,10 +597,10 @@ void setup(TestRunner &t) {
         // A formula takes its bracket back from an application that tells.
         auto flags = ic->capabilityFlags();
         ic->setCapabilityFlags(flags | CapabilityFlag::SurroundingText);
+        ic->surroundingText().setText("前後", 1, 1);
+        ic->updateSurroundingText();
         expect("()");
         typeString(f, u, "(");
-        ic->surroundingText().setText("前()後", 2, 2);
-        ic->updateSurroundingText();
         typeString(f, u, "1+2)*2=");
         FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
         key(f, u, "space");
