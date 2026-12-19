@@ -256,6 +256,31 @@ jobs:
         continue-on-error: true
         run: ./${{ matrix.build }}/aster-cli.exe --check-update
 
+      # Windows 11 asks for privacy settings at the first sign-in, over the
+      # whole screen: no other window gets the keys while it is there.
+      - name: Close what covers the screen
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          Add-Type -Namespace W -Name U -MemberDefinition @'
+          [DllImport("user32")] public static extern System.IntPtr GetForegroundWindow();
+          [DllImport("user32")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
+          '@
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key DisablePrivacyExperience 1 -Type DWord
+          for ($i = 0; $i -lt 10; ++$i) {
+            $id = [uint32]0
+            [W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(), [ref]$id) | Out-Null
+            $front = Get-Process -Id $id -ErrorAction SilentlyContinue
+            Write-Host "in front: $($front.ProcessName) ($id) '$($front.MainWindowTitle)'"
+            $covers = Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue
+            if (-not $covers) { break }
+            $covers | ForEach-Object { Write-Host "closing $($_.ProcessName)" }
+            $covers | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+          }
+
       # Registers the DLL with TSF and types into a RichEdit through it.
       - name: Test the text service
         shell: pwsh
