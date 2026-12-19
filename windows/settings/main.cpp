@@ -1754,7 +1754,8 @@ private:
 
 // aster-settings --edit-word <reading> <word> (both as toHex makes them): only
 // changes a word that was just added to the dictionary.
-int editWord(const std::string &reading, const std::string &text) {
+int editWord(const std::string &typed, const std::string &text) {
+    const std::string reading = normalizeUserReading(typed); // as it is in the file
     UserWord word{reading, text, "名詞", ""};
     if (reading.empty() || text.empty()) {
         return 2;
@@ -1769,6 +1770,7 @@ int editWord(const std::string &reading, const std::string &text) {
     const UserWord old = word;
     HFONT font = messageFont();
     int result = 1;
+    // (Asked again with what was entered, when it could not be taken.)
     while (WordWindow::ask(nullptr, font, screenDpi(), word, false)) {
         if (word == old || changeWord(nullptr, old, word)) {
             result = 0;

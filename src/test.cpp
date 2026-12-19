@@ -251,8 +251,33 @@ void bracketTests() {
     expect("bracket-over", type("[a$]"), "「あ」||");
     expect("bracket-nested", type("[(a$)]"), "「(あ)」||");
     expect("bracket-alone", type("]"), "||」");
+    expect("bracket-two-keys", type("z["), "『|』|");
+    expect("bracket-two-keys-over", type("z[z]"), "『』||");
     expect("bracket-composing", type("a["), "||あ「");
     expect("bracket-secret", type("[", true), "||「");
+    // With thumb-shift keys: 「 is 4 with the left one, before or after it.
+    for (const bool before : {true, false}) {
+        config.thumbShift = true;
+        FakeBackend backend;
+        Host host;
+        aster::Session session(backend, host, config);
+        Key thumb = Key::special(S::Muhenkan), four = Key::character('4');
+        thumb.code = 94;
+        four.code = 5;
+        thumb.time = before ? 1000 : 1030;
+        four.time = before ? 1030 : 1000;
+        session.processKey(before ? thumb : four);
+        session.processKey(before ? four : thumb);
+        // Another key nearer to the thumb key does not take it back.
+        Key a = Key::character('s');
+        a.code = 31;
+        a.time = before ? 1200 : 1035;
+        session.releaseKey(thumb);
+        session.processKey(a);
+        expect(before ? "bracket-thumb-before" : "bracket-thumb-after",
+               host.committed + "|" + host.after + "|" + host.view.preeditText(), "「|」|し");
+        config.thumbShift = false;
+    }
     config.autoCloseBrackets = false;
     expect("bracket-off", type("["), "||「");
 }
@@ -309,6 +334,40 @@ void alnumTests() {
            "２０２６年のＬｉｎｕｘ|２０２６年のＬｉｎｕｘ");
     expect("alnum-typed-word", convert(W::Full, false, "Mp3", {}), "Mp3|Mp3");
     expect("alnum-typed-digits", convert(W::Full, false, "12", {}), "１２|１２");
+    {
+        // Typed in English, with the input method left on; and a translation.
+        struct Host : FakeHost {
+            std::optional<size_t> englishRank(const std::string &word) override {
+                return word == "hello" ? std::optional<size_t>(100) : std::nullopt;
+            }
+            std::vector<std::pair<std::string, int>>
+            lookupTranslations(const std::string &word) override {
+                if (word != "赤い") return {};
+                return {{"red", 1}};
+            }
+        } host;
+        FakeBackend backend;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.alnumWidth = W::Full;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "hello");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"へっぉ"});
+        session.onResult(result);
+        expect("alnum-english", host.view.preeditText(), "hello");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "akai");
+        session.processKey(Key::special(S::Space));
+        result = resultFor(backend.submitted.back(), {"赤い"});
+        session.onResult(result);
+        std::string found = "-";
+        for (const auto &candidate : host.view.candidates) {
+            if (candidate.comment == "英訳") found = candidate.text;
+        }
+        expect("alnum-translation", found, "red");
+    }
     expect("alnum-space", convert(W::Half, true, "a", {"第３回のLinux入門"}),
            "第 3 回の Linux 入門|第 3 回の Linux 入門");
     expect("alnum-space-before", convert(W::Keep, true, "a", {"日本"}, "Linux"),
@@ -2697,6 +2756,16 @@ static void addWordTests() {
     session.processKey(Key::special(S::Up));
     session.processKey(add);
     expect("editword-other-key", host.edited, "-");
+    Key pause = Key::character('p');
+    pause.ctrl = true;
+    config.keymap.set(aster::KeyAction::PauseLearning, {{Key::Sym::Char, 'p', false, true}});
+    session.processKey(add); // (the second in a row)
+    host.edited = "-";
+    session.processKey(add);
+    session.processKey(pause);
+    session.processKey(pause);
+    session.processKey(add);
+    expect("editword-paused", host.edited, "-");
     host.canEdit = true;
     session.processKey(Key::special(S::Escape));
     session.processKey(Key::special(S::Escape));

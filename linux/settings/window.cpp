@@ -68,6 +68,10 @@ bool writeFile(const std::string &path, const std::string &text) {
             return false;
         }
     }
+    const auto kept = fs::status(target, ec); // (it may be private)
+    if (!ec && fs::exists(kept)) {
+        fs::permissions(tmp, kept.permissions(), ec);
+    }
     return replaceFile(tmp, target);
 }
 

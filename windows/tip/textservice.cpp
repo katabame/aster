@@ -112,7 +112,14 @@ public:
         SendInput(2, inputs, sizeof(INPUT));
     }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
-    std::string textAfterCaret() override { return service_->rightContext_; }
+    std::string textAfterCaret() override {
+        if (!service_->composition_) { // the caret may have moved since
+            service_->readNow([&](TfEditCookie ec, ITfContext *context) {
+                service_->readSurroundings(ec, context);
+            });
+        }
+        return service_->rightContext_;
+    }
     bool sensitive() const override { return service_->sensitive_; }
     std::optional<std::string> profile() const override { return service_->appProfile_; }
     void notify(const std::string &text) override {

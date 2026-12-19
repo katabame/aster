@@ -260,6 +260,9 @@ void Session::retypeLast(char32_t kana) {
         composer_ = beforeThumbTyped_;
         if (kana != 0) {
             composer_.insertKana(kana);
+            if (config_.autoCloseBrackets && beforeThumbTyped_.empty()) {
+                closeBracket();
+            }
             updateUI();
         } else if (thumbTyped_.ch != 0) {
             insertChar(thumbTyped_.ch);
@@ -386,10 +389,12 @@ bool Session::dispatchKey(const Key &key) {
             clearPrediction(); // ask again, with or without what was learned
             clearLive();
         }
+        added_.reset();
         updateUI();
         return true;
     }
     if (action == KeyAction::UndoCommit && undoCommit()) {
+        added_.reset();
         return true;
     }
     if (action == KeyAction::AddWord && added_) { // asked again: to change it
@@ -410,9 +415,11 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::Reconvert && requestReading()) {
         return true;
     }
+    // (『 is typed z[: there may be a letter already.)
+    const bool first = mode_ == Mode::Conversion || composer_.fixedKana().empty();
     const bool handled =
         mode_ == Mode::Conversion ? handleConversionKey(key) : handleInputKey(key);
-    if (config_.autoCloseBrackets && state != KeyState::Input) {
+    if (config_.autoCloseBrackets && first) {
         closeBracket();
     }
     return handled;
@@ -426,22 +433,33 @@ void Session::closeBracket() {
         {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
         {U'(', U')'}}; // (as romaji input types them)
     const std::u32string typed = composer_.kana();
-    if (mode_ != Mode::Input || pendingId_ != 0 || typed.size() != 1 || host_.sensitive()) {
+    // (It is not in the composition any more, to be typed again.)
+    auto leave = [this] {
+        thumbs_.forgetKey();
+        clear();
+        updateUI();
+    };
+    if (mode_ != Mode::Input || pendingId_ != 0 || typed.size() != 1 ||
+        std::none_of(std::begin(kPairs), std::end(kPairs), [&](const auto &pair) {
+            return typed[0] == pair.first || typed[0] == pair.second;
+        })) {
+        return;
+    }
+    const std::u32string after = toU32(host_.textAfterCaret());
+    if (host_.sensitive()) { // (known once the application was read)
         return;
     }
     for (const auto &[open, close] : kPairs) {
         if (typed[0] == open) {
-            clear();
-            updateUI();
+            leave();
             const std::string left = toU8(typed);
             host_.commitAround(left, toU8(std::u32string(1, close)));
             history_ += typed;
             return;
         }
         if (typed[0] == close) {
-            if (toU32(host_.textAfterCaret()).substr(0, 1) == typed) {
-                clear();
-                updateUI();
+            if (after.substr(0, 1) == typed) {
+                leave();
                 host_.moveRight();
                 history_ += typed;
             }
@@ -659,6 +677,7 @@ bool Session::onResult(ConversionResult &result) {
     if (config_.enableTranslations && result.length == result.kana.size() && segments_.empty() &&
         !merged.empty() && !templates_.count(merged[0]) && !computed_.count(merged[0])) {
         for (auto &english : translationsOf(merged[0], toU8(result.kana))) {
+            verbatim_.insert(english); // (also when it was learned)
             add(std::move(english), "英訳", true);
         }
     }
@@ -1666,6 +1685,9 @@ void Session::beginCandidates(const std::u32string &reading, bool whole) {
     }
     noMeaning_.clear();
     verbatim_.clear();
+    if (whole && !englishTyped_.empty()) {
+        verbatim_.insert(englishTyped_); // (as it was typed, not ｈｅｌｌｏ)
+    }
     computed_.clear();
     predicted_ = false;
     selected_ = 0;

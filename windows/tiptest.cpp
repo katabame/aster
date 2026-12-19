@@ -556,6 +556,15 @@ int main() {
         typist.type("i");
         typist.key(VK_RETURN);
         check("settings: after brackets", edit, L"「あ」い", 5000);
+        // The caret was moved since the last key: nothing to go over there.
+        clear(edit);
+        typist.type("[");
+        check("settings: brackets again", edit, L"「」", 5000);
+        SendMessageW(edit, EM_SETSEL, 2, 2);
+        pump(100);
+        typist.type("]");
+        typist.key(VK_RETURN);
+        check("settings: brackets, caret moved", edit, L"「」」", 5000);
 
         // A phrase with a line break.
         refocus("[Aster]\r\n");

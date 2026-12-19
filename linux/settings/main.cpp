@@ -29,7 +29,8 @@ int editWord(const std::string &path) {
         std::cerr << "aster-settings: no word on standard input\n";
         return 2;
     }
-    aster::UserWord word{line.substr(0, tab), line.substr(tab + 1), "名詞", ""};
+    aster::UserWord word{aster::normalizeUserReading(line.substr(0, tab)), // as it is in the file
+                         line.substr(tab + 1), "名詞", ""};
     aster::UserDictionary dictionary;
     dictionary.load(path);
     for (const auto &known : dictionary.words()) {
