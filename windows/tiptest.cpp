@@ -374,18 +374,53 @@ int main() {
     }
     std::cout << "Aster is active\n";
     tellFocus("active", threadMgr, keystrokes, window, edit);
-    if (GetForegroundWindow() != window) {
-        // Windows lets a program come to the front only after some input.
-        INPUT alt[2] = {};
-        alt[0].type = alt[1].type = INPUT_KEYBOARD;
-        alt[0].ki.wVk = alt[1].ki.wVk = VK_MENU;
-        alt[1].ki.dwFlags = KEYEVENTF_KEYUP;
-        SendInput(2, alt, sizeof(INPUT));
+    // Windows lets a program come to the front only after some input; on a
+    // desktop Windows something else (the first sign-in, Search) may be there.
+    for (int attempt = 0; attempt < 4 && GetForegroundWindow() != window; ++attempt) {
+        auto press = [](WORD vk) {
+            INPUT input[2] = {};
+            input[0].type = input[1].type = INPUT_KEYBOARD;
+            input[0].ki.wVk = input[1].ki.wVk = vk;
+            input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(2, input, sizeof(INPUT));
+            pump(300);
+        };
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        const char *how = "Escape";
+        if (attempt == 0) {
+            press(VK_ESCAPE);
+        } else if (attempt == 1) {
+            how = "Alt";
+            press(VK_MENU);
+        } else if (attempt == 2) {
+            how = "a click on its title";
+            RECT frame{};
+            GetWindowRect(window, &frame);
+            SetCursorPos(frame.left + 200, frame.top + 12);
+            INPUT click[2] = {};
+            click[0].type = click[1].type = INPUT_MOUSE;
+            click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(2, click, sizeof(INPUT));
+            pump(300);
+        } else {
+            how = "the input of the one in front";
+            const DWORD other = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+            AttachThreadInput(GetCurrentThreadId(), other, TRUE);
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+            AttachThreadInput(GetCurrentThreadId(), other, FALSE);
+        }
         SetForegroundWindow(window);
         SetFocus(nullptr);
         SetFocus(edit);
         pump(500);
-        tellFocus("brought to the front", threadMgr, keystrokes, window, edit);
+        tellFocus(how, threadMgr, keystrokes, window, edit);
+    }
+    if (GetForegroundWindow() != window) {
+        // (Each of the checks would wait for its time.)
+        std::cerr << "FAIL the window does not come to the front: nothing can be typed\n";
+        return 2;
     }
 
     Typist typist(keystrokes);
