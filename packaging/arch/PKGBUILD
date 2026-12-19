@@ -2,7 +2,7 @@
 # package builds a pinned llama.cpp release and links it statically.
 pkgbase=fcitx5-aster
 pkgname=(fcitx5-aster fcitx5-aster-settings)
-pkgver=0.15.1
+pkgver=0.16.0
 pkgrel=1
 pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
 arch=('x86_64')
