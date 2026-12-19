@@ -34,17 +34,19 @@ fcitx5 -rd                      # Fcitx5 を再起動
 
 ### Windows
 
-Visual Studio 2022 以降、CMake、Python、Inno Setup を用意して Git Bash で実行します。
+Visual Studio 2022 以降（ARM では C++ の ARM64 と ARM64EC のツールと LLVM も）、CMake、Python、Inno Setup を用意して Git Bash で実行します。
 
 ```sh
 bash packaging/windows/build-installer.sh 0.17.1 dist   # ビルド、テスト、インストーラ作成
 ```
 
+ARM 版の Windows で実行すると、ARM 用のインストーラを作ります。IME の DLL は、ARM と x64 のどちらのアプリからも読めるように、両方のコードを入れた形式（ARM64X）にします（`windows/arm64x.cmake`）。
+
 開発中は `cmake -S . -B build -A x64 -DASTER_BUNDLED_LLAMA=ON` でビルドし、管理者権限で `regsvr32 build\Release\aster.dll` を実行して登録します。`aster-tip-test.exe` は登録した IME で RichEdit に実際に入力して確認するテストです。
 
 ## パッケージとリリース
 
-GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージを、Windows ランナーでインストーラをビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
+GitHub で Release を公開すると、`.github/workflows/release.yml` が各ディストリのコンテナでパッケージを、Windows ランナーでインストーラを（どちらも、Arch を除いて x86_64 と ARM の両方で）ビルドし、Release に添付します。バージョンはタグから取ります（`v0.2.0` → `0.2.0`）。手動実行（workflow_dispatch）ではパッケージをワークフローの成果物としてだけ作ります。ローカルでは次のように作れます。
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
@@ -82,7 +84,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 
 - 変換はバックグラウンドで行います。変換中も入力を受け付け、先に打ったキーは結果が届いてから処理します。
 - 入力の状態遷移（キー操作・変換・予測・学習）は `src/session.cpp` にあり、Fcitx5 アドオン（`src/engine.cpp`）と Windows の TSF テキストサービス（`windows/tip/`）が共有します。
-- Windows では、常駐する `aster-server.exe` が変換します。モデルを 1 回だけ読み込み、各アプリの IME から名前付きパイプで依頼を受けます。ログオン時に起動し、止まっていれば IME が起動し直します。IME は、64bit と 32bit の両方のアプリで使えます。
+- Windows では、常駐する `aster-server.exe` が変換します。モデルを 1 回だけ読み込み、各アプリの IME から名前付きパイプで依頼を受けます。ログオン時に起動し、止まっていれば IME が起動し直します。IME は、64bit と 32bit の両方のアプリで使えます（ARM 版の Windows では、ARM、x64、x86 のアプリ）。
 
 ### モデルの扱い
 

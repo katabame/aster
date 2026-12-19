@@ -10,7 +10,7 @@ Linux（Fcitx5）と Windows で使える日本語入力（IME）です。ニュ
 
 - 前後の文章に合わせたかな漢字変換。文節ごとの選び直し、確定の取り消し、再変換もできます
 - 入力中の予測（ありがと → ありがとうございます）と、選んだ候補の学習
-- 打ち間違いの補正（arigatuo → もしかして: ありがとう）
+- 打ち間違いの補正（arigatuo → もしかして: ありがとう）と、書いた文章の見直し（以外と簡単 → 意外と簡単）
 - 同音異義語の使い分け（候補の横に短い意味を並べます）
 
 **候補**
@@ -33,15 +33,15 @@ Linux（Fcitx5）と Windows で使える日本語入力（IME）です。ニュ
 
 ## インストール
 
-x86_64 のパソコンで使えます。ファイルは [Releases](https://github.com/katabame/aster/releases) にあります。
+Intel・AMD（x86_64）と ARM（64 ビット）のパソコンで使えます。ファイルは [Releases](https://github.com/katabame/aster/releases) にあります。
 
 ### Windows 10 / 11
 
-1. `aster-*-windows-x64-setup.exe` を実行します。モデルと辞書も入っています。
+1. `aster-*-windows-x64-setup.exe`（ARM 版の Windows 11 では `aster-*-windows-arm64-setup.exe`）を実行します。モデルと辞書も入っています。
 2. Win+Space で「Aster」に切り替えます（キーボードの一覧に自動で追加されます。場所は、設定 → 時刻と言語 → 言語と地域 → 日本語 → キーボード）。
 3. 半角/全角キー（US キーボードでは Alt+`）でオンにします。タスクバーの「あ / A」でも切り替えられます。
 
-AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）が必要です。更新するときも、新しいインストーラをそのまま実行します。再起動は不要ですが、開いたままのアプリは、開き直すまで古い版を使います（エクスプローラーなどは、サインインし直すまで）。
+Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）が必要です。更新するときも、新しいインストーラをそのまま実行します。再起動は不要ですが、開いたままのアプリは、開き直すまで古い版を使います（エクスプローラーなどは、サインインし直すまで）。
 
 ### Linux（Fcitx5）
 
@@ -53,7 +53,7 @@ AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）が必要で�
    | Ubuntu 26.04 | `sudo apt install ./fcitx5-aster*.deb` |
    | Arch Linux | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
 
-   設定画面の `fcitx5-aster-settings` も一緒にダウンロードしておくと、まとめて入ります（Qt 6 を使います。なくても日本語入力はできます）。
+   ファイル名の `x86_64`・`amd64` が Intel・AMD 用、`aarch64`・`arm64` が ARM 用です（Arch Linux は x86_64 だけ）。設定画面の `fcitx5-aster-settings` も一緒にダウンロードしておくと、まとめて入ります（Qt 6 を使います。なくても日本語入力はできます）。
 
 2. モデルと辞書（約 180 MB）を取得し、Fcitx5 を再起動します。
 
@@ -66,7 +66,7 @@ AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）が必要で�
 
 3. `fcitx5-configtool` で、入力メソッドに「Aster」を追加します。
 
-Ubuntu と Arch のパッケージには、AVX2 に対応した CPU が必要です。Fedora のパッケージは、システムの llama-cpp を使います。
+Ubuntu と Arch のパッケージには、AVX2 に対応した CPU が必要です。ARM 用の Ubuntu のパッケージには、ARMv8.2 の dotprod 命令に対応した CPU が必要です（Raspberry Pi 5 は使えます。Pi 4 ではモデルが動かず、辞書だけの変換になります）。Fedora のパッケージは、システムの llama-cpp を使います。
 
 ほかの環境では、[ソースからビルド](docs/development.md)できます。
 
@@ -85,8 +85,9 @@ Ubuntu と Arch のパッケージには、AVX2 に対応した CPU が必要で
 | 区切りを変える | 変換中に Shift+← / → |
 | 英単語を打つ | Shift+英字で開始、Space で終了 |
 | 確定を取り消す | 確定の直後に Ctrl+BackSpace |
-| 変換し直す | 文字を選択して変換キー |
-| ユーザー辞書に登録する | 変換中か確定の直後に Ctrl+Shift+D |
+| 変換し直す（オフのまま打ったローマ字も） | 文字を選択して変換キー |
+| 書いた文章の誤変換を探す | 文章を選択して Ctrl+Shift+H |
+| ユーザー辞書に登録する | 変換中、確定の直後、文字の選択中に Ctrl+Shift+D |
 | 候補を今後出さない | 変換中に Ctrl+Shift+Delete |
 
 すべてのキーと、割り当ての変え方は [キー操作](docs/keys.md) にあります。
@@ -104,7 +105,7 @@ Ubuntu と Arch のパッケージには、AVX2 に対応した CPU が必要で
 |---|---|
 | [キー操作](docs/keys.md) | すべてのキー、文節ごとの変換、キーの割り当て |
 | [入力方式](docs/input.md) | ローマ字表、AZIK、かな入力、親指シフト、同時押し、ライブ変換、英単語、絵文字コード、打ち間違いの補正 |
-| [変換と候補](docs/conversion.md) | 日付・計算、漢字の部品、ふりがな、続きの予測、誤変換の指摘、取り消しと再変換、表記の好み |
+| [変換と候補](docs/conversion.md) | 日付・計算、漢字の部品、ふりがな、続きの予測、誤変換の指摘、文章の見直し、取り消しと再変換、表記の好み |
 | [辞書と学習](docs/dictionary.md) | ユーザー辞書、定型文、学習の管理、ほかの端末との共有、バックアップ |
 | [設定](docs/settings.md) | すべての設定、アプリごとの設定、モデルと辞書の取得、Discord への表示 |
 | [開発](docs/development.md) | ビルド、パッケージ作り、コマンドラインの道具、変換の仕組み |
