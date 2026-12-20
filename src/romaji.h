@@ -72,6 +72,7 @@ private:
         std::string next; // shorter than the keys, so that resolving ends
     };
     void add(const std::string &keys, std::u32string kana, std::string next = {});
+    void keepRepeats();
     // Takes the longest rule at the start of `pending`. False: there is none.
     bool takeLongest(std::string &pending, std::u32string &out) const;
 
@@ -80,7 +81,7 @@ private:
     // A doubled consonant is っ and n before a consonant is ん (a table that
     // stands on its own says so itself).
     bool implicitRules_ = true;
-    bool keepRepeats_ = false; // (see standardKeepingRepeats)
+    std::string kept_; // consonants kept when repeated (see standardKeepingRepeats)
 };
 
 } // namespace aster

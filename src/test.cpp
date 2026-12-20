@@ -6124,6 +6124,29 @@ static void repeatTests() {
     expect("repeats", all,
            "w ww www wwwww すごいwww がっこう ざssし っわ wwwわろた wwくさ wwwくさ wwwん まっちゃ "
            "かんな はんにん www。 あああ んん っっ wwwzzz ");
+    // A table that says in rules what the standard one only follows (one with a
+    // rule taken away is written so), and one with other rules for some.
+    {
+        const std::string path =
+            (std::filesystem::temp_directory_path() / "aster-test-repeats.tsv").string();
+        auto readWith = [&](const std::string &text) {
+            std::ofstream(path, std::ios::binary) << text;
+            const auto table = aster::RomajiTable::load(path, true);
+            std::string out;
+            for (const char *keys : {"wwwww", "sugoiwww", "ww", "gakkou", "zassshi", "kkk", "hannnin"}) {
+                out += aster::toU8(aster::readingOf(keys, table)) + " ";
+            }
+            return out;
+        };
+        aster::RomajiEditor editor("");
+        editor.remove("wi");
+        expect("repeats-own-table", readWith(editor.text()),
+               "wwwww すごいwww ww がっこう ざssし kkk はんにん ");
+        editor.set("kk", {"kk", "きん", ""});
+        expect("repeats-own-rule", readWith(editor.text()),
+               "wwwww すごいwww ww がきんおう ざssし きんk はんにん ");
+        std::filesystem::remove(path);
+    }
     // As it is typed, and with the last taken back.
     aster::Composer composer;
     composer.setTable(keeping);

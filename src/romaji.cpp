@@ -178,16 +178,35 @@ std::shared_ptr<const RomajiTable> RomajiTable::load(const std::string &path,
     auto table = parse(text);
     if (table && keepRepeats) {
         auto keeping = std::make_shared<RomajiTable>(*table);
-        keeping->keepRepeats_ = true;
+        keeping->keepRepeats();
         return keeping;
     }
     return table;
 }
 
+void RomajiTable::keepRepeats() {
+    for (char c = 'a'; c <= 'z'; ++c) {
+        if (!isConsonant(c) || c == 'n') {
+            continue;
+        }
+        // (A table that stands on its own says it in a rule: ww<TAB>っ<TAB>w.)
+        const std::string one(1, c);
+        const auto rule = rules_.find(one + c);
+        if (rule == rules_.end() ? implicitRules_
+                                 : rule->second.kana == U"っ" && rule->second.next == one &&
+                                       !rules_.count(one)) {
+            if (rule != rules_.end()) {
+                rules_.erase(rule);
+            }
+            kept_ += c;
+        }
+    }
+}
+
 std::shared_ptr<const RomajiTable> RomajiTable::standardKeepingRepeats() {
     static const auto table = [] {
         auto t = std::make_shared<RomajiTable>(standard());
-        t->keepRepeats_ = true;
+        t->keepRepeats();
         return t;
     }();
     return table;
@@ -295,10 +314,10 @@ std::u32string RomajiTable::feed(std::string &pending, char c) const {
         if (takeLongest(pending, out)) {
             continue;
         }
-        if (implicitRules_ && pending.size() >= 2) {
+        if (pending.size() >= 2) {
             const char a = pending[0];
             const char b = pending[1];
-            if (a == b && isConsonant(a) && a != 'n' && keepRepeats_) {
+            if (a == b && kept_.find(a) != std::string::npos) {
                 const size_t run = std::min(pending.find_first_not_of(a), pending.size());
                 if (run == pending.size()) {
                     break; // what it is depends on how many there are
@@ -312,12 +331,12 @@ std::u32string RomajiTable::feed(std::string &pending, char c) const {
                 pending = rest;
                 continue;
             }
-            if (a == b && isConsonant(a) && a != 'n') {
+            if (implicitRules_ && a == b && isConsonant(a) && a != 'n') {
                 out += U"っ";
                 pending.erase(0, 1);
                 continue;
             }
-            if (a == 'n' && b != 'y' && b != '\'' && !isVowel(b)) {
+            if (implicitRules_ && a == 'n' && b != 'y' && b != '\'' && !isVowel(b)) {
                 out += U"ん";
                 pending.erase(0, 1);
                 continue;
