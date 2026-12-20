@@ -269,6 +269,21 @@ jobs:
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item -Force $key | Out-Null
           Set-ItemProperty $key DisablePrivacyExperience 1 -Type DWord
+          # Something starts WSL again and again, which asks in a terminal to be
+          # updated, and OneDrive sets itself up. A debugger that is not there
+          # keeps a program from starting. (Only here: the runner for x64 is
+          # in Windows Terminal itself.)
+          Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object {
+            $parent = Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue
+            Write-Host "wsl: '$($_.CommandLine)' from $($parent.ProcessName)"
+          }
+          foreach ($name in 'wsl.exe', 'OneDrive.exe', 'OneDriveSetup.exe') {
+            $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$name"
+            New-Item -Force $key | Out-Null
+            Set-ItemProperty $key Debugger 'C:\not-in-tests.exe'
+          }
+          Get-Process OneDrive*, wsl, WindowsTerminal -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
           for ($i = 0; $i -lt 10; ++$i) {
             $id = [uint32]0
             [W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(), [ref]$id) | Out-Null
@@ -303,12 +318,7 @@ jobs:
           # 3: another program came to the front while typing. Only a run from
           # the start to the end counts.
           function Test-Typing($program) {
-            for ($i = 1; $i -le 8; ++$i) {
-              # (On ARM: OneDrive, and a terminal where WSL asks to be updated.
-              # The runner itself is not in Windows Terminal.)
-              Get-Process OneDrive*, WindowsTerminal, wsl -ErrorAction SilentlyContinue |
-                ForEach-Object { Write-Host "closing $($_.ProcessName)"; $_ } |
-                Stop-Process -Force -ErrorAction SilentlyContinue
+            for ($i = 1; $i -le 4; ++$i) {
               & $program | Out-Host
               if ($LASTEXITCODE -ne 3) { break }
               Write-Host "--- interrupted (run $i)"
