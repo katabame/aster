@@ -303,7 +303,12 @@ jobs:
           # 3: another program came to the front while typing. Only a run from
           # the start to the end counts.
           function Test-Typing($program) {
-            for ($i = 1; $i -le 4; ++$i) {
+            for ($i = 1; $i -le 8; ++$i) {
+              # (On ARM: OneDrive, and a terminal where WSL asks to be updated.
+              # The runner itself is not in Windows Terminal.)
+              Get-Process OneDrive*, WindowsTerminal, wsl -ErrorAction SilentlyContinue |
+                ForEach-Object { Write-Host "closing $($_.ProcessName)"; $_ } |
+                Stop-Process -Force -ErrorAction SilentlyContinue
               & $program | Out-Host
               if ($LASTEXITCODE -ne 3) { break }
               Write-Host "--- interrupted (run $i)"

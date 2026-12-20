@@ -118,7 +118,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - 画面が必要なテスト（`aster-candidate-test`、`aster-settings-test`）は、手元の画面に窓を出さずに Wine で実行できます: `dbus-run-session mutter --headless --wayland --virtual-monitor 1280x1024 -- bash <スクリプト>`（`WINEPREFIX` と `XDG_RUNTIME_DIR` は専用のディレクトリにする）。Wine では絵文字がカラーにならず `*-emoji-in-color` が必ず失敗し、設定画面の日本語は □ になるので、この 2 つは CI の結果と成果物の画像（`candidate-window`、`settings-window`）で確かめます。
 - Wine で `aster-test.exe` を実行するときは、ビルドしたときと同じパスにソースを置きます（`ASTER_SOURCE_DIR` から `data/` を読むため。ないと `postal-data` と `azik-load` が失敗します）。
 - `aster-tip-test` の注意: CI の Windows には単語の辞書（`dictionary.tsv`）がないので、辞書の語が必要なテストは、テスト用のユーザー辞書（`ASTER_USER_DICTIONARY`）に語を入れて使います。`data/` のファイルが必要なテストを足すときは、`ci.yml` で `build\data` にコピーします。キーボードは US 配列なので、かな入力のようにキーの位置で決まるものは `keyAt`（スキャンコード）で押します。
-- `aster-tip-test` の窓が前面にないと、TSF はキーを Aster に渡しません（すべての結果が空になる）。windows-11-arm のイメージはデスクトップ版の Windows なので、初回のプライバシー設定、スタートメニュー、OneDrive が前面に出ます。そのため、`ci.yml` の「Close what covers the screen」で画面を閉じ、テストは窓を前面に出してから `ActivateProfile` を呼びます（逆にすると、前面に出たときに元のキーボードに戻る）。途中でほかのプログラムが前面に出ると、名前を出して終了コード 3 で終わり、CI が最初からやり直します（4 回まで）。前面にあるのにキーが効かないときは失敗のままです。失敗したジョブは、画面の画像を成果物 `screen`（ARM は `screen-arm64`）に残します。
+- `aster-tip-test` の窓が前面にないと、TSF はキーを Aster に渡しません（すべての結果が空になる）。windows-11-arm のイメージはデスクトップ版の Windows なので、初回のプライバシー設定、スタートメニュー、OneDrive が前面に出ます。そのため、`ci.yml` の「Close what covers the screen」で画面を閉じ、テストは窓を前面に出してから `ActivateProfile` を呼びます（逆にすると、前面に出たときに元のキーボードに戻る）。途中でほかのプログラムが前面に出ると、名前を出して終了コード 3 で終わり、CI が OneDrive と WSL の更新の窓（Windows Terminal）を閉じて最初からやり直します（8 回まで）。前面にあるのにキーが効かないときは失敗のままです。失敗したジョブは、画面の画像を成果物 `screen`（ARM は `screen-arm64`）に残します。
 
 ## リポジトリ
 
