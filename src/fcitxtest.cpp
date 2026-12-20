@@ -21,6 +21,7 @@
 #include <iterator>
 #include <memory>
 #include <vector>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -557,6 +558,26 @@ void setup(TestRunner &t) {
         ic->focusIn();
         instance->setCurrentInputMethod(ic, "aster", false);
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
+    }));
+    // (The settings are in Japanese in fcitx5-configtool, choices and all.)
+    t.steps.push_back(step([=] {
+        RawConfig all;
+        aster->getConfig()->dumpDescription(all);
+        int options = 0;
+        for (const auto &type : all.subItems()) {
+            for (const auto &name : all.get(type)->subItems()) {
+                const auto *text = all.valueByPath(type + "/" + name + "/Description");
+                FCITX_ASSERT(text && std::any_of(text->begin(), text->end(), [](char c) {
+                                 return static_cast<unsigned char>(c) >= 0x80;
+                             }))
+                    << name;
+                ++options;
+            }
+        }
+        FCITX_ASSERT(options > 80) << options;
+        const auto *choice = all.valueByPath("AsterConfig/AlnumWidth/EnumI18n/1");
+        const auto *saved = all.valueByPath("AsterConfig/AlnumWidth/Enum/1");
+        FCITX_ASSERT(choice && *choice == "半角にそろえる" && saved && *saved == "half");
     }));
     // 27. Kana input goes by the key, not by what the layout makes of it, and
     //     a romaji table of the user's.

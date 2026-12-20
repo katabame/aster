@@ -180,43 +180,6 @@ struct KeyRow {
     bool hotkey = false; // turns the input method on or off
 };
 
-const wchar_t *keyLabel(KeyAction action) {
-    switch (action) {
-    case KeyAction::Convert: return L"変換";
-    case KeyAction::Predict: return L"予測候補・補完候補を選ぶ";
-    case KeyAction::Commit: return L"確定";
-    case KeyAction::Cancel: return L"取り消し";
-    case KeyAction::Backspace: return L"左の文字を削除";
-    case KeyAction::Delete: return L"右の文字を削除";
-    case KeyAction::Left: return L"カーソルを左へ";
-    case KeyAction::Right: return L"カーソルを右へ";
-    case KeyAction::Home: return L"カーソルを先頭へ";
-    case KeyAction::End: return L"カーソルを末尾へ";
-    case KeyAction::NextCandidate: return L"次の候補";
-    case KeyAction::PrevCandidate: return L"前の候補";
-    case KeyAction::NextPage: return L"次のページ";
-    case KeyAction::PrevPage: return L"前のページ";
-    case KeyAction::Shrink: return L"変換範囲を縮める";
-    case KeyAction::Expand: return L"変換範囲を伸ばす";
-    case KeyAction::Hiragana: return L"ひらがなにする";
-    case KeyAction::Katakana: return L"カタカナにする";
-    case KeyAction::HalfKatakana: return L"半角カナにする";
-    case KeyAction::FullAlpha: return L"全角英数にする";
-    case KeyAction::HalfAlpha: return L"半角英数にする";
-    case KeyAction::PrevSegment: return L"変換中: 前の文節を選ぶ";
-    case KeyAction::NextSegment: return L"変換中: 次の文節を選ぶ";
-    case KeyAction::Forget: return L"選んでいる候補の学習を削除";
-    case KeyAction::PauseLearning: return L"学習を止める / 再開する";
-    case KeyAction::UndoCommit: return L"確定を取り消す";
-    case KeyAction::Reconvert: return L"選択した文字列を再変換";
-    case KeyAction::AddWord: return L"ユーザー辞書に登録";
-    case KeyAction::Block: return L"選んでいる候補を今後出さない";
-    case KeyAction::FixCommit: return L"誤変換の指摘のとおりに直す";
-    case KeyAction::Furigana: return L"選んでいる候補にふりがなを付ける";
-    }
-    return L"";
-}
-
 std::wstring windowText(HWND hwnd) {
     std::wstring text(static_cast<size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
     text.resize(static_cast<size_t>(
@@ -1097,7 +1060,7 @@ private:
         }
 
         keys_.clear();
-        auto addKey = [&](const char *key, const char *fallback, const wchar_t *label, bool hotkey) {
+        auto addKey = [&](const char *key, const char *fallback, const std::wstring &label, bool hotkey) {
             keys_.push_back({key, fallback, label, settings.get(key), hotkey});
             loadedKeys_[key] = keys_.back().value;
         };
@@ -1106,7 +1069,7 @@ private:
         addKey("KeyOff", "Ime_Off", L"Aster をオフにする", true);
         for (const auto &action : keyActions()) {
             addKey((std::string("Key") + action.name).c_str(), action.defaults,
-                   keyLabel(action.action), false);
+                   widen(action.description), false);
         }
         HWND list = item(kIdKeyList);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);

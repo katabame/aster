@@ -53,7 +53,7 @@ struct KeyActionInfo {
     KeyAction action;
     const char *name;        // the setting is "Key" + name (KeyConvert)
     const char *defaults;    // default keys (Fcitx key names)
-    const char *description; // for the Fcitx configuration tool
+    const char *description; // in the settings, on both systems
     bool input;              // used while typing
     bool conversion;         // used while converting (and choosing completions)
     bool idle;               // used with nothing composed
