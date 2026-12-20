@@ -96,6 +96,9 @@ namespace {
 
 bool isAsciiDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
 bool isAsciiLetter(char32_t c) { return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z'); }
+
+// Hiragana, katakana and ー (what an input method's ":" may come after).
+bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゟ') || (c >= U'゠' && c <= U'ヿ'); }
 bool isWideAlnum(char32_t c) {
     return (c >= U'０' && c <= U'９') || (c >= U'ａ' && c <= U'ｚ') || (c >= U'Ａ' && c <= U'Ｚ');
 }
@@ -798,9 +801,21 @@ bool Session::onResult(ConversionResult &result) {
     insertComputed(merged, result.kana.substr(0, result.length),
                    result.length == result.kana.size());
     if (config_.enableEmoji) {
-        std::vector<std::string> keys = merged;
+        // Those of the reading (Mozc's), then what the platform finds for the
+        // candidates (Fcitx5's, by CLDR keywords such as 猫).
+        constexpr size_t kMaxEmoji = 40; // (はーと: 39)
+        const size_t before = merged.size();
+        for (const auto &extra : extras) {
+            if (extra.kind == Extra::Kind::Emoji && merged.size() - before < kMaxEmoji) {
+                add(extra.text, "絵文字", false);
+            }
+        }
+        std::vector<std::string> keys(merged.begin(), merged.begin() + static_cast<std::ptrdiff_t>(before));
         keys.insert(keys.end(), candidates_.begin(), candidates_.end());
         for (auto &emoji : host_.lookupEmoji(keys)) {
+            if (merged.size() - before >= kMaxEmoji) {
+                break;
+            }
             add(std::move(emoji), "絵文字", false);
         }
     }
@@ -1347,6 +1362,41 @@ size_t Session::shortcodeLength() const {
     return cursor - begin + 1;
 }
 
+// Puts the emoji of a shortcode (the `length` characters left of the caret,
+// ":" and the code) in its place. False: it is no code.
+bool Session::closeShortcode(const std::string &code, size_t length) {
+    const std::u32string text = composer_.displayText();
+    const size_t start = std::min(composer_.displayCursor(), text.size()) - length;
+    // A skin tone, as Slack takes it after an emoji (:+1::skin-tone-3:): the
+    // emoji in that tone, if there is one (🧑‍💻 → 🧑🏼‍💻, not 🧑‍💻🏼).
+    if (code.size() == 11 && code.compare(0, 10, "skin-tone-") == 0) {
+        constexpr size_t kLongest = 10; // characters of an emoji (🧑‍🤝‍🧑 is 5)
+        for (size_t n = std::min(start, kLongest); n > 0; --n) {
+            std::u32string emoji = text.substr(start - n, n);
+            emoji.erase(std::remove(emoji.begin(), emoji.end(), U'\uFE0F'), emoji.end());
+            const std::string key = toU8(emoji) + ":" + code;
+            if (auto found = host_.lookupShortcodes(key, 1); !found.empty() && found[0].first == key) {
+                composer_.replaceBeforeCursor(length + n, toU32(found[0].second));
+                return true;
+            }
+        }
+    }
+    if (auto found = host_.lookupShortcodes(code, 1); !found.empty() && found[0].first == code) {
+        composer_.replaceBeforeCursor(length, toU32(found[0].second));
+        return true;
+    }
+    // The first emoji of the reading (:neko: → 🐈).
+    if (const std::u32string kana = kanaOfLetters(code); kana.size() >= 2) {
+        for (const auto &extra : host_.lookupExtras(toU8(kana))) {
+            if (extra.kind == Extra::Kind::Emoji) {
+                composer_.replaceBeforeCursor(length, toU32(extra.text));
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void Session::endShortcode() {
     if (shortcodeMode_) {
         shortcodeMode_ = false;
@@ -1379,6 +1429,26 @@ void Session::updateCompletions() {
         const std::string code = toU8(text.substr(cursor - length + 1, length - 1));
         for (auto &[name, emoji] : host_.lookupShortcodes(code, limit)) {
             completions_.push_back({std::move(emoji), ":" + name + ":"});
+        }
+        // Then emoji by a reading that starts so (:neko → 🐈 :ねこ:), of the
+        // letters that make kana so far (nek: ね).
+        for (size_t n = code.size(); n > 0 && completions_.size() < limit; --n) {
+            const std::u32string kana = kanaOfLetters(code.substr(0, n));
+            if (kana.empty()) {
+                continue;
+            }
+            if (kana.size() >= 2) {
+                for (auto &[reading, emoji] :
+                     host_.lookupEmojiStartingWith(toU8(kana), limit + completions_.size())) {
+                    const bool listed =
+                        std::any_of(completions_.begin(), completions_.end(),
+                                    [&emoji = emoji](const Completion &c) { return c.text == emoji; });
+                    if (!listed && completions_.size() < limit) {
+                        completions_.push_back({std::move(emoji), ":" + reading + ":"});
+                    }
+                }
+            }
+            break;
         }
         if (!completions_.empty()) {
             completionLength_ = length;
@@ -1482,9 +1552,15 @@ void Session::insertChar(char ch) {
         composer_.setTable(romajiTable());
     }
     // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
-    // comes after another.)
-    const bool colonIsKana = config_.romajiTable && config_.romajiTable->accepts(':') &&
-                             !composer_.empty() && !composer_.alphaMode();
+    // comes after another, or after keys still to make one.)
+    const bool colonIsKana = [&] {
+        if (!config_.romajiTable || !config_.romajiTable->accepts(':') || composer_.alphaMode()) {
+            return false;
+        }
+        const std::u32string text = composer_.displayText();
+        const size_t cursor = std::min(composer_.displayCursor(), text.size());
+        return cursor > 0 && (isKana(text[cursor - 1]) || isAsciiLetter(text[cursor - 1]));
+    }();
     if (ch == ':' && config_.enableEmojiShortcodes && !colonIsKana) {
         if (shortcodeMode_) {
             // The closing ":": an exact code becomes its emoji.
@@ -1493,15 +1569,18 @@ void Session::insertChar(char ch) {
             const size_t cursor = std::min(composer_.displayCursor(), text.size());
             if (length >= 2) {
                 const std::string code = toU8(text.substr(cursor - length + 1, length - 1));
-                auto found = host_.lookupShortcodes(code, 1);
-                if (!found.empty() && found[0].first == code) {
-                    composer_.replaceBeforeCursor(length, toU32(found[0].second));
+                if (closeShortcode(code, length)) {
                     endShortcode();
                     updateUI();
                     return;
                 }
             }
+            // No code: the ":" as it is (not ー of the romaji table).
+            typed_ += ch;
+            composer_.insert(ch);
             endShortcode();
+            updateUI();
+            return;
         } else {
             // ":" starts a shortcode at the start or after a space or symbol
             // (not in 12:30).

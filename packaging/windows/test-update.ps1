@@ -60,7 +60,7 @@ function StartHolders {
         $ready = "$work\$([Guid]::NewGuid()).ready"
         Start-Process "$env:windir\$($bits[0])\WindowsPowerShell\v1.0\powershell.exe" `
             -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', "`"$work\holder.ps1`"", "`"$app\$($bits[1])`"", "`"$app\data\emoji.tsv`"",
+            '-File', "`"$work\holder.ps1`"", "`"$app\$($bits[1])`"", "`"$app\data\mozc-extras.tsv`"",
             "`"$app\aster-server.exe`"", "`"$ready`""
         for ($i = 0; -not (Test-Path $ready); ++$i) {
             if ($i -ge 300) { throw "the holder of $($bits[1]) did not start" }

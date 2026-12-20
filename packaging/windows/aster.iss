@@ -75,6 +75,8 @@ Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion
 [InstallDelete]
 ; The model of 0.12 and before.
 Type: files; Name: "{app}\data\zenz-v3.1-small.gguf"
+; Emoji by reading until 0.19 (now in mozc-extras.tsv).
+Type: files; Name: "{app}\data\emoji.tsv"
 ; What earlier updates moved aside.
 Type: files; Name: "{app}\*.old"
 Type: files; Name: "{app}\x86\*.old"

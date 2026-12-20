@@ -755,6 +755,21 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: repeated letters, own table, doubled", edit, L"あっわ", 5000);
 
+        // Emoji shortcodes: of Unicode 18.0, with a skin tone, and by a reading
+        // (data\emoji-shortcodes.tsv and data\mozc-extras.tsv).
+        refocus("[Aster]\r\n");
+        typist.typeShifted(":pickle:");
+        typist.key(VK_RETURN);
+        check("shortcode: unicode 18", edit, L"\U0001FADD", 5000);
+        clear(edit);
+        typist.typeShifted(":+1::skin-tone-2:");
+        typist.key(VK_RETURN);
+        check("shortcode: skin tone", edit, L"\U0001F44D\U0001F3FB", 5000);
+        clear(edit);
+        typist.typeShifted(":neko:");
+        typist.key(VK_RETURN);
+        check("shortcode: reading", edit, L"\U0001F408\uFE0F", 5000);
+
         // Thumb-shift input: the thumb key after the key, before it, the other
         // one, and a key alone.
         refocus("[Aster]\r\nThumbShift=true\r\n");

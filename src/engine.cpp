@@ -505,6 +505,11 @@ std::vector<Extra> FcitxHost::lookupExtras(const std::string &key) {
     return engine_->extras().lookup(key);
 }
 
+std::vector<std::pair<std::string, std::string>>
+FcitxHost::lookupEmojiStartingWith(const std::string &prefix, size_t limit) {
+    return engine_->extras().emojiStartingWith(prefix, limit);
+}
+
 std::vector<std::pair<std::string, int>>
 FcitxHost::lookupTranslations(const std::string &word) {
     std::vector<std::pair<std::string, int>> found;

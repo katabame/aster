@@ -14,6 +14,8 @@ and then by rank, like dictionary.tsv. Kinds:
   kanji       single kanji by reading (あい → 藍), in Mozc's order
   variant     key is a kanji, text its variant, comment the kind of variant
               (会 → 會, 旧字体)
+  emoji       emoji by reading, in Mozc's order (ねこ → 🐈), comment the name
+              Mozc gives some (犬の足跡)
 
 Mozc's license goes to mozc-extras-LICENSE.txt.
 """
@@ -80,6 +82,14 @@ def main() -> None:
             for i, kanji in enumerate(f[1]):
                 add(f[0], kanji, 100000 + i, "kanji", "単漢字")
 
+    # code points, emoji, readings, name, ...
+    for i, f in enumerate(rows(fetch("src/data/emoji/emoji_data.tsv"))):
+        if len(f) >= 3 and f[1]:
+            name = f[3].strip() if len(f) > 3 else ""
+            for reading in f[2].split(" "):
+                if is_hiragana(reading):
+                    add(reading, f[1], 200000 + i, "emoji", name)
+
     kind = ""
     for i, line in enumerate(fetch("src/data/single_kanji/variant_rule.txt").splitlines()):
         if not line or line.startswith("#"):
@@ -100,7 +110,7 @@ def main() -> None:
             f.write(key + f"\t{text}\t{rank}\t{kind}\t{comment}\n".encode())
     (out / "mozc-extras-LICENSE.txt").write_text(
         "mozc-extras.tsv is built from Mozc's data (reading corrections, symbols,\n"
-        "emoticons, single kanji and kanji variants), https://github.com/google/mozc\n"
+        "emoticons, single kanji, kanji variants and emoji), https://github.com/google/mozc\n"
         f"(revision {MOZC_REV}).\n\n" + fetch("LICENSE"),
         encoding="utf-8",
         newline="\n",

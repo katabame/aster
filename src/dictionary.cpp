@@ -115,16 +115,33 @@ size_t Dictionary::columns() const {
 
 std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size_t limit) const {
     std::vector<Entry> out;
-    if (!data_ || reading.empty()) {
+    if (!data_ || reading.empty() || limit == 0) {
         return out;
     }
+    forEachStartingWith(reading, [&](std::string_view at, Entry &&e) {
+        if (at != reading) {
+            return false;
+        }
+        if (!e.word.empty()) {
+            out.push_back(std::move(e));
+        }
+        return out.size() < limit;
+    });
+    return out;
+}
+
+void Dictionary::forEachStartingWith(
+    std::string_view prefix, const std::function<bool(std::string_view, Entry &&)> &each) const {
+    if (!data_ || prefix.empty()) {
+        return;
+    }
     // Binary search over byte offsets for the first line whose reading is
-    // not less than `reading`.
+    // not less than `prefix`.
     size_t lo = 0, hi = size_;
     while (lo < hi) {
         const size_t mid = lo + (hi - lo) / 2;
         const size_t begin = lineStart(mid);
-        if (readingAt(begin) < reading) {
+        if (readingAt(begin) < prefix) {
             // Continue after this line.
             size_t next = begin;
             while (next < size_ && data_[next] != '\n') {
@@ -135,7 +152,7 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
             hi = begin;
         }
     }
-    for (size_t pos = lo; pos < size_ && out.size() < limit;) {
+    for (size_t pos = lo; pos < size_;) {
         size_t end = pos;
         while (end < size_ && data_[end] != '\n') {
             ++end;
@@ -146,7 +163,8 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
             line.remove_suffix(1); // a file with CRLF line ends
         }
         const size_t t1 = line.find('\t');
-        if (t1 == std::string_view::npos || line.substr(0, t1) != reading) {
+        if (t1 == std::string_view::npos || line.compare(0, prefix.size(), prefix) != 0 ||
+            t1 < prefix.size()) {
             break;
         }
         const size_t t2 = line.find('\t', t1 + 1);
@@ -161,11 +179,10 @@ std::vector<Dictionary::Entry> Dictionary::lookup(std::string_view reading, size
                 e.extra = std::string(line.substr(t3 + 1));
             }
         }
-        if (!e.word.empty()) {
-            out.push_back(std::move(e));
+        if (!each(line.substr(0, t1), std::move(e))) {
+            break;
         }
     }
-    return out;
 }
 
 void Dictionary::forEach(const std::function<void(std::string_view, std::string_view,

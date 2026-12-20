@@ -25,6 +25,8 @@ bool Extras::parse(const Dictionary::Entry &entry, Extra &out) {
         out.kind = Extra::Kind::Kanji;
     } else if (kind == "variant") {
         out.kind = Extra::Kind::Variant;
+    } else if (kind == "emoji") {
+        out.kind = Extra::Kind::Emoji;
     } else {
         return false;
     }
@@ -52,6 +54,23 @@ bool Extras::isSymbol(const std::string &text) const {
         });
     }
     return symbols_->count(text) > 0;
+}
+
+std::vector<std::pair<std::string, std::string>> Extras::emojiStartingWith(std::string_view prefix,
+                                                                           size_t limit) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (limit == 0) {
+        return out;
+    }
+    std::unordered_set<std::string> seen;
+    dictionary_.forEachStartingWith(prefix, [&](std::string_view reading, Dictionary::Entry &&entry) {
+        Extra extra;
+        if (parse(entry, extra) && extra.kind == Extra::Kind::Emoji && seen.insert(extra.text).second) {
+            out.emplace_back(std::string(reading), std::move(extra.text));
+        }
+        return out.size() < limit;
+    });
+    return out;
 }
 
 std::vector<Extra> Extras::lookup(std::string_view key) const {

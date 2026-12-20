@@ -6187,6 +6187,153 @@ static void repeatTests() {
     }
 }
 
+// Emoji by reading (Mozc's, in mozc-extras.tsv) and by shortcodes.
+static void emojiTests() {
+    struct DataHost : FakeHost {
+        aster::Extras data;
+        std::vector<std::string> platform; // what Fcitx5 would find
+        std::vector<aster::Extra> lookupExtras(const std::string &key) override { return data.lookup(key); }
+        std::vector<std::pair<std::string, std::string>>
+        lookupEmojiStartingWith(const std::string &prefix, size_t limit) override {
+            return data.emojiStartingWith(prefix, limit);
+        }
+        std::vector<std::string> lookupEmoji(const std::vector<std::string> &) override { return platform; }
+    };
+    using S = aster::Key::Sym;
+    using Key = aster::Key;
+    aster::Extras extras;
+    expect("emoji-data", extras.load(ASTER_SOURCE_DIR "/data/mozc-extras.tsv") ? "y" : "n", "y");
+    auto count = [&](const char *reading) {
+        int n = 0;
+        for (const auto &e : extras.lookup(reading)) n += e.kind == aster::Extra::Kind::Emoji;
+        return std::to_string(n);
+    };
+    expect("emoji-counts", count("ねこ") + " " + count("はーと") + " " + count("ひのとり"), "13 39 1");
+    std::string started;
+    for (const auto &[reading, emoji] : extras.emojiStartingWith("ねこ", 3)) started += reading + "=" + emoji + ",";
+    expect("emoji-starting", started, "ねこ=🐈️,ねこ=🐈‍⬛,ねこ=🐱,");
+    expect("emoji-starting-none", std::to_string(extras.emojiStartingWith("ゑゑ", 3).size()), "0");
+
+    for (const bool on : {true, false}) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.enableEmoji = on;
+        FakeBackend backend;
+        DataHost host;
+        host.data.load(ASTER_SOURCE_DIR "/data/mozc-extras.tsv");
+        host.platform = {"🐾", "😺", "🫎"}; // (😺 is Mozc's too)
+        aster::Session session(backend, host, config);
+        typeKeys(session, "ha-to");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"ハート", "はーと"});
+        session.onResult(result);
+        // Every page of them.
+        std::vector<std::string> emoji;
+        for (int page = 0; page < 20; ++page) {
+            for (const auto &c : host.view.candidates) {
+                if (c.comment == "絵文字" && std::find(emoji.begin(), emoji.end(), c.text) == emoji.end()) {
+                    emoji.push_back(c.text);
+                }
+            }
+            session.processKey(Key::special(S::PageDown));
+        }
+        const bool platform = std::find(emoji.begin(), emoji.end(), "🫎") != emoji.end();
+        expect(on ? "emoji-hearts" : "emoji-off",
+               std::to_string(emoji.size()) + (emoji.empty() ? "" : " " + emoji[0]) + (platform ? " +" : ""),
+               on ? "40 ♥️" : "0");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+    }
+    {
+        // Fewer than 40 of Mozc's: those of the platform after them.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        DataHost host;
+        host.data.load(ASTER_SOURCE_DIR "/data/mozc-extras.tsv");
+        host.platform = {"🐾", "😺", "🫎"};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "neko");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"猫", "ねこ"});
+        session.onResult(result);
+        std::string emoji;
+        for (int page = 0; page < 5; ++page) {
+            for (const auto &c : host.view.candidates) {
+                if (c.comment == "絵文字" && emoji.find(c.text) == std::string::npos) emoji += c.text + ",";
+            }
+            session.processKey(Key::special(S::PageDown));
+        }
+        expect("emoji-cats", emoji, "🐈️,🐈‍⬛,🐱,🐾,😸,😹,😺,😻,😼,😽,😾,😿,🙀,🫎,");
+    }
+    {
+        // Old data without emoji: those of the platform, as before.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        DataHost host;
+        host.platform = {"🐱", "😺"};
+        aster::Session session(backend, host, config);
+        typeKeys(session, "neko");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"猫"});
+        session.onResult(result);
+        std::string emoji;
+        for (const auto &c : host.view.candidates) {
+            if (c.comment == "絵文字") emoji += c.text + ",";
+        }
+        expect("emoji-old-data", emoji, "🐱,😺,");
+    }
+    for (const bool azik : {false, true}) {
+        // Shortcodes: of Unicode 18.0, with a skin tone, and by a reading.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        if (azik) {
+            config.romajiTable = aster::RomajiTable::load(ASTER_SOURCE_DIR "/data/romaji-azik.tsv");
+        }
+        FakeBackend backend;
+        DataHost host;
+        host.data.load(ASTER_SOURCE_DIR "/data/mozc-extras.tsv");
+        host.shortcodes.load(ASTER_SOURCE_DIR "/data/emoji-shortcodes.tsv");
+        aster::Session session(backend, host, config);
+        auto typed = [&](const char *keys) {
+            typeKeys(session, keys);
+            const std::string shown = host.view.preeditText();
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+            return shown;
+        };
+        const std::string tag = azik ? "-azik" : "";
+        expect("shortcode-unicode-18" + tag, typed(":pickle:"), "🫝");
+        expect("shortcode-skin-tone" + tag,
+               typed(":+1::skin-tone-2:") + typed(":v::skin-tone-3:") + typed(":technologist::skin-tone-6:") +
+                   typed(":handshake::skin-tone-4:"),
+               "👍🏻✌🏼🧑🏿‍💻🤝🏽");
+        // Where there is none: the tone as it was (a modifier of its own).
+        expect("shortcode-no-tone" + tag, typed(":pickle::skin-tone-2:") + "|" + typed(":skin-tone-2:"),
+               "🫝🏻|🏻");
+        // A reading (the letters as the romaji table makes them kana).
+        expect("shortcode-reading" + tag, typed(":nekoze:"), ":nekoze:");
+        expect("shortcode-reading-cat" + tag, typed(":neko:"), "🐈️");
+        typeKeys(session, ":neko");
+        std::string listed;
+        for (const auto &c : host.view.candidates) listed += c.text + c.comment + ",";
+        expect("shortcode-reading-list" + tag, listed.substr(0, listed.find(",", listed.find(",", listed.find(",") + 1) + 1) + 1),
+               "🐈️:ねこ:,🐈‍⬛:ねこ:,🐱:ねこ:,");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, ":nekoz");
+        expect("shortcode-reading-partial" + tag, host.view.candidates.empty() ? "" : host.view.candidates[0].comment,
+               ":ねこ:");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        // In AZIK ":" after kana (or keys making one) is ー.
+        expect("shortcode-colon-kana" + tag, typed("ra:") + "|" + typed("k:"), azik ? "らー|kー" : "ら:|k:");
+        // English first: :sushi: is the code, not the reading すし.
+        expect("shortcode-english-first" + tag, typed(":sushi:") + typed(":xyz:"), "🍣:xyz:");
+    }
+}
+
 // A table while it is changed in a settings window.
 static void romajiEditorTests() {
     using aster::RomajiEditor;
@@ -6536,6 +6683,7 @@ int main() {
 
     romajiTableTests();
     romajiEditorTests();
+    emojiTests();
     repeatTests();
     kanaInputTests();
 

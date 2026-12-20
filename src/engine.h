@@ -309,6 +309,8 @@ public:
     bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
+    std::vector<std::pair<std::string, std::string>>
+    lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
     std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;

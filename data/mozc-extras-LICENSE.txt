@@ -1,5 +1,5 @@
 mozc-extras.tsv is built from Mozc's data (reading corrections, symbols,
-emoticons, single kanji and kanji variants), https://github.com/google/mozc
+emoticons, single kanji, kanji variants and emoji), https://github.com/google/mozc
 (revision 777d74052f210f307ebab08d7ae052cdba36da19).
 
 Copyright 2010-2018, Google Inc.

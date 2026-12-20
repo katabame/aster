@@ -11,7 +11,6 @@ Writes to <outdir>:
                        file aster-download-model builds
   mozc-connection.txt  Mozc's connection costs and parts of speech (verbatim)
   mozc-pos.txt
-  emoji.tsv            emoji by reading, from Mozc's emoji data (same format)
   english.txt          frequent English words for completion, most frequent
                        first; the same file aster-download-model builds
   meanings.tsv         meanings in Japanese: word<TAB>meaning<TAB>sense number,
@@ -55,7 +54,6 @@ MANUAL_POS = {
     "副詞": "副詞,一般,*,*,*,*,*",
 }
 MANUAL_POS_DEFAULT = "名詞,一般,*,*,*,*,*"
-FILES["emoji_data.tsv"] = "src/data/emoji/emoji_data.tsv"
 FILES["LICENSE"] = "LICENSE"
 
 WORDFREQ_REV = "798ea9062d6e5aed1fa87deeeda1cd99d5b37903"
@@ -155,26 +153,6 @@ def build_dictionary(src: pathlib.Path, out: pathlib.Path) -> int:
     return count
 
 
-def is_hiragana(text: str) -> bool:
-    return bool(text) and all("ぁ" <= ch <= "ゟ" or ch == "ー" for ch in text)
-
-
-def build_emoji(src: pathlib.Path, out: pathlib.Path) -> int:
-    # emoji_data.tsv: code points, emoji, readings (space separated), ...
-    entries = []
-    with open(src / "emoji_data.tsv", encoding="utf-8") as f:
-        for order, line in enumerate(f):
-            if line.startswith("#"):
-                continue
-            fields = line.rstrip("\n").split("\t")
-            if len(fields) < 3 or not fields[1]:
-                continue
-            for reading in fields[2].split(" "):
-                if is_hiragana(reading):
-                    entries.append((reading.encode(), fields[1].encode(), order))
-    return write_sorted(entries, out / "emoji.tsv")
-
-
 ENGLISH_WORD = re.compile(
     r"[a-z]{3,}|[a-z]+(n't|'re|'ve|'ll|'d|'m)|(it|that|he|she|let|what|there|here|who|where)'s"
 )
@@ -255,7 +233,6 @@ def main() -> None:
     src = args.mozc or out / "mozc-src"
     fetch(src)
     words = build_dictionary(src, out)
-    emoji = build_emoji(src, out)
     english = build_english(src, out)
     meanings = build_meanings(src, out)
     (out / "ejdict-LICENSE.txt").write_bytes(
@@ -270,7 +247,7 @@ def main() -> None:
     (out / "dictionary-LICENSE.txt").write_bytes((src / "README.txt").read_bytes())
     (out / "mozc-LICENSE.txt").write_bytes((src / "LICENSE").read_bytes())
     print(
-        f"dictionary.tsv: {words} entries, emoji.tsv: {emoji} entries, "
+        f"dictionary.tsv: {words} entries, "
         f"english.txt: {english} words, meanings.tsv: {meanings} entries",
         file=sys.stderr,
     )

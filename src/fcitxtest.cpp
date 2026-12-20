@@ -213,7 +213,8 @@ void setup(TestRunner &t) {
         key(f, u, "Tab");
         key(f, u, "Return");
     }));
-    // 11. Emoji are offered for the reading (ねこ → 猫 / ネコ → 🐱 ...).
+    // 11. Emoji are offered for the reading (ねこ → 猫 / ネコ → 🐱 ...): Mozc's
+    //     first (mozc-extras.tsv), then those of Fcitx5's emoji addon.
     t.steps.push_back(step([=] {
         typeString(f, u, "neko");
         key(f, u, "space");
@@ -227,6 +228,8 @@ void setup(TestRunner &t) {
         for (int i = 0; i < all->totalSize(); ++i) {
             const auto &word = all->candidateFromAll(i);
             if (word.comment().toString() == "絵文字") {
+                FCITX_ASSERT(emojiIndex >= 0 || word.text().toString() == "🐈‍⬛")
+                    << "Mozc's emoji not first: " << word.text().toString();
                 emojiIndex = i;
                 if (word.text().toString() == "🐱") {
                     break;
@@ -844,7 +847,7 @@ int main() {
         std::ofstream postal(tmp / "aster" / "postal-codes.tsv");
         postal << "1000001\t東京都千代田区千代田\t0\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");
-        extras << "ひだり\t←\t1\tsymbol\t矢印 左\n";
+        extras << "ねこ\t🐈‍⬛\t200001\temoji\t\nひだり\t←\t1\tsymbol\t矢印 左\n";
     }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);

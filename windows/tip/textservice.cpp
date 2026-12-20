@@ -218,23 +218,12 @@ public:
     }
     // (deleteSelection: the composition takes the place of the selection.)
     void setLearningPaused(bool paused) override { service_->setLearningPaused(paused); }
-    std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override {
-        constexpr size_t kMaxEmoji = 10;
-        std::vector<std::string> found;
-        for (const auto &key : keys) {
-            for (auto &entry : service_->emoji_.lookup(key, kMaxEmoji)) {
-                if (found.size() >= kMaxEmoji) {
-                    return found;
-                }
-                if (std::find(found.begin(), found.end(), entry.word) == found.end()) {
-                    found.push_back(std::move(entry.word));
-                }
-            }
-        }
-        return found;
-    }
     std::vector<Extra> lookupExtras(const std::string &key) override {
         return extras().lookup(key);
+    }
+    std::vector<std::pair<std::string, std::string>>
+    lookupEmojiStartingWith(const std::string &prefix, size_t limit) override {
+        return extras().emojiStartingWith(prefix, limit);
     }
     bool isSymbol(const std::string &text) override { return extras().isSymbol(text); }
     std::vector<std::string> lookupPostalCode(const std::string &code) override {
@@ -422,7 +411,6 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
                 delete copy;
             }
         });
-    emoji_.load(narrow(installDir + L"\\data\\emoji.tsv"));
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
     meaningsPath_ = narrow(installDir + L"\\data\\meanings.tsv");
     japaneseMeaningsPath_ = narrow(installDir + L"\\data\\wiktionary-meanings.tsv");

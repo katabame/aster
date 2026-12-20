@@ -168,6 +168,11 @@ public:
     // Corrections, symbols, emoticons and single kanji for a reading, or the
     // variants of a kanji (Mozc's data), best first.
     virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
+    // Emoji whose reading starts with `prefix` (Extras::emojiStartingWith).
+    virtual std::vector<std::pair<std::string, std::string>>
+    lookupEmojiStartingWith(const std::string & /*prefix*/, size_t /*limit*/) {
+        return {};
+    }
     // Addresses with this postal code (seven digits).
     virtual std::vector<std::string> lookupPostalCode(const std::string & /*code*/) { return {}; }
     // Kanji made of the parts that the reading names.
@@ -303,6 +308,7 @@ private:
     void tryCorrectKeyShift();
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
     bool hasRepeats() const;
+    bool closeShortcode(const std::string &code, size_t length);
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
 

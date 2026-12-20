@@ -170,7 +170,6 @@ private:
     bool discordPresence_ = false; // tell the server what was committed
     std::unique_ptr<Host> host_;
     std::unique_ptr<Session> session_;
-    Dictionary emoji_;
     // English words for completion, read on first use (most applications
     // never need them).
     WordList englishWords_;

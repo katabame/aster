@@ -35,6 +35,11 @@ public:
     // Words whose reading is exactly `reading` (hiragana), most common first.
     std::vector<Entry> lookup(std::string_view reading, size_t limit) const;
 
+    // Calls `each` with the lines whose reading starts with `prefix`, in the
+    // file's order (shortest reading first), until it returns false.
+    void forEachStartingWith(std::string_view prefix,
+                             const std::function<bool(std::string_view reading, Entry &&)> &each) const;
+
     // Calls `each` with every line: the reading, the word and the rest of the
     // line (cost, ...).
     void forEach(const std::function<void(std::string_view reading, std::string_view word,
