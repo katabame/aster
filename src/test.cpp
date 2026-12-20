@@ -6111,6 +6111,59 @@ void protocolTests() {
     expect("protocol-frame-limit", error ? "error" : "ok", "error");
 }
 
+// A consonant typed again and again stays as it is.
+static void repeatTests() {
+    const auto keeping = aster::RomajiTable::standardKeepingRepeats();
+    auto read = [&](const char *keys) { return aster::toU8(aster::readingOf(keys, keeping)); };
+    std::string all;
+    for (const char *keys : {"w", "ww", "www", "wwwww", "sugoiwww", "gakkou", "zassshi", "wwa", "wwwwarota",
+                             "wwkusa", "wwwkusa", "wwwnn", "mattya", "kannna", "hannnin", "www.", "aaa",
+                             "nnn", "xxtu", "wwwzzz"}) {
+        all += read(keys) + " ";
+    }
+    expect("repeats", all,
+           "w ww www wwwww すごいwww がっこう ざssし っわ wwwわろた wwくさ wwwくさ wwwん まっちゃ "
+           "かんな はんにん www。 あああ んん っっ wwwzzz ");
+    // As it is typed, and with the last taken back.
+    aster::Composer composer;
+    composer.setTable(keeping);
+    std::string shown;
+    for (const char c : std::string("iwwwa")) {
+        composer.insert(c);
+        shown += aster::toU8(composer.displayText()) + " ";
+    }
+    expect("repeats-shown", shown, "い いw いww いwww いwwわ ");
+    composer.clear();
+    for (const char c : std::string("kkk")) composer.insert(c);
+    composer.backspace();
+    composer.insert('a');
+    expect("repeats-backspace", aster::toU8(composer.kana()), "っか");
+
+    using S = aster::Key::Sym;
+    for (const bool keep : {false, true}) {
+        aster::SessionConfig config;
+        config.keepRepeats = keep;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto type = [&](const char *keys) {
+            for (const char c : std::string(keys)) {
+                session.processKey(aster::Key::character(c));
+            }
+        };
+        type("wwwww");
+        session.processKey(aster::Key::special(S::Return));
+        expect(keep ? "repeats-commit" : "repeats-off", host.committed, keep ? "wwwww" : "っっっっw");
+        // Neither the next keys to the side (eeeee) nor a slip is meant.
+        type("wwwww");
+        backend.submitted.clear();
+        session.processKey(aster::Key::special(S::Space));
+        expect(keep ? "repeats-convert" : "repeats-convert-off",
+               backend.submitted.empty() ? "" : aster::toU8(backend.submitted.back().kana),
+               keep ? "wwwww" : "えええええ");
+    }
+}
+
 // A table while it is changed in a settings window.
 static void romajiEditorTests() {
     using aster::RomajiEditor;
@@ -6442,6 +6495,7 @@ int main() {
 
     romajiTableTests();
     romajiEditorTests();
+    repeatTests();
     kanaInputTests();
 
     expect("kata", aster::toU8(aster::hiraganaToKatakana(U"きょうはいいてんき")), "キョウハイイテンキ");

@@ -936,13 +936,14 @@ void AsterEngine::applyConfig() {
         }
         *binding = parsed.value_or(KeyBinding{fallback});
     }
+    sessionConfig_.keepRepeats = *config_.keepRepeatedLetters;
     sessionConfig_.romajiTable = nullptr;
     if (const std::string &name = *config_.romajiTable; !name.empty()) {
         // "azik", or a file (a name alone: next to the other data).
         const std::string path = name.find('/') != std::string::npos ? expandHome(name)
                                  : name == "azik" ? resolveDataFile("", "ASTER_AZIK", "romaji-azik.tsv")
                                                   : resolveDataFile("", "", name);
-        sessionConfig_.romajiTable = RomajiTable::load(path);
+        sessionConfig_.romajiTable = RomajiTable::load(path, sessionConfig_.keepRepeats);
         if (!sessionConfig_.romajiTable) {
             FCITX_WARN() << "aster: failed to load the romaji table " << name;
         }

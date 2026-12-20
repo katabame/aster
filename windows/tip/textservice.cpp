@@ -585,13 +585,14 @@ void TextService::loadConfig() {
                             .value_or(KeyBinding{Key::Sym::Muhenkan});
     config_.thumbRight =
         parseKeyBinding(s.get("ThumbRightKey", "Henkan")).value_or(KeyBinding{Key::Sym::Henkan});
+    config_.keepRepeats = s.getBool("KeepRepeatedLetters", false);
     config_.romajiTable = nullptr;
     romajiPath_.clear();
     romajiTime_ = {};
     if (const std::string name = s.get("RomajiTable"); !name.empty()) {
         romajiPath_ = romajiTablePath(name);
         romajiTime_ = fileTime(romajiPath_);
-        config_.romajiTable = RomajiTable::load(narrow(romajiPath_));
+        config_.romajiTable = RomajiTable::load(narrow(romajiPath_), config_.keepRepeats);
         if (!config_.romajiTable) {
             log(L"tip", "failed to load the romaji table " + name);
         }

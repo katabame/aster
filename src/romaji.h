@@ -39,12 +39,16 @@ class RomajiTable {
 public:
     // Aster's own table.
     static const RomajiTable &standard();
+    // The same, but a consonant typed three times or more stays as it is typed
+    // (wwww), and so do two with no kana after them. Two with one are っ still.
+    static std::shared_ptr<const RomajiTable> standardKeepingRepeats();
     // Reads a table in the format of Mozc and Google Japanese Input, a rule a
     // line: keys<TAB>kana<TAB>keys left to go on with (may be missing), such
     // as "tt<TAB>っ<TAB>t". A table with all the vowels stands on its own;
     // any other is added to the standard one. nullptr if it cannot be read or
     // has no rule.
-    static std::shared_ptr<const RomajiTable> load(const std::string &path);
+    static std::shared_ptr<const RomajiTable> load(const std::string &path,
+                                                   bool keepRepeats = false);
     static std::shared_ptr<const RomajiTable> parse(std::string_view text);
 
     // All its rules by their keys, with those it follows without a line for
@@ -76,6 +80,7 @@ private:
     // A doubled consonant is っ and n before a consonant is ん (a table that
     // stands on its own says so itself).
     bool implicitRules_ = true;
+    bool keepRepeats_ = false; // (see standardKeepingRepeats)
 };
 
 } // namespace aster

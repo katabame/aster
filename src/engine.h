@@ -196,6 +196,9 @@ FCITX_CONFIGURATION(
         false};
     fcitx::Option<std::string> romajiTable{
         this, "RomajiTable", "Romaji table (empty: standard, azik, or a file)", ""};
+    fcitx::Option<bool> keepRepeatedLetters{
+        this, "KeepRepeatedLetters",
+        "Keep a consonant typed three times or more as it is (wwww, not っっっw)", false};
     fcitx::Option<bool> kanaInput{
         this, "KanaInput", "Type kana by the JIS kana keyboard instead of romaji", false};
     fcitx::Option<bool> thumbShift{

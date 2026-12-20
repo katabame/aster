@@ -56,6 +56,7 @@ struct SessionConfig {
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
+    bool keepRepeats = false;            // wwww stays so, and is not っっっw
     bool kanaInput = false;              // type kana by the JIS kana keyboard
     bool thumbShift = false;             // type kana by thumb-shift (NICOLA)
     KeyBinding thumbLeft{Key::Sym::Muhenkan};
@@ -300,6 +301,8 @@ private:
     // Replaces the composition with what it was meant to be when the keys
     // were typed one key off to the side (before converting all of it).
     void tryCorrectKeyShift();
+    std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
+    bool hasRepeats() const;
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
 

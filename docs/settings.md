@@ -43,6 +43,7 @@ EnableEmoji=false
 | [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
 | 日本語と英数字の間に空白を入れる | `SpaceAroundAlnum` |
 | 数字と英字の幅をそろえる | `AlnumWidth` |
+| [子音の重ね打ち](input.md#子音の重ね打ち): wwww を「っっっw」にしない | `KeepRepeatedLetters` |
 | ！？〜 を半角で入力する | `HalfWidthSymbols` |
 | [GPU で変換する](#gpu) | `UseGpu` |
 | [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
@@ -101,6 +102,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `RomajiTable` | 空 | [ローマ字表](input.md#ローマ字表)。空なら標準、`azik` なら AZIK、`romaji.tsv` なら設定画面で作った自分の表、ほかはファイルのパス |
+| `KeepRepeatedLetters` | 無効 | [同じ子音を 3 つ以上重ねたとき](input.md#子音の重ね打ち)に「っ」にしない（wwww はそのまま） |
 | `KanaInput` | 無効 | JIS 配列の[かなで入力](input.md#かな入力)する |
 | `ThumbShift` | 無効 | [親指シフト](input.md#親指シフト)（NICOLA）で入力する |
 | `ThumbLeftKey` / `ThumbRightKey` | `Muhenkan` / `Henkan` | 左 / 右の親指キー |

@@ -168,13 +168,29 @@ const RomajiTable &RomajiTable::standard() {
     return table;
 }
 
-std::shared_ptr<const RomajiTable> RomajiTable::load(const std::string &path) {
+std::shared_ptr<const RomajiTable> RomajiTable::load(const std::string &path,
+                                                     bool keepRepeats) {
     std::ifstream in(pathFromUtf8(path), std::ios::binary);
     if (!in) {
         return nullptr;
     }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return parse(text);
+    auto table = parse(text);
+    if (table && keepRepeats) {
+        auto keeping = std::make_shared<RomajiTable>(*table);
+        keeping->keepRepeats_ = true;
+        return keeping;
+    }
+    return table;
+}
+
+std::shared_ptr<const RomajiTable> RomajiTable::standardKeepingRepeats() {
+    static const auto table = [] {
+        auto t = std::make_shared<RomajiTable>(standard());
+        t->keepRepeats_ = true;
+        return t;
+    }();
+    return table;
 }
 
 std::shared_ptr<const RomajiTable> RomajiTable::parse(std::string_view text) {
@@ -282,6 +298,20 @@ std::u32string RomajiTable::feed(std::string &pending, char c) const {
         if (implicitRules_ && pending.size() >= 2) {
             const char a = pending[0];
             const char b = pending[1];
+            if (a == b && isConsonant(a) && a != 'n' && keepRepeats_) {
+                const size_t run = std::min(pending.find_first_not_of(a), pending.size());
+                if (run == pending.size()) {
+                    break; // what it is depends on how many there are
+                }
+                const std::string rest = pending.substr(run - 1);
+                if (run == 2 && (rules_.count(rest) || prefixes_.count(rest))) {
+                    out += U'っ';
+                } else {
+                    out.append(run - 1, static_cast<char32_t>(a));
+                }
+                pending = rest;
+                continue;
+            }
             if (a == b && isConsonant(a) && a != 'n') {
                 out += U"っ";
                 pending.erase(0, 1);

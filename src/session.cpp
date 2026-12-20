@@ -922,7 +922,8 @@ void Session::requestCorrection() {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
-    if (convLength_ != kana.size() || typedEdited_ || readingOf(typed_) != kana) {
+    if (hasRepeats() || convLength_ != kana.size() || typedEdited_ ||
+        readingOf(typed_, romajiTable()) != kana) {
         return;
     }
     ConversionRequest request;
@@ -1044,7 +1045,7 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         at = insert(at, results);
         // Units are typed in letters that romaji may take for kana (5mi).
         const auto units = unitCandidates(
-            !typed_.empty() && !config_.romajiTable && readingOf(typed_) == reading ? typed_
+            !typed_.empty() && !config_.romajiTable && readingOf(typed_, romajiTable()) == reading ? typed_
                                                                                     : toU8(reading));
         at = insert(at, units);
         insert(at, numberCandidates(reading));
@@ -1478,7 +1479,7 @@ void Session::insertChar(char ch) {
     if (composer_.empty()) {
         typed_.clear();
         typedEdited_ = false;
-        composer_.setTable(config_.romajiTable);
+        composer_.setTable(romajiTable());
     }
     // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
     // comes after another.)
@@ -1530,6 +1531,23 @@ void Session::insertChar(char ch) {
     updateUI();
 }
 
+std::shared_ptr<const RomajiTable> Session::romajiTable() const {
+    return config_.romajiTable   ? config_.romajiTable
+           : config_.keepRepeats ? RomajiTable::standardKeepingRepeats()
+                                 : nullptr;
+}
+
+// Letters left as they were typed for being repeated (wwww): no slip.
+bool Session::hasRepeats() const {
+    if (!config_.keepRepeats) {
+        return false;
+    }
+    const std::u32string kana = composer_.kana();
+    return std::adjacent_find(kana.begin(), kana.end(), [](char32_t a, char32_t b) {
+               return a == b && isAsciiLetter(a);
+           }) != kana.end();
+}
+
 void Session::tryCorrectKeyShift() {
     keyShiftTyped_.clear();
     englishTyped_.clear();
@@ -1541,20 +1559,19 @@ void Session::tryCorrectKeyShift() {
         });
     if (config_.correctEnglish && letters && !typedEdited_ && !config_.chordInput && !config_.kanaInput &&
         !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
-        readingOf(typed_) == composer_.kana() && !isNaturalReading(composer_.kana())) {
+        readingOf(typed_, romajiTable()) == composer_.kana() && !isNaturalReading(composer_.kana())) {
         if (const auto rank = host_.englishRank(typed_); rank && *rank < kMaxEnglishRank) {
             englishTyped_ = typed_;
             return; // (not a key shift)
         }
     }
     if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput || config_.romajiTable ||
-        typed_.empty() ||
-        composer_.alphaMode()) {
+        typed_.empty() || composer_.alphaMode() || hasRepeats()) {
         return;
     }
     // The keys typed must still make the whole composition (no editing since).
     const std::u32string kana = composer_.kana();
-    if (typedEdited_ || readingOf(typed_) != kana) {
+    if (typedEdited_ || readingOf(typed_, romajiTable()) != kana) {
         return;
     }
     if (auto corrected = correctKeyShift(typed_)) {
@@ -2334,7 +2351,7 @@ void Session::commitSegments() {
 // The keys that typed a part of the reading, if they are known.
 std::optional<std::string> Session::typedFor(size_t begin, size_t length) const {
     const std::u32string kana = composer_.kana();
-    if (typed_.empty() || readingOf(typed_, config_.romajiTable) != kana) {
+    if (typed_.empty() || readingOf(typed_, romajiTable()) != kana) {
         return std::nullopt;
     }
     // (The keys are cut where both sides still read as their kana.)
@@ -2346,8 +2363,8 @@ std::optional<std::string> Session::typedFor(size_t begin, size_t length) const 
             return typed_.size();
         }
         for (size_t i = from; i <= typed_.size(); ++i) {
-            if (readingOf(typed_.substr(0, i), config_.romajiTable) == kana.substr(0, at) &&
-                readingOf(typed_.substr(i), config_.romajiTable) == kana.substr(at)) {
+            if (readingOf(typed_.substr(0, i), romajiTable()) == kana.substr(0, at) &&
+                readingOf(typed_.substr(i), romajiTable()) == kana.substr(at)) {
                 return i;
             }
         }
@@ -2366,7 +2383,7 @@ std::optional<std::string> Session::typedFor(size_t begin, size_t length) const 
 void Session::trimTyped() {
     const std::u32string kana = composer_.kana();
     for (size_t length = typed_.size() + 1; length-- > 0;) {
-        if (readingOf(std::string_view(typed_).substr(0, length), config_.romajiTable) == kana) {
+        if (readingOf(std::string_view(typed_).substr(0, length), romajiTable()) == kana) {
             typed_.resize(length);
             typedEdited_ = true;
             return;
@@ -2849,7 +2866,7 @@ std::u32string Session::kanaOfLetters(const std::string &text) const {
             }
         }
     } else {
-        kana = readingOf(text, config_.thumbShift ? nullptr : config_.romajiTable);
+        kana = readingOf(text, config_.thumbShift ? nullptr : romajiTable());
         if (!isNaturalReading(kana)) { // hello: へっぉ
             return {};
         }

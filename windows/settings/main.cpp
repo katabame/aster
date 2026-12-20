@@ -78,6 +78,7 @@ struct Field {
 constexpr Field kFields[] = {
     {kInput, Kind::KanaInput, "KanaInput", L"入力方式", "false"},
     {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
+    {kInput, Kind::Check, "KeepRepeatedLetters", L"同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", "false"},
     {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
     {kInput, Kind::Check, "ThumbShift", L"親指シフト（NICOLA）で入力する", "false"},
     {kInput, Kind::Short, "ThumbLeftKey", L"左親指キー", "Muhenkan"},
