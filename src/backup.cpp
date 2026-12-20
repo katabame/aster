@@ -3,6 +3,7 @@
 #include "blocklist.h"
 #include "dictionaries.h"
 #include "history.h"
+#include "romajiedit.h"
 #include "userdictionary.h"
 #include "utf8.h"
 
@@ -165,6 +166,9 @@ Error parse(std::string_view text, std::vector<File> &files) {
 // Settings that are only for one computer.
 bool isLocal(std::string_view key, std::string_view value) {
     if (key == "RomajiTable") { // a file of this computer
+        if (value == kOwnRomajiTable) {
+            return false; // (it is in the backup)
+        }
         return value.find_first_of("./\\") != std::string_view::npos;
     }
     for (const std::string_view local : {"ModelPath", "DictionaryPath", "ExtrasPath", "SyncFolder",
@@ -255,7 +259,8 @@ Paths pathsHere() {
         return {};
     }
     return {"linux", config + "/fcitx5/conf/aster.conf", data + "/aster/user-dictionary.tsv",
-            data + "/aster/history.tsv", data + "/aster/blocked.tsv"};
+            data + "/aster/history.tsv", data + "/aster/blocked.tsv",
+            data + "/aster/" + kOwnRomajiTable};
 }
 #endif
 
@@ -265,7 +270,9 @@ Error save(const Paths &paths, const std::string &file) {
     const auto words = read(pathFromUtf8(paths.userDictionary));
     const auto blocked = read(pathFromUtf8(paths.blocked));
     const auto history = historyText(paths.history);
-    if (!settings || !words || !blocked || !history) {
+    const auto romaji = paths.romaji.empty() ? std::optional<std::string>("")
+                                             : read(pathFromUtf8(paths.romaji));
+    if (!settings || !words || !blocked || !history || !romaji) {
         return Error::CannotRead;
     }
     std::string local, others;
@@ -285,6 +292,9 @@ Error save(const Paths &paths, const std::string &file) {
     }
     files.push_back({"history", "", *history});
     files.push_back({"blocked", "", *blocked});
+    if (RomajiTable::parse(*romaji)) { // (else Aster does not use it either)
+        files.push_back({"romaji", "", *romaji});
+    }
     std::string text = std::string(kName) + std::string(kVersion) + '\n';
     for (const auto &f : files) {
         text += "file\t" + f.kind + '\t' + f.name + '\t' + std::to_string(f.contents.size()) + '\n' +
@@ -314,7 +324,7 @@ Error restore(const Paths &paths, const std::string &file, Restored *restored) {
     std::vector<const File *> dictionarySources;
     std::set<BlockList::Entry> blocked;
     HistoryChanges changes;
-    std::optional<std::string> settings;
+    std::optional<std::string> settings, romaji;
     for (const auto &f : files) {
         if (f.kind == "words" || f.kind == "dictionary") {
             UserDictionary dictionary;
@@ -329,7 +339,8 @@ Error restore(const Paths &paths, const std::string &file, Restored *restored) {
             }
             continue;
         }
-        if (f.kind != "settings" && f.kind != "history" && f.kind != "blocked") {
+        if (f.kind != "settings" && f.kind != "history" && f.kind != "blocked" &&
+            f.kind != "romaji") {
             continue; // of a later version
         }
         if (checkUtf8(f.contents) != Utf8State::Valid) {
@@ -341,6 +352,11 @@ Error restore(const Paths &paths, const std::string &file, Restored *restored) {
             BlockList list;
             list.assign(f.contents);
             blocked = list.entries();
+        } else if (f.kind == "romaji") {
+            if (!RomajiTable::parse(f.contents)) {
+                return Error::Damaged;
+            }
+            romaji = f.contents;
         } else if (f.name == paths.system) {
             settings = f.contents;
         } else {
@@ -348,25 +364,37 @@ Error restore(const Paths &paths, const std::string &file, Restored *restored) {
         }
     }
     const auto current = read(pathFromUtf8(paths.settings));
+    std::optional<std::string> table = paths.romaji.empty()
+                                           ? std::optional<std::string>("")
+                                           : read(pathFromUtf8(paths.romaji));
     BlockList list;
     list.setPath(paths.blocked);
     {
         // What is there must be readable, too: it is added to.
         UserDictionary existing;
         const auto there = read(pathFromUtf8(paths.userDictionary));
-        if (!current || !there || !existing.assign(*there) || !list.refresh()) {
+        if (!current || !table || !there || !existing.assign(*there) || !list.refresh()) {
             return Error::CannotRead;
         }
     }
 
     bool written = true;
+    // (First: the settings name it.)
+    if (romaji && !paths.romaji.empty() && *romaji != *table && (settings || table->empty())) {
+        written = (table->empty() || write(pathFromUtf8(paths.romaji + ".bak"), *table)) &&
+                  write(pathFromUtf8(paths.romaji), *romaji);
+        done.romaji = written;
+    }
     if (settings) {
         const std::string now = settingsFor(*settings, *current);
         if (now != *current) {
-            written = (current->empty() || write(pathFromUtf8(paths.settings + ".bak"), *current)) &&
-                      write(pathFromUtf8(paths.settings), now);
+            done.settings =
+                (current->empty() || write(pathFromUtf8(paths.settings + ".bak"), *current)) &&
+                write(pathFromUtf8(paths.settings), now);
+        } else {
+            done.settings = true;
         }
-        done.settings = written;
+        written = written && done.settings;
     }
     const int added = addUserWords(paths.userDictionary, words);
     written = written && added >= 0;

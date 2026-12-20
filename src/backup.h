@@ -14,14 +14,15 @@ namespace aster::backup {
 //   end<TAB>a checksum of everything above
 //
 // Kinds: settings (its name is the system: they differ), words (the user
-// dictionary), dictionary (one for a purpose, by its file name), history and
-// blocked. Kinds that are not known are passed over. Nothing is encrypted.
+// dictionary), dictionary (one for a purpose, by its file name), history,
+// blocked and romaji (the user's own table). Kinds that are not known are passed over. Nothing is encrypted.
 struct Paths {
     std::string system;         // "linux" or "windows"
     std::string settings;       // the file of the settings
     std::string userDictionary; // ("dictionaries" is next to it)
     std::string history;
     std::string blocked;
+    std::string romaji; // the user's own table (kOwnRomajiTable)
 };
 
 #ifndef _WIN32
@@ -47,11 +48,14 @@ struct Restored {
     int learned = 0;      // texts in the backup
     int blocked = 0;      // added
     bool settings = false;
+    bool romaji = false; // the table was put in place
     bool otherSettings = false; // those of another system: not used
 };
 
 // Puts it back: words, learned and blocked texts are added to what is there,
 // and the settings replaced (the former ones are kept as <settings>.bak).
+// The romaji table goes with the settings (the former one is kept as .bak); one
+// of another system only where there is none.
 // The history is left for the input method to take (see HistoryChanges).
 // Nothing is written unless the whole backup can be read.
 Error restore(const Paths &paths, const std::string &file, Restored *restored = nullptr);

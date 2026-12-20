@@ -4,6 +4,7 @@
 #include "blocklist.h"
 #include "history.h"
 #include "notation.h"
+#include "romajiedit.h"
 #include "userdictionary.h"
 
 #include <QAbstractTableModel>
@@ -61,11 +62,12 @@ private:
 };
 
 // What is not in fcitx5-configtool: the user's words, what was learned, the
-// words never to offer, the ways to write words, the data to convert with, and the
+// words never to offer, the ways to write words, the romaji table, the data to convert with, and the
 // backup.
 class SettingsWindow : public QMainWindow {
 public:
-    explicit SettingsWindow(backup::Paths paths, const QString &notationFile);
+    explicit SettingsWindow(backup::Paths paths, const QString &notationFile,
+                            const QString &azikFile = {});
     void showData(); // that page
 
 protected:
@@ -77,6 +79,7 @@ private:
     QWidget *learnedPage();
     QWidget *blockedPage();
     QWidget *notationPage();
+    QWidget *romajiPage();
     QWidget *backupPage();
 
     void load(); // what changed since
@@ -84,6 +87,7 @@ private:
     void loadLearned(bool force = false);
     void loadBlocked(bool force = false);
     void loadNotation();
+    void loadRomaji();
 
     void addWord();
     void editWord();
@@ -93,12 +97,17 @@ private:
     void forget();
     void unblock();
     void chooseNotation(size_t group, int form);
+    std::string romajiPath(const std::string &name) const;
+    bool chooseRomaji(const std::string &name);
+    void editRomaji();
+    // `own`: it was the user's own table before. False: not saved.
+    bool saveRomaji(QWidget *parent, const RomajiEditor &editor, bool own);
     void backUp();
     void restoreBackup();
     void cannotSave(const std::string &path);
 
     const backup::Paths paths_;
-    const QString notationFile_;
+    const QString notationFile_, azikFile_;
 
     QTabWidget *pages_;
     DataPage *data_;
@@ -111,6 +120,10 @@ private:
     std::vector<UserHistory::Entry> learned_;
     std::vector<BlockList::Entry> blocked_;
     Notation notation_;
+    QComboBox *romajiTable_;
+    QPushButton *romajiEdit_;
+    QLabel *romajiStatus_;
+    std::string romajiName_; // as in the settings
 };
 
 } // namespace aster

@@ -187,6 +187,114 @@ esac
     qputenv("PATH", path);
 }
 
+// Changes the romaji table in its window.
+void romajiTests(QWidget &window, const aster::backup::Paths &paths, const std::string &pictures) {
+    auto *tables = child<QComboBox>(window, "romajiTable");
+    auto choices = [&] {
+        std::string all;
+        for (int i = 0; i < tables->count(); ++i) {
+            all += (i == tables->currentIndex() ? "*" : " ") + tables->itemText(i).toStdString();
+        }
+        return all;
+    };
+    auto setting = [&] { return aster::confValue(read(paths.settings), "RomajiTable"); };
+    auto rule = [](QDialog *dialog, const char *keys, const char *kana, const char *next) {
+        fill(dialog, "ruleKeys", keys);
+        fill(dialog, "ruleKana", kana);
+        fill(dialog, "ruleNext", next);
+        dialog->accept();
+    };
+    auto find = [](QDialog *dialog, const char *keys) { // the only row with this
+        fill(dialog, "rulesSearch", keys);
+        child<QTableView>(*dialog, "rules")->selectAll();
+    };
+    auto click = [](QDialog *dialog, const char *name) {
+        child<QPushButton>(*dialog, name)->click();
+    };
+    auto typed = [](QDialog *dialog, const char *keys) {
+        fill(dialog, "tryKeys", keys);
+        return child<QLabel>(*dialog, "tryKana")->text().toStdString();
+    };
+    auto *edit = child<QPushButton>(window, "romajiEdit");
+    expect("romaji-tables", choices(), "*標準 AZIK");
+
+    // Left without saving: asked, and nothing is written.
+    withDialog([&](QDialog *dialog) {
+        withDialog([&](QDialog *one) { rule(one, "KQ", "かい", ""); });
+        click(dialog, "ruleAdd");
+        expect("romaji-try", typed(dialog, "kqsha"), "かいしゃ");
+        withDialog(answerOk);
+        dialog->reject();
+    });
+    edit->click();
+    expect("romaji-cancelled", setting() + (std::filesystem::exists(paths.romaji) ? "y" : "n"), "n");
+
+    withDialog([&](QDialog *dialog) {
+        // What is refused is told, and can be put right.
+        withDialog([&](QDialog *one) {
+            withDialog(answerOk);
+            rule(one, "ka", "かい", "");
+            expect("romaji-refused", one->isVisible() ? "y" : "n", "y");
+            rule(one, "kq", "かい", "");
+        });
+        click(dialog, "ruleAdd");
+        find(dialog, "lye");
+        withDialog([&](QDialog *one) { rule(one, "lye", "れ", ""); });
+        click(dialog, "ruleEdit");
+        expect("romaji-changed", typed(dialog, "lye"), "れ");
+        find(dialog, "lye");
+        click(dialog, "ruleRestore");
+        expect("romaji-put-back", typed(dialog, "lye"), "ぇ");
+        fill(dialog, "rulesSearch", "");
+        if (!pictures.empty()) {
+            std::filesystem::create_directories(pictures);
+            find(dialog, "kq");
+            fill(dialog, "rulesSearch", "");
+            fill(dialog, "tryKeys", "kqshahagakkou");
+            QApplication::processEvents();
+            dialog->grab().save(QString::fromStdString(pictures + "/romaji.png"));
+        }
+        dialog->accept();
+    });
+    edit->click();
+    expect("romaji-saved", setting() + "\n" + read(paths.romaji),
+           "romaji.tsv\n# base: standard\nkq\tかい\n");
+    expect("romaji-own", choices(), " 標準 AZIK*自分の表");
+
+    // Another table made the user's own: asked, for there is one.
+    tables->setCurrentIndex(1);
+    emit tables->activated(1);
+    expect("romaji-azik", setting(), "azik");
+    withDialog([&](QDialog *dialog) {
+        expect("romaji-azik-typed", typed(dialog, "kz"), "かん");
+        find(dialog, "kz");
+        click(dialog, "ruleRemove");
+        expect("romaji-removed", typed(dialog, "kz"), "kz");
+        withDialog(answerOk);
+        dialog->accept();
+    });
+    edit->click();
+    expect("romaji-azik-saved",
+           setting() + " " + (read(paths.romaji).rfind("# base: azik\n", 0) == 0 &&
+                                    read(paths.romaji).find("\nkz\t") == std::string::npos
+                                ? "y"
+                                : "n"),
+           "romaji.tsv y");
+    // All of it put back: the table itself is used again.
+    withDialog([&](QDialog *dialog) {
+        find(dialog, "削除");
+        click(dialog, "ruleRestore");
+        dialog->accept();
+    });
+    edit->click();
+    expect("romaji-restored",
+           setting() + choices() + (std::filesystem::exists(paths.romaji) ? "y" : "n"),
+           "azik 標準*AZIKn");
+    tables->setCurrentIndex(0);
+    emit tables->activated(0);
+    expect("romaji-standard", setting(), "");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -198,14 +306,16 @@ int main(int argc, char **argv) {
     QTemporaryDir home;
     const std::string dir = home.path().toStdString();
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
-                                     dir + "/history.tsv", dir + "/blocked.tsv"};
+                                     dir + "/history.tsv", dir + "/blocked.tsv",
+                                     dir + "/romaji.tsv"};
     std::ofstream(paths.settings) << "Profile=me\nNotation=下さい\n\n[Keys/Commit]\n0=Return\n";
     std::ofstream(paths.userDictionary) << "# mine\nあすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\nあした\t明日\t90\t2\n";
     std::ofstream(paths.blocked) << "きょう\t凶\n\t狂\n";
 
     aster::SettingsWindow window(
-        paths, QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"));
+        paths, QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"),
+        QString::fromUtf8(ASTER_SOURCE_DIR "/data/romaji-azik.tsv"));
     window.show();
     QApplication::processEvents();
     auto *words = child<QTableView>(window, "words");
@@ -266,6 +376,8 @@ int main(int argc, char **argv) {
     emit form->activated(0);
     expect("notation-unset", read(paths.settings),
            "Profile=me\nNotation=\n\n[Keys/Commit]\n0=Return\n");
+
+    romajiTests(window, paths, pictures);
 
     // A file that cannot be read is not written over.
     std::ofstream(paths.userDictionary, std::ios::binary) << "\x82\xa0\t\x88\x9f\n";

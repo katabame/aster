@@ -586,6 +586,19 @@ void setup(TestRunner &t) {
         expect("かい");
         typeString(f, u, "kq");
         key(f, u, "Return");
+        // That of the settings window, and once more after it was changed there.
+        const auto own = std::filesystem::path(getenv("XDG_DATA_HOME")) / "aster" / "romaji.tsv";
+        std::ofstream(own) << "# base: standard\nkq\tかう\n";
+        config.setValueByPath("RomajiTable", "romaji.tsv");
+        aster->setConfig(config);
+        expect("かうっか");
+        typeString(f, u, "kqkka");
+        key(f, u, "Return");
+        std::ofstream(own) << "# base: standard\nkq\tかく\n";
+        aster->setConfig(config); // (reads the table again, as reloadConfig does)
+        expect("かくっか");
+        typeString(f, u, "kqkka");
+        key(f, u, "Return");
         config.setValueByPath("RomajiTable", "");
         aster->setConfig(config);
         // Punctuation as the user sets it.

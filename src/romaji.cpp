@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 namespace aster {
 
@@ -25,6 +26,44 @@ bool isTypable(std::string_view keys) {
 }
 
 } // namespace
+
+RomajiProblem romajiProblem(const RomajiRule &rule) {
+    const auto &[keys, kana, next] = rule;
+    if (keys.empty()) {
+        return RomajiProblem::NoKeys;
+    }
+    // (Mozc's {special keys} are not typed.)
+    if (!isTypable(keys) || (keys.size() > 1 && keys.find('{') != std::string::npos) ||
+        std::any_of(keys.begin(), keys.end(), [](char c) { return c >= 'A' && c <= 'Z'; })) {
+        return RomajiProblem::Keys;
+    }
+    if (kana.empty() && next.empty()) {
+        return RomajiProblem::Nothing;
+    }
+    if (!isTypable(next)) {
+        return RomajiProblem::Next;
+    }
+    return next.size() >= keys.size() ? RomajiProblem::LongNext : RomajiProblem::None;
+}
+
+RomajiRule parseRomajiRule(std::string_view line) {
+    if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+    }
+    RomajiRule rule;
+    if (line.find('\t') == std::string_view::npos) {
+        return rule;
+    }
+    for (std::string *field : {&rule.keys, &rule.kana, &rule.next}) {
+        const size_t tab = line.find('\t');
+        *field = line.substr(0, tab);
+        line.remove_prefix(tab == std::string_view::npos ? line.size() : tab + 1);
+    }
+    std::u32string kana = toU32(rule.kana);
+    std::replace(kana.begin(), kana.end(), U'ヴ', U'ゔ'); // readings are hiragana
+    rule.kana = toU8(kana);
+    return rule;
+}
 
 void RomajiTable::add(const std::string &keys, std::u32string kana, std::string next) {
     rules_[keys] = {std::move(kana), std::move(next)};
@@ -150,26 +189,10 @@ std::shared_ptr<const RomajiTable> RomajiTable::parse(std::string_view text) {
         const size_t end = text.find('\n');
         std::string_view line = text.substr(0, end);
         text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
+        const RomajiRule rule = parseRomajiRule(line);
+        if (romajiProblem(rule) == RomajiProblem::None) {
+            own.add(rule.keys, toU32(rule.kana), rule.next);
         }
-        std::string_view fields[3];
-        for (auto &field : fields) {
-            const size_t tab = line.find('\t');
-            field = line.substr(0, tab);
-            line.remove_prefix(tab == std::string_view::npos ? line.size() : tab + 1);
-        }
-        const auto [keys, kana, next] = fields;
-        // (A comment has no tab, and Mozc's {special keys} are not typed.)
-        if (keys.empty() || (kana.empty() && next.empty()) || !isTypable(keys) ||
-            !isTypable(next) || next.size() >= keys.size() ||
-            (keys.size() > 1 && keys.find('{') != std::string_view::npos) ||
-            std::any_of(keys.begin(), keys.end(), [](char c) { return c >= 'A' && c <= 'Z'; })) {
-            continue;
-        }
-        std::u32string output = toU32(kana);
-        std::replace(output.begin(), output.end(), U'ヴ', U'ゔ'); // readings are hiragana
-        own.add(std::string(keys), std::move(output), std::string(next));
     }
     if (own.rules_.empty()) {
         return nullptr;
@@ -185,6 +208,28 @@ std::shared_ptr<const RomajiTable> RomajiTable::parse(std::string_view text) {
     }
     own.implicitRules_ = false;
     return std::make_shared<RomajiTable>(std::move(own));
+}
+
+std::vector<RomajiRule> RomajiTable::rules() const {
+    std::map<std::string, RomajiRule> all;
+    for (const auto &[keys, rule] : rules_) {
+        all[keys] = {keys, toU8(rule.kana), rule.next};
+    }
+    if (implicitRules_) {
+        for (char c = 'a'; c <= 'z'; ++c) {
+            if (c == 'n') {
+                all.try_emplace("n", RomajiRule{"n", "ん", ""});
+            } else if (isConsonant(c)) {
+                const std::string twice(2, c);
+                all.try_emplace(twice, RomajiRule{twice, "っ", std::string(1, c)});
+            }
+        }
+    }
+    std::vector<RomajiRule> rules;
+    for (auto &[keys, rule] : all) {
+        rules.push_back(std::move(rule));
+    }
+    return rules;
 }
 
 bool RomajiTable::accepts(char c) const {

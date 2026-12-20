@@ -5,8 +5,31 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace aster {
+
+// A line of a table, in UTF-8.
+struct RomajiRule {
+    std::string keys;
+    std::string kana;
+    std::string next; // keys left to go on with
+    friend bool operator==(const RomajiRule &, const RomajiRule &) = default;
+};
+
+// Why a rule cannot be used.
+enum class RomajiProblem {
+    None,
+    NoKeys,
+    Keys,     // not what is typed: printable ASCII without capitals
+    Nothing,  // makes nothing
+    Next,     // not what is typed either
+    LongNext, // not shorter than the keys: it would not end
+};
+RomajiProblem romajiProblem(const RomajiRule &rule);
+
+// The line of a file; its keys are empty for a comment. (ヴ is as ゔ.)
+RomajiRule parseRomajiRule(std::string_view line);
 
 // A romaji table: which keys make which kana.
 //
@@ -23,6 +46,12 @@ public:
     // has no rule.
     static std::shared_ptr<const RomajiTable> load(const std::string &path);
     static std::shared_ptr<const RomajiTable> parse(std::string_view text);
+
+    // All its rules by their keys, with those it follows without a line for
+    // them (a doubled consonant is っ).
+    std::vector<RomajiRule> rules() const;
+    // Whether it has only its own rules.
+    bool standsAlone() const { return !implicitRules_; }
 
     // Feeds one character. Returns the newly determined kana.
     std::u32string feed(std::string &pending, char c) const;

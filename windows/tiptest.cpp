@@ -716,6 +716,23 @@ int main() {
         typist.type("kzji");
         typist.key(VK_RETURN);
         check("settings: romaji table", edit, L"かんじ", 5000);
+        // The user's own table, and the same once only its file was changed.
+        const auto table = settings.parent_path() / "aster-tip-test-romaji.tsv";
+        SetEnvironmentVariableW(L"ASTER_ROMAJI", table.wstring().c_str());
+        std::ofstream(table, std::ios::binary) << "kq\tかい\n";
+        refocus("[Aster]\r\nRomajiTable=romaji.tsv\r\n");
+        typist.type("kqsha");
+        typist.key(VK_RETURN);
+        check("settings: own romaji table", edit, L"かいしゃ", 5000);
+        std::ofstream(table, std::ios::binary) << "kq\tかく\n";
+        SetFocus(window);
+        pump(200);
+        SetFocus(edit);
+        pump(300);
+        clear(edit);
+        typist.type("kqsha");
+        typist.key(VK_RETURN);
+        check("settings: own romaji table changed", edit, L"かくしゃ", 5000);
 
         // Thumb-shift input: the thumb key after the key, before it, the other
         // one, and a key alone.

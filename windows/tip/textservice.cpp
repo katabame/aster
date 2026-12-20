@@ -506,15 +506,15 @@ STDMETHODIMP TextService::Deactivate() {
     return S_OK;
 }
 
-static std::filesystem::file_time_type configFileTime() {
+static std::filesystem::file_time_type fileTime(const std::filesystem::path &path) {
     std::error_code ec;
-    const auto time = std::filesystem::last_write_time(Settings::path(), ec);
+    const auto time = std::filesystem::last_write_time(path, ec);
     return ec ? std::filesystem::file_time_type{} : time;
 }
 
 void TextService::refreshConfig() {
     if (!session_ || session_->composing() || session_->busy() ||
-        configFileTime() == configTime_) {
+        (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_)) {
         return;
     }
     loadConfig();
@@ -539,7 +539,7 @@ bool TextService::openSettings(const std::wstring &arguments) {
 }
 
 void TextService::loadConfig() {
-    configTime_ = configFileTime();
+    configTime_ = fileTime(Settings::path());
     const Settings s = Settings::load();
     config_.profile = s.get("Profile");
     config_.useContext = s.getBool("UseContext", true);
@@ -586,16 +586,12 @@ void TextService::loadConfig() {
     config_.thumbRight =
         parseKeyBinding(s.get("ThumbRightKey", "Henkan")).value_or(KeyBinding{Key::Sym::Henkan});
     config_.romajiTable = nullptr;
+    romajiPath_.clear();
+    romajiTime_ = {};
     if (const std::string name = s.get("RomajiTable"); !name.empty()) {
-        // "azik", or a file (a name alone: next to config.ini).
-        std::filesystem::path path(widen(name));
-        if (name == "azik") {
-            path = installDirectory(reinterpret_cast<const void *>(&dllAddRef)) +
-                   L"\\data\\romaji-azik.tsv";
-        } else if (path.is_relative()) {
-            path = std::filesystem::path(roamingDirectory()) / path;
-        }
-        config_.romajiTable = RomajiTable::load(narrow(path.wstring()));
+        romajiPath_ = romajiTablePath(name);
+        romajiTime_ = fileTime(romajiPath_);
+        config_.romajiTable = RomajiTable::load(narrow(romajiPath_));
         if (!config_.romajiTable) {
             log(L"tip", "failed to load the romaji table " + name);
         }

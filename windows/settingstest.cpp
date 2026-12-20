@@ -188,6 +188,13 @@ int wmain(int argc, wchar_t **argv) {
                                 std::filesystem::absolute(spellings).wstring().c_str());
     }
     SetEnvironmentVariableW(L"ASTER_BLOCKED", blocked.wstring().c_str());
+    const auto romaji = dir / "romaji.tsv";
+    SetEnvironmentVariableW(L"ASTER_ROMAJI", romaji.wstring().c_str());
+    SetEnvironmentVariableW(
+        L"ASTER_AZIK",
+        std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) / "data" / "romaji-azik.tsv")
+            .wstring()
+            .c_str());
     const auto gpu = dir / "gpu-state.txt";
     SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpu.wstring().c_str());
     write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
@@ -450,6 +457,90 @@ int wmain(int argc, wchar_t **argv) {
                "0");
         press(run.window, IDCANCEL);
         expect("cancel-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // The romaji table, from AZIK to one of the user's own.
+        Run run(program);
+        auto closed = [&](HWND window, HWND owner) {
+            waitFor([&] { return IsWindow(window) ? nullptr : owner; });
+            waitFor([&] { return IsWindowEnabled(owner) ? owner : nullptr; });
+        };
+        auto textOf = [](HWND window, int id) {
+            wchar_t text[200] = {};
+            SendMessageW(GetDlgItem(window, id), WM_GETTEXT, 200, reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        showPage(run.window, L"入力");
+        const int table = GetDlgCtrlID(field(run.window, L"ローマ字表"));
+        expect("romaji-azik", textOf(run.window, table), "AZIK");
+        setText(run.window, table, L"標準");
+        press(run.window, kIdEditRomaji);
+        HWND editor = run.dialog(kRomajiClass);
+        expect("romaji-window", editor ? "y" : "n", "y");
+        auto addRule = [&](const wchar_t *keys, const wchar_t *kana) {
+            press(editor, kIdRuleAdd);
+            HWND rule = run.dialog(kRuleClass);
+            setText(rule, kIdRuleKeys, keys);
+            setText(rule, kIdRuleKana, kana);
+            return rule;
+        };
+        HWND rule = addRule(L"ka", L"かい");
+        if (argc > 1) {
+            capture(rule, std::filesystem::path(argv[1]) / "settings-rule.bmp");
+        }
+        press(rule, IDOK); // there is one
+        HWND box = run.dialog();
+        expect("romaji-taken", box ? "told" : "", "told");
+        if (box) {
+            press(box, IDOK);
+            PostMessageW(box, WM_CLOSE, 0, 0);
+        }
+        waitFor([&] { return IsWindowEnabled(rule) ? rule : nullptr; });
+        setText(rule, kIdRuleKeys, L"KQ");
+        press(rule, IDOK);
+        closed(rule, editor);
+        setText(editor, kIdRuleTry, L"kqshagakkou");
+        expect("romaji-typed", textOf(editor, kIdRuleTyped), "かいしゃがっこう");
+        expect("romaji-status", textOf(editor, kIdRuleStatus), "標準の表と違う規則: 1 個。");
+        if (argc > 1) {
+            capture(editor, std::filesystem::path(argv[1]) / "settings-romaji.bmp");
+        }
+        HWND list = GetDlgItem(editor, kIdRuleList);
+        setText(editor, kIdRuleSearch, L"追加");
+        expect("romaji-search", std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), "1");
+        setText(editor, kIdRuleSearch, L"lye");
+        LVITEMW state{};
+        state.stateMask = state.state = LVIS_SELECTED | LVIS_FOCUSED;
+        void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(state), MEM_COMMIT,
+                                      PAGE_READWRITE);
+        WriteProcessMemory(run.process.hProcess, remote, &state, sizeof(state), nullptr);
+        SendMessageW(list, LVM_SETITEMSTATE, 0, reinterpret_cast<LPARAM>(remote));
+        SendMessageW(GetDlgItem(editor, kIdRuleRemove), BM_CLICK, 0, 0);
+        expect("romaji-removed", textOf(editor, kIdRuleStatus), "標準の表と違う規則: 2 個。");
+        // (It is still selected.)
+        SendMessageW(GetDlgItem(editor, kIdRuleRestore), BM_CLICK, 0, 0);
+        expect("romaji-put-back", textOf(editor, kIdRuleStatus), "標準の表と違う規則: 1 個。");
+        expect("romaji-not-yet", std::filesystem::exists(romaji) ? "y" : "n", "n");
+        press(editor, kIdRuleSave);
+        closed(editor, run.window);
+        expect("romaji-saved", contents(romaji), "# base: standard\nkq\tかい\n");
+        expect("romaji-setting",
+               contents(config).find("RomajiTable=romaji.tsv\r\n") != std::string::npos ? "y" : "n", "y");
+        expect("romaji-own", textOf(run.window, table), "自分の表");
+        // Closed without saving what was changed: asked.
+        press(run.window, kIdEditRomaji);
+        editor = run.dialog(kRomajiClass);
+        rule = addRule(L"kz", L"かん");
+        press(rule, IDOK);
+        closed(rule, editor);
+        press(editor, IDCANCEL);
+        box = run.dialog();
+        expect("romaji-asks", box ? "asked" : "", "asked");
+        press(box, IDOK);
+        closed(editor, run.window);
+        expect("romaji-left", contents(romaji), "# base: standard\nkq\tかい\n");
+        press(run.window, IDCANCEL);
+        expect("romaji-closes", run.ended() ? "y" : "n", "y");
     }
     {
         // Only the window of a word that was just added.

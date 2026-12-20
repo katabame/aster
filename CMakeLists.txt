@@ -116,6 +116,7 @@ endif()
 add_library(aster-input STATIC
   src/utf8.cpp
   src/romaji.cpp
+  src/romajiedit.cpp
   src/kanalayout.cpp
   src/kana.cpp
   src/composer.cpp
@@ -256,10 +257,11 @@ if(ASTER_BUILD_WINDOWS)
     target_compile_options(aster-server PRIVATE ${ASTER_WARNINGS})
 
     # The settings window.
-    add_executable(aster-settings WIN32 windows/settings/main.cpp)
+    add_executable(aster-settings WIN32 windows/settings/main.cpp
+      windows/settings/romajiwindow.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
-    target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32)
+    target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)
     target_compile_options(aster-settings PRIVATE ${ASTER_WARNINGS})
     if(MSVC)
       target_link_options(aster-settings PRIVATE /MANIFEST:NO) # it has its own
@@ -331,7 +333,8 @@ endif()
 if(ASTER_BUILD_SETTINGS)
   find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
-    linux/settings/datapage.cpp linux/settings/window.cpp)
+    linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/romajidialog.cpp
+    linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
   target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)
   target_compile_options(aster-settings-window PRIVATE ${ASTER_WARNINGS})

@@ -69,12 +69,15 @@ int main(int argc, char **argv) {
     if (edit) {
         return editWord(paths.userDictionary);
     }
-    const char *notation = std::getenv("ASTER_NOTATION");
+    auto dataFile = [](const char *variable, const QString &name) {
+        const char *set = std::getenv(variable);
+        return set && *set ? QString::fromLocal8Bit(set)
+                           : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                                    QStringLiteral("aster/") + name);
+    };
     aster::SettingsWindow window(
-        paths, notation && *notation
-                   ? QString::fromLocal8Bit(notation)
-                   : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                            QStringLiteral("aster/notation.tsv")));
+        paths, dataFile("ASTER_NOTATION", QStringLiteral("notation.tsv")),
+        dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")));
     if (data) {
         window.showData();
     }

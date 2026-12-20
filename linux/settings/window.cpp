@@ -1,12 +1,12 @@
 #include "window.h"
 
+#include "common.h"
 #include "conf.h"
 #include "datapage.h"
+#include "romajidialog.h"
 #include "utf8.h"
 
 #include <QAbstractItemView>
-#include <QDBusConnection>
-#include <QDBusMessage>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -17,6 +17,7 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QScrollArea>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -31,68 +32,6 @@
 namespace aster {
 
 namespace fs = std::filesystem;
-
-namespace {
-
-const QString kTitle = QStringLiteral("Aster の設定");
-
-QString qs(const std::string &text) { return QString::fromStdString(text); }
-
-std::string trimmed(const QString &text) {
-    QString one = text;
-    return one.replace(QLatin1Char('\t'), QLatin1Char(' ')).trimmed().toStdString();
-}
-
-// nullopt: it is there, but cannot be read.
-std::optional<std::string> readFile(const std::string &path) {
-    std::error_code ec;
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
-        return fs::exists(pathFromUtf8(path), ec) || ec ? std::nullopt
-                                                        : std::optional<std::string>("");
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
-bool writeFile(const std::string &path, const std::string &text) {
-    const fs::path target = linkTarget(pathFromUtf8(path));
-    fs::path tmp = target;
-    tmp += ".new";
-    std::error_code ec;
-    fs::create_directories(target.parent_path(), ec);
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << text;
-        out.close();
-        if (!out) {
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-    const auto kept = fs::status(target, ec); // (it may be private)
-    if (!ec && fs::exists(kept)) {
-        fs::permissions(tmp, kept.permissions(), ec);
-    }
-    return replaceFile(tmp, target);
-}
-
-// Has a running Fcitx5 read conf/aster.conf again.
-void reloadFcitx() {
-    auto call = QDBusMessage::createMethodCall(
-        QStringLiteral("org.fcitx.Fcitx5"), QStringLiteral("/controller"),
-        QStringLiteral("org.fcitx.Fcitx.Controller1"), QStringLiteral("ReloadAddonConfig"));
-    call << QStringLiteral("aster");
-    call.setAutoStartService(false);
-    QDBusConnection::sessionBus().send(call);
-}
-
-QLabel *note(const QString &text) {
-    auto *label = new QLabel(text);
-    label->setWordWrap(true);
-    return label;
-}
-
-} // namespace
 
 // WordDialog ----------------------------------------------------------------
 
@@ -237,14 +176,16 @@ void Table::select(size_t row) {
 
 // SettingsWindow --------------------------------------------------------------
 
-SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile)
-    : paths_(std::move(paths)), notationFile_(notationFile), pages_(new QTabWidget) {
+SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile,
+                               const QString &azikFile)
+    : paths_(std::move(paths)), notationFile_(notationFile), azikFile_(azikFile), pages_(new QTabWidget) {
     setWindowTitle(kTitle);
     pages_->setObjectName(QStringLiteral("pages"));
     pages_->addTab(wordsPage(), QStringLiteral("ユーザー辞書"));
     pages_->addTab(learnedPage(), QStringLiteral("学習"));
     pages_->addTab(blockedPage(), QStringLiteral("候補に出さない語"));
     pages_->addTab(notationPage(), QStringLiteral("表記"));
+    pages_->addTab(romajiPage(), QStringLiteral("ローマ字表"));
     data_ = new DataPage(qs(pathFromUtf8(paths_.userDictionary).parent_path().string()),
                          [] { reloadFcitx(); });
     pages_->addTab(data_, QStringLiteral("データ"));
@@ -255,6 +196,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile)
     loadLearned(true);
     loadBlocked(true);
     loadNotation();
+    loadRomaji();
 }
 
 // A word may have been added, or text learned, while another window had the
@@ -271,6 +213,7 @@ void SettingsWindow::load() {
     loadLearned();
     loadBlocked();
     loadNotation();
+    loadRomaji();
     data_->load();
 }
 
@@ -297,21 +240,6 @@ QWidget *tablePage(Table *table, QLabel *status, std::initializer_list<QPushButt
     status->setWordWrap(true);
     layout->addWidget(status);
     return page;
-}
-
-// Keeps `button` enabled only while there is something selected.
-template <typename Enable>
-void onSelection(Table *table, Enable enable) {
-    QObject::connect(table->view->selectionModel(), &QItemSelectionModel::selectionChanged,
-                     table->view, enable);
-    QObject::connect(table->view->model(), &QAbstractItemModel::modelReset, table->view, enable);
-    enable();
-}
-
-QPushButton *button(const char *name, const QString &text) {
-    auto *made = new QPushButton(text);
-    made->setObjectName(QString::fromLatin1(name));
-    return made;
 }
 
 } // namespace
@@ -616,13 +544,135 @@ void SettingsWindow::chooseNotation(size_t group, int form) {
     loadNotation();
 }
 
+// The romaji table --------------------------------------------------------------
+
+QWidget *SettingsWindow::romajiPage() {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    layout->addWidget(note(QStringLiteral(
+        "どのキーでどのかなを打つかを決める表です。選ぶとすぐに切り替わります。")));
+    romajiTable_ = new QComboBox;
+    romajiTable_->setObjectName(QStringLiteral("romajiTable"));
+    romajiEdit_ = button("romajiEdit", QStringLiteral("編集(&E)..."));
+    connect(romajiTable_, &QComboBox::activated, this, [this] {
+        chooseRomaji(romajiTable_->currentData().toString().toStdString());
+    });
+    connect(romajiEdit_, &QPushButton::clicked, this, [this] { editRomaji(); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(romajiTable_, 1);
+    row->addWidget(romajiEdit_);
+    layout->addLayout(row);
+    romajiStatus_ = note(QString());
+    romajiStatus_->setObjectName(QStringLiteral("romajiStatus"));
+    layout->addWidget(romajiStatus_);
+    layout->addSpacing(8);
+    layout->addWidget(note(QStringLiteral(
+        "標準や AZIK を編集して保存すると、元の表は変えずに「自分の表」を作って切り替えます。\n\n"
+        "同時押し入力と、手がずれた入力の補正は、標準の表のときだけ働きます。")));
+    layout->addStretch(1);
+    return page;
+}
+
+// As the input method finds it.
+std::string SettingsWindow::romajiPath(const std::string &name) const {
+    if (name == "azik") {
+        return azikFile_.toStdString();
+    }
+    if (name == kOwnRomajiTable) {
+        return paths_.romaji;
+    }
+    if (name.rfind("~/", 0) == 0) {
+        return QDir::homePath().toStdString() + name.substr(1);
+    }
+    return name.find('/') != std::string::npos
+               ? name
+               : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                        QStringLiteral("aster/") + qs(name))
+                     .toStdString();
+}
+
+void SettingsWindow::loadRomaji() {
+    romajiName_ = confValue(readFile(paths_.settings).value_or(""), "RomajiTable");
+    const bool own = RomajiTable::load(paths_.romaji) != nullptr;
+    romajiTable_->clear();
+    romajiTable_->addItem(QStringLiteral("標準"), QString());
+    if (!azikFile_.isEmpty() || romajiName_ == "azik") {
+        romajiTable_->addItem(QStringLiteral("AZIK"), QStringLiteral("azik"));
+    }
+    if (own || romajiName_ == kOwnRomajiTable) {
+        romajiTable_->addItem(QStringLiteral("自分の表"), qs(kOwnRomajiTable));
+    }
+    if (romajiTable_->findData(qs(romajiName_)) < 0) {
+        romajiTable_->addItem(qs(romajiName_), qs(romajiName_));
+    }
+    romajiTable_->setCurrentIndex(romajiTable_->findData(qs(romajiName_)));
+    const bool usable = romajiName_.empty() || RomajiTable::load(romajiPath(romajiName_));
+    romajiEdit_->setEnabled(usable);
+    romajiStatus_->setText(usable ? QString()
+                                  : QStringLiteral("この表のファイルを読み込めないので、標準の表を使っています。"));
+    romajiStatus_->setVisible(!usable);
+}
+
+bool SettingsWindow::chooseRomaji(const std::string &name) {
+    const auto text = readFile(paths_.settings);
+    const bool saved =
+        text && (confValue(*text, "RomajiTable") == name ||
+                 writeFile(paths_.settings, withConfValue(*text, "RomajiTable", name)));
+    if (!saved) {
+        cannotSave(paths_.settings);
+    } else {
+        reloadFcitx();
+    }
+    loadRomaji();
+    return saved;
+}
+
+void SettingsWindow::editRomaji() {
+    loadRomaji(); // (changed elsewhere meanwhile)
+    const std::string name = romajiName_;
+    RomajiEditor editor(readFile(azikFile_.toStdString()).value_or(""));
+    if (name == "azik" ? !editor.start(RomajiEditor::Base::Azik)
+                       : !name.empty() && !editor.open(readFile(romajiPath(name)).value_or(""))) {
+        return; // (the button is disabled)
+    }
+    RomajiDialog dialog(editor, this);
+    dialog.save = [&] { return saveRomaji(&dialog, editor, name == kOwnRomajiTable); };
+    dialog.exec();
+}
+
+bool SettingsWindow::saveRomaji(QWidget *parent, const RomajiEditor &editor, bool own) {
+    std::error_code ec;
+    const fs::path path = pathFromUtf8(paths_.romaji);
+    if (!editor.changed()) { // (never so without a base)
+        if (!chooseRomaji(editor.base() == RomajiEditor::Base::Azik ? "azik" : "")) {
+            return false;
+        }
+        if (own) {
+            fs::remove(linkTarget(path), ec);
+            loadRomaji();
+        }
+        return true;
+    }
+    if (!own && fs::exists(path, ec) &&
+        QMessageBox::question(parent, kTitle,
+                              QStringLiteral("前に作った「自分の表」があります。この表に置き換えますか？"),
+                              QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
+        return false;
+    }
+    if (!writeFile(paths_.romaji, editor.text())) {
+        cannotSave(paths_.romaji);
+        return false;
+    }
+    return chooseRomaji(kOwnRomajiTable);
+}
+
 // Backup ----------------------------------------------------------------------
 
 QWidget *SettingsWindow::backupPage() {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     layout->addWidget(note(QStringLiteral(
-        "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を、1 つのファイルに保存します。"
+        "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分のローマ字表を、1 つのファイルに保存します。"
         "ほかのパソコンに移すときや、入れ直すときに使えます。\n\n"
         "ファイルは暗号化されません。打った言葉（学習した候補）が入るので、置き場所に注意してください。")));
     auto *save = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
@@ -670,7 +720,8 @@ void SettingsWindow::restoreBackup() {
             this, kTitle,
             QStringLiteral("辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
                            "設定は、バックアップのものに置き換えます（直前の設定は aster.conf.bak に"
-                           "残ります）。\n\nバックアップから戻しますか？"),
+                           "残ります）。自分のローマ字表も置き換えます（直前のものは romaji.tsv.bak に残ります）。\n\n"
+                           "バックアップから戻しますか？"),
             QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
         return;
     }

@@ -24,6 +24,7 @@
 #include "notation.h"
 #include "backup.h"
 #include "segments.h"
+#include "romajiedit.h"
 #include "session.h"
 #include "shortcodes.h"
 #include "wordlist.h"
@@ -48,6 +49,7 @@
 #endif
 #include <filesystem>
 #include <map>
+#include <random>
 #include <tuple>
 #include <fstream>
 #include <iostream>
@@ -2814,7 +2816,8 @@ static void backupTests() {
         fs::create_directories(at / "dictionaries");
         return backup::Paths{system, aster::toU8Path(at / "settings.ini"),
                              aster::toU8Path(at / "user-dictionary.tsv"),
-                             aster::toU8Path(at / "history.tsv"), aster::toU8Path(at / "blocked.tsv")};
+                             aster::toU8Path(at / "history.tsv"), aster::toU8Path(at / "blocked.tsv"),
+                             aster::toU8Path(at / "romaji.tsv")};
     };
     auto write = [](const fs::path &path, const std::string &text) {
         std::ofstream(path, std::ios::binary) << text;
@@ -2949,6 +2952,27 @@ static void backupTests() {
            "あすた\tAster\t名詞\tIME\nくも\t雲\t名詞\n");
     expect("backup-settings-azik", backup::settingsFor("RomajiTable=azik\n", "RomajiTable=C:\\t.tsv\n"),
            "RomajiTable=azik\n");
+    // The user's own romaji table goes with the settings that name it.
+    expect("backup-settings-own-table",
+           backup::settingsFor("RomajiTable=romaji.tsv\n", "RomajiTable=/b/t.tsv\n"),
+           "RomajiTable=romaji.tsv\n");
+    expect("backup-romaji-damaged", std::to_string(restoreText(made("romaji", "", "nothing\n"))), "2");
+    write(dir / "a/settings.ini", "RomajiTable=romaji.tsv\n");
+    write(dir / "a/romaji.tsv", "kq\tかい\n");
+    write(dir / "b/romaji.tsv", "kq\tかう\n");
+    write(dir / "b/settings.ini", "RomajiTable=azik\n");
+    backup::save(a, file);
+    backup::restore(b, file, &done);
+    expect("backup-romaji",
+           read(dir / "b/romaji.tsv") + read(dir / "b/romaji.tsv.bak") + read(dir / "b/settings.ini") +
+               (done.romaji ? "y" : "n"),
+           "kq\tかい\nkq\tかう\nRomajiTable=romaji.tsv\ny");
+    backup::restore(w, file, &done);
+    expect("backup-romaji-other-new", read(dir / "w/romaji.tsv"), "kq\tかい\n");
+    write(dir / "w/romaji.tsv", "kq\tかう\n");
+    backup::restore(w, file, &done);
+    expect("backup-romaji-other-kept", read(dir / "w/romaji.tsv") + (done.romaji ? "y" : "n"),
+           "kq\tかう\nn");
     fs::remove_all(dir);
 }
 
@@ -6087,6 +6111,111 @@ void protocolTests() {
     expect("protocol-frame-limit", error ? "error" : "ok", "error");
 }
 
+// A table while it is changed in a settings window.
+static void romajiEditorTests() {
+    using aster::RomajiEditor;
+    using R = RomajiEditor::Result;
+    using S = RomajiEditor::State;
+    std::ifstream in(ASTER_SOURCE_DIR "/data/romaji-azik.tsv", std::ios::binary);
+    const std::string azik((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto result = [](R r) { return std::to_string(static_cast<int>(r)); };
+    auto stateOf = [](const RomajiEditor &editor, const std::string &keys) {
+        for (const auto &row : editor.rows()) {
+            if (row.rule.keys == keys) {
+                return std::string(row.state == S::Same      ? "same "
+                                   : row.state == S::Changed ? "changed "
+                                   : row.state == S::Added   ? "added "
+                                                             : "removed ") +
+                       row.rule.kana + "/" + row.rule.next;
+            }
+        }
+        return std::string("none");
+    };
+    RomajiEditor editor(azik);
+    expect("edit-same", editor.changed() ? "y" : "n", "n");
+    expect("edit-typed", editor.typed("kyouhakannnipan"), "きょうはかんにぱん");
+    expect("edit-implicit", stateOf(editor, "tt") + stateOf(editor, "n"), "same っ/tsame ん/");
+    // Only what was changed is written.
+    expect("edit-set", result(editor.set("", {"kq", "かい", ""})) +
+                           result(editor.set("la", {"la", "ら", ""})) +
+                           result(editor.set("", {"zv", "ヴ", ""})), "000");
+    expect("edit-states", stateOf(editor, "kq") + stateOf(editor, "la"), "added かい/changed ら/");
+    const std::string some = "# base: standard\nkq\tかい\nla\tら\nzv\tゔ\n";
+    expect("edit-text", editor.text(), some);
+    expect("edit-typed-changed", editor.typed("KQ la kka"), "かいらっか");
+    // What cannot be.
+    expect("edit-refused",
+           result(editor.set("", {"ka", "か", ""})) + result(editor.set("kq", {"ka", "か", ""})) +
+               result(editor.set("", {"Q", "か", ""})) + result(editor.set("", {"q q", "か", ""})) +
+               result(editor.set("", {"q", "", ""})) + result(editor.set("", {"qq", "か", "qq"})) +
+               result(editor.set("", {"", "か", ""})) + result(editor.set("", {"qz", "か\tx", ""})) +
+               result(editor.remove("a")) + result(editor.set("a", {"qa1", "あ", ""})),
+           "2211111133");
+    expect("edit-refused-same", editor.text(), some);
+    // Without a rule of the standard table all the others are written, and the
+    // table still does the same.
+    const std::string removed = result(editor.remove("lye")); // (then: the order is not given)
+    expect("edit-remove", removed + stateOf(editor, "lye"), "0removed ぇ/");
+    const std::string whole = editor.text();
+    expect("edit-whole-table", aster::RomajiTable::parse(whole)->standsAlone() ? "y" : "n", "y");
+    RomajiEditor again(azik);
+    int skipped = -1;
+    const std::string opened = again.open(whole, &skipped) ? "y" : "n";
+    expect("edit-open", opened + std::to_string(skipped), "y0");
+    expect("edit-open-states", stateOf(again, "lye") + stateOf(again, "kq") + stateOf(again, "ka"),
+           "removed ぇ/added かい/same か/");
+    expect("edit-open-same", again.text() == whole ? "y" : "n", "y");
+    {
+        RomajiEditor without;
+        without.remove("lye"); // (there is no y below)
+        const RomajiEditor standard;
+        std::mt19937 random(7);
+        int different = 0;
+        for (int i = 0; i < 1000; ++i) {
+            std::string keys;
+            for (int n = 0; n < 8; ++n) {
+                keys += "aiueonnnkkstthpmrwgzdb-.,'xl"[random() % 28];
+            }
+            different += without.typed(keys) != standard.typed(keys);
+        }
+        expect("edit-whole-typed", std::to_string(different), "0");
+    }
+    for (const char *keys : {"lye", "kq", "la", "zv"}) {
+        again.restore(keys);
+    }
+    expect("edit-restored", again.changed() ? "y" : "n", "n");
+    // Renamed.
+    const std::string renamed = result(again.set("lye", {"lyq", "ぇ", ""}));
+    expect("edit-rename", renamed + stateOf(again, "lye") +
+                              stateOf(again, "lyq"), "0removed ぇ/added ぇ/");
+    // All the vowels changed: still with the rest of the standard table.
+    again.start(RomajiEditor::Base::Standard);
+    for (const char *vowel : {"a", "i", "u", "e", "o"}) {
+        again.set(vowel, {vowel, "ん", ""});
+    }
+    expect("edit-vowels", again.typed("akatta"), "んかった");
+    expect("edit-vowels-open", again.open(again.text()) ? "y" : "n", "y");
+    expect("edit-vowels-again", again.typed("akatta"), "んかった");
+    // AZIK, and a table from elsewhere.
+    expect("edit-azik", again.start(RomajiEditor::Base::Azik) ? "y" : "n", "y");
+    again.set("kz", {"kz", "かず", ""});
+    const std::string changedAzik = again.text();
+    again.start(RomajiEditor::Base::Standard);
+    again.open(changedAzik);
+    expect("edit-azik-again", stateOf(again, "kz") + (again.base() == RomajiEditor::Base::Azik ? "y" : "n") +
+                                  again.typed("kzkp"), "changed かず/yかずこう");
+    const std::string elsewhere =
+        again.open("a\tあ\r\ni\tい\r\nu\tう\r\ne\tえ\r\no\tお\r\nKA\tか\r\n", &skipped) ? "y" : "n";
+    expect("edit-elsewhere",
+           elsewhere + std::to_string(skipped) + std::to_string(again.rows().size()) + (again.changed() ? "y" : "n") +
+               stateOf(again, "a") + again.text(),
+           "y15ysame あ/a\tあ\ne\tえ\ni\tい\no\tお\nu\tう\n");
+    const std::string notOne = again.open("きょう\t今日\n") ? "y" : "n";
+    expect("edit-not-one", notOne + std::to_string(again.rows().size()),
+           "n5");
+    expect("edit-no-azik", RomajiEditor().start(RomajiEditor::Base::Azik) ? "y" : "n", "n");
+}
+
 // Other romaji tables: additions to the standard one, and whole ones.
 static void romajiTableTests() {
     auto type = [](const std::shared_ptr<const aster::RomajiTable> &table, const std::string &keys) {
@@ -6312,6 +6441,7 @@ int main() {
     }
 
     romajiTableTests();
+    romajiEditorTests();
     kanaInputTests();
 
     expect("kata", aster::toU8(aster::hiraganaToKatakana(U"きょうはいいてんき")), "キョウハイイテンキ");

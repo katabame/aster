@@ -15,6 +15,8 @@
 #include "notation.h"
 #include "pipe.h"
 #include "romaji.h"
+#include "romajiedit.h"
+#include "romajiwindow.h"
 #include "search.h"
 #include "resource.h"
 #include "update.h"
@@ -165,6 +167,9 @@ constexpr const wchar_t *kAlnumWidthNames[] = {L"変えない", L"半角にそ�
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
 constexpr const wchar_t *kRomajiAzik = L"AZIK";
+constexpr const wchar_t *kRomajiOwn = L"自分の表"; // (kOwnRomajiTable)
+
+constexpr const wchar_t *kNoRomaji = L"ローマ字表のファイルを読み込めません。";
 
 struct KeyRow {
     std::string key; // in config.ini
@@ -612,13 +617,11 @@ private:
             }
             case Kind::RomajiTable: {
                 add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"",
-                                 WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL, kLeft + 100, top, 360,
-                                 120, id);
-                for (const wchar_t *name : {kRomajiStandard, kRomajiAzik}) {
-                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-                }
-                add(field.page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 470, top - 1, 100,
+                add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                    kLeft + 100, top, 256, 120, id);
+                add(field.page, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 366, top - 1, 100, 26,
+                    kIdEditRomaji);
+                add(field.page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 474, top - 1, 110,
                     26, kIdBrowseRomaji);
                 top += 34;
                 break;
@@ -784,7 +787,7 @@ private:
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
         add(kOther, L"STATIC",
-            L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語を 1 つの"
+            L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分のローマ字表を 1 つの"
             L"ファイルにします。暗号化しません。入力した語句が入るので、人に渡さないでください。",
             0, kLeft, y[kOther] + 58, kInner, 40, -1);
         add(kOther, L"BUTTON", L"ファイルに保存...", WS_TABSTOP, kLeft, y[kOther] + 102, 180, 28,
@@ -921,7 +924,8 @@ private:
             all.push_back({kFields[i].label, kFields[i].page, kIdFirstField + i});
         }
         for (const auto &[label, page, control] :
-             {std::tuple<const wchar_t *, int, int>{L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
+             {std::tuple<const wchar_t *, int, int>{L"ローマ字表を編集する（キーとかなの割り当て、インポート）", kInput, kIdEditRomaji},
+              {L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
               {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
               {L"候補に出さない語をまた出すようにする", kBlocked, kIdBlockedList},
@@ -1083,10 +1087,8 @@ private:
                 break;
             }
             case Kind::RomajiTable: {
-                const std::string name = settings.get(field.key);
-                SetWindowTextW(control, name.empty()     ? kRomajiStandard
-                                        : name == "azik" ? kRomajiAzik
-                                                         : widen(name).c_str());
+                listRomaji();
+                showRomaji(settings.get(field.key));
                 break;
             }
             }
@@ -1136,6 +1138,8 @@ private:
                 now.clear();
             } else if (now == narrow(kRomajiAzik)) {
                 now = "azik";
+            } else if (now == narrow(kRomajiOwn)) {
+                now = kOwnRomajiTable;
             }
             break;
         case Kind::AlnumWidth:
@@ -1211,8 +1215,8 @@ private:
                 return false;
             }
             if (field.kind == Kind::RomajiTable && !now.empty() && now != "azik" &&
-                !RomajiTable::load(romajiPath(now))) {
-                complain(field.page, control, L"ローマ字表のファイルを読み込めません。");
+                !RomajiTable::load(narrow(romajiTablePath(now)))) {
+                complain(field.page, control, kNoRomaji);
                 return false;
             }
             changes[field.key] = now;
@@ -1240,13 +1244,75 @@ private:
         return true;
     }
 
-    // As the text service finds it.
-    static std::string romajiPath(const std::string &name) {
-        std::filesystem::path path(widen(name));
-        if (path.is_relative()) {
-            path = std::filesystem::path(roamingDirectory()) / path;
+    // The romaji table ------------------------------------------------------------
+
+    static int romajiField() {
+        int i = 0;
+        while (kFields[i].kind != Kind::RomajiTable) {
+            ++i;
         }
-        return narrow(path.wstring());
+        return i;
+    }
+
+    // The tables to choose from.
+    void listRomaji() {
+        HWND combo = item(kIdFirstField + romajiField());
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        for (const wchar_t *name : {kRomajiStandard, kRomajiAzik, kRomajiOwn}) {
+            if (name != kRomajiOwn || RomajiTable::load(narrow(romajiTablePath(kOwnRomajiTable)))) {
+                SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+            }
+        }
+    }
+
+    void showRomaji(const std::string &name) {
+        SetWindowTextW(item(kIdFirstField + romajiField()),
+                       name.empty()              ? kRomajiStandard
+                       : name == "azik"          ? kRomajiAzik
+                       : name == kOwnRomajiTable ? kRomajiOwn
+                                                 : widen(name).c_str());
+    }
+
+    void editRomaji() {
+        const int field = romajiField();
+        const std::string name = value(field);
+        RomajiEditor editor(readTable(romajiTablePath("azik")));
+        if (name == "azik" ? !editor.start(RomajiEditor::Base::Azik)
+                           : !name.empty() && !editor.open(readTable(romajiTablePath(name)))) {
+            complain(kFields[field].page, item(kIdFirstField + field), kNoRomaji);
+            return;
+        }
+        editRomajiTable(hwnd_, font_, dpi_, editor, [&](HWND window) {
+            return saveRomaji(window, editor, name == kOwnRomajiTable);
+        });
+    }
+
+    // Keeps the table, and has it used, at once. `own`: it was the user's own
+    // table before. False: not saved.
+    bool saveRomaji(HWND window, const RomajiEditor &editor, bool own) {
+        const std::wstring path = romajiTablePath(kOwnRomajiTable);
+        std::error_code ec;
+        const bool changed = editor.changed(); // (always without a base)
+        if (changed && !own && std::filesystem::exists(path, ec) &&
+            MessageBoxW(window, L"前に作った「自分の表」があります。この表に置き換えますか？",
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+            return false;
+        }
+        const std::string name = changed                                     ? kOwnRomajiTable
+                                 : editor.base() == RomajiEditor::Base::Azik ? "azik"
+                                                                             : "";
+        if ((changed && !writeTable(path, editor.text())) ||
+            !Settings::save({{kFields[romajiField()].key, name}})) {
+            MessageBoxW(window, L"保存できません。", L"Aster の設定", MB_OK | MB_ICONERROR);
+            return false;
+        }
+        if (!changed && own) {
+            std::filesystem::remove(linkTarget(std::filesystem::path(path)), ec);
+        }
+        listRomaji();
+        showRomaji(name);
+        loaded_[romajiField()] = name;
+        return true;
     }
 
     std::wstring chooseFile(const wchar_t *title) {
@@ -1733,7 +1799,8 @@ private:
 
     static backup::Paths backupPaths() {
         return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
-                narrow(historyPath()), narrow(blockedPath())};
+                narrow(historyPath()), narrow(blockedPath()),
+                narrow(romajiTablePath(kOwnRomajiTable))};
     }
 
     void tell(const std::wstring &text, UINT icon) {
@@ -1769,7 +1836,8 @@ private:
             MessageBoxW(hwnd_,
                         L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
                         L"設定は、この画面で変更中のものも含めて、バックアップのものに置き換えます"
-                        L"（直前の設定は config.ini.bak に残ります）。\n\nバックアップから戻しますか？",
+                        L"（直前の設定は config.ini.bak に残ります）。自分のローマ字表も置き換えます（直前のものは "
+                        L"romaji.tsv.bak に残ります）。\n\nバックアップから戻しますか？",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
             return;
         }
@@ -1898,13 +1966,10 @@ private:
         case kIdKeyDefault: setKey(""); break;
         case kIdBrowseRomaji:
             if (const std::wstring path = chooseFile(L"ローマ字表"); !path.empty()) {
-                for (int i = 0; i < kFieldCount; ++i) {
-                    if (kFields[i].kind == Kind::RomajiTable) {
-                        SetWindowTextW(item(kIdFirstField + i), path.c_str());
-                    }
-                }
+                showRomaji(narrow(path));
             }
             break;
+        case kIdEditRomaji: editRomaji(); break;
         case kIdWordAdd: addWord(); break;
         case kIdWordEdit: editWord(); break;
         case kIdWordRemove: removeWords(); break;

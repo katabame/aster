@@ -6,6 +6,8 @@ namespace aster::win {
 
 constexpr wchar_t kSettingsClass[] = L"AsterSettings";
 constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
+constexpr wchar_t kRomajiClass[] = L"AsterSettingsRomaji";
+constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
@@ -43,11 +45,28 @@ enum SettingsControl : int {
     kIdSearch,
     kIdFound,
     kIdFoundStatus,
+    kIdEditRomaji,
     // The window of one word.
     kIdReading = 200,
     kIdText,
     kIdPos,
     kIdComment,
+    // The window of a romaji table, and that of one rule.
+    kIdRuleSearch = 300,
+    kIdRuleList,
+    kIdRuleAdd,
+    kIdRuleEdit,
+    kIdRuleRemove,
+    kIdRuleRestore,
+    kIdRuleImport,
+    kIdRuleExport,
+    kIdRuleTry,
+    kIdRuleTyped,
+    kIdRuleStatus,
+    kIdRuleSave,
+    kIdRuleKeys,
+    kIdRuleKana,
+    kIdRuleNext,
     // The settings, in the order of kFields (main.cpp).
     kIdFirstField = 1000,
     kIdFirstLabel = 2000,

@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include "romajiedit.h"
+
 #include "utf8.h"
 
 #include <sddl.h>
@@ -238,13 +240,25 @@ std::wstring userDictionaryPath() {
     return userFile(L"ASTER_USER_DICTIONARY", L"user-dictionary.tsv");
 }
 
-std::wstring notationPath() {
-    wchar_t other[MAX_PATH] = {};
-    const DWORD n = GetEnvironmentVariableW(L"ASTER_NOTATION", other, MAX_PATH);
-    return n > 0 && n < MAX_PATH
-               ? std::wstring(other)
-               : installDirectory(reinterpret_cast<const void *>(&notationPath)) +
-                     L"\\data\\notation.tsv";
+// The same for one that comes with Aster.
+static std::wstring dataFile(const wchar_t *variable, const wchar_t *name) {
+    return userFile(variable, name, [] {
+        return installDirectory(reinterpret_cast<const void *>(&notationPath)) + L"\\data";
+    });
+}
+
+std::wstring notationPath() { return dataFile(L"ASTER_NOTATION", L"notation.tsv"); }
+
+std::wstring romajiTablePath(const std::string &name) {
+    if (name == "azik") {
+        return dataFile(L"ASTER_AZIK", L"romaji-azik.tsv");
+    }
+    if (name == kOwnRomajiTable) {
+        return userFile(L"ASTER_ROMAJI", widen(kOwnRomajiTable).c_str());
+    }
+    const std::filesystem::path path(widen(name));
+    return path.is_relative() ? (std::filesystem::path(roamingDirectory()) / path).wstring()
+                              : path.wstring();
 }
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
