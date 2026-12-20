@@ -257,6 +257,7 @@ FCITX_CONFIGURATION(
         this, "SpaceAroundAlnum", "日本語と英数字の間に空白を入れる（日本語と Linux）", false};
     fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",
                                          "！？〜 を半角（! ? ~）で入力する", false};
+    fcitx::Option<bool> waveDash{this, "WaveDash", "全角のチルダ（～）を波ダッシュ（〜）にする", false};
     fcitx::Option<std::string> offApps{
         this, "OffApps", "オフで始めるアプリ（例: firefox, foot）", ""};
     fcitx::Option<std::string> noLearningApps{

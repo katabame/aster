@@ -45,6 +45,7 @@ EnableEmoji=false
 | 数字と英字の幅をそろえる | `AlnumWidth` |
 | [子音の重ね打ち](input.md#子音の重ね打ち): wwww を「っっっw」にしない | `KeepRepeatedLetters` |
 | ！？〜 を半角で入力する | `HalfWidthSymbols` |
+| 全角のチルダ（～）を波ダッシュ（〜）にする | `WaveDash` |
 | [GPU で変換する](#gpu) | `UseGpu` |
 | [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
 | [ほかの端末との共有](dictionary.md#ほかの端末との共有) | `SyncFolder` |
@@ -122,6 +123,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 |---|---|---|
 | `Punctuation` | `、。` | 句読点。`、。`、`，．`、`，。`、`、．` のどれか |
 | `HalfWidthSymbols` | 無効 | ！？〜 を半角の ! ? ~ で入力する |
+| `WaveDash` | 無効 | 候補の全角のチルダ（～、U+FF5E）を波ダッシュ（〜、U+301C）にする（あ～ → あ〜）。`~` を打って入るのは、もともと 〜 です |
 | `FullWidthSpace` | 有効 | Space で全角の空白を入れる |
 | `AlnumWidth` | `keep` | 変換した数字と英字の幅。`keep`（変換結果のまま）、`half`（半角）、`full`（全角） |
 | `SpaceAroundAlnum` | 無効 | 日本語と英数字の間に半角の空白を入れる（第3回Linux入門 → 第 3 回 Linux 入門） |
@@ -131,6 +133,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 - **`Punctuation`** は、入力中の表示、候補、確定する文字列で使います。学習とユーザー辞書には 、。 で記録するので、切り替えても学習は分かれません。顔文字と記号の候補はそのままです。
 - **`AlnumWidth`** を `full` にしても、英単語モードで打ったつづりは半角のままです。F9 と F10、「1234」の別の書き方のように幅を選んだ候補、記号と顔文字は変えません。ユーザー辞書の語にも効きます。
 - **`SpaceAroundAlnum`** が確定済みの文字との間に空白を入れるのは、アプリがカーソルの前の文字を教えるときだけです。
+- **`WaveDash`** は、記号と顔文字の候補、F9 で全角にした文字は変えません。`HalfWidthSymbols` も有効なら、どちらも半角の ~ になります。学習とユーザー辞書には変える前の形で記録します。
 - `AlnumWidth`、`SpaceAroundAlnum`、`AutoCloseBrackets` は、パスワード欄では働きません。学習とユーザー辞書には変える前の形で記録するので、切り替えても学習は分かれません。
 
 ### かっこを閉じる

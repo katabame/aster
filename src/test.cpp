@@ -3719,6 +3719,39 @@ static void alphaTests() {
         session.processKey(Key::special(S::F9));
         expect("full-alpha-symbol", shown(host), "ｋａ！");
     }
+    for (const bool half : {false, true}) {
+        // ～ of the dictionary as 〜; the emoticons and F9 as they are.
+        aster::SessionConfig wave = config;
+        wave.waveDash = true;
+        wave.halfWidthSymbols = half;
+        FakeBackend backend;
+        FakeHost host;
+        host.extras["にこにこ"] = {{aster::Extra::Kind::Emoticon, "(^～^)", "顔文字"}};
+        aster::Session session(backend, host, wave);
+        typeKeys(session, "a-");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"あ～", "あー"});
+        session.onResult(result);
+        std::string seen = shown(host);
+        session.processKey(Key::special(S::Return));
+        seen += " " + host.committed;
+        for (const auto &[reading, text] : backend.recorded) seen += " " + reading + "=" + text;
+        host.committed.clear();
+        typeKeys(session, "nikoniko");
+        session.processKey(Key::special(S::Space));
+        auto faces = resultFor(backend.submitted.back(), {"ニコニコ"});
+        session.onResult(faces);
+        for (const auto &c : host.view.candidates) {
+            if (c.comment == "顔文字") seen += " " + c.text;
+        }
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "ka~");
+        session.processKey(Key::special(S::F9));
+        seen += " " + shown(host);
+        expect(half ? "wave-dash-half" : "wave-dash", seen,
+               half ? "あ~ あ~ あー=あ～ (^～^) ｋａ～" : "あ〜 あ〜 あー=あ～ (^～^) ｋａ～");
+    }
     expect("key-f10", aster::parseKeyBinding("F10") ? "y" : "n", "y");
 }
 

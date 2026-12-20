@@ -3111,7 +3111,8 @@ std::string Session::afterCaret(const std::string &text) {
 std::string Session::styled(const std::string &text) const {
     const bool width = config_.alnumWidth != SessionConfig::AlnumWidth::Keep && !shortcodeMode_ &&
                        !host_.sensitive();
-    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols && !width) {
+    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols && !config_.waveDash &&
+        !width) {
         return text;
     }
     std::u32string out = toU32(text);
@@ -3140,6 +3141,8 @@ std::string Session::styled(const std::string &text) const {
             case U'～': c = U'~'; break;
             default: break;
             }
+        } else if (c == U'～' && config_.waveDash) {
+            c = U'〜'; // (あ～ of the dictionary)
         }
     }
     return toU8(out);

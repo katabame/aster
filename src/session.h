@@ -75,6 +75,7 @@ struct SessionConfig {
     bool autoCloseBrackets = false;      // 「 → 「」 with the caret between
     bool spaceAroundAlnum = false;       // 日本語とLinux → 日本語と Linux
     bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
+    bool waveDash = false;               // ～ (full-width tilde) as 〜 (wave dash)
     Keymap keymap;                       // which key does what while composing
 };
 

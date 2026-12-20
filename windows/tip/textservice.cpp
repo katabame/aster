@@ -550,6 +550,7 @@ void TextService::loadConfig() {
     config_.autoCloseBrackets = s.getBool("AutoCloseBrackets", false);
     config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);
     config_.halfWidthSymbols = s.getBool("HalfWidthSymbols", false);
+    config_.waveDash = s.getBool("WaveDash", false);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);
     config_.showMeaningList = s.getBool("ShowMeaningList", true);

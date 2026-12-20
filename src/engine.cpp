@@ -907,6 +907,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
     sessionConfig_.halfWidthSymbols = *config_.halfWidthSymbols;
+    sessionConfig_.waveDash = *config_.waveDash;
     checkForUpdates_ = *config_.checkForUpdates;
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,
