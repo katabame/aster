@@ -6272,6 +6272,24 @@ static void romajiEditorTests() {
     expect("edit-vowels", again.typed("akatta"), "んかった");
     expect("edit-vowels-open", again.open(again.text()) ? "y" : "n", "y");
     expect("edit-vowels-again", again.typed("akatta"), "んかった");
+    // A consonant with a rule of its own: doubled only where the list says so.
+    again.start(RomajiEditor::Base::Standard);
+    again.set("", {"q", "ん", ""});
+    const std::string both = again.text();
+    expect("edit-single", both + again.typed("qqka"), "# base: standard\nq\tん\nqq\tっ\tq\nっんか");
+    again.open("q\tん\n");
+    const std::string listed = stateOf(again, "qq") + again.typed("qqka");
+    again.set("", {"kq", "かい", ""});
+    expect("edit-single-open", listed + again.text(),
+           "removed っ/qんんか# base: standard\nkq\tかい\nq\tん\n");
+    again.remove("lye");
+    expect("edit-single-whole", again.typed("qqka"), "んんか");
+    // With a symbol after it, as in a text field.
+    again.start(RomajiEditor::Base::Standard);
+    again.set("", {"tta", "った", ""});
+    expect("edit-typed-symbol", again.typed("tt;ka"),
+           aster::toU8(aster::readingOf("tt;ka", aster::RomajiTable::parse(again.text()))));
+    expect("edit-typed-symbol-kana", again.typed("tt;ka"), "tt;か");
     // AZIK, and a table from elsewhere.
     expect("edit-azik", again.start(RomajiEditor::Base::Azik) ? "y" : "n", "y");
     again.set("kz", {"kz", "かず", ""});

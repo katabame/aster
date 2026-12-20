@@ -203,7 +203,8 @@ int backUp(const std::string &file, bool restore) {
               << done.learned << " learned texts, " << done.blocked << " blocked texts\n"
               << (done.settings ? "settings: replaced (restart Fcitx5 to use them: fcitx5 -rd)\n"
                   : done.otherSettings ? "settings: not used (they are those of another system)\n"
-                                       : "");
+                                       : "")
+              << (done.romaji ? "romaji table: put in place\n" : "");
     return 0;
 }
 

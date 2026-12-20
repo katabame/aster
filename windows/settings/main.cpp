@@ -1811,6 +1811,10 @@ private:
             tellServer(protocol::Type::Preload);
             if (done.settings) {
                 load();
+            } else if (done.romaji) { // (one to choose now)
+                const std::string name = value(romajiField());
+                listRomaji();
+                showRomaji(name);
             }
             loadWords();
             loadBlocked();

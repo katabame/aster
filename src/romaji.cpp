@@ -254,7 +254,8 @@ std::vector<RomajiRule> RomajiTable::rules() const {
         for (char c = 'a'; c <= 'z'; ++c) {
             if (c == 'n') {
                 all.try_emplace("n", RomajiRule{"n", "ん", ""});
-            } else if (isConsonant(c)) {
+            } else if (isConsonant(c) && !rules_.count(std::string(1, c))) {
+                // (One with a rule of its own is never doubled: see feed.)
                 const std::string twice(2, c);
                 all.try_emplace(twice, RomajiRule{twice, "っ", std::string(1, c)});
             }

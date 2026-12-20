@@ -1,5 +1,6 @@
 #include "romajiedit.h"
 
+#include "keyshift.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -16,6 +17,13 @@ constexpr const char *kVowels[] = {"a", "i", "u", "e", "o"};
 
 bool isVowel(const std::string &keys) {
     return std::find(std::begin(kVowels), std::end(kVowels), keys) != std::end(kVowels);
+}
+
+// Whether the keys are a doubled consonant (っ without a line for it, but only
+// while the consonant has no rule of its own).
+bool isDoubled(const std::string &keys) {
+    return keys.size() == 2 && keys[0] == keys[1] && keys[0] >= 'a' && keys[0] <= 'z' &&
+           keys[0] != 'n' && !isVowel(keys.substr(0, 1));
 }
 
 std::string lineOf(const RomajiRule &rule) {
@@ -69,7 +77,7 @@ bool RomajiEditor::open(std::string_view text, int *skipped) {
         }
         if (line == kStandardLine) {
             base_ = Base::Standard;
-        } else if (line == kAzikLine && !azik_.empty()) {
+        } else if (line == kAzikLine && !azik_.empty() && table->standsAlone()) {
             base_ = Base::Azik;
         }
         unusable += line.find('\t') != std::string_view::npos &&
@@ -150,8 +158,10 @@ std::string RomajiEditor::text() const {
             return rules_.at(vowel) != standard_.at(vowel); // (they would stand alone)
         });
         for (const auto &row : rows()) {
-            whole = whole || row.state == State::Removed;
-            if (row.state != State::Same) {
+            const std::string &keys = row.rule.keys;
+            const bool ruled = isDoubled(keys) && rules_.count(keys.substr(0, 1));
+            whole = whole || (row.state == State::Removed && !ruled);
+            if (row.state != State::Removed && (row.state != State::Same || ruled)) {
                 lines += lineOf(row.rule);
             }
         }
@@ -174,16 +184,13 @@ std::string RomajiEditor::allText() const {
 }
 
 std::string RomajiEditor::typed(std::string_view keys) const {
-    const auto table = RomajiTable::parse(text());
-    const RomajiTable &used = table ? *table : RomajiTable::standard(); // (nothing changed)
-    std::u32string out;
-    std::string pending;
+    std::string typable;
     for (const char c : keys) {
-        if (c > 0x20 && c < 0x7F) {
-            out += used.feed(pending, c);
+        if (c > 0x20 && c < 0x7F) { // (a capital would start a word in letters)
+            typable += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
         }
     }
-    return toU8(out + used.flush(pending));
+    return toU8(readingOf(typable, RomajiTable::parse(text()))); // (no table: nothing changed)
 }
 
 std::string romajiMessage(RomajiEditor::Result result, const RomajiRule &rule) {

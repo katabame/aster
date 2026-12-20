@@ -727,7 +727,7 @@ void SettingsWindow::restoreBackup() {
     }
     backup::Restored done;
     const auto error = backup::restore(paths_, path.toStdString(), &done);
-    if (done.settings) {
+    if (done.settings || done.romaji) {
         reloadFcitx();
     }
     load();
