@@ -734,6 +734,27 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: own romaji table changed", edit, L"かくしゃ", 5000);
 
+        // Repeated consonants stay, with the standard table and with an own one
+        // that says the doubling in a rule. Two are still a small tsu.
+        refocus("[Aster]\r\nKeepRepeatedLetters=true\r\n");
+        typist.type("wwwww");
+        typist.key(VK_RETURN);
+        check("settings: repeated letters", edit, L"wwwww", 5000);
+        clear(edit);
+        typist.type("gakkou");
+        typist.key(VK_RETURN);
+        check("settings: repeated letters, doubled", edit, L"がっこう", 5000);
+        std::ofstream(table, std::ios::binary)
+            << "a\tあ\ni\tい\nu\tう\ne\tえ\no\tお\nwa\tわ\nww\tっ\tw\n";
+        refocus("[Aster]\r\nRomajiTable=romaji.tsv\r\nKeepRepeatedLetters=true\r\n");
+        typist.type("wwwww");
+        typist.key(VK_RETURN);
+        check("settings: repeated letters, own table", edit, L"wwwww", 5000);
+        clear(edit);
+        typist.type("awwa");
+        typist.key(VK_RETURN);
+        check("settings: repeated letters, own table, doubled", edit, L"あっわ", 5000);
+
         // Thumb-shift input: the thumb key after the key, before it, the other
         // one, and a key alone.
         refocus("[Aster]\r\nThumbShift=true\r\n");
