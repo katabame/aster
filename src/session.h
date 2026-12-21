@@ -269,6 +269,7 @@ public:
 private:
     enum class Mode { Input, Conversion };
 
+    bool takeKey(const Key &key); // processKey, but for the end of a sentence
     bool feedKey(const Key &key);
     bool dispatchKey(const Key &key);
     bool isChordKey(const Key &key) const;
@@ -470,6 +471,8 @@ private:
 
     // Changing a selected text: its letters, or its readings (selection.cpp).
     std::string selectionFor(KeyAction action);
+    std::string selectionFor(KeyAction action, const std::string &text) const;
+    std::string restylable(const std::string &text) const;
     bool changeSelection(KeyAction action);
     void onSelectionChange(const ConversionResult &result);
     void replaceSelection(const std::string &before, const std::string &after);
@@ -493,6 +496,7 @@ private:
     void saveWord(const std::string &reading);
     void onWordReading(const ConversionResult &result);
     std::string selectedWord();
+    std::string wordIn(const std::string &text) const;
     std::u32string kanaOfLetters(const std::string &text) const;
     std::string reconvertible();
     bool requestReading();

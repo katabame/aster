@@ -354,7 +354,7 @@ std::optional<Ending> endingAt(const std::vector<Word> &words, size_t last,
 bool opens(char32_t c) { return std::u32string_view(U"「『（(【［[〈《“‘").find(c) != std::u32string_view::npos; }
 bool closes(char32_t c) { return std::u32string_view(U"」』）)】］]〉》”’").find(c) != std::u32string_view::npos; }
 bool endsSentence(char32_t c) {
-    return std::u32string_view(U"。．！？!?\n").find(c) != std::u32string_view::npos;
+    return std::u32string_view(U"。．！？!?\r\n").find(c) != std::u32string_view::npos;
 }
 
 } // namespace
@@ -385,9 +385,15 @@ std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &dat
             ++depth;
         } else if (closes(c)) {
             depth = std::max(depth - 1, 0);
-        } else if (depth == 0 && endsSentence(c) && i > 0 && !endsSentence(text[i - 1]) &&
-                   endingAtChar[i] >= 0) {
-            const size_t last = static_cast<size_t>(endingAtChar[i]);
+        } else if (size_t at = i; depth == 0 && endsSentence(c)) {
+            // (Spaces before a line break, or the end, are not the sentence's.)
+            while ((c == U'\n' || c == U'\r') && at > 0 && (text[at - 1] == U' ' || text[at - 1] == U'　')) {
+                --at;
+            }
+            if (at == 0 || endsSentence(text[at - 1]) || endingAtChar[at] < 0) {
+                continue;
+            }
+            const size_t last = static_cast<size_t>(endingAtChar[at]);
             if (auto ending = endingAt(words, last, data)) {
                 endings.emplace_back(last, std::move(*ending));
             }

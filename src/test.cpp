@@ -827,6 +827,11 @@ void selectionTests() {
         expect("selection-menu-other-key", e.session.wantsKey(Key::special(S::Left)) ? "y" : "n", "n");
         e.session.processKey(Key::special(S::Left));
         expect("selection-menu-gone", e.menu(), "");
+        Case f(config, "ひらがな");
+        f.session.processKey(edit);
+        expect("selection-menu-again", f.session.wantsKey(edit) ? "y" : "n", "y");
+        f.session.processKey(edit);
+        expect("selection-menu-closed", f.state() + " " + f.menu(), "前。|ひらがな ");
     }
     {
         // With kanji: its reading first.
@@ -1241,6 +1246,18 @@ void sentencePhraseTests() {
         expect("phrase-enter", c.asked(),
                "|よろしくおねがいします" + at + "よろしくお願いします;");
     }
+    {
+        // Enter that chooses from a list is not the end of a sentence.
+        Case c(config);
+        c.commit("yorosiku", "よろしく");
+        c.commit("onegaisimasu", "お願いします");
+        c.host.selected = "お願いします";
+        Key edit = Key::character('Y');
+        edit.ctrl = edit.shift = true;
+        c.session.processKey(edit);
+        expect("phrase-enter-chooses", c.session.processKey(Key::special(S::Return)) ? "y" : "n", "y");
+        expect("phrase-enter-chose", c.asked(), "no");
+    }
     for (int i = 0; i < 5; ++i) {
         // The same with other settings.
         auto other = config;
@@ -1408,6 +1425,9 @@ void restyleTests() {
                  {U"本だ。本です。", "本です。本です。 polite 1 0"},
                  // At the end of the text, and of a line.
                  {U"本だ\n本だ", "本です\n本です polite 2 0"},
+                 // Windows' line breaks, and spaces after the end.
+                 {U"本だ\r\n本だ\r\n", "本です\r\n本です\r\n polite 2 0"},
+                 {U"本だ　\n本だ ", "本です　\n本です  polite 2 0"},
                  // What is quoted stays, and an ending without a style.
                  {U"「本だ。」を見た。", "「本だ。」を見ました。 polite 1 0"},
                  {U"「本だ。」", "-"},

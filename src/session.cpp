@@ -330,6 +330,15 @@ void Session::typeChord(const std::string &romaji) {
 }
 
 bool Session::processKey(const Key &key) {
+    const bool idle = !composing();
+    const bool taken = takeKey(key);
+    if (!taken && idle && key.sym == Key::Sym::Return) {
+        endSentence(); // (it went to the application)
+    }
+    return taken;
+}
+
+bool Session::takeKey(const Key &key) {
     if (proof_ || menu_) { // (nothing is typed then: no chords, no thumb keys)
         thumbs_.forgetKey();
         return dispatchKey(key);
@@ -404,9 +413,6 @@ bool Session::dispatchKey(const Key &key) {
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
     const auto action = config_.keymap.lookup(key, state);
-    if (state == KeyState::Idle && key.sym == Key::Sym::Return) {
-        endSentence(); // (it goes to the application)
-    }
     // (Shift going down, say. A key without a character may type a kana: を.)
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
     if (nextSelected_ < 0 && !silent) {
@@ -2949,9 +2955,11 @@ bool Session::undoCommit() {
 }
 
 // The selected text, if it is Japanese: what has a reading to be found.
-std::string Session::selectedWord() {
+std::string Session::selectedWord() { return wordIn(host_.selectedText()); }
+
+// The text, if it may be a word to register (empty: not).
+std::string Session::wordIn(const std::string &text) const {
     constexpr size_t kMaxLength = 40;
-    const std::string text = host_.selectedText();
     if (host_.sensitive()) { // (known once the application was read)
         return {};
     }

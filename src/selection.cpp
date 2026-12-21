@@ -46,10 +46,15 @@ std::u32string changed(KeyAction action, std::u32string_view text) {
 // The selected text, if the action changes it (empty: it does not, or nothing
 // is selected).
 std::string Session::selectionFor(KeyAction action) {
+    return changesSelection(action) && !composing() ? selectionFor(action, host_.selectedText())
+                                                    : std::string();
+}
+
+// The same for this text (as selected).
+std::string Session::selectionFor(KeyAction action, const std::string &text) const {
     if (!changesSelection(action) || composing()) {
         return {};
     }
-    const std::string text = host_.selectedText();
     const std::u32string chars = toU32(text);
     if (host_.sensitive() || chars.empty() || chars.size() > kMaxText ||
         std::any_of(chars.begin(), chars.end(), [](char32_t c) { return c < 0x20 || c == U'⏎'; })) {
@@ -57,7 +62,7 @@ std::string Session::selectionFor(KeyAction action) {
     }
     if (action == KeyAction::Furigana || (isKanaAction(action) && hasKanji(chars))) {
         // (Its reading is to be found: as for one to convert again.)
-        return hasKanji(chars) && !selectedWord().empty() ? text : std::string();
+        return hasKanji(chars) && !wordIn(text).empty() ? text : std::string();
     }
     return changed(action, chars) != chars ? text : std::string();
 }
@@ -156,11 +161,14 @@ void Session::onSelectionChange(const ConversionResult &result) {
 
 // The selected text, if it is Japanese text whose style may be changed.
 std::string Session::restylable() {
+    return composing() ? std::string() : restylable(host_.selectedText());
+}
+
+std::string Session::restylable(const std::string &text) const {
     constexpr size_t kMaxRestyled = 1000; // (as much as Windows tells)
     if (composing()) {
         return {};
     }
-    const std::string text = host_.selectedText();
     const std::u32string chars = toU32(text);
     const bool kana = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
         return c >= U'ぁ' && c <= U'ゖ';
@@ -229,13 +237,14 @@ std::vector<KeyAction> Session::selectionActions() {
     if (composing() || proof_) {
         return actions;
     }
+    const std::string text = host_.selectedText(); // (asked once: Windows reads it each time)
     for (const KeyAction action :
          {A::Hiragana, A::Katakana, A::HalfKatakana, A::FullAlpha, A::HalfAlpha, A::Furigana}) {
-        if (!selectionFor(action).empty()) {
+        if (!selectionFor(action, text).empty()) {
             actions.push_back(action);
         }
     }
-    if (!restylable().empty()) {
+    if (!restylable(text).empty()) {
         actions.push_back(A::Restyle);
     }
     return actions;
@@ -263,6 +272,9 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     if (key.sym == Key::Sym::Char && plain && key.ch >= '1' &&
         static_cast<size_t>(key.ch - '1') < menu_->actions.size()) {
         return std::pair(MenuKey::Choose, static_cast<size_t>(key.ch - '1'));
+    }
+    if (config_.keymap.lookup(key, KeyState::Idle) == KeyAction::EditSelection) {
+        return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
     }
     switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(KeyAction::Convert)) {
     case KeyAction::NextCandidate: return std::pair(MenuKey::Next, size_t{0});
