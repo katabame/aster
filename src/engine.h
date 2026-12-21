@@ -136,7 +136,10 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption fixCommit{this, "FixCommit", keyActionDescription(KeyAction::FixCommit),
                                    defaultKeys(KeyAction::FixCommit), keyConstrain()};
     fcitx::KeyListOption restyle{this, "Restyle", keyActionDescription(KeyAction::Restyle),
-                                 defaultKeys(KeyAction::Restyle), keyConstrain()};);
+                                 defaultKeys(KeyAction::Restyle), keyConstrain()};
+    fcitx::KeyListOption editSelection{this, "EditSelection",
+                                       keyActionDescription(KeyAction::EditSelection),
+                                       defaultKeys(KeyAction::EditSelection), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

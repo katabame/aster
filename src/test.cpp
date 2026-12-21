@@ -685,8 +685,8 @@ void selectionTests() {
     using S = aster::Key::Sym;
     aster::SessionConfig config;
     config.enablePrediction = false;
-    Key furigana = Key::character('F');
-    furigana.ctrl = furigana.shift = true;
+    Key edit = Key::character('Y'); // EditSelection
+    edit.ctrl = edit.shift = true;
     Key undo = Key::special(S::BackSpace);
     undo.ctrl = true;
     struct Case {
@@ -712,20 +712,38 @@ void selectionTests() {
             session.onResult(result);
         }
         std::string state() const { return host.committed + "|" + host.selected; }
+        std::string menu() const {
+            std::string names;
+            for (const auto &candidate : host.view.candidates) {
+                names += (names.empty() ? "" : " ") + candidate.text;
+            }
+            return names;
+        }
+        // Chooses it in the list (false: it is not there).
+        bool choose(const std::string &name, const Key &edit) {
+            if (!session.wantsKey(edit) || !session.processKey(edit)) {
+                return false;
+            }
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                if (host.view.candidates[i].text.rfind(name, 0) == 0) {
+                    session.processKey(Key::character(static_cast<char>('1' + i)));
+                    return true;
+                }
+            }
+            return false;
+        }
     };
     // Without kanji: at once.
-    for (const auto &[key, text, after] :
-         std::vector<std::tuple<S, std::string, std::string>>{
-             {S::F6, "カタカナとｶﾀｶﾅﾞ", "かたかなとかたかなﾞ"},
-             {S::F6, "ｶﾞｯｺｳ", "がっこう"},
-             {S::F7, "ひらがなです。", "ヒラガナデス。"},
-             {S::F8, "カナとＡＢＣ", "ｶﾅﾄABC"},
-             {S::F9, "ABC 123", "ＡＢＣ　１２３"},
-             {S::F10, "ＡＢＣ　かな", "ABC かな"}}) {
+    for (const auto &[name, text, after] :
+         std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"ひらがな", "カタカナとｶﾀｶﾅﾞ", "かたかなとかたかなﾞ"},
+             {"ひらがな", "ｶﾞｯｺｳ", "がっこう"},
+             {"カタカナ", "ひらがなです。", "ヒラガナデス。"},
+             {"半角カナ", "カナとＡＢＣ", "ｶﾅﾄABC"},
+             {"全角英数", "ABC 123", "ＡＢＣ　１２３"},
+             {"半角英数", "ＡＢＣ　かな", "ABC かな"}}) {
         Case c(config, text);
-        const Key pressed = Key::special(key);
-        expect("selection-wants " + text, c.session.wantsKey(pressed) ? "y" : "n", "y");
-        c.session.processKey(pressed);
+        expect("selection-wants " + text, c.choose(name, edit) ? "y" : "n", "y");
         expect("selection-changed " + text, c.state(), "前。" + after + "|");
         expect("selection-undo-wants " + text, c.session.wantsKey(undo) ? "y" : "n", "y");
         c.session.processKey(undo);
@@ -741,31 +759,57 @@ void selectionTests() {
         other.autoCloseBrackets = i == 4;
         other.checkHomophones = other.predictNext = i == 5;
         Case c(other, "ひらがな");
-        c.session.processKey(Key::special(S::F7));
-        c.session.releaseKey(Key::special(S::F7));
+        c.session.processKey(edit);
+        c.session.releaseKey(edit);
+        c.session.processKey(Key::character('1')); // (カタカナ: ひらがな would not change it)
+        c.session.releaseKey(Key::character('1'));
         expect("selection-config " + std::to_string(i), c.state(), "前。ヒラガナ|");
         c.session.processKey(undo);
         expect("selection-config-undo " + std::to_string(i), c.state(), "前。ひらがな|");
     }
-    // Nothing would change, or there is nothing to change.
-    for (const auto &[key, text] : std::vector<std::pair<S, std::string>>{
-             {S::F6, "ひらがな"}, {S::F7, "カタカナ"}, {S::F9, "ＡＢＣ"}, {S::F10, "abc"},
-             {S::F6, ""}, {S::F7, "二\n行"}}) {
+    // Only what would change it is offered, and nothing if nothing would.
+    for (const auto &[text, offered] : std::vector<std::pair<std::string, std::string>>{
+             {"ひらがな", "カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
+             {"ABC", "全角英数"},
+             {"東京だ。", "ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である）"},
+             {"", ""},
+             {"二\n行", ""}}) {
         Case c(config, text);
-        expect("selection-not-wanted " + text,
-               c.session.wantsKey(Key::special(key)) ? "y" : "n", "n");
+        c.session.processKey(edit);
+        expect("selection-menu " + text, c.menu(), offered);
     }
     {
         Case c(config, "かな");
         c.host.isSensitive = true;
-        expect("selection-sensitive", c.session.wantsKey(Key::special(S::F7)) ? "y" : "n", "n");
+        expect("selection-sensitive", c.session.wantsKey(edit) ? "y" : "n", "n");
+        // F6-F10 are left to the application when nothing is composed.
         Case d(config, "かな");
-        expect("selection-furigana-no-kanji", d.session.wantsKey(furigana) ? "y" : "n", "n");
+        expect("selection-f7", d.session.wantsKey(Key::special(S::F7)) ? "y" : "n", "n");
+    }
+    {
+        // Moving in the list, and leaving it.
+        Case c(config, "ひらがな");
+        c.session.processKey(edit);
+        expect("selection-menu-aux", c.host.view.aux + " " + c.host.view.candidates[0].comment,
+               "選択した文字列を: ひらがな ヒラガナ");
+        c.session.processKey(Key::special(S::Down));
+        c.session.processKey(Key::special(S::Return));
+        expect("selection-menu-moved", c.state(), "前。ﾋﾗｶﾞﾅ|");
+        Case d(config, "ひらがな");
+        d.session.processKey(edit);
+        expect("selection-menu-typed", d.session.processKey(Key::character('a')) ? "y" : "n", "y");
+        d.session.processKey(Key::special(S::Escape));
+        expect("selection-menu-left", d.state() + " " + d.menu(), "前。|ひらがな ");
+        Case e(config, "ひらがな");
+        e.session.processKey(edit);
+        expect("selection-menu-other-key", e.session.wantsKey(Key::special(S::Left)) ? "y" : "n", "n");
+        e.session.processKey(Key::special(S::Left));
+        expect("selection-menu-gone", e.menu(), "");
     }
     {
         // With kanji: its reading first.
         Case c(config, "東京タワー");
-        c.session.processKey(Key::special(S::F7));
+        c.choose("カタカナ", edit);
         expect("selection-reading", c.asked(), "reading 東京タワー");
         expect("selection-waits", c.state(), "前。|東京タワー");
         c.answer({"とうきょうたわー"});
@@ -778,19 +822,18 @@ void selectionTests() {
     }
     {
         Case c(config, "東京");
-        c.session.processKey(Key::special(S::F6));
+        c.choose("ひらがな", edit);
         c.host.selected = "別";
         c.answer({"とうきょう"});
         expect("selection-moved", c.state(), "前。|別");
         Case d(config, "東京");
-        d.session.processKey(Key::special(S::F6));
+        d.choose("ひらがな", edit);
         d.answer({});
         expect("selection-unknown", d.state() + " " + d.host.notified, "前。|東京 読みが分かりません");
     }
     {
         Case c(config, "学校に行く");
-        expect("selection-furigana-wants", c.session.wantsKey(furigana) ? "y" : "n", "y");
-        c.session.processKey(furigana);
+        expect("selection-furigana-wants", c.choose("ふりがな", edit) ? "y" : "n", "y");
         c.answer({"がっこうにいく"});
         expect("selection-segments", c.asked(), "other がっこうにいく\uEE01学校に行く");
         c.answer({"学校に", "行く"}, {"がっこうに", "いく"});
@@ -799,20 +842,17 @@ void selectionTests() {
         expect("selection-furigana-undone", c.state(), "前。学校に行く|");
         // An old server: the whole has the reading.
         c.host.selected = "学校";
-        c.session.processKey(furigana);
+        c.choose("ふりがな", edit);
         c.answer({"がっこう"});
         auto old = resultFor(c.backend.submitted.back(), {"がっこう"});
         old.kind = RequestKind::Conversion;
         c.session.onResult(old);
         expect("selection-furigana-old", c.state(), "前。学校に行く学校（がっこう）|");
     }
-    // The style of the sentences.
-    Key restyle = Key::character('T');
-    restyle.ctrl = restyle.shift = true;
+    // The style of the sentences (Restyle has no key by default).
     {
         Case c(config, "本だ。\n本だ。");
-        expect("restyle-wants", c.session.wantsKey(restyle) ? "y" : "n", "y");
-        c.session.processKey(restyle);
+        expect("restyle-wants", c.choose("文体", edit) ? "y" : "n", "y");
         expect("restyle-asked", c.backend.submitted.back().kind == RequestKind::Restyle ? "y" : "n", "y");
         expect("restyle-text", aster::toU8(c.backend.submitted.back().kana), "本だ。\n本だ。");
         c.answer({"本です。\n本です。"}, {"polite", "2", "1"});
@@ -825,7 +865,7 @@ void selectionTests() {
     for (const char *how : {"none", "nothing", "old", "no data", "moved"}) {
         const std::string what = how;
         Case c(config, "本だ。");
-        c.session.processKey(restyle);
+        c.choose("文体", edit);
         auto result = resultFor(c.backend.submitted.back(),
                                 what == "none" ? std::vector<std::string>{} : std::vector<std::string>{"本です。"},
                                 what == "nothing" ? std::vector<std::string>{"polite", "0", "1"}
@@ -841,12 +881,17 @@ void selectionTests() {
                    (what == "none" ? "です・" : what == "nothing" ? "書き換" : what == "old" ? "文体を"
                                                                  : what == "no data" ? "辞書の" : ""));
     }
-    for (const char *text : {"", "abc", "ＡＢＣ"}) {
-        Case c(config, text);
-        expect(std::string("restyle-not-wanted ") + text, c.session.wantsKey(restyle) ? "y" : "n", "n");
-    }
     {
-        Case c(config, "本だ。");
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Restyle, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key restyle = Key::character('T');
+        restyle.ctrl = restyle.shift = true;
+        for (const char *text : {"", "abc", "ＡＢＣ"}) {
+            Case c(own, text);
+            expect(std::string("restyle-not-wanted ") + text, c.session.wantsKey(restyle) ? "y" : "n", "n");
+        }
+        Case c(own, "本だ。");
+        expect("restyle-own-key", c.session.wantsKey(restyle) ? "y" : "n", "y");
         c.host.isSensitive = true;
         expect("restyle-sensitive", c.session.wantsKey(restyle) ? "y" : "n", "n");
     }

@@ -252,7 +252,7 @@ public:
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);
     // Whether something is offered after a commit (nothing is composed).
-    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_ || proof_); }
+    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_ || proof_ || menu_); }
     // Takes it away, e.g. because the caret moved. True: there was something.
     bool dismissOffer();
     // The same, if the application tells that the caret is elsewhere by now.
@@ -474,6 +474,13 @@ private:
     void onSelectionChange(const ConversionResult &result);
     void replaceSelection(const std::string &before, const std::string &after);
     std::string restylable();
+    std::vector<KeyAction> selectionActions();
+    bool openSelectionMenu();
+    enum class MenuKey { Choose, Next, Prev, Stop, Nothing };
+    std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
+    void handleMenuKey(MenuKey key, size_t index);
+    void chooseFromMenu(size_t index);
+    void viewMenu(SessionView &view) const;
     bool restyleSelection();
     void onRestyle(const ConversionResult &result);
 
@@ -594,6 +601,12 @@ private:
         bool keep = false;    // it is to stay (as far as chosen)
     };
     std::optional<Proof> proof_; // a selected text being looked at
+    struct Menu {
+        std::string text;                // selected
+        std::vector<KeyAction> actions;  // what may be made of it
+        size_t selected = 0;
+    };
+    std::optional<Menu> menu_; // what to do with a selected text, being chosen
     uint64_t proofId_ = 0;       // request for a sentence of it
     struct SelectionChange {
         KeyAction action;       // what is done to it

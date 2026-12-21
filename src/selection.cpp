@@ -1,6 +1,7 @@
 // The part of the session that changes a text selected in the application:
-// into hiragana, katakana or another width (F6-F10), or with the readings of
-// its kanji (Furigana). Text with kanji is read first.
+// into hiragana, katakana or another width, with the readings of its kanji, or
+// in another style. What is to be done is chosen from a list (EditSelection).
+// Text with kanji is read first.
 
 #include "session.h"
 
@@ -218,6 +219,118 @@ void Session::onRestyle(const ConversionResult &result) {
         host_.notify(told);
     }
     replayQueuedKeys();
+}
+
+// What may be done with the selected text (none: nothing is selected, or nothing
+// would change it).
+std::vector<KeyAction> Session::selectionActions() {
+    using A = KeyAction;
+    std::vector<KeyAction> actions;
+    if (composing() || proof_) {
+        return actions;
+    }
+    for (const KeyAction action :
+         {A::Hiragana, A::Katakana, A::HalfKatakana, A::FullAlpha, A::HalfAlpha, A::Furigana}) {
+        if (!selectionFor(action).empty()) {
+            actions.push_back(action);
+        }
+    }
+    if (!restylable().empty()) {
+        actions.push_back(A::Restyle);
+    }
+    return actions;
+}
+
+bool Session::openSelectionMenu() {
+    std::vector<KeyAction> actions = selectionActions();
+    if (actions.empty()) {
+        return false;
+    }
+    dismissAfterCommit();
+    menu_ = Menu{host_.selectedText(), std::move(actions), 0};
+    updateUI();
+    return true;
+}
+
+// What a key does while it is chosen (nullopt: it is the application's, and
+// ends the choosing). What would be typed is not: it would take the place of
+// the selected text.
+std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &key) const {
+    if (!menu_) {
+        return std::nullopt;
+    }
+    const bool plain = !key.ctrl && !key.alt;
+    if (key.sym == Key::Sym::Char && plain && key.ch >= '1' &&
+        static_cast<size_t>(key.ch - '1') < menu_->actions.size()) {
+        return std::pair(MenuKey::Choose, static_cast<size_t>(key.ch - '1'));
+    }
+    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(KeyAction::Convert)) {
+    case KeyAction::NextCandidate: return std::pair(MenuKey::Next, size_t{0});
+    case KeyAction::PrevCandidate: return std::pair(MenuKey::Prev, size_t{0});
+    case KeyAction::Commit: return std::pair(MenuKey::Choose, menu_->selected);
+    case KeyAction::Backspace:
+    case KeyAction::Cancel: return std::pair(MenuKey::Stop, size_t{0});
+    default: break;
+    }
+    const bool types = plain && (key.sym == Key::Sym::Char || key.sym == Key::Sym::Space ||
+                                 kanaOf(key) != 0);
+    return types ? std::optional(std::pair(MenuKey::Nothing, size_t{0})) : std::nullopt;
+}
+
+void Session::handleMenuKey(MenuKey key, size_t index) {
+    const size_t count = menu_->actions.size();
+    switch (key) {
+    case MenuKey::Choose: chooseFromMenu(index); return;
+    case MenuKey::Next: menu_->selected = (menu_->selected + 1) % count; break;
+    case MenuKey::Prev: menu_->selected = (menu_->selected + count - 1) % count; break;
+    case MenuKey::Stop: menu_.reset(); break;
+    case MenuKey::Nothing: return;
+    }
+    updateUI();
+}
+
+void Session::chooseFromMenu(size_t index) {
+    const Menu menu = std::move(*menu_);
+    menu_.reset();
+    updateUI();
+    if (host_.selectedText() != menu.text) {
+        return; // (something else is selected by now)
+    }
+    const KeyAction action = menu.actions[index];
+    if (action == KeyAction::Restyle) {
+        restyleSelection();
+    } else {
+        changeSelection(action);
+    }
+}
+
+void Session::viewMenu(SessionView &view) const {
+    constexpr size_t kShown = 12; // characters of the text, after what it becomes
+    const std::u32string text = toU32(menu_->text);
+    auto cut = [&](std::u32string_view chars) {
+        return toU8(chars.substr(0, kShown)) + (chars.size() > kShown ? "…" : "");
+    };
+    view.conversion = true;
+    view.pageSize = std::max(view.pageSize, static_cast<int>(menu_->actions.size()));
+    view.selected = static_cast<int>(menu_->selected);
+    for (const KeyAction action : menu_->actions) {
+        std::string name, becomes;
+        switch (action) {
+        case KeyAction::Hiragana: name = "ひらがな"; break;
+        case KeyAction::Katakana: name = "カタカナ"; break;
+        case KeyAction::HalfKatakana: name = "半角カナ"; break;
+        case KeyAction::FullAlpha: name = "全角英数"; break;
+        case KeyAction::HalfAlpha: name = "半角英数"; break;
+        case KeyAction::Furigana: name = "ふりがな"; break;
+        default: name = "文体をそろえる（です・ます / だ・である）"; break;
+        }
+        if (action != KeyAction::Furigana && action != KeyAction::Restyle &&
+            !(isKanaAction(action) && hasKanji(text))) {
+            becomes = cut(changed(action, text)); // (with kanji, it is to be read first)
+        }
+        view.candidates.push_back({name, becomes});
+    }
+    view.aux = "選択した文字列を: " + cut(text);
 }
 
 // Puts `after` in the place of the selected text, `before`; Ctrl+BackSpace

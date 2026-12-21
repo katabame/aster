@@ -323,7 +323,8 @@ void Session::onReview(const ConversionResult &result) {
 
 // Takes away what is offered. False: there was nothing to be seen.
 bool Session::dismissAfterCommit() {
-    const bool seen = !next_.empty() || fix_ || suggested_ || proof_;
+    const bool seen = !next_.empty() || fix_ || suggested_ || proof_ || menu_;
+    menu_.reset();
     if (proofId_ != 0) {
         proofId_ = 0;
         backend_.cancel();
@@ -342,6 +343,9 @@ bool Session::stillAfterCommit() {
     if (proof_) { // (nothing else is offered then)
         return host_.selectedText() == proof_->shown;
     }
+    if (menu_) {
+        return host_.selectedText() == menu_->text;
+    }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());
     if (!before) {
@@ -359,6 +363,9 @@ bool Session::stillAfterCommit() {
 bool Session::wantsAfterCommit(const Key &key) const {
     if (proof_) {
         return proofKey(key).has_value();
+    }
+    if (menu_) {
+        return menuKey(key).has_value();
     }
     if (!next_.empty() && isPlainTab(key)) {
         // (Asking the application what is in it changes nothing here.)
@@ -500,6 +507,10 @@ bool Session::fixCommit() {
 
 // Shows it, where nothing is composed.
 void Session::viewAfterCommit(SessionView &view) const {
+    if (menu_) {
+        viewMenu(view);
+        return;
+    }
     if (proof_) {
         viewProof(view);
         return;

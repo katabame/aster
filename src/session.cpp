@@ -130,7 +130,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
         (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
         (action == KeyAction::Restyle && !self.restylable().empty()) ||
-        (action && !self.selectionFor(*action).empty())) {
+        (action == KeyAction::EditSelection && !self.selectionActions().empty())) {
         return true;
     }
     if (hasModifier(key)) {
@@ -330,7 +330,7 @@ void Session::typeChord(const std::string &romaji) {
 }
 
 bool Session::processKey(const Key &key) {
-    if (proof_) { // (nothing is typed then: no chords, no thumb keys)
+    if (proof_ || menu_) { // (nothing is typed then: no chords, no thumb keys)
         thumbs_.forgetKey();
         return dispatchKey(key);
     }
@@ -410,6 +410,10 @@ bool Session::dispatchKey(const Key &key) {
     // (Shift going down, say. A key without a character may type a kana: を.)
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
     if (nextSelected_ < 0 && !silent) {
+        if (const auto doing = menuKey(key); doing && state == KeyState::Idle) {
+            handleMenuKey(doing->first, doing->second);
+            return true;
+        }
         if (const auto doing = proofKey(key); doing && state == KeyState::Idle) {
             handleProofKey(*doing);
             return true;
@@ -471,7 +475,7 @@ bool Session::dispatchKey(const Key &key) {
     if ((action == KeyAction::Reconvert && requestReading()) ||
         (action == KeyAction::FixCommit && startProofreading()) ||
         (action == KeyAction::Restyle && restyleSelection()) ||
-        (state == KeyState::Idle && action && changeSelection(*action))) {
+        (action == KeyAction::EditSelection && openSelectionMenu())) {
         return true;
     }
     // (『 is typed z[: there may be a letter already.)
@@ -2657,6 +2661,12 @@ void Session::selectAlpha(bool fullWidth) {
 void Session::selectCandidate(int index) {
     thumbs_.forgetKey();
     added_.reset();
+    if (menu_) {
+        if (index >= 0 && static_cast<size_t>(index) < menu_->actions.size()) {
+            chooseFromMenu(static_cast<size_t>(index));
+        }
+        return;
+    }
     if (proof_) {
         if (proof_->at < proof_->words.size() && (index == 0 || index == 1)) {
             chooseWord(index == 0);

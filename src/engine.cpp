@@ -873,6 +873,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Furigana, &keys.furigana},
         {KeyAction::FixCommit, &keys.fixCommit},
         {KeyAction::Restyle, &keys.restyle},
+        {KeyAction::EditSelection, &keys.editSelection},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

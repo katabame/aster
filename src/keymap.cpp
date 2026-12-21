@@ -95,11 +95,11 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::PrevPage, "PrevPage", "Page_Up", "前のページ", false, true),
     info(A::Shrink, "Shrink", "Shift+Left", "変換範囲を縮める", false, true),
     info(A::Expand, "Expand", "Shift+Right", "変換範囲を伸ばす", false, true),
-    info(A::Hiragana, "Hiragana", "F6", "ひらがなにする", true, true, true),
-    info(A::Katakana, "Katakana", "F7", "カタカナにする", true, true, true),
-    info(A::HalfKatakana, "HalfKatakana", "F8", "半角カナにする", true, true, true),
-    info(A::FullAlpha, "FullAlpha", "F9", "全角英数にする", true, true, true),
-    info(A::HalfAlpha, "HalfAlpha", "F10", "半角英数にする", true, true, true),
+    info(A::Hiragana, "Hiragana", "F6", "ひらがなにする", true, true),
+    info(A::Katakana, "Katakana", "F7", "カタカナにする", true, true),
+    info(A::HalfKatakana, "HalfKatakana", "F8", "半角カナにする", true, true),
+    info(A::FullAlpha, "FullAlpha", "F9", "全角英数にする", true, true),
+    info(A::HalfAlpha, "HalfAlpha", "F10", "半角英数にする", true, true),
     info(A::Forget, "Forget", "Control+Delete", "選んでいる候補の学習を削除", false,
          true),
     info(A::PauseLearning, "PauseLearning", "", "学習を止める / 再開する", true, true, true),
@@ -112,12 +112,15 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          true),
     info(A::Block, "Block", "Control+Shift+Delete", "選んでいる候補を今後出さない", false,
          true),
-    info(A::Furigana, "Furigana", "Control+Shift+f",
-         "選んでいる候補か、選択した文字列にふりがなを付ける", false, true, true),
+    info(A::Furigana, "Furigana", "Control+Shift+f", "選んでいる候補にふりがなを付ける", false, true),
     info(A::FixCommit, "FixCommit", "Control+Shift+h",
          "誤変換の指摘のとおりに直す", false, false, true),
-    info(A::Restyle, "Restyle", "Control+Shift+t",
+    info(A::Restyle, "Restyle", "",
          "選択した文章の文体を変える（です・ます / だ・である）", false, false, true),
+    // (Ctrl+Shift+Y: the applications seldom use it, and not on what is selected.)
+    info(A::EditSelection, "EditSelection", "Control+Shift+y",
+         "選択した文字列を変える（ひらがな・カタカナ・英数字の幅・ふりがな・文体）", false, false,
+         true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -132,7 +135,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::Restyle) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::EditSelection) + 1 == kKeyActionCount);
     return kActions;
 }
 

@@ -600,20 +600,24 @@ int main() {
         }
     }
 
-    // F7 makes the selected text katakana; Ctrl+BackSpace puts it back.
+    // Ctrl+Shift+Y, then 1 (カタカナ: the first that changes it), makes the
+    // selected text katakana; Ctrl+BackSpace puts it back. F7 is the
+    // application's then.
     {
         SetWindowTextW(edit, L"前にひらがなした");
         SendMessageW(edit, EM_SETSEL, 2, 2);
         pump(50);
-        const bool without = typist.key(VK_F7);
+        const bool without = typist.control('Y', true);
         SendMessageW(edit, EM_SETSEL, 2, 6);
         pump(50);
-        const bool took = typist.key(VK_F7);
+        const bool f7 = typist.key(VK_F7);
+        const bool took = typist.control('Y', true);
+        typist.key('1');
         check("selection: katakana", edit, L"前にヒラガナした");
         const bool undone = typist.control(VK_BACK);
         check("selection: undo", edit, L"前にひらがなした");
-        if (without || !took || !undone) {
-            std::cerr << "FAIL selection: katakana with nothing selected " << without
+        if (without || f7 || !took || !undone) {
+            std::cerr << "FAIL selection: with nothing selected " << without << ", F7 " << f7
                       << ", taken " << took << ", undone " << undone << "\n";
             ++failures;
         }
