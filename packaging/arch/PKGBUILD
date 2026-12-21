@@ -13,7 +13,7 @@ makedepends=('cmake' 'extra-cmake-modules')
 provides=("fcitx5-aster-settings=${pkgver}")
 conflicts=('fcitx5-aster-settings')
 replaces=('fcitx5-aster-settings')
-options=('!debug')
+options=('!debug' '!lto') # (LTO took minutes to link and gains little)
 _llama=b9840
 source=("aster-${pkgver}.tar.gz"
         "llama.cpp-${_llama}.tar.gz::https://github.com/ggml-org/llama.cpp/archive/refs/tags/${_llama}.tar.gz")

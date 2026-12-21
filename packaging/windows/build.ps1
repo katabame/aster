@@ -60,15 +60,27 @@ cmake -S . -B $BuildDir @options
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $BuildDir
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-if ($ccache) { ccache --show-stats }
+# (-v: why calls could not be cached, if any.)
+if ($ccache) { ccache --show-stats -v }
 
 if ($Arch -eq 'arm64') {
     # (With the generator of Visual Studio, which knows where the libraries of
-    # each are.)
+    # each are.) MSBuild takes no compiler launcher: it runs a copy of ccache
+    # named cl.exe, which finds the real cl.exe of each platform on the PATH
+    # MSBuild sets (ccache's manual, "MSVC"). One compiler call per file, and
+    # no file tracking, which does not follow ccache.
+    $vsGlobals = @()
+    if ($ccache) {
+        $masquerade = "$(Resolve-Path $BuildDir)\ccache-cl"
+        New-Item -ItemType Directory -Force $masquerade | Out-Null
+        Copy-Item -Force $ccache.Source "$masquerade\cl.exe"
+        $vsGlobals = @("-DCMAKE_VS_GLOBALS=CLToolExe=cl.exe;CLToolPath=$masquerade;TrackFileAccess=false;UseMultiToolTask=true")
+        ccache --zero-stats
+    }
     $inputs = "$(Resolve-Path $BuildDir)\arm64-inputs.rsp"
     function BuildTip([string] $platform, [string] $target, [string[]] $more) {
         $dir = "$BuildDir\tip-$platform"
-        $common = @('-DASTER_TIP_ONLY=ON') + $more
+        $common = @('-DASTER_TIP_ONLY=ON') + $vsGlobals + $more
         if ($Version) { $common += "-DASTER_VERSION=$Version" }
         cmake -S . -B $dir -A $platform @common | Out-Host
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -85,5 +97,6 @@ if ($Arch -eq 'arm64') {
     }
     $x64 = BuildTip 'x64' 'aster-tip-test' @()
     Copy-Item -Force "$x64\aster-tip-test.exe" "$BuildDir\aster-tip-test-x64.exe"
+    if ($ccache) { ccache --show-stats -v }
 }
 exit 0
