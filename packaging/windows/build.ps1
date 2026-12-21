@@ -26,7 +26,9 @@ $hostArch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$Arch -host_arch=$hostArch"
 
-$options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+# (No C++ modules here: without scanning for them, which also takes options
+# that ccache does not cache.)
+$options = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF')
 $options += if ($Arch -eq 'x86') { '-DASTER_TIP_ONLY=ON' } else { '-DASTER_BUNDLED_LLAMA=ON' }
 if ($Arch -eq 'arm64') {
     # llama.cpp does not take Visual C++ for ARM.
@@ -55,13 +57,26 @@ $ccache = Get-Command ccache -ErrorAction SilentlyContinue
 if ($ccache) {
     $options += '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
     ccache --zero-stats
+    # What ccache did, to show why it could not cache a call.
+    New-Item -ItemType Directory -Force $BuildDir | Out-Null
+    $env:CCACHE_LOGFILE = "$(Resolve-Path $BuildDir)\ccache.log"
+    Remove-Item -Force -ErrorAction SilentlyContinue $env:CCACHE_LOGFILE
+}
+function ShowCcache {
+    if (-not $ccache) { return }
+    ccache --show-stats -v
+    if (Test-Path $env:CCACHE_LOGFILE) {
+        Select-String -Path $env:CCACHE_LOGFILE -Pattern 'unsupported|not supported' |
+            ForEach-Object { $_.Line -replace '^\[[^\]]*\] *', '' } | Sort-Object -Unique |
+            Select-Object -First 20
+        Remove-Item -Force $env:CCACHE_LOGFILE
+    }
 }
 cmake -S . -B $BuildDir @options
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $BuildDir
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-# (-v: why calls could not be cached, if any.)
-if ($ccache) { ccache --show-stats -v }
+ShowCcache
 
 if ($Arch -eq 'arm64') {
     # (With the generator of Visual Studio, which knows where the libraries of
@@ -80,7 +95,7 @@ if ($Arch -eq 'arm64') {
     $inputs = "$(Resolve-Path $BuildDir)\arm64-inputs.rsp"
     function BuildTip([string] $platform, [string] $target, [string[]] $more) {
         $dir = "$BuildDir\tip-$platform"
-        $common = @('-DASTER_TIP_ONLY=ON') + $vsGlobals + $more
+        $common = @('-DASTER_TIP_ONLY=ON', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF') + $vsGlobals + $more
         if ($Version) { $common += "-DASTER_VERSION=$Version" }
         cmake -S . -B $dir -A $platform @common | Out-Host
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -97,6 +112,6 @@ if ($Arch -eq 'arm64') {
     }
     $x64 = BuildTip 'x64' 'aster-tip-test' @()
     Copy-Item -Force "$x64\aster-tip-test.exe" "$BuildDir\aster-tip-test-x64.exe"
-    if ($ccache) { ccache --show-stats -v }
+    ShowCcache
 }
 exit 0
