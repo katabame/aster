@@ -358,7 +358,9 @@ bool Session::takeKey(const Key &key) {
 bool Session::feedKey(const Key &key) {
     if (pendingId_ != 0) {
         // A conversion is running in the background.
-        if (key.sym == Key::Sym::Escape && (segmentsId_ != 0 || !segments_.empty())) {
+        if (isEscape(key) && host_.escapeTurnsOff() && commitQueued()) {
+            queuedKeys_.push_back(key); // leaves, once that is committed
+        } else if (key.sym == Key::Sym::Escape && (segmentsId_ != 0 || !segments_.empty())) {
             // Back to the conversion of the whole.
             backend_.cancel();
             pendingId_ = segmentsId_ = freshId_ = newWordId_ = 0;
@@ -395,6 +397,13 @@ bool Session::feedKey(const Key &key) {
         return true;
     }
     return dispatchKey(key);
+}
+
+// Whether what is composed is committed as soon as it is converted.
+bool Session::commitQueued() const {
+    return std::any_of(queuedKeys_.begin(), queuedKeys_.end(), [this](const Key &key) {
+        return config_.keymap.lookup(key, KeyState::Conversion) == KeyAction::Commit;
+    });
 }
 
 bool Session::passesSegment(const Key &key) const {

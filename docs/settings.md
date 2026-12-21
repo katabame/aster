@@ -180,6 +180,8 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `OffApps` | 空 | オフで始める[アプリ](#アプリごとの設定)。あとから手でオンにできる |
+| `EscapeOffApps` | 空 | 何も入力していないときに Esc か Ctrl+[ を押すとオフにする[アプリ](#アプリごとの設定)（vim など）。キーはアプリにも届く |
+| `ShowMode`（Windows） | 有効 | オンとオフを切り替えたとき、カーソルのそばに `あ` か `A` を 1 秒だけ表示する |
 | `CheckForUpdates` | 有効 | [新しいリリース](#更新の確認)を確認して通知する |
 | `DiscordPresence` | 無効 | [Discord](#discord-への表示) のプロフィールに、Aster を使っていることを表示する |
 | `DiscordAlways` | 無効 | 入力していないときも Discord に表示する |
@@ -202,12 +204,16 @@ Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単
 
 ## アプリごとの設定
 
-`OffApps` と `NoLearningApps`（と `AppProfiles` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
+`OffApps`、`EscapeOffApps`、`NoLearningApps`（と `AppProfiles` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
 
 - Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
 - Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。
 
-`OffApps` のアプリでは、入力欄に最初に移ったときだけオフになります。Linux では、Fcitx5 の入力メソッドの一覧で Aster より前にキーボードがあることが必要です。
+`OffApps` のアプリでは、入力欄に最初に移ったときだけオフになります。
+
+`EscapeOffApps` は、vim のように Esc で命令を打つ状態に戻るアプリのためのものです。入力中の Esc は、いつもどおり入力を取り消すだけです。端末の中の vim で使うには、`foot` や `WindowsTerminal.exe` のような端末の名前を書きます（その端末で動くすべてのプログラムで働きます）。
+
+Linux では、どちらも、Fcitx5 の入力メソッドの一覧で Aster より前にキーボードがあることが必要です。
 
 ## モデルと辞書の取得
 

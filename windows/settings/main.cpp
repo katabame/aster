@@ -147,6 +147,8 @@ constexpr Field kFields[] = {
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
 
     {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
+    {kOther, Kind::Text, "EscapeOffApps", L"Esc でオフにするアプリ（例: gvim.exe, WindowsTerminal.exe）", ""},
+    {kOther, Kind::Check, "ShowMode", L"オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
     {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
     {kOther, Kind::Check, "DiscordAlways", L"入力していないときも Discord に表示する", "false"},

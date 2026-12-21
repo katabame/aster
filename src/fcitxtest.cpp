@@ -562,6 +562,52 @@ void setup(TestRunner &t) {
         instance->setCurrentInputMethod(ic, "aster", false);
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
     }));
+    // 27. Escape with nothing composed turns the input method off there, and
+    //     still goes to the application; also when it was typed ahead.
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
+        config.setValueByPath("EscapeOffApps", "vimapp");
+        instance->addonManager().addon("aster", true)->setConfig(config);
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Escape"), false));
+        ic->focusOut();
+        auto *vim = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("vimapp"));
+        vim->focusIn();
+        FCITX_ASSERT(instance->inputMethod(vim) == "aster") << instance->inputMethod(vim);
+        typeString(f, vim->uuid(), "a");
+        key(f, vim->uuid(), "Escape"); // nothing is typed any more
+    }));
+    t.steps.push_back(step([=] {
+        auto *vim = instance->lastFocusedInputContext();
+        FCITX_ASSERT(vim && vim->program() == "vimapp");
+        FCITX_ASSERT(instance->inputMethod(vim) == "aster") << instance->inputMethod(vim);
+        FCITX_ASSERT(
+            !f->call<ITestFrontend::sendKeyEvent>(vim->uuid(), Key("Control+bracketleft"), false));
+    }));
+    t.steps.push_back(step([=] {
+        auto *vim = instance->lastFocusedInputContext();
+        FCITX_ASSERT(instance->inputMethod(vim) == "testim") << instance->inputMethod(vim);
+        instance->activate();
+        expect("日本語");
+        typeString(f, vim->uuid(), "nihongo");
+        key(f, vim->uuid(), "space");
+        key(f, vim->uuid(), "Return");
+        key(f, vim->uuid(), "Escape");
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        auto *vim = instance->lastFocusedInputContext();
+        if (instance->inputMethod(vim) != "testim") {
+            FCITX_ASSERT(++*tries < 4000) << "still on after Escape";
+            return false;
+        }
+        return true;
+    });
+    // (Where it is not listed, Escape did nothing.)
+    t.steps.push_back(step([=, ic = t.ic] {
+        instance->lastFocusedInputContext()->focusOut();
+        ic->focusIn();
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster") << instance->inputMethod(ic);
+    }));
     // (The settings are in Japanese in fcitx5-configtool, choices and all.)
     t.steps.push_back(step([=] {
         RawConfig all;

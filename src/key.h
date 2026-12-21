@@ -63,4 +63,10 @@ struct Key {
     }
 };
 
+// Escape, or Ctrl+[, which is the same key to a terminal.
+inline bool isEscape(const Key &key) {
+    return !key.alt && !key.shift &&
+           (key.ctrl ? key.sym == Key::Sym::Char && key.ch == '[' : key.sym == Key::Sym::Escape);
+}
+
 } // namespace aster

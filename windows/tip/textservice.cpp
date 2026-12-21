@@ -22,6 +22,7 @@ constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
 constexpr LONG kContextLength = 40;
 constexpr UINT_PTR kNoticeTimer = 1;
 constexpr UINT kNoticeMs = 2500;
+constexpr UINT kModeMs = 1000;
 
 // Conversion mode reported to the system while the input method is on
 // (hiragana, full width, romaji input) and off.
@@ -120,6 +121,7 @@ public:
         inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
         SendInput(2, inputs, sizeof(INPUT));
     }
+    bool escapeTurnsOff() const override { return service_->escapeOff_; }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }
     std::string textAfterCaret() override {
         if (!service_->composition_) { // the caret may have moved since
@@ -443,11 +445,13 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
 
     setOpen(!startOff_); // start in hiragana mode
     openChanged(readOpen());
+    started_ = true;
     backend_->preload();
     return S_OK;
 }
 
 STDMETHODIMP TextService::Deactivate() {
+    started_ = false;
     if (session_) {
         session_->reset();
         requestEdit();
@@ -597,6 +601,8 @@ void TextService::loadConfig() {
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);
     startOff_ = listsApp(s.get("OffApps"), narrow(program));
+    escapeOff_ = listsApp(s.get("EscapeOffApps"), narrow(program));
+    showMode_ = s.getBool("ShowMode", true);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), narrow(program));
     appProfile_ = profileFor(s.get("AppProfiles"), narrow(program));
 
@@ -686,6 +692,7 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
 
 void TextService::hideNotice() {
     if (candidateWindow_ && shownView_.preedit.empty()) {
+        modeShown_ = false;
         shownView_ = SessionView();
         candidateWindow_->hide();
     }
@@ -857,6 +864,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
     if (!session_) {
         return S_OK;
     }
+    if (modeShown_ && !open_) {
+        hideNotice(); // typing goes on without the input method
+    }
     if (toggleKey(wParam) != Toggle::None) {
         *eaten = TRUE;
     } else if (open_) {
@@ -869,6 +879,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
                 if (session_->keyPassed(*key)) {
                     requestEdit();
                 }
+                keyPassed(*key);
             }
         }
     }
@@ -913,7 +924,16 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     hideNotice();
     *eaten = session_->processKey(*key) ? TRUE : FALSE;
     requestEdit();
+    if (!*eaten) {
+        keyPassed(*key);
+    }
     return S_OK;
+}
+
+void TextService::keyPassed(const Key &key) {
+    if (escapeOff_ && open_ && isEscape(key)) {
+        setOpen(false);
+    }
 }
 
 // The key that went up (chorded input types a chord on a release, and a thumb
@@ -1092,6 +1112,22 @@ void TextService::openChanged(bool open) {
     if (modeButton_) {
         modeButton_->setOpen(open);
     }
+    showMode();
+}
+
+// あ or A next to the caret, for a moment.
+void TextService::showMode() {
+    BOOL focused = FALSE;
+    if (!showMode_ || !started_ || !messageWindow_ ||
+        FAILED(threadMgr_->IsThreadFocus(&focused)) || !focused) {
+        return;
+    }
+    Op op;
+    op.notice = op.mode = true;
+    op.view.candidates.push_back({open_ ? "あ" : "A", ""});
+    ops_.push_back(std::move(op));
+    SetTimer(messageWindow_, kNoticeTimer, kModeMs, nullptr);
+    requestEdit();
 }
 
 STDMETHODIMP TextService::OnChange(REFGUID guid) {
@@ -1208,6 +1244,7 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
             showComposition(ec, context, op.view);
             shownView_ = op.view;
             noticeShown_ = op.notice;
+            modeShown_ = op.mode;
         }
     }
     readSurroundings(ec, context);
@@ -1499,8 +1536,11 @@ void TextService::updateCandidateWindow(TfEditCookie ec, ITfContext *context) {
     }
     if (found) {
         anchor_ = rect;
+    } else if (modeShown_) { // (nowhere to type, perhaps)
+        candidateWindow_->hide();
+        return;
     }
-    candidateWindow_->show(shownView_, anchor_);
+    candidateWindow_->show(shownView_, anchor_, modeShown_);
 }
 
 void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {

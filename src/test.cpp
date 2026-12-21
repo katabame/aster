@@ -117,6 +117,8 @@ struct FakeHost : aster::SessionHost {
     void commit(const std::string &text) override { committed += text; }
     void update(const aster::SessionView &v) override { view = v; }
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
+    bool escapes = false;
+    bool escapeTurnsOff() const override { return escapes; }
     bool sensitive() const override { return isSensitive; }
     // The application tells what is in it: `committed`, the caret at its end,
     // and `selected`.
@@ -226,6 +228,59 @@ std::string candidateTexts(const aster::SessionView &view) {
     std::string out;
     for (const auto &c : view.candidates) out += c.text + ",";
     return out;
+}
+
+// Escape typed ahead of a conversion: it takes that back, but not once Return
+// was pressed where Escape turns the input method off.
+void escapeTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    Key bracket = Key::character('[');
+    bracket.ctrl = true;
+    Key shifted = Key::special(S::Escape, true), held = Key::special(S::Escape);
+    held.ctrl = true;
+    expect("escape-keys",
+           std::to_string(aster::isEscape(Key::special(S::Escape))) +
+               std::to_string(aster::isEscape(bracket)) + std::to_string(aster::isEscape(shifted)) +
+               std::to_string(aster::isEscape(held)) +
+               std::to_string(aster::isEscape(Key::character('['))),
+           "11000");
+    for (const bool live : {false, true}) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.liveConversion = live;
+        auto type = [&](bool escapes, const std::vector<Key> &keys) {
+            FakeBackend backend;
+            FakeHost host;
+            host.escapes = escapes;
+            aster::Session session(backend, host, config);
+            typeKeys(session, "nihongo");
+            for (const Key &key : keys) {
+                session.processKey(key);
+            }
+            auto result = resultFor(backend.submitted.back(), {"日本語", "にほんご"});
+            session.onResult(result);
+            return host.committed + "|" + host.view.preeditText() + "|" +
+                   std::to_string(host.forwarded.size());
+        };
+        const Key space = Key::special(S::Space), enter = Key::special(S::Return),
+                  escape = Key::special(S::Escape);
+        const std::string name = live ? "escape-live" : "escape";
+        std::vector<Key> before = live ? std::vector<Key>{} : std::vector<Key>{space};
+        auto with = [&](std::vector<Key> more) {
+            more.insert(more.begin(), before.begin(), before.end());
+            return more;
+        };
+        expect(name + "-committed", type(true, with({enter, escape})), "日本語||1");
+        expect(name + "-committed-bracket", type(true, with({enter, bracket})), "日本語||1");
+        expect(name + "-elsewhere", type(false, with({enter, escape})).substr(0, 1), "|");
+        if (!live) {
+            expect(name + "-pending", type(true, with({escape})), "|にほんご|0");
+            // What is typed after the commit goes first.
+            expect(name + "-composed", type(true, with({enter, Key::character('a'), escape})),
+                   "日本語||0");
+        }
+    }
 }
 
 void bracketTests() {
@@ -7289,6 +7344,7 @@ int main() {
     proofreadTests();
     selectionTests();
     kanjiPartsTests();
+    escapeTests();
     alnumTests();
     bracketTests();
     chordTests();

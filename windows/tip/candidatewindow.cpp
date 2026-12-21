@@ -121,7 +121,7 @@ int CandidateWindow::measure(HDC dc, const std::wstring &text, bool smallText) c
     return size.cx;
 }
 
-void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
+void CandidateWindow::show(const SessionView &view, const RECT &anchor, bool square) {
     if (view.candidates.empty() && view.aux.empty()) {
         hide();
         return;
@@ -132,6 +132,7 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
     if (!visible()) {
         colors_ = currentColors(colorSettings_); // Windows may have changed its mode
     }
+    square_ = square;
     aux_ = widen(view.aux);
     description_ = widen(view.description);
     rows_.clear();
@@ -140,7 +141,7 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor) {
     const int first = view.conversion ? (std::max(view.selected, 0) / pageSize) * pageSize : 0;
     for (int i = first; i < std::min(total, first + pageSize); ++i) {
         Row row;
-        row.index = i;
+        row.index = square ? -1 : i; // (nothing to click)
         if (view.conversion) {
             row.label = std::to_wstring(i - first + 1) + L".";
         }
@@ -237,8 +238,8 @@ void CandidateWindow::layout(SIZE &size, int points) {
         labelWidth_ += gap / 2;
     }
     int width = labelWidth_ + textWidth_ + (commentWidth > 0 ? gap + commentWidth : 0);
-    width = std::max(
-        {width, auxWidth, descriptionWidth, MulDiv(rows_.empty() ? 60 : 140, scale, 96)});
+    const int least = square_ ? rowHeight_ : MulDiv(rows_.empty() ? 60 : 140, scale, 96);
+    width = std::max({width, auxWidth, descriptionWidth, least});
     size.cx = width + 2 * padding_ + 2;
     size.cy = auxHeight_ + static_cast<int>(rows_.size()) * rowHeight_ + descriptionHeight_ +
               2 * padding_ + 2;
@@ -274,7 +275,10 @@ void CandidateWindow::paint(HDC dc) {
             items.push_back({&row.label, false, {left, y, left + labelWidth_, y + rowHeight_},
                              comment, false, false});
         }
-        const RECT text{left + labelWidth_, y, client.right - padding_, y + rowHeight_};
+        RECT text{left + labelWidth_, y, client.right - padding_, y + rowHeight_};
+        if (square_) {
+            text.left = (client.right - measure(dc, row.text, false)) / 2;
+        }
         items.push_back({&row.text, false, text,
                          row.selected ? colors_.selectedText : colors_.text, false, false});
         if (!row.comment.empty()) {

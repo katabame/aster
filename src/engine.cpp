@@ -318,7 +318,10 @@ void FcitxHost::forwardKey(const Key &key) {
                           fcitx::KeyStates(static_cast<uint32_t>(key.nativeState)));
     ic_->forwardKey(fkey, false);
     ic_->forwardKey(fkey, true);
+    engine_->keyPassed(key, ic_);
 }
+
+bool FcitxHost::escapeTurnsOff() const { return engine_->escapeTurnsOff(ic_->program()); }
 
 std::optional<std::string> FcitxHost::surroundingText() {
     const auto *around = surrounding();
@@ -1079,18 +1082,33 @@ void AsterEngine::showNotice(const std::string &text, fcitx::InputContext *ic) {
     instance_->showCustomInputMethodInformation(ic, text);
 }
 
+// Once Fcitx is done with what it does now.
+void AsterEngine::turnOff(fcitx::InputContext *ic) {
+    dispatcher_.scheduleWithContext(ic->watch(), [this, ic] {
+        if (instance_->lastFocusedInputContext() == ic) {
+            instance_->deactivate();
+        }
+    });
+}
+
+bool AsterEngine::escapeTurnsOff(const std::string &program) const {
+    return listsApp(*config_.escapeOffApps, program);
+}
+
+void AsterEngine::keyPassed(const Key &key, fcitx::InputContext *ic) {
+    if (isEscape(key) && escapeTurnsOff(ic->program())) {
+        turnOff(ic);
+    }
+}
+
 void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     auto *ic = event.inputContext();
     if (!std::exchange(state(ic)->activated, true) &&
         event.type() == fcitx::EventType::InputContextFocusIn &&
         listsApp(*config_.offApps, ic->program())) {
         // The first time in this field, and not because the user turned the
-        // input method on. Not while Fcitx is still switching to it.
-        dispatcher_.scheduleWithContext(ic->watch(), [this, ic] {
-            if (instance_->lastFocusedInputContext() == ic) {
-                instance_->deactivate();
-            }
-        });
+        // input method on.
+        turnOff(ic);
     }
     if (*config_.enableLearning) {
         event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
@@ -1158,6 +1176,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         keyEvent.filterAndAccept();
     } else if (!keyEvent.key().isModifier()) {
         state(keyEvent.inputContext())->host.forgetExpected(); // it may change the text
+        keyPassed(key, keyEvent.inputContext());
     }
 }
 

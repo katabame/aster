@@ -30,7 +30,8 @@ public:
 
     // Shows the view's candidates and status line next to `anchor` (screen
     // coordinates of the composition). Hides the window if there is nothing.
-    void show(const SessionView &view, const RECT &anchor);
+    // `square`: only a letter, in the middle of a small window.
+    void show(const SessionView &view, const RECT &anchor, bool square = false);
     void hide();
     bool visible() const;
 
@@ -77,6 +78,7 @@ private:
     std::wstring aux_;
     std::wstring description_; // meaning of the selected candidate
     std::vector<Row> rows_;
+    bool square_ = false;
     int padding_ = 4;
     int rowHeight_ = 20;
     int auxHeight_ = 0;

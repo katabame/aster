@@ -88,6 +88,7 @@ private:
         std::string right;  // commit: goes right of the caret; erase: is there
         SessionView view;  // update
         bool notice = false; // `view` is one
+        bool mode = false;   // and it is the one that tells whether it is on
     };
     enum class Toggle { None, Toggle, Open, Close };
 
@@ -107,6 +108,9 @@ private:
     void setOpen(bool open);
     void toggleOpen();
     void openChanged(bool open);
+    void showMode();
+    // A key goes to the application.
+    void keyPassed(const Key &key);
     ComPtr<ITfCompartment> learningCompartment() const;
     bool learningPaused() const;
     void setLearningPaused(bool paused);
@@ -199,12 +203,16 @@ private:
     std::vector<Op> ops_;
     SessionView shownView_;
     bool noticeShown_ = false; // shownView_ is a notice, which kNoticeTimer takes away
+    bool modeShown_ = false;   // the one of showMode
     std::optional<std::string> leftContext_;
     std::string rightContext_; // the text right of the caret
     std::string selectedText_; // as read last
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps
     bool startOff_ = false;         // in OffApps
+    bool escapeOff_ = false;        // in EscapeOffApps
+    bool showMode_ = true;          // tell when it is turned on or off
+    bool started_ = false;          // (not when it starts)
     std::optional<std::string> appProfile_; // in AppProfiles
     bool open_ = false;
     ULONGLONG lastOpenChange_ = 0;

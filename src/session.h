@@ -133,6 +133,9 @@ public:
     // Gives a key back to the application (a key that was queued while a
     // conversion was running, and turned out not to be for the input method).
     virtual void forwardKey(const Key &key) = 0;
+    // Whether Escape turns the input method off here when it goes to the
+    // application (the user's setting).
+    virtual bool escapeTurnsOff() const { return false; }
     // Tells the user something while nothing is composed.
     virtual void notify(const std::string & /*text*/) {}
     // Opens a window to change a word of the user's dictionary that was just
@@ -287,6 +290,7 @@ private:
     void closeBracket();
     void takeBackBrackets();
     void replayQueuedKeys();
+    bool commitQueued() const;
     void cancelPending();
     void requestPrediction();
     void submit(ConversionRequest request);

@@ -267,6 +267,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> waveDash{this, "WaveDash", "全角のチルダ（～）を波ダッシュ（〜）にする", false};
     fcitx::Option<std::string> offApps{
         this, "OffApps", "オフで始めるアプリ（例: firefox, foot）", ""};
+    fcitx::Option<std::string> escapeOffApps{
+        this, "EscapeOffApps", "Esc でオフにするアプリ（例: foot, gvim）", ""};
     fcitx::Option<std::string> noLearningApps{
         this, "NoLearningApps", "学習しないアプリ（例: keepassxc）", ""};
     fcitx::Option<std::string> notation{
@@ -289,6 +291,7 @@ public:
     void commitAround(const std::string &left, const std::string &right) override;
     void moveRight() override;
     void forwardKey(const Key &key) override;
+    bool escapeTurnsOff() const override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
     bool sensitive() const override;
@@ -409,8 +412,12 @@ public:
     std::optional<std::string> profileOf(const std::string &program) const;
     fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
+    bool escapeTurnsOff(const std::string &program) const;
+    // A key goes to the application.
+    void keyPassed(const Key &key, fcitx::InputContext *ic);
 
 private:
+    void turnOff(fcitx::InputContext *ic);
     void onResult(ConversionResult result);
     void applyConfig();
     void applyKeys();

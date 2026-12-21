@@ -190,6 +190,36 @@ void check(const std::string &name, const aster::win::ColorSettings &settings,
             saveBmp(plain, (directory + "/candidates-" + name + "-large.bmp").c_str());
         }
     }
+    // Whether it is on: a letter in the middle of a small window.
+    window.setFont(L"Yu Gothic UI", aster::win::kCandidatePoints);
+    window.setColors(settings);
+    for (const auto &[letter, file] : {std::pair{"あ", "on"}, std::pair{"A", "off"}}) {
+        window.hide();
+        aster::SessionView mode;
+        mode.candidates.push_back({letter, ""});
+        window.show(mode, anchor, true);
+        pumpMessages(100);
+        Capture drawn;
+        const bool shown = capture(drawn);
+        // (How far the first and the last column with something in it are.)
+        int first = drawn.width, last = -1;
+        for (int x = 2; x < drawn.width - 2; ++x) {
+            for (int y = 2; y < drawn.height - 2; ++y) {
+                const unsigned char *at = &drawn.bgra[(y * drawn.width + x) * 4];
+                if (RGB(at[2], at[1], at[0]) != colors.background) {
+                    first = std::min(first, x);
+                    last = std::max(last, x);
+                }
+            }
+        }
+        const int left = first, right = drawn.width - 1 - last;
+        std::printf("     mode %s: %dx%d, %d and %d\n", file, drawn.width, drawn.height, left, right);
+        expect(name + "-mode-" + file, shown && drawn.width <= drawn.height * 3 / 2 && last > 0 &&
+                                           std::abs(left - right) <= drawn.width / 4);
+        if (!directory.empty()) {
+            saveBmp(drawn, (directory + "/mode-" + file + "-" + name + ".bmp").c_str());
+        }
+    }
     window.hide();
 }
 

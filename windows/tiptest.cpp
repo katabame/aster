@@ -121,17 +121,20 @@ public:
     }
     // With Control (and Shift) held.
     bool control(WPARAM vk, bool shift = false) {
+        return shift ? send(vk, {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT})
+                     : send(vk, {VK_CONTROL, VK_LCONTROL});
+    }
+    // As the system does: the key is sent only if it is wanted.
+    bool send(WPARAM vk, std::initializer_list<int> held = {}) {
         BYTE before[256], state[256];
         GetKeyboardState(before);
         std::copy(std::begin(before), std::end(before), state);
-        state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
-        if (shift) {
-            state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+        for (const int modifier : held) {
+            state[modifier] = 0x80;
         }
         SetKeyboardState(state);
         const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
         BOOL wanted = FALSE, eaten = FALSE;
-        // As the system does: the key is sent only if it is wanted.
         keystrokes_->TestKeyDown(vk, 1 | (scan << 16), &wanted);
         if (wanted) {
             keystrokes_->KeyDown(vk, 1 | (scan << 16), &eaten);
@@ -189,6 +192,27 @@ void check(const char *name, HWND edit, const std::wstring &want, DWORD ms = 300
 void clear(HWND edit) {
     SetWindowTextW(edit, L"");
     pump(50);
+}
+
+// Waits until the candidate window is there, or is not. Returns whether it is
+// there; `size` gets its size.
+bool windowShown(bool want, DWORD ms, SIZE *size = nullptr) {
+    for (const ULONGLONG end = GetTickCount64() + ms;; pump(50)) {
+        bool shown = false;
+        for (HWND w = nullptr;
+             (w = FindWindowExW(nullptr, w, L"AsterCandidateWindow", nullptr));) {
+            RECT at{};
+            if (IsWindowVisible(w) && GetWindowRect(w, &at)) {
+                shown = true;
+                if (size) {
+                    *size = {at.right - at.left, at.bottom - at.top};
+                }
+            }
+        }
+        if (shown == want || GetTickCount64() >= end) {
+            return shown;
+        }
+    }
 }
 
 // What TSF tells is left of the caret, in UTF-16 units: an application may
@@ -922,33 +946,21 @@ int main() {
             typist.key(VK_RETURN);
             pump(100);
         };
-        auto offered = [](bool want, DWORD ms) {
-            for (const ULONGLONG end = GetTickCount64() + ms;; pump(50)) {
-                bool shown = false;
-                for (HWND w = nullptr;
-                     (w = FindWindowExW(nullptr, w, L"AsterCandidateWindow", nullptr));) {
-                    shown = shown || IsWindowVisible(w);
-                }
-                if (shown == want || GetTickCount64() >= end) {
-                    return shown;
-                }
-            }
-        };
         katakana("kiritannpo");
         katakana("nabe");
         clear(edit);
         katakana("kiritannpo");
         check("next: before", edit, L"キリタンポ", 5000);
-        const bool shown = offered(true, 30000);
+        const bool shown = windowShown(true, 30000);
         pump(2600); // (what tells of the word added above goes; this stays)
-        const bool kept = offered(true, 0), chose = typist.key(VK_TAB);
+        const bool kept = windowShown(true, 0), chose = typist.key(VK_TAB);
         typist.key(VK_RETURN);
         check("next: chosen", edit, L"キリタンポナベ", 5000);
         clear(edit);
         katakana("kiritannpo");
-        const bool again = offered(true, 30000);
+        const bool again = windowShown(true, 30000);
         SendMessageW(edit, EM_SETSEL, 0, 0);
-        const bool stays = offered(false, 3000), took = typist.key(VK_TAB);
+        const bool stays = windowShown(false, 3000), took = typist.key(VK_TAB);
         if (!shown || !kept || !chose || !again || stays || took) {
             std::cerr << "FAIL next: shown " << shown << ", kept " << kept << ", chosen " << chose << ", again " << again
                       << ", after the caret moved: shown " << stays << ", Tab taken " << took
@@ -956,6 +968,35 @@ int main() {
             ++failures;
         } else {
             std::cout << "ok   next\n";
+        }
+
+        // Escape with nothing composed turns it off, and goes to the
+        // application. A letter next to the caret tells so for a moment.
+        refocus("[Aster]\r\nEscapeOffApps=aster-tip-test, aster-tip-test-x64\r\n");
+        windowShown(false, 5000);
+        typist.type("a");
+        const bool cancelled = typist.send(VK_ESCAPE);
+        const bool on = typist.send('A');
+        typist.send(VK_ESCAPE);
+        const bool passed = !typist.send(VK_ESCAPE);
+        SIZE size{};
+        const bool told = windowShown(true, 500, &size);
+        const bool stopped = windowShown(false, 3000);
+        const bool off = !typist.send('A');
+        typist.key(VK_KANJI);
+        const bool toldOn = windowShown(true, 500);
+        typist.type("a");
+        typist.key(VK_RETURN);
+        check("on again", edit, L"あ", 5000);
+        if (!cancelled || !on || !passed || !told || size.cx > 2 * size.cy || stopped || !off ||
+            !toldOn) {
+            std::cerr << "FAIL escape off: cancelled " << cancelled << ", still on " << on
+                      << ", passed " << passed << ", told " << told << " (" << size.cx << "x"
+                      << size.cy << "), stays " << stopped << ", off " << off << ", told on "
+                      << toldOn << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   escape off\n";
         }
     }
 
