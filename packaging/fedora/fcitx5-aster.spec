@@ -1,4 +1,4 @@
-%global aster_version %{?version_override}%{!?version_override:0.20.0}
+%global aster_version %{?version_override}%{!?version_override:0.20.1}
 
 Name:           fcitx5-aster
 Version:        %{aster_version}
