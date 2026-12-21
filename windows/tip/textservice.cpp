@@ -560,8 +560,6 @@ void TextService::loadConfig() {
     config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
     config_.autoCloseBrackets = s.getBool("AutoCloseBrackets", false);
     config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);
-    config_.halfWidthSymbols = s.getBool("HalfWidthSymbols", false);
-    config_.waveDash = s.getBool("WaveDash", false);
     config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
     config_.showMeanings = s.getBool("ShowMeanings", true);
     config_.showMeaningList = s.getBool("ShowMeaningList", true);
@@ -597,6 +595,8 @@ void TextService::loadConfig() {
             log(L"tip", "failed to load the romaji table " + name);
         }
     }
+    setSymbols(s.get("Symbols"), s.getBool("HalfWidthSymbols", false), s.getBool("WaveDash", false),
+               config_);
     discordPresence_ = s.getBool("DiscordPresence", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);

@@ -86,6 +86,24 @@ bool parsePunctuation(std::string_view value, SessionConfig &config) {
     return true;
 }
 
+void setSymbols(std::string_view listed, bool halfWidth, bool waveDash, SessionConfig &config) {
+    config.symbols = SymbolForms::parse(std::string(listed) + (halfWidth ? "!?~" : "") +
+                                        (waveDash ? "〜" : ""));
+    config.symbolTable = nullptr;
+    std::vector<std::pair<char, char32_t>> keys;
+    for (const char key : {'/', '[', ']'}) {
+        if (const char32_t form = config.symbols.of(key)) {
+            keys.emplace_back(key, form);
+        }
+    }
+    if (!keys.empty()) {
+        const RomajiTable &table = config.romajiTable   ? *config.romajiTable
+                                   : config.keepRepeats ? *RomajiTable::standardKeepingRepeats()
+                                                        : RomajiTable::standard();
+        config.symbolTable = table.withSymbols(keys);
+    }
+}
+
 SessionConfig::AlnumWidth parseAlnumWidth(std::string_view value) {
     return value == "half"   ? SessionConfig::AlnumWidth::Half
            : value == "full" ? SessionConfig::AlnumWidth::Full
@@ -507,7 +525,7 @@ namespace {
 
 constexpr std::pair<char32_t, char32_t> kPairs[] = {
     {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
-    {U'(', U')'}}; // (as romaji input types them)
+    {U'(', U')'}, {U'[', U']'}}; // (as romaji input types them)
 
 } // namespace
 
@@ -549,7 +567,7 @@ size_t Session::closedBrackets(const std::string &text) {
 // an opening one with its other half, and the latter over the one that is
 // there already.
 void Session::closeBracket() {
-    const std::u32string typed = composer_.kana();
+    const std::u32string typed = toU32(styled(toU8(composer_.kana())));
     // (It is not in the composition any more, to be typed again.)
     auto leave = [this] {
         thumbs_.forgetKey();
@@ -603,10 +621,14 @@ void Session::takeBackBrackets() {
     }
     const std::u32string left = before.substr(before.size() - missing);
     const std::u32string right = after.substr(0, missing);
+    std::u32string typed = left; // as it was before it was committed
     for (size_t i = 0; i < missing; ++i) {
         const char32_t open = left[missing - 1 - i];
         if (!(open == U'(' && right[i] == U')') && !(open == U'（' && right[i] == U'）')) {
             return;
+        }
+        if (config_.symbols.of('(') == open) {
+            typed[missing - 1 - i] = U'(';
         }
     }
     host_.update(SessionView()); // nothing is composed while the text around it changes
@@ -614,8 +636,8 @@ void Session::takeBackBrackets() {
     if (history_.size() >= missing && history_.compare(history_.size() - missing, missing, left) == 0) {
         history_.erase(history_.size() - missing);
     }
-    composer_.insertFront(left);
-    typed_.insert(0, toU8(left));
+    composer_.insertFront(typed);
+    typed_.insert(0, missing, '(');
 }
 
 void Session::replayQueuedKeys() {
@@ -975,8 +997,7 @@ void Session::requestCorrection() {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
-    if (hasRepeats() || convLength_ != kana.size() || typedEdited_ ||
-        readingOf(typed_, romajiTable()) != kana) {
+    if (hasRepeats() || convLength_ != kana.size() || typedEdited_ || !typedMakes(kana)) {
         return;
     }
     ConversionRequest request;
@@ -1649,9 +1670,17 @@ void Session::insertChar(char ch) {
 }
 
 std::shared_ptr<const RomajiTable> Session::romajiTable() const {
-    return config_.romajiTable   ? config_.romajiTable
+    return config_.symbolTable   ? config_.symbolTable
+           : config_.romajiTable ? config_.romajiTable
            : config_.keepRepeats ? RomajiTable::standardKeepingRepeats()
                                  : nullptr;
+}
+
+// Whether the keys typed make the reading, with the standard table too (what
+// corrects them knows no other): not with ／ for the key of ・.
+bool Session::typedMakes(const std::u32string &kana) const {
+    return readingOf(typed_, romajiTable()) == kana &&
+           (!config_.symbolTable || config_.romajiTable || readingOf(typed_) == kana);
 }
 
 // Letters left as they were typed for being repeated (wwww): no slip.
@@ -1687,8 +1716,7 @@ void Session::tryCorrectKeyShift() {
         return;
     }
     // The keys typed must still make the whole composition (no editing since).
-    const std::u32string kana = composer_.kana();
-    if (typedEdited_ || readingOf(typed_, romajiTable()) != kana) {
+    if (typedEdited_ || !typedMakes(composer_.kana())) {
         return;
     }
     if (auto corrected = correctKeyShift(typed_)) {
@@ -2231,7 +2259,7 @@ bool Session::requestSegments(bool last) {
         Segment first{kana.substr(0, convLength_), text, shown(text), {}};
         first.chosen = true;
         first.known = std::find(learned_.begin(), learned_.end(), text) != learned_.end();
-        segments_ = {std::move(first), {rest, toU8(rest), styled(toU8(rest)), {}, true}};
+        segments_ = {std::move(first), {rest, toU8(rest), styledAfter(text, toU8(rest)), {}, true}};
         whole_ = std::move(whole);
         activateSegment(1);
         return true;
@@ -3100,7 +3128,7 @@ void Session::commitAll() {
         learn(convLength_, candidates_[selected_]);
         const std::string rest = toU8(composer_.kana().substr(convLength_));
         text = candidates_[selected_] + rest;
-        display = joined(shownSelected(), styled(rest));
+        display = joined(shownSelected(), styledAfter(candidates_[selected_], rest));
     } else if (const std::string live = liveConverted(); !live.empty()) {
         learn(liveTextKana_.size(), liveText_);
         known = std::find(liveLearned_.begin(), liveLearned_.end(), liveText_) !=
@@ -3110,7 +3138,7 @@ void Session::commitAll() {
         display = shownLive(text);
     } else {
         text = toU8(composer_.kana());
-        display = styled(text);
+        display = toU8(styledInput(composer_.kana()));
         converted = false;
     }
     display = afterCaret(display);
@@ -3166,10 +3194,9 @@ std::string Session::afterCaret(const std::string &text) {
 }
 
 std::string Session::styled(const std::string &text) const {
-    const bool width = config_.alnumWidth != SessionConfig::AlnumWidth::Keep && !shortcodeMode_ &&
-                       !host_.sensitive();
-    if (config_.comma == U'、' && config_.period == U'。' && !config_.halfWidthSymbols && !config_.waveDash &&
-        !width) {
+    const bool secret = host_.sensitive();
+    const bool width = config_.alnumWidth != SessionConfig::AlnumWidth::Keep && !secret;
+    if (config_.comma == U'、' && config_.period == U'。' && config_.symbols.empty() && !width) {
         return text;
     }
     std::u32string out = toU32(text);
@@ -3190,19 +3217,27 @@ std::string Session::styled(const std::string &text) const {
             c = config_.comma;
         } else if (c == U'。') {
             c = config_.period;
-        } else if (config_.halfWidthSymbols) {
-            switch (c) {
-            case U'！': c = U'!'; break;
-            case U'？': c = U'?'; break;
-            case U'〜':
-            case U'～': c = U'~'; break;
-            default: break;
-            }
-        } else if (c == U'～' && config_.waveDash) {
-            c = U'〜'; // (あ～ of the dictionary)
         }
     }
+    config_.symbols.apply(out, secret);
     return toU8(out);
+}
+
+// `text` as it is styled after `before`: 30 and the : of 12:30 belong together.
+std::string Session::styledAfter(const std::string &before, const std::string &text) const {
+    return toU8(toU32(styled(before + text)).substr(toU32(before).size()));
+}
+
+// What is typed (`text`: the composition), styled. The shortcode being typed
+// stays as it is (:+1).
+std::u32string Session::styledInput(const std::u32string &text) const {
+    std::u32string out = toU32(styled(toU8(text)));
+    const size_t code = shortcodeMode_ ? shortcodeLength() : 0;
+    const size_t end = std::min(composer_.displayCursor(), text.size());
+    if (code > 1 && code <= end) { // (":" alone may be no shortcode)
+        out.replace(end - code, code, text, end - code, code);
+    }
+    return out;
 }
 
 std::string Session::shown(const std::string &candidate) const {
@@ -3244,6 +3279,9 @@ std::string Session::shown(const std::string &candidate, const std::u32string &r
         }
         result += text[i];
     }
+    if (config_.alnumWidth == SessionConfig::AlnumWidth::Full) {
+        config_.symbols.apply(result); // (not between letters of its width any more)
+    }
     return toU8(result);
 }
 
@@ -3251,7 +3289,8 @@ std::string Session::shownLive(const std::string &live) const {
     if (live.compare(0, liveText_.size(), liveText_) != 0) {
         return styled(live);
     }
-    return joined(shown(liveText_, liveTextKana_), styled(live.substr(liveText_.size())));
+    return joined(shown(liveText_, liveTextKana_),
+                  styledAfter(liveText_, live.substr(liveText_.size())));
 }
 
 void Session::distinguishCandidates() {
@@ -3405,7 +3444,7 @@ void Session::updateUI() {
             view.preedit.push_back({shownSelected(), true});
             if (const std::string rest = toU8(composer_.kana().substr(convLength_));
                 !rest.empty()) {
-                view.preedit.push_back({after(styled(rest)), false});
+                view.preedit.push_back({after(styledAfter(cand, rest)), false});
             }
             view.cursor = view.preedit.front().text.size();
         }
@@ -3434,19 +3473,19 @@ void Session::updateUI() {
             }
         }
     } else if (!composer_.empty() && !completions_.empty()) {
-        const auto text = composer_.displayText();
+        const auto text = styledInput(composer_.displayText());
         const size_t cursor = std::min(composer_.displayCursor(), text.size());
         const size_t begin = cursor - completionLength_;
         if (completionSelected_ >= 0) {
             // The chosen completion in place of the word.
             const std::string &chosen = completions_[completionSelected_].text;
             if (begin > 0) {
-                view.preedit.push_back({styled(toU8(text.substr(0, begin))), false});
+                view.preedit.push_back({toU8(text.substr(0, begin)), false});
             }
             view.preedit.push_back({chosen, true});
             view.cursor = view.preeditText().size();
             if (cursor < text.size()) {
-                view.preedit.push_back({styled(toU8(text.substr(cursor))), false});
+                view.preedit.push_back({toU8(text.substr(cursor)), false});
             }
             view.conversion = true;
             view.selected = completionSelected_;
@@ -3457,8 +3496,8 @@ void Session::updateUI() {
                        std::to_string(completionSelected_ + 1) + "/" +
                        std::to_string(completions_.size()) + "]";
         } else {
-            view.preedit.push_back({styled(toU8(text)), false});
-            view.cursor = styled(toU8(text.substr(0, cursor))).size();
+            view.preedit.push_back({toU8(text), false});
+            view.cursor = toU8(text.substr(0, cursor)).size();
             view.aux = completionIsShortcode_ ? "絵文字  Tab で選択" : "英単語  Tab で補完";
         }
         view.pageSize = std::max(config_.numPredictions, 1);
@@ -3481,10 +3520,10 @@ void Session::updateUI() {
             view.preedit.push_back({shownLive(live), false});
             view.cursor = view.preedit.back().text.size();
         } else {
-            const auto text = composer_.displayText();
-            view.preedit.push_back({styled(toU8(text)), false});
-            view.cursor = styled(
-                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size())))).size();
+            const auto text = styledInput(composer_.displayText());
+            view.preedit.push_back({toU8(text), false});
+            view.cursor =
+                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
         }
     }
     addMeanings(view);

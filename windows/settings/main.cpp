@@ -120,6 +120,7 @@ constexpr Field kFields[] = {
 
     {kStyle, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
     {kStyle, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
+    {kStyle, Kind::Text, "Symbols", L"この形で書く記号（全角か半角のどちらかを並べる。例: （）：!?）", ""},
     {kStyle, Kind::Check, "WaveDash", L"全角のチルダ（～）を波ダッシュ（〜）にする", "false"},
     {kStyle, Kind::Check, "FullWidthSpace", L"Space で全角の空白を入れる", "true"},
     {kStyle, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},

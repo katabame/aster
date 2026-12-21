@@ -245,6 +245,21 @@ std::shared_ptr<const RomajiTable> RomajiTable::parse(std::string_view text) {
     return std::make_shared<RomajiTable>(std::move(own));
 }
 
+std::shared_ptr<const RomajiTable>
+RomajiTable::withSymbols(const std::vector<std::pair<char, char32_t>> &symbols) const {
+    auto table = std::make_shared<RomajiTable>(*this);
+    for (const auto &[key, symbol] : symbols) {
+        const std::string keys(1, key);
+        const auto own = rules_.find(keys);
+        const auto usual = standard().rules_.find(keys);
+        if (own == rules_.end() ||
+            (usual != standard().rules_.end() && own->second.kana == usual->second.kana)) {
+            table->add(keys, std::u32string(1, symbol));
+        }
+    }
+    return table;
+}
+
 std::vector<RomajiRule> RomajiTable::rules() const {
     std::map<std::string, RomajiRule> all;
     for (const auto &[keys, rule] : rules_) {

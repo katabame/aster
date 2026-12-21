@@ -912,8 +912,6 @@ void AsterEngine::applyConfig() {
     sessionConfig_.alnumWidth = parseAlnumWidth(AsterAlnumWidthToString(*config_.alnumWidth));
     sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
-    sessionConfig_.halfWidthSymbols = *config_.halfWidthSymbols;
-    sessionConfig_.waveDash = *config_.waveDash;
     checkForUpdates_ = *config_.checkForUpdates;
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,
@@ -960,6 +958,7 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load the romaji table " << name;
         }
     }
+    setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");

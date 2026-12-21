@@ -11,6 +11,7 @@
 #include "keymap.h"
 #include "thumbshift.h"
 #include "request.h"
+#include "symbols.h"
 
 #include <cstdint>
 #include <deque>
@@ -75,14 +76,21 @@ struct SessionConfig {
     FuriganaStyle furiganaStyle = FuriganaStyle::Paren; // the first one offered
     bool autoCloseBrackets = false;      // 「 → 「」 with the caret between
     bool spaceAroundAlnum = false;       // 日本語とLinux → 日本語と Linux
-    bool halfWidthSymbols = false;       // ！？〜 as ! ? ~
-    bool waveDash = false;               // ～ (full-width tilde) as 〜 (wave dash)
+    // How symbols are shown and committed (setSymbols): the reading and what is
+    // learned keep them as they are.
+    SymbolForms symbols;
+    std::shared_ptr<const RomajiTable> symbolTable; // null: needs no other table
     Keymap keymap;                       // which key does what while composing
 };
 
 // Sets config.comma and config.period from a setting (、。, ，．, ，。 or 、．):
 // false if it is none of them.
 bool parsePunctuation(std::string_view value, SessionConfig &config);
+// Sets how symbols are written from the settings Symbols (（）：!?),
+// HalfWidthSymbols (as !?~) and WaveDash (as 〜): what is listed goes before
+// these. Goes after config.romajiTable and keepRepeats, as / and [ ] are other
+// keys of the table then.
+void setSymbols(std::string_view listed, bool halfWidth, bool waveDash, SessionConfig &config);
 // "keep", "half" or "full"; anything else is "keep".
 SessionConfig::AlnumWidth parseAlnumWidth(std::string_view value);
 
@@ -319,6 +327,7 @@ private:
     // were typed one key off to the side (before converting all of it).
     void tryCorrectKeyShift();
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
+    bool typedMakes(const std::u32string &kana) const;
     bool hasRepeats() const;
     bool closeShortcode(const std::string &code, size_t length);
     bool handleInputKey(const Key &key);
@@ -410,6 +419,8 @@ private:
     // As the user's settings show punctuation (、 → ，): the reading and what
     // is learned keep 、。.
     std::string styled(const std::string &text) const;
+    std::string styledAfter(const std::string &before, const std::string &text) const;
+    std::u32string styledInput(const std::u32string &text) const;
     // A candidate, suggestion or live conversion for `reading` (by default,
     // what is converted): symbols and emoticons stay as they are.
     std::string shown(const std::string &candidate) const;

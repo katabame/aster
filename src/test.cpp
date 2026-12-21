@@ -283,6 +283,165 @@ void escapeTests() {
     }
 }
 
+// The setting Symbols: symbols in the width they are listed in.
+void symbolTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    auto written = [](const char *list, const char *text, bool secret = false) {
+        std::u32string out = aster::toU32(text);
+        aster::SymbolForms::parse(list).apply(out, secret);
+        return aster::toU8(out);
+    };
+    expect("symbols-wide", written("（）：", "(笑): (a)"), "（笑）： （a）");
+    expect("symbols-narrow", written("():!?~\"", "（笑）：！？〜～＂"), "(笑):!?~~\"");
+    expect("symbols-first", written("！!?？", "！？"), "！?");
+    expect("symbols-others", written("”’￥", "\"a\" 'b' \\"), "”a” ’b’ ￥");
+    expect("symbols-passed-over", written("ａa１1、。,.，． 　", "ａa１1、。,.，． 　"), "ａa１1、。,.，． 　");
+    // Within words, times, dates and addresses they stay; brackets do not.
+    expect("symbols-words", written("：＆＠’＋", "12:30 Q&A a@b.c it's 1+1 7: &a"),
+           "12:30 Q&A a@b.c it's 1+1 7： ＆a");
+    expect("symbols-date", written("／", "12／25 １２／２５ あ／い a/b"), "12/25 １２／２５ あ／い a/b");
+    expect("symbols-address", written("：／＃？（）", "https://a.b/c_(d)?e#: は(a)"),
+           "https://a.b/c_(d)?e#: は（a）");
+    expect("symbols-shortcode", written("：", ":party_parrot: :a :1: あ: :+1::b:"),
+           ":party_parrot: ：a ：1： あ： :+1::b：");
+    expect("symbols-shortcodes", written("：", ":ab::cd:"), ":ab::cd:");
+    // (！ and ・ are typed in full width: a ! is of an English word.)
+    expect("symbols-typed-wide", written("！／［", "Hello! /usr [a"), "Hello! /usr [a");
+    expect("symbols-wave", written("〜", "あ～ ~a"), "あ〜 ~a");
+    expect("symbols-tilde", written("～", "あ〜"), "あ～");
+    expect("symbols-secret", written("（!", "(！", true), "(!");
+
+    struct Host : FakeHost {
+        void commitAround(const std::string &left, const std::string &right) override {
+            committed += left;
+            after = right + after;
+        }
+        void moveRight() override {
+            const auto text = aster::toU32(after);
+            committed += aster::toU8(text.substr(0, 1));
+            after = aster::toU8(text.substr(1));
+        }
+        std::optional<std::string> surroundingText() override {
+            return tells ? std::optional<std::string>(committed) : std::nullopt;
+        }
+        std::string textAfterCaret() override { return tells ? after : ""; }
+        void deleteAround(const std::string &left, const std::string &right) override {
+            deleteBeforeCaret(left);
+            after.erase(0, right.size());
+        }
+    };
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    // What is shown before each key of "$" (Return), and committed.
+    auto type = [&](const char *list, const std::string &keys, bool secret = false) {
+        aster::SessionConfig with = config;
+        aster::setSymbols(list, false, false, with);
+        FakeBackend backend;
+        Host host;
+        host.tells = true;
+        host.isSensitive = secret;
+        aster::Session session(backend, host, with);
+        std::string seen;
+        for (const char c : keys) {
+            if (c == '$') {
+                seen += host.view.preeditText() + "=";
+            }
+            session.processKey(c == '$' ? Key::special(S::Return) : Key::character(c));
+        }
+        return seen + host.committed + (host.after.empty() ? "" : "|" + host.after);
+    };
+    expect("symbols-typed", type("（）：!?", "(a):!?$"), "（あ）：!?=（あ）：!?");
+    expect("symbols-typed-time", type("：", "12:30$7:$"), "12:30=7：=12:307：");
+    expect("symbols-key", type("／［］", "a/[i]z/$"), "あ／［い］・=あ／［い］・");
+    expect("symbols-key-half", type("/[]", "a/[i]$"), "あ/[い]=あ/[い]");
+    expect("symbols-key-date", type("／", "12/25$"), "12/25=12/25");
+    expect("symbols-key-usual", type("・「」", "a/[$"), "あ・「=あ・「");
+    expect("symbols-typed-secret", type("（", "(a$", true), "(あ=(あ");
+    // A shortcode stays as it is typed; ":" alone is none.
+    expect("symbols-typed-colon", type("：", ":$"), "：=：");
+    expect("symbols-typed-shortcode", type("：（", "(:+1$"), "（:+1=（:+1");
+    expect("symbols-english", type("！（", "Hello!(a$"), "Hello!（a=Hello!（a");
+    {
+        aster::SessionConfig width = config;
+        width.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+        aster::setSymbols("：", false, false, width);
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, width);
+        typeKeys(session, "12:30");
+        expect("symbols-wide-digits", host.view.preeditText(), "１２：３０");
+        session.processKey(Key::special(S::Left));
+        session.processKey(Key::special(S::Left));
+        expect("symbols-caret", host.view.preeditText().substr(0, host.view.cursor), "１２：");
+        width.alnumWidth = aster::SessionConfig::AlnumWidth::Keep;
+        session.processKey(Key::special(S::Left));
+        session.processKey(Key::special(S::Right));
+        expect("symbols-caret-time", host.view.preeditText().substr(0, host.view.cursor), "12:");
+    }
+    {
+        // Candidates, but not emoticons; what is learned stays as it is.
+        aster::SessionConfig with = config;
+        aster::setSymbols("（）", true, false, with);
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        host.extras["わらい"] = {{aster::Extra::Kind::Emoticon, "(^^)!", "顔文字"}};
+        aster::Session session(backend, host, with);
+        typeKeys(session, "warai!");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"(笑)！", "笑い"});
+        session.onResult(result);
+        expect("symbols-candidates", candidateTexts(host.view).substr(0, 24), "（笑）!,笑い,(^^)!,");
+        session.processKey(Key::special(S::Return));
+        expect("symbols-committed", host.committed, "（笑）!");
+        expect("symbols-learned", backend.recorded.back().second, "(笑)！");
+        Key back = Key::special(S::BackSpace);
+        back.ctrl = true;
+        session.processKey(back);
+        expect("symbols-undone", host.committed + "|" + host.view.preeditText(), "|（笑）!");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "(a)");
+        session.processKey(Key::special(S::F10));
+        std::string wide = host.view.preeditText();
+        session.processKey(Key::special(S::F9));
+        expect("symbols-f10", wide + " " + host.view.preeditText(), "(a) （ａ）");
+    }
+    config.autoCloseBrackets = true;
+    expect("symbols-brackets", type("（）", "(a$)"), "あ=（あ）");
+    expect("symbols-brackets-together", type("（）", "(a)$"), "あ）=（あ）");
+    expect("symbols-brackets-key", type("[]", "[a$"), "あ=[あ|]");
+    expect("symbols-brackets-other", type("）", "(a$)$"), "あ=）=(あ）|)");
+    expect("symbols-formula", type("（）", "(1+2)*2=$"), "（1+2）*2==（1+2）*2=");
+    config.autoCloseBrackets = false;
+    // With the other tables: a key that the user's table uses otherwise stays.
+    config.keepRepeats = true;
+    expect("symbols-repeats", type("／", "www/$"), "www／=www／");
+    config.keepRepeats = false;
+    config.romajiTable = aster::RomajiTable::parse("/\t÷\nkq\tかい\n");
+    expect("symbols-table", type("／［", "kq/[$"), "かい÷［=かい÷［");
+    config.romajiTable = nullptr;
+    for (const bool changed : {false, true}) {
+        // No correction for keys that are read in another way.
+        aster::SessionConfig with = config;
+        aster::setSymbols(changed ? "／" : "", false, false, with);
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, with);
+        typeKeys(session, "arigatuo/");
+        session.processKey(Key::special(S::Space));
+        auto result = resultFor(backend.submitted.back(), {"ありがつお"});
+        session.onResult(result);
+        expect("symbols-correction", std::to_string(changed) + (backend.submitted.back().kind ==
+                                                                        aster::RequestKind::Correction
+                                                                    ? "y"
+                                                                    : "n"),
+               changed ? "1n" : "0y");
+    }
+}
+
 void bracketTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -4320,7 +4479,7 @@ static void alphaTests() {
     {
         // The width asked for stays, whatever the setting for symbols.
         aster::SessionConfig half = config;
-        half.halfWidthSymbols = true;
+        aster::setSymbols("", true, false, half);
         FakeBackend backend;
         FakeHost host;
         aster::Session session(backend, host, half);
@@ -4331,8 +4490,7 @@ static void alphaTests() {
     for (const bool half : {false, true}) {
         // ～ of the dictionary as 〜; the emoticons and F9 as they are.
         aster::SessionConfig wave = config;
-        wave.waveDash = true;
-        wave.halfWidthSymbols = half;
+        aster::setSymbols("", half, true, wave);
         FakeBackend backend;
         FakeHost host;
         host.extras["にこにこ"] = {{aster::Extra::Kind::Emoticon, "(^～^)", "顔文字"}};
@@ -5832,7 +5990,7 @@ void punctuationTests() {
     }
     {
         aster::SessionConfig half = config;
-        half.halfWidthSymbols = true;
+        aster::setSymbols("", true, false, half);
         aster::parsePunctuation("、。", half);
         FakeBackend backend;
         FakeHost host;
@@ -6007,7 +6165,7 @@ void punctuationCandidateTests() {
     // ！ is ! by the setting, and can still be chosen.
     aster::SessionConfig config;
     config.enablePrediction = false;
-    config.halfWidthSymbols = true;
+    aster::setSymbols("", true, false, config);
     for (const bool second : {false, true}) {
         FakeBackend backend;
         FakeHost host;
@@ -7345,6 +7503,7 @@ int main() {
     selectionTests();
     kanjiPartsTests();
     escapeTests();
+    symbolTests();
     alnumTests();
     bracketTests();
     chordTests();

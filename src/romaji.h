@@ -5,6 +5,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -50,6 +51,10 @@ public:
     static std::shared_ptr<const RomajiTable> load(const std::string &path,
                                                    bool keepRepeats = false);
     static std::shared_ptr<const RomajiTable> parse(std::string_view text);
+    // This table with other symbols for the keys / [ ] than ・「」, where it has
+    // no other of its own.
+    std::shared_ptr<const RomajiTable>
+    withSymbols(const std::vector<std::pair<char, char32_t>> &symbols) const;
 
     // All its rules by their keys, with those it follows without a line for
     // them (a doubled consonant is っ).
