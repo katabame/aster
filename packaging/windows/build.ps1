@@ -33,7 +33,8 @@ $options += if ($Arch -eq 'x86') { '-DASTER_TIP_ONLY=ON' } else { '-DASTER_BUNDL
 if ($Arch -eq 'arm64') {
     # llama.cpp does not take Visual C++ for ARM.
     $options += '-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl',
-        '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc'
+        '-DCMAKE_C_COMPILER_TARGET=arm64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=arm64-pc-windows-msvc',
+        "-DCMAKE_PROJECT_INCLUDE=$("$PSScriptRoot\showincludes.cmake".Replace('\', '/'))"
 }
 if ($Arch -eq 'x64') {
     # llama.cpp with Vulkan, without the Vulkan SDK.
