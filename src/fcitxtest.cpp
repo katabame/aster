@@ -822,11 +822,15 @@ void setup(TestRunner &t) {
         }
     }));
     t.steps.push_back(step([=] { typeString(f, u, "yorosi"); }));
+    auto tries = std::make_shared<int>(0);
     t.steps.push_back([=, ic = t.ic] {
         const auto list = ic->inputPanel().candidateList();
         bool found = false;
         for (int i = 0; list && i < list->size(); ++i) {
             found = found || list->candidate(i).text().toString() == "よろしくオネガイシマス。";
+        }
+        if (!found && ++*tries < 400) {
+            return false; // (the predictions come a while after)
         }
         FCITX_ASSERT(found) << "the sentence is not predicted";
         key(f, u, "Escape");
