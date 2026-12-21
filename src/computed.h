@@ -14,12 +14,13 @@ struct Computed {
     std::string comment;
 };
 
-// Dates and times (きょう → 2026/12/16, いま → 14:05) at `now`, local time.
+// Dates and times (きょう → 2026/12/16, いま → 14:05, けいろうのひ → the next one)
+// at `now`, local time. A date that is a holiday says so in its comment.
 std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm &now);
 
 // A day told by how far it is or by its week (3にちご, みっかまえ,
-// らいしゅうのげつようび, らいげつまつ), and a year of the western calendar or
-// of an era in the other (2026ねん → 令和8年).
+// 3えいぎょうびご, らいしゅうのげつようび, らいげつまつ), and a year of the
+// western calendar or of an era in the other (2026ねん → 令和8年).
 std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const std::tm &now);
 
 // An amount in other units (5km → 3.107mi, 100f → 37.78℃). `text` is what was

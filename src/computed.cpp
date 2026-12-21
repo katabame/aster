@@ -1,5 +1,6 @@
 #include "computed.h"
 
+#include "holidays.h"
 #include "kana.h"
 #include "utf8.h"
 
@@ -7,7 +8,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 
 namespace aster {
@@ -271,7 +274,11 @@ std::string era(chrono::year_month_day day) {
 
 const char *const kWeekdays[] = {"日", "月", "火", "水", "木", "金", "土"};
 
-std::vector<Computed> dayForms(chrono::sys_days at, const std::string &comment) {
+std::vector<Computed> dayForms(chrono::sys_days at, std::string comment) {
+    if (const std::string holiday(holidayOn(at));
+        !holiday.empty() && comment.find(holiday) == std::string::npos) {
+        comment += "（" + holiday + "）";
+    }
     const chrono::year_month_day day(at);
     const int y = static_cast<int>(day.year());
     const int m = static_cast<int>(static_cast<unsigned>(day.month()));
@@ -332,6 +339,10 @@ std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm 
         return dayForms(at + ahead, ahead.count() == 0 ? "今日"
                                                        : number(static_cast<int>(ahead.count())) +
                                                              "日後");
+    }
+    if (const auto holiday = nextHoliday(key, at)) {
+        return dayForms(holiday->day,
+                        holiday->day == at ? "今日" : "次の" + std::string(holiday->name));
     }
     if (const auto it = months.find(key); it != months.end()) {
         const std::string comment = it->second.second;
@@ -408,15 +419,16 @@ std::optional<int> takeDigits(std::string_view &text) {
 
 enum class Span { Day, Week, Month, Year };
 
+constexpr std::pair<const char *, int> kNumbers[] = {
+    {"いち", 1}, {"いっ", 1}, {"に", 2},   {"さん", 3}, {"よん", 4}, {"よ", 4},     {"ご", 5},
+    {"ろく", 6}, {"ろっ", 6}, {"なな", 7}, {"しち", 7}, {"はち", 8}, {"はっ", 8},   {"きゅう", 9},
+    {"じゅう", 10}, {"じゅっ", 10}, {"じっ", 10}};
+
 // "3にち", "みっか", "いっしゅうかん", "にかげつ", ... at the start.
 std::optional<std::pair<int, Span>> takeSpan(std::string_view &text) {
     static const std::pair<const char *, int> kDays[] = {
         {"いちにち", 1}, {"ふつか", 2}, {"みっか", 3}, {"よっか", 4},   {"いつか", 5},  {"むいか", 6},
         {"なのか", 7},   {"ようか", 8}, {"ここのか", 9}, {"とおか", 10}, {"はつか", 20}};
-    static const std::pair<const char *, int> kNumbers[] = {
-        {"いち", 1}, {"いっ", 1}, {"に", 2},   {"さん", 3}, {"よん", 4}, {"よ", 4},     {"ご", 5},
-        {"ろく", 6}, {"ろっ", 6}, {"なな", 7}, {"しち", 7}, {"はち", 8}, {"はっ", 8},   {"きゅう", 9},
-        {"じゅう", 10}, {"じゅっ", 10}, {"じっ", 10}};
     static const std::pair<const char *, Span> kUnits[] = {
         {"にち", Span::Day}, {"しゅうかん", Span::Week}, {"かげつ", Span::Month}, {"ねん", Span::Year}};
     auto unit = [](std::string_view &rest) -> std::optional<Span> {
@@ -454,6 +466,33 @@ std::optional<std::pair<int, Span>> takeSpan(std::string_view &text) {
         }
     }
     return std::nullopt;
+}
+
+// How many working days from now, and how it is written: 3えいぎょうびご,
+// さんえいぎょうびまえ, よくえいぎょうび.
+std::optional<std::pair<int, std::string>> workingDays(std::string_view text) {
+    static const std::tuple<const char *, int, const char *> kNames[] = {
+        {"よくえいぎょうび", 1, "翌営業日"},
+        {"よくよくえいぎょうび", 2, "翌々営業日"},
+        {"ぜんえいぎょうび", -1, "前営業日"}};
+    for (const auto &[reading, days, name] : kNames) {
+        if (text == reading) {
+            return std::pair{days, std::string(name)};
+        }
+    }
+    auto number = takeDigits(text);
+    for (auto it = std::begin(kNumbers); !number && it != std::end(kNumbers); ++it) {
+        std::string_view rest = text;
+        if (take(rest, it->first) && rest.substr(0, 9) == "えいぎ") {
+            number = it->second;
+            text = rest;
+        }
+    }
+    if (!number || *number == 0 || !take(text, "えいぎょうび") || (text != "ご" && text != "まえ")) {
+        return std::nullopt;
+    }
+    const std::string name = std::to_string(*number) + "営業日";
+    return text == "ご" ? std::pair{*number, name + "後"} : std::pair{-*number, name + "前"};
 }
 
 // The same day of another month, or its last day if it has no such day.
@@ -541,6 +580,14 @@ std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const 
             const int year = static_cast<int>(chrono::year_month_day(day).year());
             return year > 0 && year < 10000 ? dayForms(day, comment) : std::vector<Computed>{};
         }
+    }
+
+    if (auto days = workingDays(key)) {
+        const auto found = workingDayFrom(at, days->first);
+        // (What is left out besides holidays is told where it matters.)
+        return found ? dayForms(found->day, days->second +
+                                                (found->overNewYear ? "（12/29〜1/3 も除く）" : ""))
+                     : std::vector<Computed>{};
     }
 
     static const std::pair<const char *, std::pair<int, const char *>> kWeeks[] = {

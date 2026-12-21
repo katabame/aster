@@ -6,6 +6,7 @@
 #include "discord.h"
 #include "hepburn.h"
 #include "history.h"
+#include "holidays.h"
 #include "inflection.h"
 #include "extras.h"
 #include "typo.h"
@@ -5033,6 +5034,31 @@ static void phraseTests() {
                                day(U"へいせい40ねん"),
            "2026年 令和8年,1926年 昭和元年,-");
 
+    // Working days: not weekends and holidays, nor December 29 to January 3.
+    auto on = [](int y, int m, int d) {
+        std::tm t{};
+        t.tm_year = y - 1900, t.tm_mon = m - 1, t.tm_mday = d;
+        return t;
+    };
+    expect("working-day", day(U"3えいぎょうびご", on(2026, 12, 22)), "2026/12/25 3営業日後");
+    expect("working-day-kana", day(U"さんえいぎょうびまえ", on(2026, 12, 22)), "2026/12/17 3営業日前");
+    expect("working-day-wide", day(U"１０えいぎょうびまえ", on(2026, 11, 30)), "2026/11/13 10営業日前");
+    expect("working-day-five", day(U"ごえいぎょうびご", on(2026, 9, 18)), "2026/09/30 5営業日後");
+    expect("working-day-next", day(U"よくえいぎょうび", on(2026, 5, 1)), "2026/05/07 翌営業日");
+    expect("working-day-weekend", day(U"1えいぎょうびご", on(2026, 12, 19)), "2026/12/21 1営業日後");
+    expect("working-day-before", day(U"ぜんえいぎょうび", on(2026, 9, 24)), "2026/09/18 前営業日");
+    expect("working-day-new-year", day(U"よくえいぎょうび", on(2026, 12, 28)),
+           "2027/01/04 翌営業日（12/29〜1/3 も除く）");
+    expect("working-day-new-year-before", day(U"1えいぎょうびまえ", on(2027, 1, 4)),
+           "2026/12/28 1営業日前（12/29〜1/3 も除く）");
+    // (January 2 of 2023 was a holiday too, and the 3rd is left out.)
+    expect("working-day-2023", day(U"よくえいぎょうび", on(2022, 12, 28)),
+           "2023/01/04 翌営業日（12/29〜1/3 も除く）");
+    expect("working-day-not", day(U"えいぎょうびご") + day(U"3えいぎょうび") + day(U"0えいぎょうびご") +
+                                  day(U"99999えいぎょうびご") + day(U"3えいぎょうびまえに"),
+           "-----");
+    expect("day-holiday", day(U"いっしゅうかんご", on(2026, 11, 16)), "2026/11/23 1週間後（勤労感謝の日）");
+
     auto units = [](const char *text) {
         std::string out;
         for (const auto &c : aster::unitCandidates(text)) out += c.text + " ";
@@ -5297,6 +5323,51 @@ void computedTests() {
            "2019/04/30,2019-04-30,4月30日（火）,2019年4月30日,平成31年4月30日,");
     expect("date-weekday-today", date(U"すいようび", now).substr(0, 10), "2026/12/16");
     expect("date-weekday-next", date(U"かようび", now).substr(0, 10), "2026/12/22");
+    auto told = [&](const std::u32string &reading, const std::tm &day) {
+        const auto list = aster::dateCandidates(reading, day);
+        return list.empty() ? "-" : list[0].text + " " + list[0].comment;
+    };
+    expect("date-holiday", told(U"あした", at(2026, 9, 20)), "2026/09/21 明日（敬老の日）");
+    expect("date-holiday-weekday", told(U"もくようび", at(2026, 4, 25)), "2026/04/30 5日後");
+    expect("date-holiday-name", told(U"けいろうのひ", now), "2027/09/20 次の敬老の日");
+    expect("date-holiday-today", told(U"スポーツのひ", at(2026, 10, 12)), "2026/10/12 今日（スポーツの日）");
+    expect("date-holiday-equinox", told(U"しゅんぶんのひ", at(2026, 3, 21)), "2027/03/21 次の春分の日");
+    expect("date-holiday-far", told(U"がんじつ", at(2099, 1, 2)), "-");
+    {
+        // All of them, as the Cabinet Office lists them (syukujitsu.csv).
+        namespace chrono = std::chrono;
+        std::string all;
+        int year = 0;
+        for (auto day = chrono::sys_days(chrono::year(2021) / 1 / 1);
+             day < chrono::sys_days(chrono::year(2028) / 1 / 1); day += chrono::days(1)) {
+            if (aster::holidayOn(day).empty()) {
+                continue;
+            }
+            const chrono::year_month_day date(day);
+            if (year != static_cast<int>(date.year())) {
+                year = static_cast<int>(date.year());
+                all += (all.empty() ? "" : "\n") + std::to_string(year);
+            }
+            all += " " + std::to_string(static_cast<unsigned>(date.month())) + "/" +
+                   std::to_string(static_cast<unsigned>(date.day()));
+        }
+        expect("holidays", all,
+               "2022 1/1 1/10 2/11 2/23 3/21 4/29 5/3 5/4 5/5 7/18 8/11 9/19 9/23 10/10 11/3 11/23\n"
+               "2023 1/1 1/2 1/9 2/11 2/23 3/21 4/29 5/3 5/4 5/5 7/17 8/11 9/18 9/23 10/9 11/3 11/23\n"
+               "2024 1/1 1/8 2/11 2/12 2/23 3/20 4/29 5/3 5/4 5/5 5/6 7/15 8/11 8/12 9/16 9/22 9/23 "
+               "10/14 11/3 11/4 11/23\n"
+               "2025 1/1 1/13 2/11 2/23 2/24 3/20 4/29 5/3 5/4 5/5 5/6 7/21 8/11 9/15 9/23 10/13 11/3 "
+               "11/23 11/24\n"
+               "2026 1/1 1/12 2/11 2/23 3/20 4/29 5/3 5/4 5/5 5/6 7/20 8/11 9/21 9/22 9/23 10/12 11/3 "
+               "11/23\n"
+               "2027 1/1 1/11 2/11 2/23 3/21 3/22 4/29 5/3 5/4 5/5 7/19 8/11 9/20 9/23 10/11 11/3 "
+               "11/23");
+        auto name = [](int y, unsigned m, unsigned d) {
+            return std::string(aster::holidayOn(chrono::year(y) / static_cast<int>(m) / static_cast<int>(d)));
+        };
+        expect("holidays-named", name(2026, 5, 6) + name(2026, 9, 22) + name(2026, 9, 23),
+               "振替休日国民の休日秋分の日");
+    }
     expect("date-month", date(U"らいげつ", now), "2027年1月,2027/01,1月,令和9年1月,");
     expect("date-month-before", date(U"せんせんげつ", at(2027, 1, 31)),
            "2026年11月,2026/11,11月,令和8年11月,");
@@ -5381,6 +5452,10 @@ void computedTests() {
         convert(session, backend, "kyou", {"今日"});
         session.processKey(Key::special(S::Return));
         expect("computed-model-learned", std::to_string(backend.recorded.size()), "1");
+        convert(session, backend, "3eigyoubigo", {"3営業日後", "三営業日後"});
+        expect("computed-working-day", candidateTexts(host.view).substr(0, 24), "3営業日後,2026/12/21");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
 
         // As the keys arrive: - is ー and / is ・ by then.
         host.committed.clear();
