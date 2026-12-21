@@ -67,10 +67,11 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | F6 / F7 / F8（文字を選択しているとき） | 選択した文字列を、ひらがな / カタカナ / 半角カナにする。漢字は読みにする（東京タワー → トウキョウタワー） |
 | F9 / F10（文字を選択しているとき） | 選択した文字列の英数字と記号を、全角 / 半角にする |
 | Ctrl+Shift+F（文字を選択しているとき） | 選択した文字列の漢字に[ふりがな](conversion.md#ふりがな)を付ける |
+| Ctrl+Shift+T（文章を選択しているとき） | 選択した文章の[文体をそろえる](conversion.md#文体をそろえる)（です・ます / だ・である） |
 
 Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品詞・コメントを直す画面が開きます。
 
-選択した文字列を F6〜F10 や Ctrl+Shift+F で変えた直後は、Ctrl+BackSpace で元の文字列に戻せます。変わるところがない選択（ひらがなだけの文字列で F6 など）では、キーはアプリに渡ります。
+選択した文字列を F6〜F10、Ctrl+Shift+F、Ctrl+Shift+T で変えた直後は、Ctrl+BackSpace で元の文字列に戻せます。変わるところがない選択（ひらがなだけの文字列で F6 など）では、キーはアプリに渡ります。
 
 ## 文節ごとの変換
 
@@ -133,6 +134,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を再変換 |
 | `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |
 | `Furigana` | Control+Shift+f | 変換中: 選んでいる候補にふりがなを付ける。文字を選択しているとき: その文字列に付ける |
+| `Restyle` | Control+Shift+t | 文章を選択しているとき: 文末の文体をそろえる（です・ます / だ・である） |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |

@@ -11,6 +11,7 @@
 #include "lattice.h"
 #include "update.h"
 #include "reading.h"
+#include "restyle.h"
 #include "segments.h"
 #include "typo.h"
 #include "userdictionary.h"
@@ -236,6 +237,9 @@ void usage() {
                  "  -M  show only the Mozc-style lattice conversion (no model)\n"
                  "  -L  do not use the lattice\n"
                  "  -R  show how the given texts are read (as reconversion does)\n"
+                 "  -S  show the given texts with their sentences in the other style\n"
+                 "      (です・ます or だ・である; as Restyle does): text, style, changed, left\n"
+                 "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
@@ -403,7 +407,7 @@ int main(int argc, char **argv) {
     size_t segment = 0;
     bool latticeOnly = false;
     bool noLattice = false;
-    bool showReading = false, showTypos = false;
+    bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
     bool noRightContext = false;
     std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
@@ -467,6 +471,8 @@ int main(int argc, char **argv) {
         else if (a == "-M") latticeOnly = true;
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
+        else if (a == "-S") showRestyled = true;
+        else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "--segments") segmentsPath = next();
         else if (a == "--notation") preferred = next();
@@ -523,6 +529,38 @@ int main(int argc, char **argv) {
     if (!userPath.empty() && std::filesystem::exists(userPath) && !user.load(userPath)) {
         std::cerr << "cannot read " << userPath << " (it must be UTF-8 or UTF-16)\n";
         return 1;
+    }
+    if (showRestyled || showWords) {
+        aster::KanjiReadings kanji;
+        if (!extrasPath.empty()) {
+            kanji.load(extrasPath);
+        }
+        const aster::ReadingData data{&dictionary, &connection, &kanji,
+                                      user.empty() ? nullptr : &user};
+        auto show = [&](const std::string &input) {
+            if (showWords) {
+                const auto words = aster::findWords(aster::toU32(input), data);
+                for (const auto &word : words ? *words : std::vector<aster::ReadWord>{}) {
+                    std::cout << aster::toU8(aster::toU32(input).substr(word.begin, word.end - word.begin))
+                              << "\t" << aster::toU8(word.reading) << "\t"
+                              << (word.lid >= 0 ? connection.posName(word.lid) : "?") << "\n";
+                }
+                return;
+            }
+            const auto restyled = aster::restyle(aster::toU32(input), data);
+            if (!restyled) {
+                std::cout << input << "\t-\n";
+                return;
+            }
+            std::cout << aster::toU8(restyled->text) << "\t"
+                      << (restyled->style == aster::TextStyle::Polite ? "polite" : "plain") << "\t"
+                      << restyled->changed << "\t" << restyled->left << "\n";
+        };
+        if (inputs.empty()) {
+            for (std::string line; std::getline(std::cin, line);) show(line);
+        }
+        for (const auto &input : inputs) show(input);
+        return 0;
     }
     if (showReading) {
         aster::KanjiReadings kanji;

@@ -42,6 +42,7 @@ struct Node {
     int lid = -1;
     int rid = -1;
     int cost = 0;
+    bool known = false;
     // Of the best way here.
     int total = std::numeric_limits<int>::max();
     const Node *previous = nullptr;
@@ -59,6 +60,18 @@ size_t headOf(std::string_view s) {
 } // namespace
 
 std::optional<std::u32string> findReading(std::u32string_view text, const ReadingData &data) {
+    const auto words = findWords(text, data);
+    if (!words) {
+        return std::nullopt;
+    }
+    std::u32string reading;
+    for (const auto &word : *words) {
+        reading += word.reading;
+    }
+    return reading;
+}
+
+std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const ReadingData &data) {
     const size_t n = text.size();
     if (n == 0) {
         return std::nullopt;
@@ -87,6 +100,7 @@ std::optional<std::u32string> findReading(std::u32string_view text, const Readin
             node.lid = lid;
             node.rid = rid;
             node.cost = cost;
+            node.known = true;
             from[node.begin].push_back(std::move(node));
         }
     };
@@ -192,11 +206,12 @@ std::optional<std::u32string> findReading(std::u32string_view text, const Readin
     if (!best) {
         return std::nullopt;
     }
-    std::u32string reading;
+    std::vector<ReadWord> words;
     for (const Node *node = best; node; node = node->previous) {
-        reading.insert(0, node->reading);
+        words.push_back({node->begin, node->end, node->reading, node->lid, node->rid, node->known});
     }
-    return reading;
+    std::reverse(words.begin(), words.end());
+    return words;
 }
 
 } // namespace aster

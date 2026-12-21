@@ -116,6 +116,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          "選んでいる候補か、選択した文字列にふりがなを付ける", false, true, true),
     info(A::FixCommit, "FixCommit", "Control+Shift+h",
          "誤変換の指摘のとおりに直す", false, false, true),
+    info(A::Restyle, "Restyle", "Control+Shift+t",
+         "選択した文章の文体を変える（です・ます / だ・である）", false, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -130,7 +132,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::FixCommit) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::Restyle) + 1 == kKeyActionCount);
     return kActions;
 }
 

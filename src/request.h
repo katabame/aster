@@ -51,6 +51,11 @@ enum class RequestKind {
                 // enough, it is learned as a whole. Nothing is answered (servers
                 // before 0.20.0 answer with a conversion; sent only when the
                 // setting PredictPhrases is on)
+    Restyle,    // `kana` is a text as it was written: the only candidate is the
+                // text with its sentences in the other style, and `learned`
+                // says which ("polite" or "plain"), how many were changed and how
+                // many could not be (none: no sentence ends in either; servers
+                // before 0.20.0 answer with a conversion)
 };
 
 struct ConversionRequest {

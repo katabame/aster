@@ -129,6 +129,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
         (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
+        (action == KeyAction::Restyle && !self.restylable().empty()) ||
         (action && !self.selectionFor(*action).empty())) {
         return true;
     }
@@ -469,6 +470,7 @@ bool Session::dispatchKey(const Key &key) {
     }
     if ((action == KeyAction::Reconvert && requestReading()) ||
         (action == KeyAction::FixCommit && startProofreading()) ||
+        (action == KeyAction::Restyle && restyleSelection()) ||
         (state == KeyState::Idle && action && changeSelection(*action))) {
         return true;
     }
@@ -641,6 +643,8 @@ void Session::cancelPending() {
     readingText_.clear();
     selectionId_ = 0;
     selectionChange_.reset();
+    restyleId_ = 0;
+    restyled_.clear();
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -678,6 +682,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (selectionId_ != 0 && result.id == selectionId_) {
         onSelectionChange(result);
+        return true;
+    }
+    if (restyleId_ != 0 && result.id == restyleId_) {
+        onRestyle(result);
         return true;
     }
     if (newWordId_ != 0 && result.id == newWordId_) {
@@ -2785,7 +2793,7 @@ bool Session::addWord() {
         return converting;
     }
     if (!converting && !undo_->replaced.empty()) {
-        tellAddWord("文字の種類やふりがなを変えた文字列は登録できません");
+        tellAddWord("置き換えた文字列は登録できません");
         return true;
     }
     const std::string text = converting ? candidates_[selected_] : undo_->text;

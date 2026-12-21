@@ -32,6 +32,7 @@
 #include "apps.h"
 #include "computed.h"
 #include "reading.h"
+#include "restyle.h"
 #include "localbackend.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -773,7 +774,7 @@ void selectionTests() {
         Key add = Key::character('D');
         add.ctrl = add.shift = true;
         c.session.processKey(add);
-        expect("selection-no-word", c.host.notified.substr(0, 9), "文字の");
+        expect("selection-no-word", c.host.notified.substr(0, 9), "置き換");
     }
     {
         Case c(config, "東京");
@@ -804,6 +805,50 @@ void selectionTests() {
         old.kind = RequestKind::Conversion;
         c.session.onResult(old);
         expect("selection-furigana-old", c.state(), "前。学校に行く学校（がっこう）|");
+    }
+    // The style of the sentences.
+    Key restyle = Key::character('T');
+    restyle.ctrl = restyle.shift = true;
+    {
+        Case c(config, "本だ。\n本だ。");
+        expect("restyle-wants", c.session.wantsKey(restyle) ? "y" : "n", "y");
+        c.session.processKey(restyle);
+        expect("restyle-asked", c.backend.submitted.back().kind == RequestKind::Restyle ? "y" : "n", "y");
+        expect("restyle-text", aster::toU8(c.backend.submitted.back().kana), "本だ。\n本だ。");
+        c.answer({"本です。\n本です。"}, {"polite", "2", "1"});
+        expect("restyle-done", c.state(), "前。本です。\n本です。|");
+        expect("restyle-told", c.host.notified,
+               "2 文を です・ます に書き換えました（Ctrl+BackSpace で戻せます）。1 文は書き換えられませんでした");
+        c.session.processKey(undo);
+        expect("restyle-undone", c.state(), "前。本だ。\n本だ。|");
+    }
+    for (const char *how : {"none", "nothing", "old", "no data", "moved"}) {
+        const std::string what = how;
+        Case c(config, "本だ。");
+        c.session.processKey(restyle);
+        auto result = resultFor(c.backend.submitted.back(),
+                                what == "none" ? std::vector<std::string>{} : std::vector<std::string>{"本です。"},
+                                what == "nothing" ? std::vector<std::string>{"polite", "0", "1"}
+                                                  : std::vector<std::string>{"polite", "1", "0"});
+        result.kind = what == "old" ? RequestKind::Conversion : RequestKind::Restyle;
+        result.modelAvailable = what != "no data";
+        if (what == "moved") {
+            c.host.selected = "別";
+        }
+        c.session.onResult(result);
+        expect("restyle-stays " + what, c.state() + " " + c.host.notified.substr(0, 9),
+               std::string(what == "moved" ? "前。|別 " : "前。|本だ。 ") +
+                   (what == "none" ? "です・" : what == "nothing" ? "書き換" : what == "old" ? "文体を"
+                                                                 : what == "no data" ? "辞書の" : ""));
+    }
+    for (const char *text : {"", "abc", "ＡＢＣ"}) {
+        Case c(config, text);
+        expect(std::string("restyle-not-wanted ") + text, c.session.wantsKey(restyle) ? "y" : "n", "n");
+    }
+    {
+        Case c(config, "本だ。");
+        c.host.isSensitive = true;
+        expect("restyle-sensitive", c.session.wantsKey(restyle) ? "y" : "n", "n");
     }
 }
 
@@ -1210,6 +1255,103 @@ void sentencePhraseTests() {
         request.kana = aster::toU32("よろしくおねがいします" + at + "よろしくお願いします");
         backend.submit(request);
         expect("phrase-forgotten-kept", read(dir / "history.tsv").find("よろしくお願いします") == std::string::npos ? "y" : "n", "y");
+    }
+    fs::remove_all(dir);
+}
+
+void restyleTests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-restyle";
+    fs::create_directories(dir);
+    const std::string path = aster::toU8Path(dir / "dictionary.tsv");
+    const char *pos[] = {
+        "BOS/EOS,*,*,*,*,*,*",                          // 0
+        "名詞,一般,*,*,*,*,*",                          // 1
+        "助詞,格助詞,一般,*,*,*,を",                    // 2
+        "動詞,自立,*,*,五段・カ行イ音便,基本形,*",      // 3
+        "動詞,自立,*,*,五段・カ行イ音便,連用形,*",      // 4
+        "動詞,自立,*,*,五段・カ行イ音便,連用タ接続,*",  // 5
+        "動詞,自立,*,*,五段・カ行イ音便,未然形,*",      // 6
+        "助動詞,*,*,*,特殊・マス,基本形,ます",          // 7
+        "助動詞,*,*,*,特殊・マス,連用形,ます",          // 8
+        "助動詞,*,*,*,特殊・タ,基本形,た",              // 9
+        "助動詞,*,*,*,特殊・ダ,基本形,だ",              // 10
+        "助動詞,*,*,*,特殊・デス,基本形,です",          // 11
+        "記号,句点,*,*,*,*,。",                         // 12
+        "助動詞,*,*,*,特殊・ナイ,基本形,ない",          // 13
+        "助動詞,*,*,*,特殊・マス,未然形,ます",          // 14
+        "助動詞,*,*,*,不変化型,基本形,ん",              // 15
+        "形容詞,自立,*,*,形容詞・アウオ段,基本形,*",    // 16
+        "動詞,自立,*,*,一段,基本形,*",                  // 17
+        "動詞,自立,*,*,一段,連用形,*",                  // 18
+        "助詞,係助詞,*,*,*,*,は",                       // 19
+        "形容詞,自立,*,*,形容詞・アウオ段,基本形,ない", // 20
+    };
+    std::string posText, connectionText = std::to_string(std::size(pos)) + "\n";
+    for (size_t i = 0; i < std::size(pos); ++i) {
+        posText += std::to_string(i) + " " + pos[i] + "\n";
+    }
+    for (size_t i = 0; i < std::size(pos) * std::size(pos); ++i) {
+        connectionText += "0\n";
+    }
+    {
+        std::vector<std::string> lines = {
+            "かく\t書く\t1000\t3\t3", "かき\t書き\t1000\t4\t4", "かい\t書い\t1000\t5\t5",
+            "かか\t書か\t1000\t6\t6", "ます\tます\t1000\t7\t7", "まし\tまし\t1000\t8\t8",
+            "た\tた\t1000\t9\t9", "だ\tだ\t1000\t10\t10", "です\tです\t1000\t11\t11",
+            "。\t。\t1000\t12\t12", "ない\tない\t1000\t13\t13", "ませ\tませ\t1000\t14\t14",
+            "ん\tん\t1000\t15\t15", "たかい\t高い\t1000\t16\t16", "てがみ\t手紙\t1000\t1\t1",
+            "ほん\t本\t1000\t1\t1", "を\tを\t1000\t2\t2", "みる\t見る\t1000\t17\t17",
+            "み\t見\t1000\t18\t18", "おく\tおく\t1000\t3\t3", "おき\tおき\t1000\t4\t4",
+            "おき\tおき\t1001\t18\t18", "おきる\tおきる\t1000\t17\t17", "は\tは\t1000\t19\t19",
+            "ない\tない\t1001\t20\t20", "で\tで\t1000\t2\t2"};
+        std::sort(lines.begin(), lines.end());
+        std::ofstream out(path, std::ios::binary);
+        for (const auto &line : lines) {
+            out << line << "\n";
+        }
+    }
+    {
+        aster::Dictionary dictionary;
+        dictionary.load(path);
+        aster::Connection connection;
+        expect("restyle-data", connection.assign(connectionText, posText) ? "y" : "n", "y");
+        const aster::ReadingData data{&dictionary, &connection, nullptr, nullptr};
+        auto restyle = [&](const std::u32string &text) {
+            const auto out = aster::restyle(text, data);
+            if (!out) {
+                return std::string("-");
+            }
+            return aster::toU8(out->text) + " " +
+                   (out->style == aster::TextStyle::Polite ? "polite" : "plain") + " " +
+                   std::to_string(out->changed) + " " + std::to_string(out->left);
+        };
+        for (const auto &[text, want] : std::vector<std::pair<std::u32string, std::string>>{
+                 {U"手紙を書く。", "手紙を書きます。 polite 1 0"},
+                 {U"本だ。手紙を書いた。", "本です。手紙を書きました。 polite 2 0"},
+                 {U"手紙を書かない。", "手紙を書きません。 polite 1 0"},
+                 {U"本は高い。", "本は高いです。 polite 1 0"},
+                 {U"本を見る。本を見た。", "本を見ます。本を見ました。 polite 2 0"},
+                 {U"本ではない。", "本ではありません。 polite 1 0"},
+                 {U"本です。手紙を書きます。", "本だ。手紙を書く。 plain 2 0"},
+                 {U"手紙を書きました。手紙を書きません。", "手紙を書いた。手紙を書かない。 plain 2 0"},
+                 {U"本は高いです。本を見ました。", "本は高い。本を見た。 plain 2 0"},
+                 // Mixed: as most are; as many: です・ます.
+                 {U"本だ。手紙を書く。本です。", "本だ。手紙を書く。本だ。 plain 1 0"},
+                 {U"本だ。本です。", "本です。本です。 polite 1 0"},
+                 // At the end of the text, and of a line.
+                 {U"本だ\n本だ", "本です\n本です polite 2 0"},
+                 // What is quoted stays, and an ending without a style.
+                 {U"「本だ。」を見た。", "「本だ。」を見ました。 polite 1 0"},
+                 {U"「本だ。」", "-"},
+                 {U"手紙。", "-"},
+                 // おき may be of おく or of おきる.
+                 {U"おきました。", "おきました。 plain 0 1"},
+                 {U"おく。", "おきます。 polite 1 0"},
+                 {U"", "-"}}) {
+            expect("restyle " + aster::toU8(text), restyle(text), want);
+        }
+        expect("restyle-no-data", aster::restyle(U"本だ。", {&dictionary, nullptr, nullptr, nullptr}) ? "y" : "n", "n");
     }
     fs::remove_all(dir);
 }
@@ -6948,6 +7090,7 @@ int main() {
     afterCommitTests();
     suggestWordTests();
     sentencePhraseTests();
+    restyleTests();
     proofreadTests();
     selectionTests();
     kanjiPartsTests();

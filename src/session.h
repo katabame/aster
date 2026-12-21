@@ -473,6 +473,9 @@ private:
     bool changeSelection(KeyAction action);
     void onSelectionChange(const ConversionResult &result);
     void replaceSelection(const std::string &before, const std::string &after);
+    std::string restylable();
+    bool restyleSelection();
+    void onRestyle(const ConversionResult &result);
 
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
@@ -599,6 +602,8 @@ private:
     };
     std::optional<SelectionChange> selectionChange_;
     uint64_t selectionId_ = 0;      // request for its reading, or its segments
+    std::string restyled_;          // selected text in the other style, once it comes
+    uint64_t restyleId_ = 0;        // the request
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
     // A predicted or a selected word being added to the user's dictionary, once

@@ -134,7 +134,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption furigana{this, "Furigana", keyActionDescription(KeyAction::Furigana),
                                   defaultKeys(KeyAction::Furigana), keyConstrain()};
     fcitx::KeyListOption fixCommit{this, "FixCommit", keyActionDescription(KeyAction::FixCommit),
-                                   defaultKeys(KeyAction::FixCommit), keyConstrain()};);
+                                   defaultKeys(KeyAction::FixCommit), keyConstrain()};
+    fcitx::KeyListOption restyle{this, "Restyle", keyActionDescription(KeyAction::Restyle),
+                                 defaultKeys(KeyAction::Restyle), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

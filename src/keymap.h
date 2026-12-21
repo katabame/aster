@@ -45,6 +45,7 @@ enum class KeyAction {
     Block,         // converting: never show the candidate again for the reading
     Furigana,      // converting: the candidate with its reading, in one way or another
     FixCommit,     // nothing composed: put the other kanji offered where they belong
+    Restyle,       // text selected: its sentences in the other style (です・ます, だ・である)
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -59,7 +60,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 31;
+constexpr size_t kKeyActionCount = 32;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

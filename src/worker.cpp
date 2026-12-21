@@ -2,6 +2,7 @@
 
 #include "kana.h"
 #include "reading.h"
+#include "restyle.h"
 #include "segments.h"
 #include "typo.h"
 #include "utf8.h"
@@ -273,6 +274,20 @@ void ConversionWorker::run() {
                         result.candidates.push_back(toU8(word.instead));
                         result.learned.push_back(std::to_string(word.begin) + " " +
                                                  std::to_string(word.length));
+                    }
+                }
+            } else if (request->kind == RequestKind::Restyle) {
+                // (The model is not needed: the dictionary and its parts of speech are.)
+                result.modelAvailable = data.dictionary && data.dictionary->loaded() &&
+                                        data.connection && data.connection->loaded();
+                if (result.modelAvailable) {
+                    if (const auto restyled = restyle(
+                            request->kana,
+                            {data.dictionary, data.connection, data.readings, data.user})) {
+                        result.candidates.push_back(toU8(restyled->text));
+                        result.learned = {restyled->style == TextStyle::Polite ? "polite" : "plain",
+                                          std::to_string(restyled->changed),
+                                          std::to_string(restyled->left)};
                     }
                 }
             } else if (request->kind == RequestKind::Reading) {

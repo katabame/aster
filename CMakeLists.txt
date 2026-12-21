@@ -146,6 +146,7 @@ add_library(aster-input STATIC
   src/inflection.cpp
   src/computed.cpp
   src/reading.cpp
+  src/restyle.cpp
   src/apps.cpp
   src/typo.cpp
   src/thumbshift.cpp
