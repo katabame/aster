@@ -600,6 +600,25 @@ int main() {
         }
     }
 
+    // F7 makes the selected text katakana; Ctrl+BackSpace puts it back.
+    {
+        SetWindowTextW(edit, L"前にひらがなした");
+        SendMessageW(edit, EM_SETSEL, 2, 2);
+        pump(50);
+        const bool without = typist.key(VK_F7);
+        SendMessageW(edit, EM_SETSEL, 2, 6);
+        pump(50);
+        const bool took = typist.key(VK_F7);
+        check("selection: katakana", edit, L"前にヒラガナした");
+        const bool undone = typist.control(VK_BACK);
+        check("selection: undo", edit, L"前にひらがなした");
+        if (without || !took || !undone) {
+            std::cerr << "FAIL selection: katakana with nothing selected " << without
+                      << ", taken " << took << ", undone " << undone << "\n";
+            ++failures;
+        }
+    }
+
     // Letters typed with Aster off become kana in the same way.
     {
         SetWindowTextW(edit, L"前にkyouhaした");

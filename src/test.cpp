@@ -678,6 +678,135 @@ void furiganaTests() {
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
 }
 
+void selectionTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key furigana = Key::character('F');
+    furigana.ctrl = furigana.shift = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+        }
+        std::string asked() const {
+            if (backend.submitted.empty()) {
+                return "none";
+            }
+            const auto &r = backend.submitted.back();
+            return std::string(r.kind == RequestKind::Reading ? "reading " : "other ") +
+                   aster::toU8(r.kana);
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> readings = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(readings));
+            session.onResult(result);
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+    };
+    // Without kanji: at once.
+    for (const auto &[key, text, after] :
+         std::vector<std::tuple<S, std::string, std::string>>{
+             {S::F6, "カタカナとｶﾀｶﾅﾞ", "かたかなとかたかなﾞ"},
+             {S::F6, "ｶﾞｯｺｳ", "がっこう"},
+             {S::F7, "ひらがなです。", "ヒラガナデス。"},
+             {S::F8, "カナとＡＢＣ", "ｶﾅﾄABC"},
+             {S::F9, "ABC 123", "ＡＢＣ　１２３"},
+             {S::F10, "ＡＢＣ　かな", "ABC かな"}}) {
+        Case c(config, text);
+        const Key pressed = Key::special(key);
+        expect("selection-wants " + text, c.session.wantsKey(pressed) ? "y" : "n", "y");
+        c.session.processKey(pressed);
+        expect("selection-changed " + text, c.state(), "前。" + after + "|");
+        expect("selection-undo-wants " + text, c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("selection-undone " + text, c.state(), "前。" + text + "|");
+    }
+    // The same with other ways of typing.
+    for (int i = 0; i < 6; ++i) {
+        aster::SessionConfig other = config;
+        other.thumbShift = i == 0;
+        other.chordInput = i == 1;
+        other.kanaInput = i == 2;
+        other.liveConversion = i == 3;
+        other.autoCloseBrackets = i == 4;
+        other.checkHomophones = other.predictNext = i == 5;
+        Case c(other, "ひらがな");
+        c.session.processKey(Key::special(S::F7));
+        c.session.releaseKey(Key::special(S::F7));
+        expect("selection-config " + std::to_string(i), c.state(), "前。ヒラガナ|");
+        c.session.processKey(undo);
+        expect("selection-config-undo " + std::to_string(i), c.state(), "前。ひらがな|");
+    }
+    // Nothing would change, or there is nothing to change.
+    for (const auto &[key, text] : std::vector<std::pair<S, std::string>>{
+             {S::F6, "ひらがな"}, {S::F7, "カタカナ"}, {S::F9, "ＡＢＣ"}, {S::F10, "abc"},
+             {S::F6, ""}, {S::F7, "二\n行"}}) {
+        Case c(config, text);
+        expect("selection-not-wanted " + text,
+               c.session.wantsKey(Key::special(key)) ? "y" : "n", "n");
+    }
+    {
+        Case c(config, "かな");
+        c.host.isSensitive = true;
+        expect("selection-sensitive", c.session.wantsKey(Key::special(S::F7)) ? "y" : "n", "n");
+        Case d(config, "かな");
+        expect("selection-furigana-no-kanji", d.session.wantsKey(furigana) ? "y" : "n", "n");
+    }
+    {
+        // With kanji: its reading first.
+        Case c(config, "東京タワー");
+        c.session.processKey(Key::special(S::F7));
+        expect("selection-reading", c.asked(), "reading 東京タワー");
+        expect("selection-waits", c.state(), "前。|東京タワー");
+        c.answer({"とうきょうたわー"});
+        expect("selection-kanji", c.state(), "前。トウキョウタワー|");
+        // (Not a word to register.)
+        Key add = Key::character('D');
+        add.ctrl = add.shift = true;
+        c.session.processKey(add);
+        expect("selection-no-word", c.host.notified.substr(0, 9), "文字の");
+    }
+    {
+        Case c(config, "東京");
+        c.session.processKey(Key::special(S::F6));
+        c.host.selected = "別";
+        c.answer({"とうきょう"});
+        expect("selection-moved", c.state(), "前。|別");
+        Case d(config, "東京");
+        d.session.processKey(Key::special(S::F6));
+        d.answer({});
+        expect("selection-unknown", d.state() + " " + d.host.notified, "前。|東京 読みが分かりません");
+    }
+    {
+        Case c(config, "学校に行く");
+        expect("selection-furigana-wants", c.session.wantsKey(furigana) ? "y" : "n", "y");
+        c.session.processKey(furigana);
+        c.answer({"がっこうにいく"});
+        expect("selection-segments", c.asked(), "other がっこうにいく\uEE01学校に行く");
+        c.answer({"学校に", "行く"}, {"がっこうに", "いく"});
+        expect("selection-furigana", c.state(), "前。学校（がっこう）に行（い）く|");
+        c.session.processKey(undo);
+        expect("selection-furigana-undone", c.state(), "前。学校に行く|");
+        // An old server: the whole has the reading.
+        c.host.selected = "学校";
+        c.session.processKey(furigana);
+        c.answer({"がっこう"});
+        auto old = resultFor(c.backend.submitted.back(), {"がっこう"});
+        old.kind = RequestKind::Conversion;
+        c.session.onResult(old);
+        expect("selection-furigana-old", c.state(), "前。学校に行く学校（がっこう）|");
+    }
+}
+
 void proofreadTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -6672,6 +6801,7 @@ int main() {
     afterCommitTests();
     suggestWordTests();
     proofreadTests();
+    selectionTests();
     kanjiPartsTests();
     alnumTests();
     bracketTests();

@@ -64,8 +64,13 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | Ctrl+Shift+H | 誤変換の指摘のとおりに直す（[`CheckHomophones`](conversion.md#誤変換の指摘) を有効にし、出ているときだけ） |
 | Ctrl+Shift+H（文章を選択しているとき） | [誤変換らしい所を探す](conversion.md#文章の見直し) |
 | 変換（文字を選択しているとき） | 選択した文字列を[再変換](conversion.md#確定の取り消しと再変換)。オフのまま打ったローマ字は、かなにして変換 |
+| F6 / F7 / F8（文字を選択しているとき） | 選択した文字列を、ひらがな / カタカナ / 半角カナにする。漢字は読みにする（東京タワー → トウキョウタワー） |
+| F9 / F10（文字を選択しているとき） | 選択した文字列の英数字と記号を、全角 / 半角にする |
+| Ctrl+Shift+F（文字を選択しているとき） | 選択した文字列の漢字に[ふりがな](conversion.md#ふりがな)を付ける |
 
 Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品詞・コメントを直す画面が開きます。
+
+選択した文字列を F6〜F10 や Ctrl+Shift+F で変えた直後は、Ctrl+BackSpace で元の文字列に戻せます。変わるところがない選択（ひらがなだけの文字列で F6 など）では、キーはアプリに渡ります。
 
 ## 文節ごとの変換
 
@@ -120,14 +125,14 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |
 | `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節）。← と → を候補の移動などに割り当てていれば、そちらが先に働く |
 | `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
-| `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
+| `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数（文字を選択しているときは、その文字列を変える） |
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
 | `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、文字を選択しているとき: その文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
 | `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を再変換 |
 | `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |
-| `Furigana` | Control+Shift+f | 変換中: 選んでいる候補にふりがなを付ける |
+| `Furigana` | Control+Shift+f | 変換中: 選んでいる候補にふりがなを付ける。文字を選択しているとき: その文字列に付ける |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |

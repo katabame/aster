@@ -430,6 +430,7 @@ private:
         bool predicted = false;  // a prediction (also one that was clicked)
         bool computed = false;   // it is, or has, a date or a result
         bool known = false;      // a live conversion that was learned before
+        std::string replaced;    // the selected text it took the place of
         Converting state;
     };
     static uint64_t newRequestId();
@@ -463,6 +464,12 @@ private:
     std::optional<ProofKey> proofKey(const Key &key) const;
     void handleProofKey(ProofKey key);
     void viewProof(SessionView &view) const;
+
+    // Changing a selected text: its letters, or its readings (selection.cpp).
+    std::string selectionFor(KeyAction action);
+    bool changeSelection(KeyAction action);
+    void onSelectionChange(const ConversionResult &result);
+    void replaceSelection(const std::string &before, const std::string &after);
 
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
@@ -580,6 +587,13 @@ private:
     };
     std::optional<Proof> proof_; // a selected text being looked at
     uint64_t proofId_ = 0;       // request for a sentence of it
+    struct SelectionChange {
+        KeyAction action;       // what is done to it
+        std::string text;       // as it was selected
+        std::u32string reading; // once it is known
+    };
+    std::optional<SelectionChange> selectionChange_;
+    uint64_t selectionId_ = 0;      // request for its reading, or its segments
     std::string readingText_;       // selected text whose reading was asked for
     uint64_t readingId_ = 0;        // the request
     // A predicted or a selected word being added to the user's dictionary, once

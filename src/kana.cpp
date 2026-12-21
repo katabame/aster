@@ -94,6 +94,43 @@ std::u32string toFullWidthAscii(std::u32string_view s) {
     return out;
 }
 
+std::u32string toHalfWidthAscii(std::u32string_view s) {
+    std::u32string out(s);
+    for (auto &c : out) {
+        if (c >= 0xFF01 && c <= 0xFF5E) {
+            c -= 0xFEE0;
+        } else if (c == U'　') {
+            c = U' ';
+        }
+    }
+    return out;
+}
+
+std::u32string toFullWidthKana(std::u32string_view s) {
+    static const std::unordered_map<std::u32string, char32_t> table = [] {
+        std::unordered_map<std::u32string, char32_t> t;
+        for (const auto &[full, half] : halfWidthKanaTable()) {
+            if (full != U'　') { // (a space is not a kana)
+                t.emplace(half, full);
+            }
+        }
+        return t;
+    }();
+    std::u32string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i + 1 < s.size() && (s[i + 1] == U'ﾞ' || s[i + 1] == U'ﾟ')) {
+            if (auto it = table.find(std::u32string(s.substr(i, 2))); it != table.end()) {
+                out += it->second;
+                ++i;
+                continue;
+            }
+        }
+        const auto it = table.find(std::u32string(1, s[i]));
+        out += it != table.end() ? it->second : s[i];
+    }
+    return out;
+}
+
 std::u32string normalizeForZenz(std::u32string_view s) {
     std::u32string out = hiraganaToKatakana(s);
     std::u32string result;

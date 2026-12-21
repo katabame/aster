@@ -12,6 +12,10 @@ std::u32string katakanaToHiragana(std::u32string_view s);
 std::u32string toHalfWidth(std::u32string_view s);
 // ASCII → 全角英数.
 std::u32string toFullWidthAscii(std::u32string_view s);
+// 全角英数・記号 and the ideographic space → ASCII (kana are kept).
+std::u32string toHalfWidthAscii(std::u32string_view s);
+// 半角カタカナ → 全角カタカナ, with ﾞ and ﾟ joined to the kana before them.
+std::u32string toFullWidthKana(std::u32string_view s);
 
 // Normalizes reading text for the zenz model: katakana, space → U+3000.
 std::u32string normalizeForZenz(std::u32string_view s);

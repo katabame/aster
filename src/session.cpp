@@ -128,7 +128,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::UndoCommit && self.canUndo()) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
-        (action == KeyAction::FixCommit && !self.selectedText().empty())) {
+        (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
+        (action && !self.selectionFor(*action).empty())) {
         return true;
     }
     if (hasModifier(key)) {
@@ -464,7 +465,8 @@ bool Session::dispatchKey(const Key &key) {
         added_.reset();
     }
     if ((action == KeyAction::Reconvert && requestReading()) ||
-        (action == KeyAction::FixCommit && startProofreading())) {
+        (action == KeyAction::FixCommit && startProofreading()) ||
+        (state == KeyState::Idle && action && changeSelection(*action))) {
         return true;
     }
     // (『 is typed z[: there may be a letter already.)
@@ -634,6 +636,8 @@ void Session::cancelPending() {
     }
     readingId_ = 0;
     readingText_.clear();
+    selectionId_ = 0;
+    selectionChange_.reset();
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -667,6 +671,10 @@ std::unordered_set<std::string> learnedElsewhere(ConversionResult &result) {
 bool Session::onResult(ConversionResult &result) {
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
+        return true;
+    }
+    if (selectionId_ != 0 && result.id == selectionId_) {
+        onSelectionChange(result);
         return true;
     }
     if (newWordId_ != 0 && result.id == newWordId_) {
@@ -2773,6 +2781,10 @@ bool Session::addWord() {
     if ((!converting && !undo_) || host_.sensitive()) {
         return converting;
     }
+    if (!converting && !undo_->replaced.empty()) {
+        tellAddWord("文字の種類やふりがなを変えた文字列は登録できません");
+        return true;
+    }
     const std::string text = converting ? candidates_[selected_] : undo_->text;
     const std::string &corrected = converting ? corrected_ : undo_->state.corrected;
     const std::string reading =
@@ -2885,6 +2897,13 @@ bool Session::undoCommit() {
     Undo undo = std::move(*undo_);
     undo_.reset();
     host_.deleteBeforeCaret(undo.shown);
+    if (!undo.replaced.empty()) { // a selected text that was changed
+        history_.erase(history_.size() - std::min(history_.size(), toU32(undo.shown).size()));
+        clear();
+        host_.commit(undo.replaced);
+        updateUI();
+        return true;
+    }
     if (!pieces_.empty() && pieces_.back().shown == undo.shown) {
         pieces_.pop_back(); // those before it are looked at with what follows
     }
