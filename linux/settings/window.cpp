@@ -68,7 +68,11 @@ WordDialog::WordDialog(const UserWord &word, bool add, QWidget *parent)
 
 void WordDialog::accept() {
     const std::string reading = normalizeUserReading(trimmed(reading_->text()));
-    const std::string text = trimmed(text_->text());
+    // (Spaces around the word are a part of it.)
+    QString typed = text_->text();
+    const std::string text = isBlankText(typed.toStdString())
+                                 ? std::string()
+                                 : typed.replace(QLatin1Char('\t'), QLatin1Char(' ')).toStdString();
     if (reading.empty() || text.empty() || reading[0] == '!' || reading[0] == '#') {
         QMessageBox::information(this, kTitle, QStringLiteral("読みと語を入力してください。"));
         return;

@@ -71,7 +71,26 @@ std::string field(std::string text) {
     return text;
 }
 
+// A word's text as it is stored: its spaces stay (" 様", "Aster "), but one of
+// spaces only is none.
+std::string wordText(std::string_view text) {
+    while (!text.empty() && text.back() == '\r') {
+        text.remove_suffix(1);
+    }
+    std::string out = field(std::string(text));
+    return isBlankText(out) ? std::string() : out;
+}
+
 } // namespace
+
+bool isBlankText(std::string_view text) {
+    for (const char32_t c : toU32(text)) {
+        if (c != U' ' && c != U'　' && c != U'\t' && c != U'\r' && c != U'\n') {
+            return false;
+        }
+    }
+    return true;
+}
 
 std::string normalizeUserReading(std::string_view reading) {
     reading = trim(reading);
@@ -110,10 +129,14 @@ bool UserDictionary::assign(std::string_view bytes) {
         std::string_view fields[4];
         for (auto &f : fields) {
             const size_t tab = line.find('\t');
-            f = trim(line.substr(0, tab));
+            f = line.substr(0, tab);
             line.remove_prefix(tab == std::string_view::npos ? line.size() : tab + 1);
         }
-        UserWord word{normalizeUserReading(fields[0]), std::string(fields[1]),
+        const std::string text = wordText(fields[1]); // (its spaces are the user's)
+        for (auto &f : fields) {
+            f = trim(f);
+        }
+        UserWord word{normalizeUserReading(fields[0]), text,
                       std::string(fields[2]), std::string(fields[3])};
         // 抑制単語 names a word never to offer, not one to add.
         if (!word.reading.empty() && !word.text.empty() && word.pos != "抑制単語") {
@@ -247,7 +270,7 @@ bool writeText(const std::filesystem::path &path, const std::string &text) {
 // The line of a word. Empty when it has no reading or text.
 std::string lineOf(const UserWord &word) {
     const std::string reading = normalizeUserReading(word.reading);
-    const std::string surface(trim(field(word.text)));
+    const std::string surface = wordText(word.text);
     if (reading.empty() || surface.empty() || reading[0] == '!' || reading[0] == '#') {
         return {};
     }
@@ -261,7 +284,7 @@ std::string lineOf(const UserWord &word) {
 using WordKey = std::pair<std::string, std::string>; // reading, text
 
 WordKey keyOf(const UserWord &word) {
-    return {normalizeUserReading(word.reading), std::string(trim(field(word.text)))};
+    return {normalizeUserReading(word.reading), wordText(word.text)};
 }
 
 // The word a line is about (empty: none, such as a comment).
@@ -279,7 +302,7 @@ WordKey keyOfLine(std::string_view line) {
         trim(rest.substr(second + 1, rest.find('\t', second + 1) - second - 1)) == "抑制単語") {
         return {}; // not a word of the dictionary
     }
-    return {normalizeUserReading(line.substr(0, tab)), std::string(trim(rest.substr(0, second)))};
+    return {normalizeUserReading(line.substr(0, tab)), wordText(rest.substr(0, second))};
 }
 
 // Replaces the lines of `words` in `text`: the first one found with

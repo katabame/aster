@@ -322,7 +322,11 @@ private:
     void accept() {
         const std::string reading =
             normalizeUserReading(trimmed(windowText(GetDlgItem(hwnd_, kIdReading))));
-        const std::string text = trimmed(windowText(GetDlgItem(hwnd_, kIdText)));
+        // (Spaces around the word are a part of it.)
+        std::string text = narrow(windowText(GetDlgItem(hwnd_, kIdText)));
+        std::replace_if(text.begin(), text.end(),
+                        [](char c) { return c == '\t' || c == '\r' || c == '\n'; }, ' ');
+        text = isBlankText(text) ? std::string() : text;
         if (reading.empty() || text.empty() || reading[0] == '!' || reading[0] == '#') {
             MessageBoxW(hwnd_, L"読みと語を入力してください。", L"Aster の設定",
                         MB_OK | MB_ICONINFORMATION);

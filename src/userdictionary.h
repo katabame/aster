@@ -63,6 +63,10 @@ private:
 // The parts of speech to choose from (the first is the usual one).
 std::vector<std::string> userWordPos();
 
+// Whether a text has nothing but spaces (and tabs and line breaks): not a word.
+// The spaces around a word are kept: they are a part of it.
+bool isBlankText(std::string_view text);
+
 // Hiragana without surrounding spaces, as readings are stored (empty: no
 // reading, e.g. it has a tab or is blank).
 std::string normalizeUserReading(std::string_view reading);

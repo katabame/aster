@@ -679,6 +679,28 @@ void furiganaTests() {
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
 }
 
+void userSpaceTests() {
+    // A user's word with spaces around it is committed with them.
+    using aster::Key;
+    for (const bool spaced : {false, true}) {
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.spaceAroundAlnum = spaced;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        for (const char ch : std::string("sama")) {
+            session.processKey(Key::character(ch));
+        }
+        session.processKey(Key::special(Key::Sym::Space));
+        auto result = resultFor(backend.submitted.back(), {" 様", "様"});
+        session.onResult(result);
+        session.processKey(Key::special(Key::Sym::Return));
+        expect(std::string("user-space ") + (spaced ? "spaced" : "plain"), "[" + host.committed + "]",
+               "[ 様]");
+    }
+}
+
 void selectionTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -3127,6 +3149,26 @@ void userDictionaryTests() {
         user.load(path);
         expect("userdict-add-read", join(user.lookup("あすた")) + join(user.lookup("たぶ")),
                "Aster,a b,");
+        // Spaces around a word are a part of it; a word of spaces is none.
+        expect("userdict-add-spaces",
+               std::to_string(aster::addUserWords(path, {{" さま", " 様", "", ""},
+                                                         {"えーい", "A ", "", ""},
+                                                         {"かっこ", "　（）", "", ""},
+                                                         {"から", " 　", "", ""}})),
+               "3");
+        expect("userdict-add-spaces-again",
+               std::to_string(aster::addUserWords(path, {{"さま", " 様", "", ""}, {"さま", "様", "", ""}})), "1");
+        user.load(path);
+        expect("userdict-spaces", join(user.lookup("さま")) + join(user.lookup("えーい")) +
+                                      join(user.lookup("かっこ")) + join(user.lookup("から")),
+               " 様,様,A ,　（）,");
+        aster::UserDictionary crlf;
+        crlf.assign("す\t 素 \r\nす2\t素\t名詞 \r\n");
+        expect("userdict-spaces-crlf", join(crlf.lookup("す")) + join(crlf.lookup("す2")), " 素 ,素,");
+        expect("userdict-spaces-remove",
+               std::to_string(aster::removeUserWords(path, {{"さま", "様", "", ""}})) +
+                   std::to_string(aster::removeUserWords(path, {{"さま", " 様", "", ""}})),
+               "11");
     }
     {
         // Editing: the other lines stay as they are.
@@ -7136,6 +7178,7 @@ int main() {
     suggestWordTests();
     sentencePhraseTests();
     restyleTests();
+    userSpaceTests();
     proofreadTests();
     selectionTests();
     kanjiPartsTests();
