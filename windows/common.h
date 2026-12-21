@@ -43,6 +43,10 @@ std::wstring tipSpec();
 
 std::wstring widen(std::string_view utf8);
 std::string narrow(std::wstring_view utf16);
+// Text of an application with its line breaks (\r\n or \r) as \n. RichEdit
+// tells the sign that stood for one in a composition (⏎) where the commit put
+// a line break: `signs` says that it is one there too.
+std::wstring withLineFeeds(std::wstring_view text, bool signs = false);
 
 // Directory of the module (DLL or EXE) containing `address`.
 std::wstring moduleDirectory(const void *address);

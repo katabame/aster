@@ -54,6 +54,18 @@ std::string narrow(std::wstring_view utf16) {
     return out;
 }
 
+std::wstring withLineFeeds(std::wstring_view text, bool signs) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'\r' && i + 1 < text.size() && text[i + 1] == L'\n') {
+            continue; // (the \n follows)
+        }
+        out += text[i] == L'\r' || (signs && text[i] == L'\u23CE') ? L'\n' : text[i];
+    }
+    return out;
+}
+
 std::wstring moduleDirectory(const void *address) {
     HMODULE module = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |

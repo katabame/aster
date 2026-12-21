@@ -59,7 +59,7 @@ bool Session::startProofreading() {
         return false;
     }
     const std::u32string text = toU32(selected);
-    if (text.size() > kMaxText || text.find_first_of(U"\n\r⏎\t") != std::u32string::npos) {
+    if (text.size() > kMaxText || text.find_first_of(U"\n\r\t") != std::u32string::npos) {
         host_.notify("見直せるのは、1 つの段落の中の " + std::to_string(kMaxText) + " 文字までです");
         return true;
     }

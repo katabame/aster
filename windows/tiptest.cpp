@@ -623,6 +623,29 @@ int main() {
         }
     }
 
+    // A text too long to be changed (and to be read whole) stays: what was
+    // read of it must not take its place.
+    {
+        std::wstring all;
+        for (int i = 0; i < 150; ++i) {
+            all += L"これは長い文章だ。\r"; // (as RichEdit has it)
+        }
+        SetWindowTextW(edit, all.c_str());
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        pump(50);
+        const std::wstring before = text(edit);
+        const bool took = typist.control('Y', true);
+        typist.key(took ? VK_RETURN : VK_F7);
+        pump(1000);
+        if (took || text(edit) != before) {
+            std::cerr << "FAIL selection: a long one, taken " << took << ", length "
+                      << text(edit).size() << " of " << before.size() << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   selection: long\n";
+        }
+    }
+
     // Letters typed with Aster off become kana in the same way.
     {
         SetWindowTextW(edit, L"前にkyouhaした");

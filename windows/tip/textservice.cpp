@@ -66,6 +66,15 @@ LONG utf16Length(const std::string &utf8) { return static_cast<LONG>(widen(utf8)
 
 bool keyDown(const BYTE *state, int vk) { return (state[vk] & 0x80) != 0; }
 
+// Text that TSF tells, as the session has it.
+std::string told(std::wstring_view text) {
+    wchar_t name[64] = {}; // (RichEdit50W, WindowsForms10.RichEdit20W..., ...)
+    GetClassNameW(GetFocus(), name, 64);
+    CharLowerW(name);
+    return narrow(withLineFeeds(text, std::wstring_view(name).find(L"richedit") !=
+                                          std::wstring_view::npos));
+}
+
 } // namespace
 
 // The platform side of the session: queues edits for the next edit session.
@@ -163,12 +172,7 @@ public:
                 if (!buffer.empty() && buffer[0] >= 0xDC00 && buffer[0] < 0xE000) {
                     buffer.erase(0, 1); // half a character
                 }
-                // Line breaks are \r\n or \r here, and \n to the session.
-                for (size_t at = 0; (at = buffer.find(L'\r', at)) != std::wstring::npos; ++at) {
-                    buffer.replace(at, at + 1 < buffer.size() && buffer[at + 1] == L'\n' ? 2 : 1,
-                                   L"\n");
-                }
-                const auto text = toU32(narrow(buffer));
+                const auto text = toU32(told(buffer));
                 before = toU8(text.substr(text.size() - std::min(text.size(), length)));
             }
         });
@@ -206,11 +210,13 @@ public:
             }
             ComPtr<ITfRange> range;
             range.attach(selection.range);
-            std::wstring text(1000, L'\0'); // (more than is converted or looked at)
+            // (A character is two units at most, and so is a line break: one
+            // that is cut here is still too long for anything to be done.)
+            std::wstring text(kMaxSelection * 2 + 1, L'\0');
             ULONG read = 0;
             if (SUCCEEDED(range->GetText(ec, 0, text.data(), static_cast<ULONG>(text.size()),
                                          &read))) {
-                service_->selectedText_ = narrow(std::wstring_view(text).substr(0, read));
+                service_->selectedText_ = told(std::wstring_view(text).substr(0, read));
             }
             service_->readSurroundings(ec, context);
         });

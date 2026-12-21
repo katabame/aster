@@ -113,6 +113,9 @@ struct SessionView {
     bool operator==(const SessionView &) const;
 };
 
+// The most characters of a selected text that anything is done with.
+inline constexpr size_t kMaxSelection = 1000;
+
 // The platform side of a session (one per input context).
 class SessionHost {
 public:
@@ -158,7 +161,9 @@ public:
     // Deletes `left` and `right`, which are on the two sides of the caret.
     virtual void deleteAround(const std::string & /*left*/, const std::string & /*right*/) {}
     // The text selected in the application (empty: none, or it does not
-    // tell), and deletes it: what is composed next takes its place.
+    // tell), and deletes it: what is composed next takes its place. A long one
+    // may be cut, but to more than kMaxSelection characters: the part must not
+    // pass for the whole, which it would take the place of.
     virtual std::string selectedText() { return {}; }
     virtual void deleteSelection() {}
     // Whether the user stopped learning for now (nothing is learned, and what

@@ -52,6 +52,12 @@ std::string join(const std::vector<std::string> &list) {
     return out;
 }
 
+void lineFeedTests() {
+    expect("line-feeds", withLineFeeds(L"a\r\nb\rc\nd\r\n\r\n\r") == L"a\nb\nc\nd\n\n\n");
+    expect("line-feeds-sign", withLineFeeds(L"a\u23CEb\r\n") == L"a\u23CEb\n");
+    expect("line-feeds-rich-edit", withLineFeeds(L"a\u23CEb\r", true) == L"a\nb\n");
+}
+
 void colorTests() {
     expect("color-parse", parseColor("#12aBfF") == RGB(0x12, 0xab, 0xff));
     expect("color-parse-bare", parseColor("000001") == RGB(0, 0, 1));
@@ -611,6 +617,7 @@ int main() {
     LocalFree(argv);
 
     settingsTests();
+    lineFeedTests();
     colorTests();
     discordTests();
     keptTests();

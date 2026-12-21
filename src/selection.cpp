@@ -57,7 +57,7 @@ std::string Session::selectionFor(KeyAction action, const std::string &text) con
     }
     const std::u32string chars = toU32(text);
     if (host_.sensitive() || chars.empty() || chars.size() > kMaxText ||
-        std::any_of(chars.begin(), chars.end(), [](char32_t c) { return c < 0x20 || c == U'⏎'; })) {
+        std::any_of(chars.begin(), chars.end(), [](char32_t c) { return c < 0x20; })) {
         return {};
     }
     if (action == KeyAction::Furigana || (isKanaAction(action) && hasKanji(chars))) {
@@ -165,7 +165,6 @@ std::string Session::restylable() {
 }
 
 std::string Session::restylable(const std::string &text) const {
-    constexpr size_t kMaxRestyled = 1000; // (as much as Windows tells)
     if (composing()) {
         return {};
     }
@@ -173,7 +172,7 @@ std::string Session::restylable(const std::string &text) const {
     const bool kana = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
         return c >= U'ぁ' && c <= U'ゖ';
     });
-    return host_.sensitive() || !kana || chars.size() > kMaxRestyled ? std::string() : text;
+    return host_.sensitive() || !kana || chars.size() > kMaxSelection ? std::string() : text;
 }
 
 bool Session::restyleSelection() {
@@ -185,9 +184,6 @@ bool Session::restyleSelection() {
     request.id = newRequestId();
     request.kind = RequestKind::Restyle;
     request.kana = toU32(text);
-    for (char32_t &c : request.kana) { // (⏎: a line break, as RichEdit tells it)
-        c = c == U'⏎' ? U'\n' : c;
-    }
     request.length = request.kana.size();
     request.useHistory = false;
     restyled_ = std::move(text);

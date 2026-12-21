@@ -889,6 +889,18 @@ void selectionTests() {
         c.session.processKey(undo);
         expect("restyle-undone", c.state(), "前。本だ。\n本だ。|");
     }
+    {
+        // The sign ⏎ in a text is not a line break. A selection that is too
+        // long (a host may cut it) is left alone.
+        Case c(config, "⏎を押す。");
+        c.choose("文体", edit);
+        expect("restyle-sign", aster::toU8(c.backend.submitted.back().kana), "⏎を押す。");
+        for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
+            Case d(config, aster::toU8(std::u32string(length, U'の')));
+            expect("restyle-length " + std::to_string(length), d.session.wantsKey(edit) ? "y" : "n",
+                   length > aster::kMaxSelection ? "n" : "y");
+        }
+    }
     for (const char *how : {"none", "nothing", "old", "no data", "moved"}) {
         const std::string what = how;
         Case c(config, "本だ。");
