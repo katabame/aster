@@ -1,6 +1,7 @@
 // The part of the session for when text was just committed and nothing is typed
-// yet: what may come next (設定 PredictNext), and a word in the wrong kanji
-// among what was committed (設定 CheckHomophones).
+// yet: what may come next (設定 PredictNext), a word in the wrong kanji
+// among what was committed (設定 CheckHomophones), and a sentence written in
+// pieces, to be learned as a whole (設定 PredictPhrases).
 
 #include "session.h"
 
@@ -16,6 +17,8 @@ namespace {
 constexpr size_t kPieces = 3;        // commits looked at together
 constexpr size_t kMaxReviewed = 40;  // kana of them
 constexpr size_t kNextWords = 3;
+constexpr size_t kPhrasePieces = 8;  // commits of a sentence to be learned as a whole
+constexpr size_t kMinPhrase = 4, kMaxPhrase = 40; // its characters
 
 bool endsWith(const std::string &text, const std::string &end) {
     return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
@@ -47,11 +50,13 @@ std::string nameOf(const KeyBinding &key) {
 
 // Called before the text goes into the application.
 void Session::noteCommit(const std::string &shown) {
-    if (!config_.predictNext && !config_.checkHomophones && !config_.suggestWords) {
+    if (!config_.predictNext && !config_.checkHomophones && !config_.suggestWords &&
+        !config_.predictPhrases) {
         return;
     }
     if (host_.sensitive()) {
         pieces_.clear();
+        sentence_.clear();
         afterCommit_ = false;
         return;
     }
@@ -93,39 +98,122 @@ void Session::startAfterCommit() {
 
 // Keeps what was just committed, to look at it again with what follows.
 void Session::keepPiece() {
+    if (!config_.checkHomophones && !config_.suggestWords && !config_.predictPhrases) {
+        return;
+    }
+    std::optional<Piece> piece;
+    if (undo_ && undo_->shown == shownCommit_ && !undo_->pieces && !undo_->computed &&
+        !undo_->predicted && undo_->templates.empty() && undo_->replaced.empty()) {
+        piece = Piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, undo_->known,
+                      undo_->learned};
+        if (undo_->converting) {
+            // What the user chose, now or before, is what is meant.
+            const Converting &state = undo_->state;
+            piece->chosen = state.selected != 0 ||
+                            std::find(state.learned.begin(), state.learned.end(), piece->text) !=
+                                state.learned.end() ||
+                            std::any_of(state.segments.begin(), state.segments.end(),
+                                        [](const Segment &segment) { return segment.chosen; });
+        }
+    }
+    keepSentence(piece ? &*piece : nullptr);
     if (!config_.checkHomophones && !config_.suggestWords) {
         return;
     }
     // (All of them: a short one alone, 」, may be there by chance. Of the text
     // before the caret only the end is known.)
     std::string kept;
-    for (const auto &piece : pieces_) {
-        kept += piece.shown;
+    for (const auto &p : pieces_) {
+        kept += p.shown;
     }
     if (!pieces_.empty() &&
         (endsSentence(pieces_.back().shown) || beforeCommit_.size() < pieces_.back().shown.size() ||
          !(endsWith(beforeCommit_, kept) || endsWith(kept, beforeCommit_)))) {
         pieces_.clear(); // another sentence, or place
     }
-    if (!undo_ || undo_->shown != shownCommit_ || undo_->pieces || undo_->computed ||
-        undo_->predicted || !undo_->templates.empty()) {
+    if (!piece) {
         pieces_.clear();
         return;
     }
-    Piece piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, undo_->known, undo_->learned};
-    if (undo_->converting) {
-        // What the user chose, now or before, is what is meant.
-        const Converting &state = undo_->state;
-        piece.chosen = state.selected != 0 ||
-                       std::find(state.learned.begin(), state.learned.end(), piece.text) !=
-                           state.learned.end() ||
-                       std::any_of(state.segments.begin(), state.segments.end(),
-                                   [](const Segment &segment) { return segment.chosen; });
-    }
-    pieces_.push_back(std::move(piece));
+    pieces_.push_back(std::move(*piece));
     if (pieces_.size() > kPieces) {
         pieces_.erase(pieces_.begin());
     }
+}
+
+// Keeps the pieces of a sentence from its beginning; one that ends it is
+// learned as a whole, once it was written again.
+void Session::keepSentence(const Piece *piece) {
+    if (!config_.predictPhrases) {
+        sentence_.clear();
+        return;
+    }
+    std::string kept;
+    for (const auto &p : sentence_) {
+        kept += p.shown;
+    }
+    if (!sentence_.empty() &&
+        (endsSentence(sentence_.back().shown) ||
+         beforeCommit_.size() < sentence_.back().shown.size() ||
+         !(endsWith(beforeCommit_, kept) || endsWith(kept, beforeCommit_)))) {
+        sentence_.clear(); // another sentence, or place
+    }
+    if (!piece) {
+        sentence_.clear(); // (it has more than is known)
+        return;
+    }
+    // (Of a sentence begun before, the rest is no sentence.)
+    const std::u32string before = toU32(piece->before);
+    if (sentence_.empty() && !before.empty() &&
+        std::u32string_view(U"。．！？!?\n「『（( 　").find(before.back()) == std::u32string_view::npos) {
+        return;
+    }
+    sentence_.push_back(*piece);
+    if (sentence_.size() > kPhrasePieces) {
+        sentence_.clear(); // too long to be one that is written again
+        return;
+    }
+    if (endsSentence(piece->shown)) {
+        requestPhrase();
+    }
+}
+
+// Enter went to the application (a message is sent): the sentence ends there.
+void Session::endSentence() {
+    if (config_.predictPhrases && !sentence_.empty() && !endsSentence(sentence_.back().shown)) {
+        std::string kept;
+        for (const auto &p : sentence_) {
+            kept += p.shown;
+        }
+        const auto before = host_.textBeforeCaret(toU32(kept).size());
+        if (!before || *before == kept) {
+            requestPhrase();
+        }
+    }
+    sentence_.clear();
+}
+
+// Has the sentence counted: what is written again is learned as a whole.
+void Session::requestPhrase() {
+    if (sentence_.size() < 2 || !canLearn()) {
+        return;
+    }
+    std::u32string reading, text;
+    for (const auto &p : sentence_) {
+        reading += p.reading;
+        text += toU32(p.text);
+    }
+    if (text.size() < kMinPhrase || text.size() > kMaxPhrase) {
+        return;
+    }
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Phrase;
+    request.kana = reading + kSegmentsSeparator + text;
+    request.length = request.kana.size();
+    request.condition.leftContext = config_.useContext ? sentence_.front().before : std::string();
+    request.useHistory = false;
+    submit(std::move(request));
 }
 
 // Has the last two commits counted: what is often written so may be a word.
@@ -285,6 +373,9 @@ bool Session::wantsAfterCommit(const Key &key) const {
 }
 
 bool Session::keyPassed(const Key &key) {
+    if (key.sym == Key::Sym::Return && !composing()) {
+        endSentence();
+    }
     if (key.sym == Key::Sym::Other || composing() || !dismissAfterCommit()) {
         return false;
     }

@@ -47,6 +47,7 @@ struct SessionConfig {
     bool predictNext = false;            // what may come next, after a commit
     bool suggestWords = false;           // 山田, 花子 often: 登録しますか: 山田花子
     bool checkHomophones = false;        // 以外と簡単 → もしかして: 意外と簡単
+    bool predictPhrases = false;         // learn a sentence written in pieces, to predict it
     bool enableRomaji = true;            // とうきょう → Tokyo
     bool enableTranslations = true;      // りんご → apple
     bool enableKanjiParts = true;        // さんずいあお → 清
@@ -439,6 +440,8 @@ private:
     void noteCommit(const std::string &shown);
     void startAfterCommit();
     void keepPiece();
+    void endSentence();
+    void requestPhrase();
     void requestSuggestion();
     void onSuggestion(const ConversionResult &result);
     void requestReview();
@@ -559,7 +562,9 @@ private:
         bool chosen = false; // by the user, not only accepted
         std::vector<Learned> learned;
     };
+    void keepSentence(const Piece *piece); // (nullptr: none that is kept)
     std::vector<Piece> pieces_; // the last commits of the sentence
+    std::vector<Piece> sentence_; // all of them since it began (PredictPhrases)
     uint64_t reviewId_ = 0;     // request to look at them again
     struct Fix {
         std::string shown;   // what was committed

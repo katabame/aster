@@ -186,6 +186,8 @@ FCITX_CONFIGURATION(
         true};
     fcitx::Option<bool> predictNext{
         this, "PredictNext", "確定した後に、続きの言葉を出す（Tab で選ぶ）", false};
+    fcitx::Option<bool> predictPhrases{
+        this, "PredictPhrases", "分けて確定した文を 2 回書いたら、文全体を予測に出す", false};
     fcitx::Option<bool> checkHomophones{
         this, "CheckHomophones", "同音の誤変換らしい語を、確定した後に知らせる",
         false};

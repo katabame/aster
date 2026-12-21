@@ -95,6 +95,7 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
     {kConversion, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
     {kConversion, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},
+    {kConversion, Kind::Check, "PredictPhrases", L"分けて確定した文を 2 回書いたら、文全体を予測に出す", "false"},
     {kConversion, Kind::Check, "CheckHomophones", L"同音の誤変換らしい語を、確定した後に知らせる", "false"},
     {kConversion, Kind::Number, "NumCandidates", L"モデルが出す候補の数", "6", 1, 16},
     {kConversion, Kind::Number, "BeamWidth", L"探索の幅（大きいほど遅い）", "6", 1, 16},

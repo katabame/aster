@@ -801,6 +801,40 @@ void setup(TestRunner &t) {
         aster->setConfig(config);
         return true;
     });
+    // 32. A sentence written twice in two pieces is predicted as a whole.
+    //     (The test frontend does not tell what is left of the caret: what
+    //     Aster committed is, and a sentence begins after 。.)
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("PredictPhrases", "True");
+        aster->setConfig(config);
+        expect("。");
+        typeString(f, u, ".");
+        key(f, u, "Return");
+        for (int i = 0; i < 2; ++i) {
+            expect("よろしく");
+            typeString(f, u, "yorosiku");
+            key(f, u, "Return");
+            expect("オネガイシマス。");
+            typeString(f, u, "onegaisimasu.");
+            key(f, u, "F7");
+            key(f, u, "Return");
+        }
+    }));
+    t.steps.push_back(step([=] { typeString(f, u, "yorosi"); }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto list = ic->inputPanel().candidateList();
+        bool found = false;
+        for (int i = 0; list && i < list->size(); ++i) {
+            found = found || list->candidate(i).text().toString() == "よろしくオネガイシマス。";
+        }
+        FCITX_ASSERT(found) << "the sentence is not predicted";
+        key(f, u, "Escape");
+        RawConfig config;
+        config.setValueByPath("PredictPhrases", "False");
+        aster->setConfig(config);
+        return true;
+    });
 }
 
 } // namespace

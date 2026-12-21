@@ -1,6 +1,7 @@
 #include "localbackend.h"
 
 #include "kana.h"
+#include "segments.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -185,10 +186,13 @@ void LocalBackend::setHistoryPath(const std::string &path) {
         counts = toU8Path(pathFromUtf8(path).parent_path() / "word-counts.tsv");
     }
     counts_.setPath(counts);
+    phrases_.setPath(path.empty() ? std::string()
+                                  : toU8Path(pathFromUtf8(path).parent_path() / "phrase-counts.tsv"));
     std::error_code ec;
     const auto size = path.empty() ? 1 : std::filesystem::file_size(pathFromUtf8(path), ec);
     if (size == 0 || ec == std::errc::no_such_file_or_directory) {
         counts_.clear(); // (all was cleared by hand)
+        phrases_.clear();
     }
     historyDirectoryTime_ = {};
     sync_.reset();
@@ -305,6 +309,10 @@ void LocalBackend::takeHistoryChanges() {
 }
 
 void LocalBackend::submit(ConversionRequest request) {
+    if (request.kind == RequestKind::Phrase) {
+        notePhrase(request);
+        return;
+    }
     {
         std::lock_guard lock(mutex_);
         refreshUserDictionary(request.program);
@@ -320,6 +328,25 @@ void LocalBackend::submit(ConversionRequest request) {
         recent_.add(request);
     }
     worker_.submit(std::move(request));
+}
+
+// A sentence committed in pieces: learned as a whole once it was written again.
+void LocalBackend::notePhrase(const ConversionRequest &request) {
+    const size_t separator = request.kana.find(kSegmentsSeparator);
+    if (separator == std::u32string::npos || separator == 0 ||
+        separator + 1 >= request.kana.size()) {
+        return;
+    }
+    const std::string reading = toU8(request.kana.substr(0, separator));
+    const std::string text = toU8(request.kana.substr(separator + 1));
+    {
+        std::lock_guard lock(mutex_);
+        takeHistoryChanges(); // (it may have been forgotten just now)
+        if (!phrases_.count(reading, text, nowSeconds())) {
+            return;
+        }
+    }
+    record(reading, text, request.condition.leftContext);
 }
 
 void LocalBackend::cancel() { worker_.cancel(); }
@@ -342,6 +369,7 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
     std::string error;
     {
         std::lock_guard lock(mutex_);
+        phrases_.never(text, nowSeconds()); // (a sentence that was not wanted)
         if (Sync *sync = this->sync()) {
             for (const auto &entry : history_.entries()) {
                 if (entry.text == text && entry.reading.compare(0, reading.size(), reading) == 0) {
@@ -390,6 +418,7 @@ void LocalBackend::clearHistory() {
         }
         history_.clear();
         counts_.clear();
+        phrases_.clear();
         if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }

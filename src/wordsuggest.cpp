@@ -168,7 +168,7 @@ bool WordCounts::count(const std::string &reading, const std::string &text, int6
     }
     item.times = std::min(std::max(item.times, 0) + 1, 1000);
     item.time = time;
-    const bool often = item.times >= kOften;
+    const bool often = item.times >= often_;
     save();
     return often;
 }
@@ -178,6 +178,21 @@ void WordCounts::offered(const std::string &reading, const std::string &text, in
     item.times = 0;
     item.time = time;
     save();
+}
+
+bool WordCounts::never(const std::string &text, int64_t time) {
+    bool found = false;
+    for (auto &item : items_) {
+        if (item.text == text && item.times != 0) {
+            item.times = 0;
+            item.time = time;
+            found = true;
+        }
+    }
+    if (found) {
+        save();
+    }
+    return found;
 }
 
 void WordCounts::clear() {

@@ -165,6 +165,7 @@ bool decode(std::string_view payload, Message &message) {
         case static_cast<uint8_t>(RequestKind::Review): return RequestKind::Review;
         case static_cast<uint8_t>(RequestKind::Proofread): return RequestKind::Proofread;
         case static_cast<uint8_t>(RequestKind::Suggest): return RequestKind::Suggest;
+        case static_cast<uint8_t>(RequestKind::Phrase): return RequestKind::Phrase;
         default: return RequestKind::Conversion;
         }
     };

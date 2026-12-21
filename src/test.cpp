@@ -1067,6 +1067,153 @@ void suggestWordTests() {
     fs::remove_all(dir);
 }
 
+void sentencePhraseTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.predictPhrases = true;
+    const std::string at = aster::toU8(std::u32string(1, aster::kSegmentsSeparator));
+    struct Host : FakeHost {
+        std::optional<std::string> surroundingText() override {
+            return tells ? std::optional<std::string>(committed) : std::nullopt;
+        }
+    };
+    struct Case {
+        FakeBackend backend;
+        Host host;
+        aster::Session session;
+        explicit Case(const aster::SessionConfig &config, const std::string &before = "")
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = before;
+        }
+        void commit(const std::string &keys, const std::string &text) {
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Henkan));
+            auto result = resultFor(backend.submitted.back(), {text});
+            session.onResult(result);
+            session.processKey(Key::special(S::Return));
+        }
+        std::string asked() const {
+            std::string out;
+            for (const auto &request : backend.submitted) {
+                if (request.kind == RequestKind::Phrase) {
+                    out += request.condition.leftContext + "|" + aster::toU8(request.kana) + ";";
+                }
+            }
+            return out.empty() ? "no" : out;
+        }
+    };
+    {
+        Case c(config, "前の文。");
+        c.commit("yorosiku", "よろしく");
+        expect("phrase-not-yet", c.asked(), "no");
+        c.commit("onegaisimasu.", "お願いします。");
+        expect("phrase-asked", c.asked(),
+               "前の文。|よろしくおねがいします。" + at + "よろしくお願いします。;");
+        // The next sentence begins anew.
+        c.commit("mata", "また");
+        c.commit("asita.", "明日。");
+        expect("phrase-next", c.asked().substr(c.asked().rfind('|') + 1),
+               "またあした。" + at + "また明日。;");
+    }
+    {
+        // Sent by Enter, as in a chat.
+        Case c(config);
+        c.commit("yorosiku", "よろしく");
+        c.commit("onegaisimasu", "お願いします");
+        expect("phrase-before-enter", c.asked(), "no");
+        expect("phrase-enter-passed", c.session.processKey(Key::special(S::Return)) ? "y" : "n", "n");
+        expect("phrase-enter", c.asked(),
+               "|よろしくおねがいします" + at + "よろしくお願いします;");
+    }
+    for (int i = 0; i < 5; ++i) {
+        // The same with other settings.
+        auto other = config;
+        other.liveConversion = i == 0;
+        other.autoCloseBrackets = i == 1;
+        other.checkHomophones = other.suggestWords = i == 2;
+        other.predictNext = i == 3;
+        other.useContext = i != 4;
+        Case c(other, "前。");
+        c.commit("yorosiku", "よろしく");
+        c.commit("onegaisimasu.", "お願いします。");
+        expect("phrase-config " + std::to_string(i), c.asked(),
+               std::string(i == 4 ? "" : "前。") + "|よろしくおねがいします。" + at + "よろしくお願いします。;");
+    }
+    for (const char *how : {"one", "middle", "short", "off", "no learning", "moved"}) {
+        const std::string what = how;
+        auto other = config;
+        other.predictPhrases = what != "off";
+        other.enableLearning = what != "no learning";
+        Case c(other, what == "middle" ? "前の" : "");
+        if (what == "one") {
+            c.commit("yorosikuonegaisimasu.", "よろしくお願いします。");
+        } else if (what == "short") {
+            c.commit("a", "あ");
+            c.commit("i.", "い。");
+        } else if (what == "moved") {
+            c.commit("yorosiku", "よろしく");
+            c.host.committed += "ほか";
+            c.commit("onegaisimasu.", "お願いします。");
+        } else {
+            c.commit("yorosiku", "よろしく");
+            c.commit("onegaisimasu.", "お願いします。");
+        }
+        expect("phrase-none " + what, c.asked(), "no");
+    }
+    // It is learned the second time.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-phrases";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto read = [](const fs::path &path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    {
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(aster::toU8Path(dir / "history.tsv"));
+        auto phrase = [&](const std::string &reading, const std::string &text) {
+            aster::ConversionRequest request;
+            request.id = 1;
+            request.kind = RequestKind::Phrase;
+            request.kana = aster::toU32(reading + at + text);
+            request.length = request.kana.size();
+            request.condition.leftContext = "彼は「";
+            backend.submit(request);
+        };
+        auto learned = [&] {
+            const std::string all = read(dir / "history.tsv");
+            return all.find("よろしくおねがいします\tよろしくお願いします\t") != std::string::npos ? "y" : "n";
+        };
+        phrase("よろしくおねがいします", "よろしくお願いします");
+        std::string seen = learned();
+        phrase("よろしくおねがいします", "よろしくお願いします");
+        seen += learned();
+        expect("phrase-learned", seen, "ny");
+        expect("phrase-context", read(dir / "history.tsv").find("\t彼は「") != std::string::npos ? "y" : "n", "y");
+        // Not wanted: never again.
+        backend.forget("よろ", "よろしくお願いします");
+        phrase("よろしくおねがいします", "よろしくお願いします");
+        expect("phrase-forgotten", learned(), "n");
+        phrase("bad", "");
+        phrase("", "x");
+    }
+    {
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setHistoryPath(aster::toU8Path(dir / "history.tsv"));
+        aster::ConversionRequest request;
+        request.kind = RequestKind::Phrase;
+        request.kana = aster::toU32("よろしくおねがいします" + at + "よろしくお願いします");
+        backend.submit(request);
+        expect("phrase-forgotten-kept", read(dir / "history.tsv").find("よろしくお願いします") == std::string::npos ? "y" : "n", "y");
+    }
+    fs::remove_all(dir);
+}
+
 void afterCommitTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -6800,6 +6947,7 @@ int main() {
     furiganaTests();
     afterCommitTests();
     suggestWordTests();
+    sentencePhraseTests();
     proofreadTests();
     selectionTests();
     kanjiPartsTests();

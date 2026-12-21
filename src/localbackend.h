@@ -122,7 +122,10 @@ private:
     uint64_t latestId_ = 0;
     ConversionRequest latest_;
     RecentRequests recent_;
+    void notePhrase(const ConversionRequest &request);
+
     WordCounts counts_;       // of words that may be worth registering
+    WordCounts phrases_{2};   // of sentences written in pieces: learned the second time
     uint64_t typed_ = 0;      // requests made because something was typed, and
     std::map<uint64_t, uint64_t> suggesting_; // how many there were before a Suggest
     bool keepContexts_ = true;

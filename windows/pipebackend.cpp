@@ -111,7 +111,8 @@ void PipeBackend::failOutstanding(std::unique_lock<std::mutex> &lock) {
 
 void PipeBackend::submit(ConversionRequest request) {
     std::unique_lock lock(mutex_);
-    if (request.kind == RequestKind::Suggest) { // (nothing waits for it)
+    if (request.kind == RequestKind::Suggest || request.kind == RequestKind::Phrase) {
+        // (Nothing waits for it.)
         protocol::Message message;
         message.type = protocol::Type::Submit;
         message.request = forServer(std::move(request));

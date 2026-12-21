@@ -46,6 +46,11 @@ enum class RequestKind {
                 // written often enough, and `learned` its reading. It neither
                 // supersedes a request nor is superseded (servers before 0.18.0
                 // answer as above)
+    Phrase,     // `kana` has the reading and the text of a sentence committed in
+                // pieces, with U+EE01 between them: once it was written often
+                // enough, it is learned as a whole. Nothing is answered (servers
+                // before 0.20.0 answer with a conversion; sent only when the
+                // setting PredictPhrases is on)
 };
 
 struct ConversionRequest {

@@ -256,6 +256,11 @@ private:
                 request.program = program;
                 recent.add(request);
                 const uint64_t serverId = nextId_++;
+                if (request.kind == RequestKind::Phrase) { // (nothing is answered)
+                    request.id = serverId;
+                    backend_.submit(std::move(request));
+                    break;
+                }
                 if (request.kind == RequestKind::Suggest) { // (beside the others)
                     {
                         std::lock_guard lock(mutex_);

@@ -403,6 +403,9 @@ bool Session::dispatchKey(const Key &key) {
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
     const auto action = config_.keymap.lookup(key, state);
+    if (state == KeyState::Idle && key.sym == Key::Sym::Return) {
+        endSentence(); // (it goes to the application)
+    }
     // (Shift going down, say. A key without a character may type a kana: を.)
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
     if (nextSelected_ < 0 && !silent) {

@@ -38,6 +38,7 @@ EnableEmoji=false
 |---|---|
 | [ライブ変換](input.md#ライブ変換): 入力しながら変換する | `LiveConversion` |
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
+| [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
 | [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
@@ -62,6 +63,7 @@ EnableEmoji=false
 | `EnablePrediction` | 有効 | 入力中に予測候補を出す |
 | `NumPredictions` | 4 | 予測候補の数 |
 | `PredictNext` | 無効 | 確定した後に、[続きの言葉](conversion.md#続きの予測)を出す |
+| `PredictPhrases` | 無効 | 分けて確定した文を 2 回書いたら、[文全体を予測](conversion.md#文全体の予測)に出す |
 | `CheckHomophones` | 無効 | 同音の誤変換らしい語を、確定した後に[知らせる](conversion.md#誤変換の指摘) |
 | `NumCandidates` | 6 | モデルが出す候補の数 |
 | `BeamWidth` | 6 | 探索の幅（大きいほど遅い） |
