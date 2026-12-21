@@ -1772,6 +1772,22 @@ void sessionTests() {
     }
 
     {
+        // The data: Slack's codes, Discord's (JoyPixels), CLDR's names, and
+        // gray for grey; emoji in a skin tone do not push others out.
+        aster::Shortcodes codes;
+        codes.load(std::string(ASTER_SOURCE_DIR) + "/data/emoji-shortcodes.tsv");
+        std::string got;
+        for (const char *code : {"grey_question", "gray_question", "white_question_mark", "slight_smile",
+                                 "thumbsup_tone2", "flag_jp"}) {
+            got += codes.find(code) + ",";
+        }
+        expect("shortcodes-data", got, "❔,❔,❔,🙂,👍🏼,🇯🇵,");
+        got.clear();
+        for (const auto &[code, emoji] : codes.complete("thu", 3)) got += code + "=" + emoji + ",";
+        expect("shortcodes-data-complete", got, "thumbsup=👍,thumbsdown=👎,thunder_cloud_and_rain=⛈️,");
+    }
+
+    {
         // :code: becomes the emoji; ":" and a prefix offer completions.
         FakeBackend backend;
         FakeHost host;

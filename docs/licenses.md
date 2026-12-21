@@ -31,7 +31,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | `romaji-azik.tsv`（AZIK のローマ字表） | [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（AZIK の公式の配布物ではありません） | CC0 1.0 | `build-azik.py` |
 | `kanji-parts.tsv`（漢字の部品） | [EDRDG](https://www.edrdg.org/) の [KRADFILE](https://www.edrdg.org/krad/kradinf.html) と [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) | CC BY-SA 4.0 | `build-kanji-parts.py` |
 | `translations.tsv`（英訳） | EJDict-hand | パブリックドメイン | `build-translations.py` |
-| `emoji-shortcodes.tsv`（絵文字コード） | [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と、GitHub の [gemoji](https://github.com/github/gemoji) の別名。どちらにもない絵文字は、Unicode の [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) の英語名から | MIT、[Unicode License v3](https://www.unicode.org/license.txt) | `build-shortcodes.py` |
+| `emoji-shortcodes.tsv`（絵文字コード） | [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と、GitHub の [gemoji](https://github.com/github/gemoji) の別名、[emojibase-data](https://github.com/milesj/emojibase) の JoyPixels（Discord と同じコード）・emojibase・CLDR のコード。どれにもない絵文字は、Unicode の [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) の英語名から | MIT、[Unicode License v3](https://www.unicode.org/license.txt) | `build-shortcodes.py` |
 | `wiktionary-meanings.tsv`（日本語の意味） | [ウィクショナリー日本語版](https://ja.wiktionary.org/)（2026 年 12 月 1 日のダンプ） | CC BY-SA 4.0 | `build-wiktionary.py` |
 
 ## Windows のインストーラ
