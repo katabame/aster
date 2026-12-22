@@ -309,13 +309,19 @@ void ConversionWorker::run() {
                     }
                 }
             } else if (request->kind == RequestKind::English) {
-                const auto found = findEnglish(toU8(request->kana),
+                std::u32string keys = request->kana;
+                std::optional<size_t> complete; // (while they are typed)
+                if (const size_t at = keys.find(kSegmentsSeparator); at != std::u32string::npos) {
+                    keys.erase(at, 1);
+                    complete = at;
+                }
+                const auto found = findEnglish(toU8(keys),
                                                {data.dictionary, data.connection, data.lattice,
                                                 data.user, english_.get(), englishNames_.get()},
-                                               cancelled);
+                                               cancelled, complete);
                 if (found) {
                     result.kana = found->reading;
-                    result.length = result.kana.size();
+                    result.length = found->length;
                     for (const auto &word : found->words) {
                         result.candidates.push_back(word.typed);
                         result.learned.push_back(word.written);

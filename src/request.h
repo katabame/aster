@@ -60,7 +60,10 @@ enum class RequestKind {
                 // English words among the romaji, the result's `kana` is the
                 // reading with them left in (githubにpushする), its candidates
                 // are the words and `learned` how they are usually written
-                // (GitHub; servers before 0.21.0 answer with a conversion)
+                // (GitHub). While more is being typed, U+EE01 comes before the
+                // keys that make no whole kana yet, and the reading is for the
+                // first `length` of the result (servers before 0.21.0 answer
+                // with a conversion)
 };
 
 struct ConversionRequest {

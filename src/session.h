@@ -287,6 +287,7 @@ public:
 
 private:
     enum class Mode { Input, Conversion };
+    struct Live;
 
     bool takeKey(const Key &key); // processKey, but for the end of a sentence
     bool feedKey(const Key &key);
@@ -306,9 +307,12 @@ private:
     void requestPrediction();
     void submit(ConversionRequest request);
     bool requestLive();
+    void convertLive();
+    void onLive(ConversionResult &result);
     void cancelLive();
     void clearLive();
-    std::string liveConverted() const;
+    const Live *liveShown() const;
+    Live composeLive();
     bool waitForLive(const Key &key);
     void clearPrediction();
     void selectSuggestions();
@@ -331,6 +335,7 @@ private:
     void tryCorrectKeyShift();
     // Converts all that was typed, or what was meant by it.
     void convertTyped();
+    bool mayTypeEnglish() const;
     bool requestEnglish();
     void onEnglish(const ConversionResult &result);
     std::string withEnglishWritten(const std::string &text) const;
@@ -433,7 +438,7 @@ private:
     // what is converted): symbols and emoticons stay as they are.
     std::string shown(const std::string &candidate) const;
     std::string shown(const std::string &candidate, const std::u32string &reading) const;
-    std::string shownLive(const std::string &live) const;
+    std::string shownLive(const Live &live, const std::string &rest) const;
     // `right` after `left`, with a space between if the settings want one.
     std::string joined(const std::string &left, const std::string &right) const;
     // `text` as it goes into the application, after what is there.
@@ -469,6 +474,18 @@ private:
         Converting state;
     };
     static uint64_t newRequestId();
+
+    // What was typed, converted while typing.
+    struct Live {
+        std::u32string typed;   // all there was then
+        std::u32string kana;    // the beginning of it the text stands for
+        std::u32string reading; // how that was read: with its English words in it
+        std::vector<std::pair<std::string, std::string>> words; // as englishWords_
+        std::string word;       // it is this English word (`reading` is its kana)
+        bool whole = true;      // of whole kana: what is typed next leaves it as it is
+        std::string text;       // empty: there is none
+        std::vector<std::string> learned; // the texts learned for the reading
+    };
 
     // After a commit (aftercommit.cpp).
     void noteCommit(const std::string &shown);
@@ -700,11 +717,10 @@ private:
     Chord chord_;                // keys held down in chorded input
 
     // Live conversion: the composition converted while typing.
-    uint64_t liveId_ = 0;               // running live conversion request
-    std::u32string liveRequestedKana_;  // its reading
-    std::string liveText_;              // the latest live conversion
-    std::u32string liveTextKana_;       // the reading it is for
-    std::vector<std::string> liveLearned_; // the texts learned for it
+    uint64_t liveId_ = 0; // running request for it (the English words come first)
+    Live liveNext_;       // what that is for
+    Live live_;           // the latest
+    Live liveBefore_;     // that of less, for when the end of the latest becomes other kana
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request

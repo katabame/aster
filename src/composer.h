@@ -46,6 +46,8 @@ public:
 
     // Kana typed so far, without unresolved romaji.
     const std::u32string &fixedKana() const { return kana_; }
+    // The unresolved romaji.
+    const std::string &pending() const { return pending_; }
     // Kana (pending romaji resolved).
     std::u32string kana() const;
     // Removes the first `n` kana characters (after a partial commit).

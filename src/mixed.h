@@ -28,6 +28,8 @@ public:
     bool empty() const { return names_.empty(); }
     // How it is written; nullptr: it is not there.
     const std::string *find(const std::string &typed) const;
+    // Whether one of them is longer than this and begins with it.
+    bool continues(std::string_view typed) const;
 
 private:
     std::unordered_map<std::string, std::string> names_;
@@ -49,6 +51,7 @@ struct MixedReading {
     };
     std::u32string reading; // kana, with the words as they were typed
     std::vector<Word> words;
+    size_t length = 0;      // the keys it is for
     int cost = 0;           // as the lattice's
     std::optional<int> slip; // that of the likeliest reading with one slip instead
 };
@@ -59,13 +62,20 @@ bool mayHaveEnglish(std::u32string_view reading);
 
 // The best reading of the keys with English words in it, whatever the
 // difference to a slip (for tuning). nullopt: there is none, or the reading
-// without any is better.
+// without any is better. Letters that belong to neither stay as they are.
+//
+// `complete` is given while the keys are being typed (live conversion): so many
+// make whole kana, and those after them the beginning of one. The reading is
+// for all the keys if it ends in an English word, which may be the beginning of
+// one too (githu), and for the first `complete` if not.
 std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &data,
-                                      const std::function<bool()> &cancelled = {});
+                                      const std::function<bool()> &cancelled = {},
+                                      std::optional<size_t> complete = std::nullopt);
 
 // The reading with English words in it, if that is what was meant and not a
 // slip of the fingers.
 std::optional<MixedReading> findEnglish(std::string_view typed, const MixedData &data,
-                                        const std::function<bool()> &cancelled = {});
+                                        const std::function<bool()> &cancelled = {},
+                                        std::optional<size_t> complete = std::nullopt);
 
 } // namespace aster

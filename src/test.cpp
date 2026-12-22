@@ -2329,11 +2329,15 @@ void sessionTests() {
         session.processKey(Key::special(S::Return));
         expect("keyshift-commit", host.committed, "今日は");
 
-        // Not after editing, and not when turned off.
+        // Not after editing (they may be an English word all the same), and not
+        // when turned off.
         typeKeys(session, "lupijsx");
         session.processKey(Key::special(S::BackSpace));
         session.processKey(Key::special(S::Space));
-        expect("keyshift-edited", aster::toU8(backend.submitted.back().kana), "ぅぴjs");
+        expect("keyshift-edited", aster::toU8(backend.submitted.back().kana), "lupijs");
+        result = resultFor(backend.submitted.back(), {});
+        session.onResult(result);
+        expect("keyshift-edited-kana", aster::toU8(backend.submitted.back().kana), "ぅぴjs");
         session.processKey(Key::special(S::Escape));
         session.processKey(Key::special(S::Escape));
         aster::SessionConfig off = config;
@@ -6415,17 +6419,154 @@ void mixedTests() {
         session.onResult(result);
         expect("mixed-late", host.view.preeditText() + host.view.aux, "きょうはぎてゅbに");
         session.processKey(Key::special(S::Escape));
-        // Japanese is not asked about, nor what was edited.
+        // Japanese is not asked about; a word that was corrected is.
         typeKeys(session, "kyouha");
         session.processKey(Key::special(S::Space));
         expect("mixed-japanese", asked(backend), "きょうは");
         session.processKey(Key::special(S::Escape));
         session.processKey(Key::special(S::Escape));
-        typeKeys(session, "githubx");
+        typeKeys(session, "kyouhagitb");
         session.processKey(Key::special(S::BackSpace));
+        typeKeys(session, "hub");
         session.processKey(Key::special(S::Space));
-        expect("mixed-edited", asked(backend), "ぎてゅb");
+        expect("mixed-edited", asked(backend), "English kyouhagithub");
         session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+    }
+    // Live conversion.
+    config.liveConversion = true;
+    config.enablePrediction = true;
+    // The answer for the first `length` keys.
+    auto answerLive = [](aster::Session &session, FakeBackend &backend, const std::string &reading,
+                         size_t length, std::vector<std::string> words,
+                         std::vector<std::string> written) {
+        auto result = resultFor(backend.submitted.back(), std::move(words), std::move(written));
+        result.kana = aster::toU32(reading);
+        result.length = length;
+        session.onResult(result);
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyouha");
+        converted(session, backend, {"今日は"});
+        typeKeys(session, "gi");
+        converted(session, backend, {"今日は義"});
+        // Not asked about before the kana are odd; then with the letters that
+        // are no kana yet.
+        const size_t before = backend.submitted.size();
+        typeKeys(session, "th");
+        expect("live-mixed-natural", std::to_string(backend.submitted.size() - before) + " " +
+                                         host.view.preeditText(), "0 今日は義th");
+        typeKeys(session, "u");
+        expect("live-mixed-ask", asked(backend), "English kyouhagithu\uee01");
+        answerLive(session, backend, "きょうはgithu", 11, {"githu"}, {"githu"});
+        converted(session, backend, {"今日はgithu"});
+        expect("live-mixed-beginning", host.view.preeditText(), "今日はgithu");
+        typeKeys(session, "b");
+        expect("live-mixed-ask-rest", asked(backend), "English kyouhagithu\uee01b");
+        expect("live-mixed-meanwhile", host.view.preeditText(), "今日はgithub");
+        answerLive(session, backend, "きょうはgithub", 12, {"github"}, {"GitHub"});
+        expect("live-mixed-convert", asked(backend), "きょうはgithub");
+        converted(session, backend, {"今日はgithub", "京はgithub"});
+        expect("live-mixed-shown", host.view.preeditText(), "今日はgithub");
+        expect("live-mixed-no-predictions", asked(backend), "きょうはgithub");
+        // A consonant after it: nothing else to convert.
+        typeKeys(session, "n");
+        expect("live-mixed-consonant", asked(backend), "English kyouhagithub\uee01n");
+        const size_t requests = backend.submitted.size();
+        answerLive(session, backend, "きょうはgithub", 12, {"github"}, {"GitHub"});
+        expect("live-mixed-same", std::to_string(backend.submitted.size() - requests) + " " +
+                                      host.view.preeditText(), "0 今日はgithubn");
+        // The letters at the end become a kana: what was there before that is
+        // shown until the answer is there.
+        typeKeys(session, "i");
+        expect("live-mixed-kana", asked(backend), "English kyouhagithubni\uee01");
+        expect("live-mixed-kana-meanwhile", host.view.preeditText(), "今日はgithubに");
+        // Enter waits for both answers, and commits what the last one gives.
+        session.processKey(Key::special(S::Return));
+        expect("live-mixed-waits", host.committed + host.view.aux, "変換中…");
+        answerLive(session, backend, "きょうはgithubに", 14, {"github"}, {"GitHub"});
+        expect("live-mixed-waits-still", host.committed + host.view.aux, "変換中…");
+        converted(session, backend, {"今日はgithubに"});
+        expect("live-mixed-committed", host.committed, "今日はgithubに");
+        expect("live-mixed-learned",
+               backend.recorded.empty() ? "" : backend.recorded.back().first + "=" +
+                                                   backend.recorded.back().second,
+               "きょうはgithubに=今日はgithubに");
+        // Taken back: the word is in what is composed, and is not asked for.
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        session.processKey(undo);
+        expect("live-mixed-undo", asked(backend) + " " + host.committed, "きょうはgithubに ");
+        expect("live-mixed-forgotten", backend.forgotten.empty() ? "" : backend.forgotten.back().first,
+               "きょうはgithubに");
+        converted(session, backend, {"今日はgithubに"});
+        session.processKey(Key::special(S::Space));
+        converted(session, backend, {"今日はgithubに"});
+        expect("live-mixed-undo-written", candidateTexts(host.view).substr(0, 37),
+               "今日はgithubに,今日はGitHubに");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+    }
+    {
+        // A word by itself, with other text learned for its kana or not.
+        for (const bool learned : {false, true}) {
+            FakeBackend backend;
+            FakeHost host;
+            host.tells = true;
+            aster::Session session(backend, host, config);
+            typeKeys(session, "googl");
+            answerLive(session, backend, "", 0, {}, {}); // none yet
+            expect("live-alone-none", asked(backend), "ごおg");
+            converted(session, backend, {"語をg"});
+            expect("live-alone-letters", host.view.preeditText(), "語をgl");
+            typeKeys(session, "e");
+            expect("live-alone-meanwhile", host.view.preeditText(), "語をgぇ");
+            answerLive(session, backend, "google", 6, {"google"}, {"Google"});
+            expect("live-alone-convert", asked(backend), "ごおgぇ");
+            converted(session, backend, {"語をgぇ"},
+                      learned ? std::vector<std::string>{"Google"} : std::vector<std::string>{});
+            expect("live-alone-shown", host.view.preeditText(), learned ? "Google" : "google");
+            session.processKey(Key::special(S::Return));
+            expect("live-alone-committed",
+                   host.committed + std::to_string(backend.recorded.size()),
+                   learned ? "Google1" : "google0");
+            Key undo = Key::special(S::BackSpace);
+            undo.ctrl = true;
+            session.processKey(undo);
+            expect("live-alone-undo", asked(backend), "English google\uee01");
+            session.processKey(Key::special(S::Escape));
+        }
+    }
+    {
+        // Committed for the focus went elsewhere, with letters after the word;
+        // and a server that does not know the request.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "githubwos");
+        answerLive(session, backend, "githubを", 8, {"github"}, {"GitHub"});
+        converted(session, backend, {"githubを"});
+        expect("live-mixed-rest", host.view.preeditText(), "githubをs");
+        session.reset();
+        expect("live-mixed-reset", host.committed, "githubをs");
+        host.committed.clear();
+        typeKeys(session, "githu");
+        auto old = resultFor(backend.submitted.back(), {"githu"}, {"githu"});
+        old.kind = aster::RequestKind::Conversion;
+        session.onResult(old);
+        expect("live-mixed-old-server", asked(backend), "ぎてゅ");
+        converted(session, backend, {"儀てゅ"});
+        expect("live-mixed-old-shown", host.view.preeditText(), "儀てゅ");
+        expect("live-mixed-old-predictions",
+               std::to_string(static_cast<int>(backend.submitted.back().kind)), "1");
+        // っ before the consonant that makes it is as good as any kana.
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "kitt");
+        expect("live-mixed-doubled", asked(backend), "きっ");
         session.processKey(Key::special(S::Escape));
     }
 }

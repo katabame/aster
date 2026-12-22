@@ -670,7 +670,7 @@ void Session::cancelPending() {
     }
     if (pendingId_ == liveId_) {
         liveId_ = 0;
-        liveRequestedKana_.clear();
+        liveNext_ = {};
     }
     readingId_ = 0;
     reread_ = {};
@@ -768,18 +768,7 @@ bool Session::onResult(ConversionResult &result) {
         return true;
     }
     if (liveId_ != 0 && result.id == liveId_) {
-        liveId_ = 0;
-        liveText_ = firstOf(result);
-        liveLearned_ = std::move(result.learned);
-        liveTextKana_ = std::move(result.kana);
-        if (pendingId_ == result.id) {
-            // Enter was pressed before the conversion arrived.
-            pendingId_ = 0;
-            updateUI();
-            replayQueuedKeys();
-        } else {
-            updateUI(); // and the predictions follow
-        }
+        onLive(result);
         return true;
     }
     if (result.kind == RequestKind::Prediction) {
@@ -1183,7 +1172,8 @@ void Session::learn(size_t length, const std::string &text) {
     const auto in = [&text](const std::vector<std::string> &list) {
         return std::find(list.begin(), list.end(), text) != list.end();
     };
-    if (converting ? !in(learned_) : !in(suggestionsLearned_) && !in(liveLearned_)) {
+    if (converting ? !in(learned_)
+                   : !in(suggestionsLearned_) && !in(live_.learned) && !in(liveBefore_.learned)) {
         learning_.push_back({reading, asStored(text)}); // new: forgotten if taken back
     }
 }
@@ -1245,15 +1235,14 @@ void Session::cancelLive() {
     if (liveId_ != 0 && pendingId_ != liveId_) {
         backend_.cancel();
         liveId_ = 0;
+        liveNext_ = {};
     }
-    liveRequestedKana_.clear();
 }
 
 void Session::clearLive() {
     cancelLive();
-    liveText_.clear();
-    liveTextKana_.clear();
-    liveLearned_.clear();
+    live_ = {};
+    liveBefore_ = {};
 }
 
 bool Session::requestLive() {
@@ -1268,46 +1257,155 @@ bool Session::requestLive() {
         }
         return false;
     }
-    if (kana == liveTextKana_) {
+    // There may be English words in it: the letters after the kana may be the
+    // end of one (githu: ぎてゅ, and b). (っ is judged with what follows.)
+    const std::string &pending = composer_.pending();
+    const bool doubled = !pending.empty() && kana.back() == U'っ';
+    const bool english =
+        mayHaveEnglish(std::u32string_view(kana).substr(0, kana.size() - (doubled ? 1 : 0))) &&
+        mayTypeEnglish() && typed_.ends_with(pending);
+    const std::u32string typed = english ? composer_.displayText() : kana;
+    if (typed == live_.typed) {
         // Back to a reading converted already: a conversion of other kana is
         // of no use, and once the predictions supersede it, would never
         // arrive (Enter must not wait for it).
         cancelLive();
+        if (!live_.words.empty()) {
+            clearPrediction(); // (there are none for the kana of English words)
+            return true;
+        }
         return false; // up to date: the predictions may run
     }
-    if (liveId_ != 0 && kana == liveRequestedKana_) {
+    if (liveId_ != 0 && typed == liveNext_.typed) {
         return true;
     }
     // The backend runs the latest request only: the live conversion goes
     // first and the predictions are asked for once it has arrived.
     predictionId_ = 0;
     requestedKana_.clear();
+    liveNext_ = {};
+    liveNext_.typed = typed;
+    liveNext_.kana = kana;
+    if (!english) {
+        liveNext_.reading = kana;
+        convertLive();
+        return true;
+    }
     ConversionRequest request;
     request.id = newRequestId();
-    request.kana = kana;
-    request.length = kana.size();
-    request.numCandidates = config_.numCandidates;
-    request.condition = condition();
+    request.kind = RequestKind::English;
+    request.kana = toU32(typed_);
+    request.kana.insert(typed_.size() - pending.size(), 1, kSegmentsSeparator);
+    request.length = request.kana.size();
     request.useHistory = canLearn();
     liveId_ = request.id;
-    liveRequestedKana_ = kana;
     submit(std::move(request));
     return true;
 }
 
-// What the live conversion shows for the composition: the latest conversion
-// and the kana typed since (empty: show the kana).
-std::string Session::liveConverted() const {
-    if (!config_.liveConversion || mode_ != Mode::Input || liveText_.empty() ||
-        shortcodeMode_ || !completions_.empty()) {
-        return {};
+// Asks for the conversion of what is read already.
+void Session::convertLive() {
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kana = liveNext_.reading;
+    request.length = request.kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.useHistory = canLearn();
+    liveId_ = request.id;
+    submit(std::move(request));
+}
+
+void Session::onLive(ConversionResult &result) {
+    const bool waiting = pendingId_ == liveId_; // Enter was pressed before it arrived
+    liveId_ = 0;
+    if (liveNext_.reading.empty()) {
+        // The English words: now what they are in is converted.
+        const auto &words = result.candidates;
+        if (result.kind == RequestKind::English && !words.empty() &&
+            words.size() == result.learned.size() && result.length <= typed_.size()) {
+            for (size_t i = 0; i < words.size(); ++i) {
+                liveNext_.words.emplace_back(words[i], result.learned[i]);
+            }
+            // (Each of the letters after it is one in what is shown.)
+            const size_t rest = typed_.size() - result.length;
+            liveNext_.whole = liveNext_.kana.size() + rest >= liveNext_.typed.size();
+            liveNext_.kana = liveNext_.typed.substr(
+                0, liveNext_.typed.size() - std::min(rest, liveNext_.typed.size()));
+            liveNext_.reading = result.kana;
+            if (words.size() == 1 && result.kana == toU32(words.front())) {
+                // The kana may be what is meant, if a text was learned for them.
+                liveNext_.word = words.front();
+                liveNext_.reading = liveNext_.kana;
+            }
+        } else {
+            liveNext_.reading = liveNext_.kana;
+        }
+        if (live_.text.empty() || liveNext_.kana != live_.kana ||
+            liveNext_.reading != live_.reading || liveNext_.word != live_.word) {
+            convertLive();
+            pendingId_ = waiting ? liveId_ : pendingId_;
+            return;
+        }
+        live_.typed = std::move(liveNext_.typed); // what was typed since is not of it
+    } else {
+        if (live_.whole) {
+            liveBefore_ = std::move(live_);
+        }
+        live_ = std::move(liveNext_);
+        live_.text = firstOf(result);
+        live_.learned = std::move(result.learned);
+        if (!live_.word.empty() && live_.learned.empty()) {
+            live_.text = live_.word;
+        }
+    }
+    liveNext_ = {};
+    if (waiting) {
+        pendingId_ = 0;
+        updateUI();
+        replayQueuedKeys();
+    } else {
+        updateUI(); // and the predictions follow
+    }
+}
+
+// What the live conversion shows for the composition: a conversion, and what
+// was typed since (none: show the kana).
+const Session::Live *Session::liveShown() const {
+    if (!config_.liveConversion || mode_ != Mode::Input || shortcodeMode_ ||
+        !completions_.empty()) {
+        return nullptr;
     }
     const std::u32string text = composer_.displayText();
-    if (composer_.displayCursor() < text.size() || text.size() < liveTextKana_.size() ||
-        text.compare(0, liveTextKana_.size(), liveTextKana_) != 0) {
-        return {}; // editing inside, or the conversion is for other kana
+    if (composer_.displayCursor() < text.size()) {
+        return nullptr; // editing inside
     }
-    return liveText_ + toU8(text.substr(liveTextKana_.size()));
+    for (const Live *live : {&live_, &liveBefore_}) {
+        if (!live->text.empty() && text.compare(0, live->kana.size(), live->kana) == 0) {
+            return live;
+        }
+    }
+    return nullptr; // the conversion is for other kana
+}
+
+// Makes the composition what the live conversion shown read, with its English
+// words in it.
+Session::Live Session::composeLive() {
+    const Live live = *liveShown();
+    composer_.flush();
+    learned_ = live.learned;
+    if (live.words.empty()) {
+        return live;
+    }
+    englishWords_ = live.words;
+    englishTyped_ = live.word;
+    if (live.word.empty()) {
+        const std::u32string rest = composer_.kana().substr(live.kana.size());
+        composer_.clear();
+        composer_.insertLiteral(live.reading + rest);
+        keyShiftTyped_ = std::exchange(typed_, {});
+    }
+    return live;
 }
 
 // Enter with live conversion: once the conversion of all that was typed is
@@ -1745,13 +1843,18 @@ void Session::convertTyped() {
     }
 }
 
+// Whether the keys that made the composition are known, for the English words
+// among them.
+bool Session::mayTypeEnglish() const {
+    return config_.correctEnglish && !config_.chordInput && !config_.kanaInput &&
+           !config_.thumbShift && !config_.romajiTable && !typed_.empty() &&
+           !composer_.alphaMode() && typedMakes(composer_.kana());
+}
+
 // Asks for the English words among the romaji (kyouhagithubnipushsuru), when
 // there may be some. The conversion follows.
 bool Session::requestEnglish() {
-    const std::u32string kana = composer_.kana();
-    if (!config_.correctEnglish || config_.chordInput || config_.kanaInput || config_.thumbShift ||
-        config_.romajiTable || typed_.empty() || typedEdited_ || composer_.alphaMode() ||
-        !typedMakes(kana) || !mayHaveEnglish(kana)) {
+    if (!mayHaveEnglish(composer_.kana()) || !mayTypeEnglish()) {
         return false;
     }
     clearPrediction();
@@ -2046,7 +2149,7 @@ void Session::startConversion(size_t length, bool useModel) {
     shortcodeMode_ = false;
     clearPrediction();
     liveId_ = 0; // superseded by this conversion
-    liveRequestedKana_.clear();
+    liveNext_ = {};
     clearSegments();
     clearFurigana();
     beginCandidates(kana.substr(0, length), length == kana.size());
@@ -2654,9 +2757,7 @@ void Session::forgetSelected() {
     candidates_ = std::move(candidates);
     distinguishCandidates();
     selected_ = std::min(selected_, static_cast<int>(candidates_.size()) - 1);
-    if (liveTextKana_ == composer_.kana()) {
-        clearLive(); // it may have been what was shown
-    }
+    clearLive(); // it may have been what was shown
     notice_ = "学習を削除しました";
     updateUI();
 }
@@ -2698,9 +2799,7 @@ void Session::blockSelected() {
         std::erase(unlearned_, text);
         candidates_.erase(candidates_.begin() + selected_);
         selected_ = std::min(selected_, static_cast<int>(candidates_.size()) - 1);
-        if (liveTextKana_ == composer_.kana()) {
-            clearLive(); // it may have been what was shown
-        }
+        clearLive(); // it may have been what was shown
         notice_ = "この候補を今後出しません";
     }
     updateUI();
@@ -3137,13 +3236,14 @@ void Session::commitAll() {
         const std::string rest = toU8(composer_.kana().substr(convLength_));
         text = candidates_[selected_] + rest;
         display = joined(shownSelected(), styledAfter(candidates_[selected_], rest));
-    } else if (const std::string live = liveConverted(); !live.empty()) {
-        learn(liveTextKana_.size(), liveText_);
-        known = std::find(liveLearned_.begin(), liveLearned_.end(), liveText_) !=
-                liveLearned_.end();
-        composer_.flush();
-        text = liveText_ + toU8(composer_.kana().substr(liveTextKana_.size()));
-        display = shownLive(text);
+    } else if (liveShown()) {
+        const Live live = composeLive();
+        learn(live.reading.size(), live.text);
+        known = std::find(live.learned.begin(), live.learned.end(), live.text) !=
+                live.learned.end();
+        const std::string rest = toU8(composer_.kana().substr(live.reading.size()));
+        text = live.text + rest;
+        display = shownLive(live, rest);
     } else {
         text = toU8(composer_.kana());
         display = toU8(styledInput(composer_.kana()));
@@ -3293,12 +3393,10 @@ std::string Session::shown(const std::string &candidate, const std::u32string &r
     return toU8(result);
 }
 
-std::string Session::shownLive(const std::string &live) const {
-    if (live.compare(0, liveText_.size(), liveText_) != 0) {
-        return styled(live);
-    }
-    return joined(shown(liveText_, liveTextKana_),
-                  styledAfter(liveText_, live.substr(liveText_.size())));
+std::string Session::shownLive(const Live &live, const std::string &rest) const {
+    // (An English word is shown as it was typed, not ｈｅｌｌｏ.)
+    return joined(shown(live.text, live.word.empty() ? live.reading : toU32(live.word)),
+                  styledAfter(live.text, rest));
 }
 
 void Session::distinguishCandidates() {
@@ -3526,11 +3624,13 @@ void Session::updateUI() {
             }
             view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
         }
-        const std::string live = englishId_ != 0 && !englishTyped_.empty()
-                                     ? englishTyped_ // (how it is written is asked for)
-                                     : liveConverted();
-        if (!live.empty()) {
-            view.preedit.push_back({shownLive(live), false});
+        const Live *live = liveShown();
+        if (englishId_ != 0 && !englishTyped_.empty()) { // (how it is written is asked for)
+            view.preedit.push_back({styled(englishTyped_), false});
+            view.cursor = view.preedit.back().text.size();
+        } else if (live) {
+            const std::string rest = toU8(composer_.displayText().substr(live->kana.size()));
+            view.preedit.push_back({shownLive(*live, rest), false});
             view.cursor = view.preedit.back().text.size();
         } else {
             const auto text = styledInput(composer_.displayText());
