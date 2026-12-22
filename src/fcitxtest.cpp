@@ -538,7 +538,25 @@ void setup(TestRunner &t) {
             return true;
         });
     }
-    // 25b. Control+Shift+H looks at the selected text again. (The dictionary here
+    // 25b. Alt+; with a word selected: other words for it, the last in the list.
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->surroundingText().setText("前。重要な点。後", 5, 2);
+        ic->updateSurroundingText();
+        key(f, u, "Alt+semicolon");
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->size() > 1 &&
+                     list->candidate(list->size() - 1).text().toString().find("言い換え") == 0);
+        key(f, u, std::to_string(list->size()).c_str());
+        FCITX_ASSERT(ic->inputPanel().auxUp().toString() == "「重要な」の言い換え")
+            << ic->inputPanel().auxUp().toString();
+        FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 2);
+        expect("大切な");
+        key(f, u, "1");
+        FCITX_ASSERT(ic->surroundingText().text() == "前。大切な点。後")
+            << ic->surroundingText().text();
+        ic->surroundingText().invalidate();
+    }));
+    // 25c. Control+Shift+H looks at the selected text again. (The dictionary here
     //      is too small to find anything: the text stays.)
     t.steps.push_back(step([=, ic = t.ic] {
         ic->surroundingText().setText("前。明日は雨の確立が高い。後", 13, 2);
@@ -962,6 +980,8 @@ int main() {
         user << "ゆみずばし\t弓水橋\t地名\nていけいぶん\t一行目{br}二行目\t短縮よみ\n";
         std::ofstream postal(tmp / "aster" / "postal-codes.tsv");
         postal << "1000001\t東京都千代田区千代田\t0\n";
+        std::ofstream synonyms(tmp / "aster" / "synonyms.tsv");
+        synonyms << "重要な\t大切な\t0\n重要な\t必要な\t1\n";
         std::ofstream extras(tmp / "aster" / "mozc-extras.tsv");
         extras << "ねこ\t🐈‍⬛\t200001\temoji\t\nひだり\t←\t1\tsymbol\t矢印 左\n";
     }

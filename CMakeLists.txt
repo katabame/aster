@@ -153,6 +153,7 @@ add_library(aster-input STATIC
   src/apps.cpp
   src/typo.cpp
   src/mixed.cpp
+  src/rephrase.cpp
   src/respell.cpp
   src/thumbshift.cpp
   src/notation.cpp
@@ -374,6 +375,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt
                 data/translations.tsv data/translations-LICENSE.txt
+                data/synonyms.tsv data/synonyms-LICENSE.txt
                 data/romaji-azik.tsv data/romaji-azik-LICENSE.txt
                 data/wiktionary-meanings.tsv data/wiktionary-meanings-LICENSE.txt
           DESTINATION ${CMAKE_INSTALL_DATADIR}/aster)

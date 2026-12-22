@@ -35,6 +35,7 @@
 #include "apps.h"
 #include "computed.h"
 #include "reading.h"
+#include "rephrase.h"
 #include "respell.h"
 #include "restyle.h"
 #include "localbackend.h"
@@ -188,6 +189,11 @@ struct FakeHost : aster::SessionHost {
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override {
         auto it = translations.find(word);
         return it == translations.end() ? std::vector<std::pair<std::string, int>>{} : it->second;
+    }
+    std::map<std::string, std::vector<std::string>> synonyms;
+    std::vector<std::string> lookupSynonyms(const std::string &word) override {
+        auto it = synonyms.find(word);
+        return it == synonyms.end() ? std::vector<std::string>{} : it->second;
     }
     std::tm now() override { // Wednesday
         std::tm t{};
@@ -1273,6 +1279,219 @@ void selectionTests() {
         c.host.isSensitive = true;
         expect("respell-sensitive", c.session.wantsKey(respell) ? "y" : "n", "n");
     }
+}
+
+// Other words for a selected one (言い換え).
+void rephraseTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const std::map<std::string, std::vector<std::string>> words = {
+        {"重要", {"大切", "必要"}},
+        {"重要な", {"大切な", "必要な", "意義深い"}},
+        {"危険", {"危機", "深刻"}},
+        {"危険な", {"危ない", "深刻な"}},
+        {"難しい", {"苦しい", "困難な"}},
+        {"美しい", {"愛らしい", "きれいな", "格好いい"}},
+        {"検討", {"考慮", "検査"}},
+        {"検討する", {"検査する", "調べる"}},
+        {"使う", {"用いる", "使用する"}},
+        {"考え", {"意見", "思い"}},
+        {"上", {"頂上"}},
+        {"楽", {"簡単"}},
+        {"楽しい", {"面白い"}},
+        {"問題", {"課題"}},
+        {"ま", {"間"}},
+        {"とても", {"非常に"}},
+        {"手伝", {"支援"}},
+    };
+    auto said = [&](const char *text, const char *after = "") {
+        std::string out;
+        for (const auto &found : aster::rephrase(aster::toU32(text), aster::toU32(after),
+                                                 [&](const std::string &word) {
+                                                     auto it = words.find(word);
+                                                     return it == words.end()
+                                                                ? std::vector<std::string>{}
+                                                                : it->second;
+                                                 })) {
+            out += (out.empty() ? "" : " ") + found.text +
+                   (found.word == found.text ? "" : "=" + found.word);
+        }
+        return out;
+    };
+    // What stands behind the word stays, and decides which words there are.
+    expect("rephrase-noun", said("危険", "が迫る"), "危機 深刻");
+    expect("rephrase-na", said("危険", "な場所"), "深刻");
+    expect("rephrase-na-all", said("危険な", "場所"), "危ない 深刻な=深刻");
+    expect("rephrase-not-na", said("問題", "ない") + "|" + said("問題", "なら") + "|" + said("問題なら"),
+           "課題|課題|課題なら=課題");
+    expect("rephrase-behind", said("重要なのは"), "大切なのは=大切 必要なのは=必要 意義深いのは=意義深い");
+    expect("rephrase-suru", said("検討", "する") + "|" + said("検討した") + "|" + said("検討", "が要る"),
+           "検査|検査した=検査|考慮 検査");
+    expect("rephrase-suru-verb", said("検討する"), "検査する 調べる");
+    expect("rephrase-verb", said("使うのは"), "用いるのは=用いる 使用するのは=使用する");
+    // An adjective, and what is one with な.
+    expect("rephrase-adjective", said("難しい", "問題") + "|" + said("難しい", "。") + "|" +
+                                     said("難しい", "です") + "|" + said("難しい", "ところ") + "|" +
+                                     said("難しい", "と思う") + "|" + said("難しい"),
+           "苦しい 困難な=困難|苦しい 困難だ=困難|苦しい 困難|苦しい 困難な=困難|"
+           "苦しい 困難だ=困難|苦しい 困難だ=困難");
+    expect("rephrase-adjective-forms", said("美しく", "咲く") + "|" + said("美しかった"),
+           "愛らしく=愛らしい|愛らしかった=愛らしい");
+    // 上がる is not 上 and がる, 考えた not 考え and た.
+    expect("rephrase-other-word",
+           said("上がる") + said("上がって") + said("考えた") + said("まだ") + said("手伝って") + "|" +
+               said("楽しかった") + "|" + said("考えが"),
+           "|面白かった=面白い|意見が=意見 思いが=思い");
+    expect("rephrase-more", said("重要な問題") + said("abc") + said("、") + said(""), "");
+    expect("rephrase-long",
+           said(aster::toU8(U"検討" + std::u32string(aster::kMaxRephrased - 2, U'し')).c_str()) + "|" +
+               said(aster::toU8(U"検討" + std::u32string(aster::kMaxRephrased - 1, U'し')).c_str()),
+           "|");
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected,
+             const std::map<std::string, std::vector<std::string>> &words)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+            host.synonyms = words;
+            host.meanings = {{"大切", "たいせつなこと"}, {"使用", "つかうこと"}};
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+        std::string menu() const {
+            std::string names;
+            for (const auto &candidate : host.view.candidates) {
+                names += (names.empty() ? "" : " ") + candidate.text;
+            }
+            return names;
+        }
+        void digit(size_t number) {
+            session.processKey(Key::character(static_cast<char>('0' + number)));
+        }
+    };
+    {
+        Case c(config, "重要な", words);
+        c.host.after = "点";
+        expect("rephrase-wants", c.session.wantsKey(edit) ? "y" : "n", "y");
+        c.session.processKey(edit);
+        const std::string first = c.menu();
+        const size_t count = c.host.view.candidates.size();
+        expect("rephrase-listed", c.host.view.candidates.back().text + " " +
+                                      c.host.view.candidates.back().comment,
+               "言い換え 大切な、必要な、意義深い");
+        c.digit(count);
+        expect("rephrase-words", c.menu(), "大切な 必要な 意義深い");
+        expect("rephrase-aux", c.host.view.aux + " " + c.host.view.description,
+               "「重要な」の言い換え たいせつなこと");
+        expect("rephrase-nothing-yet", c.state(), "前。|重要な");
+        // Back to what may be done, and then out of it.
+        c.session.processKey(Key::special(S::Escape));
+        expect("rephrase-back", c.menu() + " " + std::to_string(c.host.view.selected),
+               first + " " + std::to_string(count - 1));
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-again", c.menu(), "大切な 必要な 意義深い");
+        c.session.processKey(Key::special(S::BackSpace));
+        c.session.processKey(Key::special(S::Escape));
+        expect("rephrase-closed", c.menu() + c.state(), "前。|重要な");
+        // Alt+; closes both.
+        c.session.processKey(edit);
+        c.digit(count);
+        c.session.processKey(edit);
+        expect("rephrase-closed-both", c.menu() + c.state(), "前。|重要な");
+        c.session.processKey(edit);
+        c.digit(count);
+        expect("rephrase-letter", c.session.processKey(Key::character('a')) ? c.state() : "passed",
+               "前。|重要な");
+        c.digit(4); // (there are three)
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-next", std::to_string(c.host.view.selected) + c.host.view.description, "1");
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-done", c.state() + c.menu(), "前。必要な|");
+        expect("rephrase-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("rephrase-undone", c.state(), "前。重要な|");
+        expect("rephrase-learned", std::to_string(c.backend.recorded.size()), "0");
+    }
+    {
+        // By the mouse, and with another text selected by then.
+        Case c(config, "使う", words);
+        c.host.synonyms["使う"] = {"用いる", "使用する", "役立てたりする"};
+        c.session.processKey(edit);
+        expect("rephrase-listed-some", c.host.view.candidates.back().comment, "用いる、使用する…");
+        c.session.processKey(edit);
+        c.host.synonyms = words;
+        c.session.processKey(edit);
+        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        expect("rephrase-clicked", c.menu(), "用いる 使用する");
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-suru-meaning", c.host.view.description, "つかうこと");
+        c.session.selectCandidate(2);
+        expect("rephrase-no-third", c.menu(), "用いる 使用する");
+        c.host.selected = "別";
+        c.session.selectCandidate(1);
+        expect("rephrase-moved", c.state() + c.menu(), "前。|別");
+    }
+    {
+        // Not listed: no other word is known, or it is a password.
+        for (const char *text : {"未知", "重要な問題", ""}) {
+            Case c(config, text, words);
+            if (c.session.wantsKey(edit)) {
+                c.session.processKey(edit);
+            }
+            expect(std::string("rephrase-not-listed ") + text,
+                   c.menu().find("言い換え") == std::string::npos ? "y" : "n", "y");
+        }
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Rephrase, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key rephrase = Key::character('T');
+        rephrase.ctrl = rephrase.shift = true;
+        Case c(own, "使う", words);
+        expect("rephrase-own-key", c.session.wantsKey(rephrase) ? "y" : "n", "y");
+        c.session.processKey(rephrase);
+        expect("rephrase-own-key-words", c.menu(), "用いる 使用する");
+        c.session.processKey(Key::special(S::Escape)); // (there is no list behind)
+        expect("rephrase-own-key-closed", c.menu() + c.state(), "前。|使う");
+        c.session.processKey(rephrase);
+        c.digit(2);
+        expect("rephrase-own-key-done", c.state(), "前。使用する|");
+        c.host.selected = "未知";
+        expect("rephrase-own-key-nothing", c.session.wantsKey(rephrase) ? "y" : "n", "n");
+        c.host.selected = "使う";
+        c.host.isSensitive = true;
+        expect("rephrase-sensitive", c.session.wantsKey(rephrase) ? "y" : "n", "n");
+    }
+    aster::Dictionary data;
+    expect("rephrase-data", data.load(std::string(ASTER_SOURCE_DIR) + "/data/synonyms.tsv") ? "y" : "n",
+           "y");
+    auto has = [&](const char *word, const char *other) {
+        const auto found = data.lookup(word, 20);
+        return std::any_of(found.begin(), found.end(),
+                           [&](const auto &entry) { return entry.word == other; });
+    };
+    for (const auto &[word, other] : std::vector<std::pair<const char *, const char *>>{
+             {"重要", "大切"}, {"重要な", "大切な"}, {"難しい", "困難な"}, {"使う", "使用する"},
+             {"検討", "考慮"}, {"調べる", "調査する"}, {"とても", "非常に"}}) {
+        expect(std::string("rephrase-data ") + word, has(word, other) ? "y" : "n", "y");
+    }
+    size_t many = 0;
+    std::string last;
+    size_t of = 0;
+    data.forEach([&](std::string_view word, std::string_view, std::string_view) {
+        of = word == last ? of + 1 : 1;
+        last = word;
+        many = std::max(many, of);
+    });
+    expect("rephrase-data-many", std::to_string(many), "10"); // (as many as there are digits)
 }
 
 void proofreadTests() {
@@ -8612,6 +8831,7 @@ int main() {
     sentencePhraseTests();
     restyleTests();
     userSpaceTests();
+    rephraseTests();
     proofreadTests();
     selectionTests();
     kanjiPartsTests();

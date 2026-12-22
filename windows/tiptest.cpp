@@ -726,6 +726,26 @@ int main() {
         }
     }
 
+    // Another word for the selected one: the last that is offered, then the
+    // first of the words (from data\synonyms.tsv).
+    {
+        SetWindowTextW(edit, L"前に重要な点だ");
+        SendMessageW(edit, EM_SETSEL, 2, 5);
+        pump(50);
+        const bool took = typist.altSemicolon();
+        typist.key(VK_UP);
+        typist.key(VK_RETURN);
+        typist.key('1');
+        check("selection: another word", edit, L"前に大事な点だ");
+        const bool undone = typist.control(VK_BACK);
+        check("selection: another word undone", edit, L"前に重要な点だ");
+        if (!took || !undone) {
+            std::cerr << "FAIL selection: another word, taken " << took << ", undone " << undone
+                      << "\n";
+            ++failures;
+        }
+    }
+
     // Windows gives an input method Alt+; from a keyboard too (if the keys of
     // one come to Aster here at all).
     {

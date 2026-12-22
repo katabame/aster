@@ -10,6 +10,7 @@
 #include "kanjiparts.h"
 #include "keymap.h"
 #include "thumbshift.h"
+#include "rephrase.h"
 #include "request.h"
 #include "symbols.h"
 
@@ -206,6 +207,9 @@ public:
     virtual std::vector<std::pair<std::string, int>> lookupTranslations(const std::string & /*word*/) {
         return {};
     }
+    // What else can be said for a Japanese word, the closest first
+    // (synonyms.tsv).
+    virtual std::vector<std::string> lookupSynonyms(const std::string & /*word*/) { return {}; }
     // The local time.
     virtual std::tm now() { return localTime(); }
     // The meaning of a word in Japanese, in one line (empty: unknown).
@@ -529,7 +533,9 @@ private:
     void replaceSelection(const std::string &before, const std::string &after);
     std::vector<KeyAction> selectionActions();
     bool openSelectionMenu();
-    enum class MenuKey { Choose, Next, Prev, Stop, Nothing };
+    std::vector<Rephrasing> rephrasings(const std::string &text);
+    bool openRephrasings();
+    enum class MenuKey { Choose, Next, Prev, Back, Stop, Nothing };
     std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
     void handleMenuKey(MenuKey key, size_t index);
     void chooseFromMenu(size_t index);
@@ -686,7 +692,10 @@ private:
     struct Menu {
         std::string text;                // selected
         std::vector<KeyAction> actions;  // what may be made of it
+        std::string said;                // the first of the words for it
+        std::vector<Rephrasing> words;   // to choose one, once Rephrase is chosen
         size_t selected = 0;
+        size_t size() const { return words.empty() ? actions.size() : words.size(); }
     };
     std::optional<Menu> menu_; // what to do with a selected text, being chosen
     uint64_t proofId_ = 0;       // request for a sentence of it

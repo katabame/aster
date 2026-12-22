@@ -139,6 +139,8 @@ FCITX_CONFIGURATION(
                                  defaultKeys(KeyAction::Restyle), keyConstrain()};
     fcitx::KeyListOption respell{this, "Respell", keyActionDescription(KeyAction::Respell),
                                  defaultKeys(KeyAction::Respell), keyConstrain()};
+    fcitx::KeyListOption rephrase{this, "Rephrase", keyActionDescription(KeyAction::Rephrase),
+                                  defaultKeys(KeyAction::Rephrase), keyConstrain()};
     fcitx::KeyListOption editSelection{this, "EditSelection",
                                        keyActionDescription(KeyAction::EditSelection),
                                        defaultKeys(KeyAction::EditSelection), keyConstrain()};);
@@ -329,6 +331,7 @@ public:
     lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
+    std::vector<std::string> lookupSynonyms(const std::string &word) override;
     std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
@@ -409,6 +412,7 @@ public:
     const Extras &extras() const { return *extras_; }
     const Dictionary &postalCodes() const { return *postalCodes_; }
     const Dictionary &translations() const { return *translations_; }
+    const Dictionary &synonyms() const { return *synonyms_; }
     const KanjiParts &kanjiParts() const { return *kanjiParts_; }
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
@@ -454,6 +458,8 @@ private:
     std::string postalCodesPath_;
     std::unique_ptr<Dictionary> translations_ = std::make_unique<Dictionary>();
     std::string translationsPath_;
+    std::unique_ptr<Dictionary> synonyms_ = std::make_unique<Dictionary>();
+    std::string synonymsPath_;
     std::unique_ptr<KanjiParts> kanjiParts_ = std::make_unique<KanjiParts>();
     std::string kanjiPartsPath_;
     std::string shortcodesPath_;

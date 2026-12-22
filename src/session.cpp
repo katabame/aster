@@ -135,6 +135,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
         (action == KeyAction::Restyle && !self.restylable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Respell && !self.respellable(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Rephrase && !self.rephrasings(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && undo_->replaced.empty()) || !self.leftOfCaret().text.empty()))) {
@@ -500,6 +501,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::FixCommit && startProofreading()) ||
         (action == KeyAction::Restyle && restyleSelection()) ||
         (action == KeyAction::Respell && respellSelection()) ||
+        (action == KeyAction::Rephrase && openRephrasings()) ||
         (action == KeyAction::EditSelection && openSelectionMenu()) || (left && reconvertLeft())) {
         return true;
     }
@@ -2900,7 +2902,7 @@ void Session::selectCandidate(int index) {
     thumbs_.forgetKey();
     added_.reset();
     if (menu_) {
-        if (index >= 0 && static_cast<size_t>(index) < menu_->actions.size()) {
+        if (index >= 0 && static_cast<size_t>(index) < menu_->size()) {
             chooseFromMenu(static_cast<size_t>(index));
         }
         return;

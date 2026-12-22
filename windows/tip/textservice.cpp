@@ -270,6 +270,19 @@ public:
         }
         return found;
     }
+    std::vector<std::string> lookupSynonyms(const std::string &word) override {
+        if (!service_->synonymsLoaded_) {
+            service_->synonymsLoaded_ = true;
+            if (!service_->synonyms_.load(service_->synonymsPath_)) {
+                log(L"tip", "no synonyms: " + service_->synonymsPath_);
+            }
+        }
+        std::vector<std::string> found;
+        for (auto &entry : service_->synonyms_.lookup(word, 20)) {
+            found.push_back(std::move(entry.word));
+        }
+        return found;
+    }
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override {
         if (!service_->shortcodesLoaded_) {
@@ -428,6 +441,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     postalCodesPath_ = narrow(installDir + L"\\data\\postal-codes.tsv");
     kanjiPartsPath_ = narrow(installDir + L"\\data\\kanji-parts.tsv");
     translationsPath_ = narrow(installDir + L"\\data\\translations.tsv");
+    synonymsPath_ = narrow(installDir + L"\\data\\synonyms.tsv");
     host_ = std::make_unique<Host>(this);
     backend_->setUsageEnabled(discordPresence_);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);

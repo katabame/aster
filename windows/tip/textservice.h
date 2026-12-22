@@ -196,6 +196,9 @@ private:
     Dictionary translations_;
     std::string translationsPath_;
     bool translationsLoaded_ = false;
+    Dictionary synonyms_;
+    std::string synonymsPath_;
+    bool synonymsLoaded_ = false;
     Shortcodes shortcodes_; // read on first use
     std::string shortcodesPath_;
     bool shortcodesLoaded_ = false;

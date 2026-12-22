@@ -314,7 +314,7 @@ jobs:
           Get-WinUserLanguageList | Format-List LanguageTag, InputMethodTips
           # (The DLL looks for its data where the installer puts it.)
           New-Item -ItemType Directory -Force "$build\data" | Out-Null
-          Copy-Item data\romaji-azik.tsv, data\emoji-shortcodes.tsv, data\mozc-extras.tsv "$build\data\"
+          Copy-Item data\romaji-azik.tsv, data\emoji-shortcodes.tsv, data\mozc-extras.tsv, data\synonyms.tsv "$build\data\"
           # 3: another program came to the front while typing. Only a run from
           # the start to the end counts.
           function Test-Typing($program) {

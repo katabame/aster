@@ -1,14 +1,15 @@
 // The part of the session that changes a text selected in the application:
 // into hiragana, katakana or another width, with the readings of its kanji, in
-// another style, or as the settings have it. What is to be done is chosen from a
-// list (EditSelection), which begins with converting it again (reconvert.cpp).
-// Text with kanji is read first.
+// another style, as the settings have it, or into another word for it. What is to
+// be done is chosen from a list (EditSelection), which begins with converting it
+// again (reconvert.cpp). Text with kanji is read first.
 
 #include "session.h"
 
 #include "furigana.h"
 #include "kana.h"
 #include "letters.h"
+#include "rephrase.h"
 #include "respell.h"
 #include "segments.h"
 #include "utf8.h"
@@ -22,6 +23,7 @@ namespace aster {
 namespace {
 
 constexpr size_t kMaxText = 400; // characters selected (with kanji: selectedWord's)
+constexpr size_t kShown = 12;    // characters of a text in the list
 
 bool changesSelection(KeyAction action) {
     using A = KeyAction;
@@ -305,7 +307,32 @@ std::vector<KeyAction> Session::selectionActions() {
     if (!respellable(text).empty()) {
         actions.push_back(A::Respell);
     }
+    if (!rephrasings(text).empty()) {
+        actions.push_back(A::Rephrase);
+    }
     return actions;
+}
+
+// What may be said for the text (none: it is no word, or no other is known).
+std::vector<Rephrasing> Session::rephrasings(const std::string &text) {
+    const std::u32string chars = toU32(text);
+    if (composing() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
+        return {};
+    }
+    return rephrase(chars, toU32(host_.textAfterCaret()),
+                    [this](const std::string &word) { return host_.lookupSynonyms(word); });
+}
+
+bool Session::openRephrasings() {
+    std::string text = host_.selectedText();
+    std::vector<Rephrasing> words = rephrasings(text);
+    if (words.empty()) {
+        return false;
+    }
+    dismissAfterCommit();
+    menu_ = Menu{std::move(text), {}, {}, std::move(words), 0};
+    updateUI();
+    return true;
 }
 
 bool Session::openSelectionMenu() {
@@ -314,7 +341,16 @@ bool Session::openSelectionMenu() {
         return false;
     }
     dismissAfterCommit();
-    menu_ = Menu{host_.selectedText(), std::move(actions), 0};
+    menu_ = Menu{host_.selectedText(), std::move(actions), {}, {}, 0};
+    if (menu_->actions.back() == KeyAction::Rephrase) {
+        for (const auto &[text, word] : rephrasings(menu_->text)) {
+            if (!menu_->said.empty() && toU32(menu_->said + text).size() >= kShown) {
+                menu_->said += "…";
+                break;
+            }
+            menu_->said += (menu_->said.empty() ? "" : "、") + text;
+        }
+    }
     updateUI();
     return true;
 }
@@ -330,7 +366,7 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     // (Alt may still be held: Alt+; opened the list. 0 is the tenth.)
     if (key.sym == Key::Sym::Char && !key.ctrl && !key.super && key.ch >= '0' && key.ch <= '9') {
         const size_t index = key.ch == '0' ? 9 : static_cast<size_t>(key.ch - '1');
-        if (index < menu_->actions.size()) {
+        if (index < menu_->size()) {
             return std::pair(MenuKey::Choose, index);
         }
     }
@@ -342,7 +378,7 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     case KeyAction::PrevCandidate: return std::pair(MenuKey::Prev, size_t{0});
     case KeyAction::Commit: return std::pair(MenuKey::Choose, menu_->selected);
     case KeyAction::Backspace:
-    case KeyAction::Cancel: return std::pair(MenuKey::Stop, size_t{0});
+    case KeyAction::Cancel: return std::pair(MenuKey::Back, size_t{0});
     default: break;
     }
     const bool types = plain && (key.sym == Key::Sym::Char || key.sym == Key::Sym::Space ||
@@ -351,11 +387,21 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
 }
 
 void Session::handleMenuKey(MenuKey key, size_t index) {
-    const size_t count = menu_->actions.size();
+    const size_t count = menu_->size();
     switch (key) {
     case MenuKey::Choose: chooseFromMenu(index); return;
     case MenuKey::Next: menu_->selected = (menu_->selected + 1) % count; break;
     case MenuKey::Prev: menu_->selected = (menu_->selected + count - 1) % count; break;
+    case MenuKey::Back:
+        if (!menu_->words.empty() && !menu_->actions.empty()) { // to what may be done
+            menu_->words.clear();
+            menu_->selected = static_cast<size_t>(
+                std::find(menu_->actions.begin(), menu_->actions.end(), KeyAction::Rephrase) -
+                menu_->actions.begin());
+            break;
+        }
+        menu_.reset();
+        break;
     case MenuKey::Stop: menu_.reset(); break;
     case MenuKey::Nothing: return;
     }
@@ -363,11 +409,25 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
 }
 
 void Session::chooseFromMenu(size_t index) {
+    if (menu_->words.empty() && menu_->actions[index] == KeyAction::Rephrase) {
+        // (The list stays, with words in it.)
+        menu_->words = rephrasings(menu_->text);
+        menu_->selected = 0;
+        if (menu_->words.empty()) {
+            menu_.reset(); // (what follows the text has changed)
+        }
+        updateUI();
+        return;
+    }
     const Menu menu = std::move(*menu_);
     menu_.reset();
     updateUI();
     if (host_.selectedText() != menu.text) {
         return; // (something else is selected by now)
+    }
+    if (!menu.words.empty()) {
+        replaceSelection(menu.text, menu.words[index].text);
+        return;
     }
     const KeyAction action = menu.actions[index];
     if (action == KeyAction::Reconvert) {
@@ -382,14 +442,28 @@ void Session::chooseFromMenu(size_t index) {
 }
 
 void Session::viewMenu(SessionView &view) const {
-    constexpr size_t kShown = 12; // characters of the text, after what it becomes
     const std::u32string text = toU32(menu_->text);
     auto cut = [&](std::u32string_view chars) {
         return toU8(chars.substr(0, kShown)) + (chars.size() > kShown ? "…" : "");
     };
     view.conversion = true;
-    view.pageSize = std::max(view.pageSize, static_cast<int>(menu_->actions.size()));
+    view.pageSize = std::max(view.pageSize, static_cast<int>(menu_->size()));
     view.selected = static_cast<int>(menu_->selected);
+    if (!menu_->words.empty()) {
+        for (const auto &word : menu_->words) {
+            view.candidates.push_back({word.text, ""});
+        }
+        view.aux = "「" + cut(text) + "」の言い換え";
+        if (config_.showMeanings) {
+            const std::string &word = menu_->words[menu_->selected].word;
+            view.description = host_.describe(word);
+            constexpr std::string_view kSuru = "する";
+            if (view.description.empty() && word.size() > kSuru.size() && word.ends_with(kSuru)) {
+                view.description = host_.describe(word.substr(0, word.size() - kSuru.size()));
+            }
+        }
+        return;
+    }
     for (const KeyAction action : menu_->actions) {
         std::string name, becomes;
         switch (action) {
@@ -401,12 +475,15 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::HalfAlpha: name = "半角英数"; break;
         case KeyAction::Furigana: name = "ふりがな"; break;
         case KeyAction::Restyle: name = "文体をそろえる（です・ます / だ・である）"; break;
-        default: name = "表記をそろえる（設定のとおりに）"; break;
+        case KeyAction::Respell: name = "表記をそろえる（設定のとおりに）"; break;
+        default: name = "言い換え"; break;
         }
         if (action == KeyAction::Reconvert) {
             becomes = cut(kanaOfLetters(menu_->text)); // (kyouha: きょうは)
         } else if (action == KeyAction::Respell && !config_.notation) {
             becomes = std::to_string(respellMarks(text, config_).changed) + " か所";
+        } else if (action == KeyAction::Rephrase) {
+            becomes = menu_->said;
         } else if (changesSelection(action) && action != KeyAction::Furigana &&
                    !(isKanaAction(action) && hasKanji(text))) {
             becomes = cut(changed(action, text)); // (with kanji, it is to be read first)

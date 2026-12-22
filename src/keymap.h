@@ -48,6 +48,7 @@ enum class KeyAction {
     FixCommit,     // nothing composed: put the other kanji offered where they belong
     Restyle,       // text selected: its sentences in the other style (です・ます, だ・である)
     Respell,       // text selected: its marks and words as the settings have them
+    Rephrase,      // word selected: choose another one for it
     EditSelection, // text selected: choose what to make of it (kana, width, furigana, style);
                    // nothing selected: Reconvert
 };
@@ -64,7 +65,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 34;
+constexpr size_t kKeyActionCount = 35;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

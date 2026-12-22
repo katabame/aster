@@ -525,6 +525,14 @@ FcitxHost::lookupTranslations(const std::string &word) {
     return found;
 }
 
+std::vector<std::string> FcitxHost::lookupSynonyms(const std::string &word) {
+    std::vector<std::string> found;
+    for (auto &entry : engine_->synonyms().lookup(word, 20)) {
+        found.push_back(std::move(entry.word));
+    }
+    return found;
+}
+
 std::vector<KanjiParts::Found> FcitxHost::lookupKanjiParts(const std::u32string &reading) {
     return engine_->kanjiParts().lookup(reading);
 }
@@ -880,6 +888,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::FixCommit, &keys.fixCommit},
         {KeyAction::Restyle, &keys.restyle},
         {KeyAction::Respell, &keys.respell},
+        {KeyAction::Rephrase, &keys.rephrase},
         {KeyAction::EditSelection, &keys.editSelection},
     };
     static_assert(std::size(options) == kKeyActionCount);
@@ -993,6 +1002,15 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load " << translationsPath;
         }
         translationsPath_ = translationsPath;
+    }
+
+    const std::string synonymsPath = resolveDataFile("", "ASTER_SYNONYMS", "synonyms.tsv");
+    if (synonymsPath != synonymsPath_) {
+        synonyms_ = std::make_unique<Dictionary>();
+        if (!synonymsPath.empty() && !synonyms_->load(synonymsPath)) {
+            FCITX_WARN() << "aster: failed to load " << synonymsPath;
+        }
+        synonymsPath_ = synonymsPath;
     }
 
     const std::string kanjiPartsPath = resolveDataFile("", "ASTER_KANJI_PARTS", "kanji-parts.tsv");
