@@ -21,6 +21,7 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/instance.h>
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -379,6 +380,7 @@ private:
     void pressArrow();
     static Around moved(Around place);
     static std::string selectedIn(const Around &around);
+    void takeOutComposed(const Around &now);
     void askAgain();
     void press(const fcitx::Key &key);
 
@@ -413,6 +415,15 @@ private:
     };
     std::optional<Seen> seen_;
     fcitx::SurroundingText shown_; // that, to be read
+    // What is composed now and was before that; the same where the application
+    // told of it as a part of its text; and what it told last without that.
+    struct Composed {
+        std::u32string text;
+        size_t cursor = 0;
+    };
+    std::array<Composed, 2> composition_;
+    std::optional<Seen> composed_;
+    Around bare_;
     std::set<int> down_;           // the modifier keys that are held
     std::unique_ptr<fcitx::EventSourceTime> settleTimer_;
     bool deleted_ = false; // text, and nothing was committed since (askAgain)

@@ -5,6 +5,7 @@
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/standardpaths.h>
 #include <fcitx-utils/testing.h>
+#include <fcitx-utils/utf8.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputmethodgroup.h>
@@ -631,6 +632,46 @@ void setup(TestRunner &t) {
         expect("あい");
         typeString(f, u, "ai");
         key(f, u, "Return");
+        return true;
+    });
+    // 25a''. LibreOffice tells what is composed as a part of its text. That is
+    //        no context of its own conversion (for which it stays がっこう).
+    auto tell = [ic = t.ic] {
+        const std::string composed = ic->inputPanel().clientPreedit().toString();
+        const auto caret = static_cast<unsigned int>(utf8::length(composed));
+        ic->surroundingText().setText(composed, caret, caret);
+        ic->updateSurroundingText();
+    };
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Preedit);
+        tell();
+        for (const char c : std::string("gakkou")) {
+            typeString(f, u, std::string(1, c));
+            tell();
+        }
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        const auto list = ic->inputPanel().candidateList();
+        if (!list || ic->inputPanel().auxUp().toString().find("がっこう") != 0) {
+            FCITX_ASSERT(++*tries < 4000) << "no conversion";
+            return false;
+        }
+        FCITX_ASSERT(list->candidate(0).text().toString() == "学校")
+            << list->candidate(0).text().toString();
+        tell();
+        // Committed as it was, which it tells in the same way.
+        expect("学校");
+        key(f, u, "Return");
+        FCITX_ASSERT(ic->surroundingText().text() == "学校") << ic->surroundingText().text();
+        ic->updateSurroundingText();
+        key(f, u, "Control+BackSpace");
+        FCITX_ASSERT(ic->surroundingText().text().empty()) << ic->surroundingText().text();
+        key(f, u, "Escape");
+        key(f, u, "Escape");
+        FCITX_ASSERT(ic->inputPanel().clientPreedit().toString().empty());
+        ic->surroundingText().invalidate();
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Preedit));
         return true;
     });
     // 25b. Alt+; with a word selected: other words for it, the last in the list.

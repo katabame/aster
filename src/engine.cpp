@@ -198,7 +198,10 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
         return;
     }
     insert();
-    expect(before, std::move(after));
+    expect(before, after);
+    composition_ = {};
+    composed_.reset(); // (it is told again as it was, if it was committed so)
+    bare_ = std::move(after);
     if (std::exchange(deleted_, false) && onWayland() && listsApp(kFirefoxes, ic_->program())) {
         askAgain();
     }
@@ -278,6 +281,9 @@ void FcitxHost::told() {
     if (told_ && !waiting() && !(now == *told_)) {
         told_.reset(); // it tells by itself, as most do
     }
+    if (cached.isValid() && !told_) {
+        takeOutComposed(now);
+    }
     if ((settle_ == Settle::Arrow || settle_ == Settle::Told) && cached.isValid()) {
         const std::u32string selected = toU32(selectedIn(place_));
         if (samePlace(now, moved(place_)) && leftOf(now).ends_with(selected)) {
@@ -298,6 +304,37 @@ void FcitxHost::told() {
             waitFor(kSettleTime);
         }
     }
+}
+
+// LibreOffice tells what is composed as a part of its text, where it would be the
+// context of its own conversion: the Session gets the text without it. In other
+// applications the text is what it was before, whatever is composed.
+void FcitxHost::takeOutComposed(const Around &now) {
+    if (composition_[0].text.empty()) {
+        composed_.reset();
+        bare_ = now;
+        return;
+    }
+    if (composed_ && now == composed_->told) {
+        return; // (told again)
+    }
+    composed_.reset();
+    if (now == bare_) {
+        return;
+    }
+    std::u32string text = toU32(now.text);
+    // (It may not have the last change yet.)
+    for (const auto &[composed, cursor] : composition_) {
+        if (!composed.empty() && now.cursor == now.anchor && now.cursor >= cursor &&
+            now.cursor <= text.size() &&
+            text.compare(now.cursor - cursor, composed.size(), composed) == 0) {
+            const auto caret = static_cast<unsigned int>(now.cursor - cursor);
+            text.erase(caret, composed.size());
+            composed_ = Seen{now, {toU8(text), caret, caret}, caret};
+            return;
+        }
+    }
+    bare_ = now;
 }
 
 // Firefox (162, on Wayland) composes what follows a deletion as if the caret were
@@ -504,7 +541,8 @@ bool FcitxHost::sameEnd(const std::u32string &a, const std::u32string &b) {
 void FcitxHost::expect(const Around &before, Around after) {
     auto &cached = ic_->surroundingText();
     const Around now = aroundOf(cached);
-    const bool same = now == before || (seen_ && now == seen_->told);
+    const bool same = now == before || (seen_ && now == seen_->told) ||
+                      (composed_ && now == composed_->told);
     seen_.reset();
     if (!cached.isValid() || !same) {
         told_.reset(); // it told already
@@ -599,8 +637,8 @@ const fcitx::SurroundingText *FcitxHost::surrounding() {
     if (seen_ && !(aroundOf(cached) == seen_->told)) {
         seen_.reset();
     }
-    if (seen_) {
-        shown_.setText(seen_->right.text, seen_->right.cursor, seen_->right.anchor);
+    if (const auto &seen = seen_ ? seen_ : composed_; seen && aroundOf(cached) == seen->told) {
+        shown_.setText(seen->right.text, seen->right.cursor, seen->right.anchor);
         return &shown_;
     }
     if (told_) {
@@ -642,7 +680,8 @@ void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
     }
     ic_->deleteSurroundingText(offset, size);
     deleted_ = true;
-    expect(before, aroundOf(left));
+    bare_ = aroundOf(left);
+    expect(before, bare_);
 }
 
 std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {
@@ -863,6 +902,12 @@ void FcitxHost::update(const SessionView &view) {
 
     if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
         panel.setClientPreedit(preedit);
+        const std::string text = view.preeditText();
+        Composed composed{toU32(text), toU32(text.substr(0, view.cursor)).size()};
+        if (composed.text != composition_[0].text) {
+            composition_[1] = std::move(composition_[0]);
+        }
+        composition_[0] = std::move(composed);
     } else {
         panel.setPreedit(preedit);
     }
