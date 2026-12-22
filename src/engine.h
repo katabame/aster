@@ -298,7 +298,9 @@ public:
     void update(const SessionView &view) override;
     void commitAround(const std::string &left, const std::string &right) override;
     void moveRight() override;
+    bool movesCaret() const override { return takesKeys(); }
     void forwardKey(const Key &key) override;
+    bool pressing() const override { return pressing_ || wait_ == Wait::Passing; }
     bool escapeTurnsOff() const override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
@@ -321,7 +323,7 @@ public:
     void deleteSelection() override;
     // The application (or the user in it) may have changed the text.
     void forgetExpected() {
-        told_.reset();
+        told_.clear();
         seen_.reset();
     }
     void told();
@@ -329,6 +331,7 @@ public:
     void goOn();
     void noteKey(const fcitx::KeyEvent &event);
     void hideAlt();
+    void setInKey(bool inKey) { inKey_ = inKey; } // a key is handled that came just now
     void endSettling(bool safe);
     bool settling() const { return settle_ != Settle::No; }
     void forgetKeys() { // another field is chosen
@@ -375,6 +378,7 @@ private:
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
     static bool samePlace(const Around &a, const Around &b);
     void askToTell(const std::string &text);
+    bool takesKeys() const;
     bool tellsAll(const Around &around) const;
     void settleIn(uint64_t microseconds);
     void pressArrow();
@@ -383,18 +387,22 @@ private:
     void takeOutComposed(const Around &now);
     void askAgain();
     void press(const fcitx::Key &key);
+    void send(const fcitx::Key &key);
 
     AsterEngine *engine_;
     fcitx::InputContext *ic_;
-    // What the application told before text was committed or deleted, and what
-    // it will tell (told_ is empty: it did).
-    std::optional<Around> told_;
+    // What the application told before text was committed or deleted, and until a
+    // key got to it (pressing), and what it will tell (told_ is empty: it did).
+    std::vector<Around> told_;
+    bool toldBefore(const Around &around) const {
+        return std::find(told_.begin(), told_.end(), around) != told_.end();
+    }
     Around expected_;
     // A deletion and what follows it, until the application told; and what is
     // around the caret after them.
     std::vector<std::function<void()>> waiting_;
     fcitx::SurroundingText held_;
-    enum class Wait { No, ToAsk, Asked, Told, Cleared, Inserted };
+    enum class Wait { No, Passing, ToAsk, Asked, Told, Cleared, Inserted };
     Wait wait_ = Wait::No;
     bool settled_ = false; // deletes now
     std::string probe_;    // the character put there to make it tell
@@ -424,10 +432,17 @@ private:
     std::array<Composed, 2> composition_;
     std::optional<Seen> composed_;
     Around bare_;
-    std::set<int> down_;           // the modifier keys that are held
+    bool inKey_ = false;
+    bool asked_ = false;   // that changed, and the application told nothing since
+    uint64_t changed_ = 0; // when it did
+    uint64_t passBy_ = 0;  // what waits (Wait::Passing) is committed by then
+    std::set<int> down_;   // the modifier keys that are held
     std::unique_ptr<fcitx::EventSourceTime> settleTimer_;
     bool deleted_ = false; // text, and nothing was committed since (askAgain)
     std::unique_ptr<fcitx::EventSourceTime> askTimer_;
+    bool pressing_ = false; // a key that is on its way to the application
+    std::optional<SessionView> behind_; // to be shown once it is there
+    std::unique_ptr<fcitx::EventSourceTime> keyTimer_;
 };
 
 struct AsterState : public fcitx::InputContextProperty {

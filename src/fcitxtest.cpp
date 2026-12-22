@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 
 using namespace fcitx;
@@ -53,6 +54,68 @@ void altKey(AddonInstance *frontend, ICUUID uuid, const char *name) {
     frontend->call<ITestFrontend::sendKeyEvent>(uuid, Key("Alt+Alt_L"), true);
 }
 
+// What is told for a moment (until Fcitx 5.1.22 in the place of auxUp).
+template <typename Panel>
+std::string noticeOf(const Panel &panel) {
+    if constexpr (requires { panel.overlayMessage(); }) {
+        return panel.overlayMessage().toString();
+    } else {
+        return panel.auxUp().toString();
+    }
+}
+
+// An application that is connected directly through Wayland, on a compositor made
+// with wlroots: this leaves out what Fcitx sent before it knew of all that the
+// application told. That is whenever the text of what is composed changes.
+class WaylandContext : public InputContext {
+public:
+    WaylandContext(InputContextManager &manager, EventDispatcher &dispatcher)
+        : InputContext(manager, "wayland-app"), dispatcher_(dispatcher) {
+        created();
+        setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::SurroundingText});
+        tell();
+    }
+    ~WaylandContext() override { destroy(); }
+    const char *frontend() const override { return "wayland_v2"; }
+    void type(const std::string &names) { // separated by spaces
+        std::istringstream in(names);
+        for (std::string name; in >> name;) {
+            KeyEvent event(this, Key(name), false);
+            FCITX_ASSERT(keyEvent(event)) << "key not handled: " << name;
+        }
+    }
+    std::string text, composed;
+    int lost = 0;
+
+private:
+    void tell() {
+        ++told_;
+        dispatcher_.scheduleWithContext(watch(), [this] {
+            known_ = told_;
+            surroundingText().setText(text, utf8::length(text), utf8::length(text));
+            updateSurroundingText();
+        });
+    }
+    void commitStringImpl(const std::string &committed) override {
+        if (known_ != told_) {
+            ++lost;
+            return;
+        }
+        text += committed;
+        tell();
+    }
+    void deleteSurroundingTextImpl(int, unsigned int) override {}
+    void forwardKeyImpl(const ForwardKeyEvent &) override {}
+    void updatePreeditImpl() override {
+        if (const auto now = inputPanel().clientPreedit().toString(); now != composed) {
+            composed = now;
+            tell();
+        }
+    }
+    EventDispatcher &dispatcher_;
+    int told_ = 0, known_ = 0;
+};
+
 struct TestRunner {
     Instance *instance;
     EventDispatcher *dispatcher;
@@ -63,6 +126,7 @@ struct TestRunner {
     std::unique_ptr<HandlerTableEntry<EventHandler>> application;
     unsigned int hidden = 0; // characters selected right of the caret: it does not tell
     int arrows = 0, controls = 0, alts = 0; // that it got
+    std::string given;                      // the names of all
     // A step returns false to be run again later (used to wait for something).
     std::vector<std::function<bool()>> steps;
     size_t next = 0;
@@ -159,9 +223,21 @@ void setup(TestRunner &t) {
         EventType::InputContextForwardKey, EventWatcherPhase::Default, [&t](Event &event) {
             const auto &key = static_cast<ForwardKeyEvent &>(event);
             if (!key.isRelease()) {
+                t.given += key.rawKey().toString() + " ";
                 t.pressed(key.rawKey());
             }
         });
+    // Waits until a key that Aster pressed is with the application (FcitxHost::press):
+    // what is typed after it does until then.
+    auto arrive = [](uint64_t after = 40000) -> std::function<bool()> {
+        return [after, until = std::make_shared<uint64_t>(0)] {
+            const uint64_t time = now(CLOCK_MONOTONIC);
+            if (*until == 0) {
+                *until = time + after;
+            }
+            return time >= *until;
+        };
+    };
     // Waits until the application has the text.
     auto has = [ic = t.ic](const char *text) -> std::function<bool()> {
         return [ic, text, tries = std::make_shared<int>(0)] {
@@ -221,6 +297,7 @@ void setup(TestRunner &t) {
     t.steps.push_back(step([=, ic = t.ic] {
         const auto list = ic->inputPanel().candidateList();
         FCITX_ASSERT(list && list->size() >= 2);
+        FCITX_ASSERT(list->label(1).toString() == "2. ") << list->label(1).toString();
         expect(list->candidate(1).text().toString().c_str());
         key(f, u, "2");
     }));
@@ -255,6 +332,8 @@ void setup(TestRunner &t) {
         const std::string first =
             ic->inputPanel().candidateList()->candidate(0).text().toString();
         FCITX_ASSERT(first.rfind("ありがと", 0) == 0) << "prediction: " << first;
+        // (Digits type text here: no numbers.)
+        FCITX_ASSERT(ic->inputPanel().candidateList()->label(0).empty());
         expect(first.c_str());
         key(f, u, "Tab");
         key(f, u, "Return");
@@ -626,7 +705,7 @@ void setup(TestRunner &t) {
             return false;
         }
         FCITX_ASSERT(ic->surroundingText().text() == "前。これは重要な話。後");
-        FCITX_ASSERT(ic->inputPanel().clientPreedit().toString().empty());
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
         // What is typed next is typed as ever.
         ic->surroundingText().invalidate();
         expect("あい");
@@ -637,7 +716,7 @@ void setup(TestRunner &t) {
     // 25a''. LibreOffice tells what is composed as a part of its text. That is
     //        no context of its own conversion (for which it stays がっこう).
     auto tell = [ic = t.ic] {
-        const std::string composed = ic->inputPanel().clientPreedit().toString();
+        const std::string composed = ic->inputPanel().preedit().toString();
         const auto caret = static_cast<unsigned int>(utf8::length(composed));
         ic->surroundingText().setText(composed, caret, caret);
         ic->updateSurroundingText();
@@ -669,7 +748,7 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(ic->surroundingText().text().empty()) << ic->surroundingText().text();
         key(f, u, "Escape");
         key(f, u, "Escape");
-        FCITX_ASSERT(ic->inputPanel().clientPreedit().toString().empty());
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
         ic->surroundingText().invalidate();
         ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Preedit));
         return true;
@@ -756,7 +835,8 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
     }));
     // 27. Escape with nothing composed turns the input method off there, and
-    //     still goes to the application; also when it was typed ahead.
+    //     still goes to the application; also when it was typed ahead, and with
+    //     it what was typed after it.
     t.steps.push_back(step([=, ic = t.ic] {
         RawConfig config;
         config.setValueByPath("EscapeOffApps", "vimapp");
@@ -777,7 +857,7 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(
             !f->call<ITestFrontend::sendKeyEvent>(vim->uuid(), Key("Control+bracketleft"), false));
     }));
-    t.steps.push_back(step([=] {
+    t.steps.push_back(step([=, &t] {
         auto *vim = instance->lastFocusedInputContext();
         FCITX_ASSERT(instance->inputMethod(vim) == "testim") << instance->inputMethod(vim);
         instance->activate();
@@ -786,13 +866,16 @@ void setup(TestRunner &t) {
         key(f, vim->uuid(), "space");
         key(f, vim->uuid(), "Return");
         key(f, vim->uuid(), "Escape");
+        typeString(f, vim->uuid(), "dw");
+        t.given.clear();
     }));
-    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+    t.steps.push_back([=, &t, tries = std::make_shared<int>(0)] {
         auto *vim = instance->lastFocusedInputContext();
         if (instance->inputMethod(vim) != "testim") {
             FCITX_ASSERT(++*tries < 4000) << "still on after Escape";
             return false;
         }
+        FCITX_ASSERT(t.given == "Escape d w ") << t.given;
         return true;
     });
     // (Where it is not listed, Escape did nothing.)
@@ -875,7 +958,8 @@ void setup(TestRunner &t) {
         config.setValueByPath("HalfWidthSymbols", "False");
         aster->setConfig(config);
     }));
-    // Brackets are closed, and digits are written alike.
+    // Brackets are closed, and digits are written alike. The caret gets between them
+    // with an arrow key: what is typed right after them waits for that.
     t.steps.push_back(step([=, ic = t.ic] {
         RawConfig config;
         config.setValueByPath("AutoCloseBrackets", "True");
@@ -883,9 +967,15 @@ void setup(TestRunner &t) {
         aster->setConfig(config);
         expect("「」");
         key(f, u, "bracketleft");
-        expect("１２");
         typeString(f, u, "12");
+        ic->reset(); // (GTK 3, as the caret moves)
         key(f, u, "Return");
+        FCITX_ASSERT(ic->inputPanel().preedit().empty());
+        expect("１２");
+    }));
+    t.steps.push_back(arrive());
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
         config.setValueByPath("AlnumWidth", "keep");
         aster->setConfig(config);
         // A formula takes its bracket back from an application that tells.
@@ -894,12 +984,12 @@ void setup(TestRunner &t) {
         ic->surroundingText().setText("前後", 1, 1);
         ic->updateSurroundingText();
         expect("()");
-        typeString(f, u, "(");
-        typeString(f, u, "1+2)*2=");
-        FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
+        typeString(f, u, "(1+2)*2=");
         key(f, u, "space");
     }));
+    t.steps.push_back(arrive());
     t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
         expect("6");
         key(f, u, "space");
         key(f, u, "Return");
@@ -909,10 +999,34 @@ void setup(TestRunner &t) {
         typeString(f, u, "(1+2)*3=");
         key(f, u, "space");
     }));
-    t.steps.push_back(step([=] {
+    t.steps.push_back(arrive());
+    t.steps.push_back(step([=, ic = t.ic] {
         expect("9");
         key(f, u, "space");
         key(f, u, "Return");
+        // A part of what is converted goes over the bracket. The rest is composed
+        // once the caret is there.
+        ic->surroundingText().setText("「」", 1, 1);
+        ic->updateSurroundingText();
+        typeString(f, u, "a]i");
+        key(f, u, "space");
+    }));
+    t.steps.push_back(step([=] { key(f, u, "Shift+Left"); }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        const std::string chosen = ic->inputPanel().candidateList()->candidate(0).text().toString();
+        FCITX_ASSERT(chosen.size() > 3 && chosen.ends_with("」")) << chosen;
+        const std::string composed = ic->inputPanel().preedit().toString();
+        expect(chosen.substr(0, chosen.size() - 3).c_str());
+        key(f, u, "Return");
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == composed);
+    }));
+    t.steps.push_back(arrive());
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().size() == 3)
+            << ic->inputPanel().preedit().toString();
+        key(f, u, "Escape");
+        key(f, u, "Escape");
+        ic->surroundingText().invalidate();
         RawConfig config;
         config.setValueByPath("AutoCloseBrackets", "False");
         aster->setConfig(config);
@@ -1008,7 +1122,7 @@ void setup(TestRunner &t) {
         if (!list || list->empty()) {
             return false;
         }
-        FCITX_ASSERT(ic->inputPanel().clientPreedit().empty());
+        FCITX_ASSERT(ic->inputPanel().preedit().empty());
         FCITX_ASSERT(list->candidate(0).text().toString() == first)
             << list->candidate(0).text().toString();
         return true;
@@ -1073,11 +1187,80 @@ void setup(TestRunner &t) {
         }
         FCITX_ASSERT(found) << "the sentence is not predicted";
         key(f, u, "Escape");
+        return true;
+    });
+    // 33. One that Return ends, typed while the last piece was still being
+    //     converted: the key is given back to the application.
+    for (int i = 0; i < 2; ++i) {
+        t.steps.push_back(step([=] {
+            expect("。");
+            typeString(f, u, ".");
+            key(f, u, "Return");
+            expect("よろしく");
+            typeString(f, u, "yorosiku");
+            key(f, u, "Return");
+            expect("日本語入力方式");
+            typeString(f, u, "nihongonyuuryokuhoushiki");
+            key(f, u, "space");
+            key(f, u, "Return");
+            key(f, u, "Return");
+        }));
+    }
+    t.steps.push_back(step([=] { typeString(f, u, "yorosi"); }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        const auto list = ic->inputPanel().candidateList();
+        bool found = false;
+        for (int i = 0; list && i < list->size(); ++i) {
+            found = found || list->candidate(i).text().toString() == "よろしく日本語入力方式";
+        }
+        if (!found && ++*tries < 400) {
+            return false;
+        }
+        FCITX_ASSERT(found) << "the line is not predicted";
+        key(f, u, "Escape");
         RawConfig config;
         config.setValueByPath("PredictPhrases", "False");
+        config.setValueByPath("Keys/PauseLearning/0", "Control+q");
         aster->setConfig(config);
         return true;
     });
+    // 34. What is told is there after the key.
+    t.steps.push_back(step([=, ic = t.ic] {
+        for (const char *told : {"学習停止中", "学習を再開しました"}) {
+            key(f, u, "Control+q");
+            FCITX_ASSERT(noticeOf(ic->inputPanel()).find(told) == 0) << noticeOf(ic->inputPanel());
+        }
+        expect("ズンダモチ");
+        typeString(f, u, "zunndamoti");
+        key(f, u, "F7");
+        key(f, u, "Return");
+        key(f, u, "Control+Shift+D");
+        FCITX_ASSERT(noticeOf(ic->inputPanel()).find("ズンダモチ") != std::string::npos)
+            << noticeOf(ic->inputPanel());
+    }));
+    // 35. Return comes before Fcitx knows what the application told of the last
+    //     letter: the commit waits for that, and the next keys wait for it.
+    auto app = std::make_shared<std::unique_ptr<WaylandContext>>();
+    t.steps.push_back(step([=, &t] {
+        *app = std::make_unique<WaylandContext>(instance->inputContextManager(), *t.dispatcher);
+        (*app)->focusIn();
+        instance->setCurrentInputMethod(app->get(), "aster", false);
+        (*app)->type("n e k o Return a");
+        FCITX_ASSERT((*app)->text.empty() && (*app)->lost == 0) << (*app)->text << (*app)->lost;
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 400 && (*app)->lost == 0)
+            << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+        return (*app)->text == "ねこ" && (*app)->composed == "あ";
+    });
+    //     A while later it does not.
+    t.steps.push_back(arrive(120000));
+    t.steps.push_back(step([=, &t] {
+        (*app)->type("Return");
+        FCITX_ASSERT((*app)->text == "ねこあ" && (*app)->lost == 0) << (*app)->text;
+        app->reset();
+        t.ic->focusIn();
+    }));
 }
 
 } // namespace
