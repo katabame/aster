@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <ctime>
 #include <optional>
@@ -174,6 +175,12 @@ public:
     virtual void deleteBeforeCaret(const std::string & /*text*/) {}
     // Whether these two work in this field, as far as is known.
     virtual bool canReplace() { return true; }
+    // Before a selected text, or what is left of the caret, is replaced: some
+    // applications do not tell that something (more) is selected, and all of
+    // that would go. Calls `then`, now or later, with whether the text is what
+    // was told. After that it is replaced, or left alone (unsettle).
+    virtual void settle(std::function<void(bool)> then) { then(true); }
+    virtual void unsettle() {}
     // Deletes `left` and `right`, which are on the two sides of the caret.
     virtual void deleteAround(const std::string & /*left*/, const std::string & /*right*/) {}
     // The text selected in the application (empty: none, or it does not
@@ -530,7 +537,10 @@ private:
     std::string restylable(const std::string &text) const;
     bool changeSelection(KeyAction action);
     void onSelectionChange(const ConversionResult &result);
-    void replaceSelection(const std::string &before, const std::string &after);
+    void whenSettled(std::function<void()> then);
+    void leaveText(const std::string &told);
+    void replaceSelection(const std::string &before, const std::string &after,
+                          const std::string &told = {});
     std::vector<KeyAction> selectionActions();
     bool openSelectionMenu();
     std::vector<Rephrasing> rephrasings(const std::string &text);
@@ -550,6 +560,8 @@ private:
 
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
+    enum class Told { Nothing, End, All };
+    Told toldOfCommit();
     bool undoCommit();
     bool addWord();
     bool addSelected(const std::string &text);
@@ -582,6 +594,7 @@ private:
     void onReading(const ConversionResult &result);
     void convertLast(const Reread &text, const ConversionResult &result);
     void convertAgain(const std::string &text, const std::u32string &kana, bool left);
+    void startAgain(const std::string &text, const std::u32string &kana);
     bool restoreReconverted();
     void clear();
     void updateUI();
@@ -712,6 +725,7 @@ private:
     };
     Rewriting rewriting_;
     uint64_t rewriteId_ = 0; // the request for it
+    uint64_t settlingId_ = 0; // waiting for the host (whenSettled)
     Reread reread_;                 // the text whose reading was asked for
     uint64_t readingId_ = 0;        // the request (or that for its segments)
     // A predicted or a selected word being added to the user's dictionary, once

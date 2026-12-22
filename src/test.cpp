@@ -136,14 +136,27 @@ struct FakeHost : aster::SessionHost {
     std::string selected;
     int deletedSelections = 0;
     bool tellsSigns = false; // ⏎ for line breaks, as RichEdit does
+    size_t tellsUpTo = 1000; // characters
     std::optional<std::string> textBeforeCaret(size_t length) override {
         if (!tells || !selected.empty()) return std::nullopt;
+        length = std::min(length, tellsUpTo);
         auto text = aster::toU32(committed);
         if (tellsSigns) std::replace(text.begin(), text.end(), U'\n', U'⏎');
         return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
     }
     bool replaces = true;
     bool canReplace() override { return replaces; }
+    bool settlesAtOnce = true;
+    std::function<void(bool)> settling;
+    int unsettled = 0;
+    void settle(std::function<void(bool)> then) override {
+        if (settlesAtOnce) {
+            then(true);
+        } else {
+            settling = std::move(then);
+        }
+    }
+    void unsettle() override { ++unsettled; }
     void deleteBeforeCaret(const std::string &text) override {
         committed.resize(committed.size() - text.size());
     }
@@ -1278,6 +1291,201 @@ void selectionTests() {
         c.host.selected = "これは．";
         c.host.isSensitive = true;
         expect("respell-sensitive", c.session.wantsKey(respell) ? "y" : "n", "n");
+    }
+}
+
+// Text in an application is replaced only once the host says that it is what
+// the application told, which may take a moment.
+void settlingTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key edit = Key::character(';');
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    const Key henkan = Key::special(S::Henkan), enter = Key::special(S::Return),
+              escape = Key::special(S::Escape);
+    const std::string refused = "選択されている文字を正しく受け取れないので、変えませんでした";
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &text,
+             const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.settlesAtOnce = false;
+            host.committed = text;
+            host.selected = selected;
+        }
+        void settle(bool safe) {
+            if (const auto then = std::exchange(host.settling, nullptr)) {
+                then(safe);
+            }
+        }
+        std::string waits() const {
+            return std::string(host.settling ? "waits" : "-") + (session.busy() ? " busy" : "");
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> readings = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(readings));
+            session.onResult(result);
+        }
+        std::string state() const {
+            return host.committed + "|" + host.selected + "|" + host.view.preeditText();
+        }
+        std::string passed() const { // to the application
+            return std::to_string(host.forwarded.size());
+        }
+    };
+    {
+        // A selection that is changed; what is typed meanwhile comes after it.
+        Case c(config, "前。", "ひらがな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2')); // カタカナ
+        expect("settle-waits", c.waits() + c.state(), "waits busy前。|ひらがな|");
+        expect("settle-wants", c.session.wantsKey(Key::character('a')) ? "y" : "n", "y");
+        typeKeys(c.session, "ame");
+        expect("settle-untouched", c.state(), "前。|ひらがな|");
+        c.settle(true);
+        expect("settle-changed", c.waits() + c.state(), "-前。ヒラガナ||あめ");
+        // Refused: it stays, and what was typed ahead goes nowhere.
+        Case d(config, "前。", "ひらがな");
+        d.session.processKey(edit);
+        d.session.processKey(Key::character('2'));
+        typeKeys(d.session, "ame");
+        d.session.processKey(enter);
+        d.settle(false);
+        expect("settle-refused", d.waits() + d.state() + d.host.notified + d.passed(),
+               "-前。|ひらがな|" + refused + "0");
+        expect("settle-refused-undo", d.session.wantsKey(undo) ? "y" : "n", "n");
+        typeKeys(d.session, "a");
+        expect("settle-refused-then", d.host.view.preeditText(), "あ");
+    }
+    for (const int how : {0, 1, 2}) {
+        // Given up before that: an answer that comes later changes nothing.
+        Case c(config, "前。", "ひらがな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2'));
+        if (how == 0) {
+            c.session.processKey(escape);
+            expect("settle-escape-tells", std::to_string(c.host.unsettled), "1");
+        } else if (how == 1) {
+            c.session.reset();
+        } else {
+            c.session.abandon();
+        }
+        expect("settle-given-up " + std::to_string(how), c.session.busy() ? "y" : "n", "n");
+        c.settle(how != 1);
+        expect("settle-too-late " + std::to_string(how), c.state() + c.host.notified,
+               "前。|ひらがな|");
+    }
+    {
+        // Converted again: the selection goes once its reading is known.
+        Case c(config, "前の", "記者");
+        c.session.processKey(henkan);
+        c.session.processKey(Key::special(S::Space));
+        expect("settle-reading", c.waits(), "- busy");
+        c.answer({"きしゃ"});
+        expect("settle-again-waits", c.waits() + c.state(), "waits busy前の|記者|");
+        c.settle(true);
+        expect("settle-again", c.state(), "前の||きしゃ");
+        c.answer({"記者", "汽車"});
+        expect("settle-again-ahead", c.state(), "前の||汽車");
+        Case d(config, "前の", "記者");
+        d.session.processKey(henkan);
+        d.session.processKey(enter); // (it would replace the selection)
+        d.answer({"きしゃ"});
+        d.settle(false);
+        expect("settle-again-refused", d.waits() + d.state() + d.host.notified + d.passed(),
+               "-前の|記者|" + refused + "0");
+        Case e(config, "前の", "記者");
+        e.session.processKey(henkan);
+        e.session.processKey(enter);
+        e.answer({});
+        expect("settle-no-reading", e.waits() + e.state() + e.host.notified + e.passed(),
+               "-前の|記者|読みが分かりません0");
+    }
+    {
+        // Left of the caret: that is made sure of before anything is asked.
+        Case c(config, "東京", "");
+        c.session.processKey(edit);
+        expect("settle-left-first", c.waits() + std::to_string(c.backend.submitted.size()),
+               "waits busy0");
+        c.settle(true);
+        expect("settle-left-asks", c.waits() + std::to_string(c.backend.submitted.size()),
+               "- busy1");
+        c.answer({"とうきょう"});
+        c.answer({});
+        expect("settle-left", c.waits() + c.state(), "- busy||とうきょう");
+        c.session.processKey(escape);
+        expect("settle-left-escape", c.state(), "東京||");
+        Case d(config, "東京", "");
+        d.session.processKey(edit);
+        d.settle(false);
+        expect("settle-left-refused",
+               d.waits() + d.state() + d.host.notified + std::to_string(d.backend.submitted.size()),
+               "-東京||" + refused + "0");
+        // It cannot be read, or is given up: the host is told that it stays.
+        for (const bool gives : {false, true}) {
+            Case e(config, "東京", "");
+            e.session.processKey(edit);
+            e.settle(true);
+            if (gives) {
+                e.session.processKey(escape);
+            } else {
+                e.answer({});
+            }
+            expect(std::string("settle-left-stays") + (gives ? "-escape" : ""),
+                   e.waits() + e.state() + std::to_string(e.host.unsettled), "-東京||1");
+        }
+        // Letters, for which nothing is asked.
+        Case f(config, "I am kyouha", "");
+        f.session.processKey(edit);
+        expect("settle-letters-waits", f.waits() + f.state(), "waits busyI am kyouha||");
+        f.settle(true);
+        expect("settle-letters", f.state(), "I am ||きょうは");
+    }
+    {
+        // Proofread text.
+        Key fix = Key::character('H');
+        fix.ctrl = fix.shift = true;
+        for (const bool safe : {true, false}) {
+            Case c(config, "前。", "以外と簡単だ。");
+            c.session.processKey(fix);
+            c.answer({"意外"}, {"0 2"});
+            c.session.processKey(enter);
+            expect("settle-proof-waits", c.waits() + c.host.committed + c.host.selected,
+                   "waits busy前。以外と簡単だ。");
+            c.settle(safe);
+            expect("settle-proof", c.waits() + c.state() + c.host.notified,
+                   safe ? "-前。意外と簡単だ。||" : "-前。|以外と簡単だ。|" + refused);
+        }
+    }
+    {
+        // The application tells no more than the end of a long text: it cannot
+        // be taken back, and the key deletes nothing. The next one is as ever.
+        Case c(config, "前。", "ひらがなとかな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2'));
+        c.settle(true);
+        c.host.tellsUpTo = 3;
+        expect("undo-end-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        expect("undo-end-takes", c.session.processKey(undo) ? "y" : "n", "y");
+        expect("undo-end", c.state() + c.host.notified,
+               "前。ヒラガナトカナ||ここでは戻せません。アプリの「元に戻す」（Ctrl+Z など）を使ってください");
+        expect("undo-end-again", c.session.wantsKey(undo) ? "y" : "n", "n");
+        // Something else is there: the key is the application's.
+        Case d(config, "前。", "ひらがなとかな");
+        d.session.processKey(edit);
+        d.session.processKey(Key::character('2'));
+        d.settle(true);
+        d.host.committed = "前。ヒラガナ";
+        expect("undo-other", d.session.wantsKey(undo) ? "y" : "n", "n");
+        d.host.committed.clear();
+        expect("undo-empty", d.session.wantsKey(undo) ? "y" : "n", "n");
     }
 }
 
@@ -8834,6 +9042,7 @@ int main() {
     rephraseTests();
     proofreadTests();
     selectionTests();
+    settlingTests();
     kanjiPartsTests();
     escapeTests();
     symbolTests();

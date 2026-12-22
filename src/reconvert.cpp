@@ -151,15 +151,18 @@ bool Session::reconvertSelected() {
 
 // The same with what is left of the caret.
 bool Session::reconvertLeft() {
-    LeftText left = leftOfCaret();
+    const LeftText left = leftOfCaret();
     if (left.text.empty()) {
         return false;
     }
-    if (!left.kana.empty()) {
-        convertAgain(left.text, left.kana, true);
-    } else {
-        requestReading(std::move(left.text), true);
-    }
+    // (First of all: GTK 3 tells where the caret is when the key goes up.)
+    whenSettled([this, left] {
+        if (!left.kana.empty()) {
+            convertAgain(left.text, left.kana, true);
+        } else {
+            requestReading(left.text, true);
+        }
+    });
     return true;
 }
 
@@ -199,7 +202,8 @@ void Session::onReading(const ConversionResult &result) {
     if (!same) {
         // (nothing)
     } else if (reading.empty()) {
-        host_.notify("読みが分かりません");
+        host_.unsettle();
+        leaveText("読みが分かりません");
     } else if (!text.left) {
         convertAgain(text.text, reading, false);
     } else {
@@ -237,18 +241,25 @@ void Session::convertLast(const Reread &text, const ConversionResult &result) {
 }
 
 // Converts `kana` in the place of `text`, which is selected or left of the
-// caret.
+// caret (settled already).
 void Session::convertAgain(const std::string &text, const std::u32string &kana, bool left) {
-    if (left) {
-        host_.deleteBeforeCaret(text);
-        const std::u32string chars = toU32(text);
-        if (history_.size() >= chars.size() &&
-            history_.compare(history_.size() - chars.size(), chars.size(), chars) == 0) {
-            history_.erase(history_.size() - chars.size());
-        }
-    } else {
-        host_.deleteSelection();
+    if (!left) {
+        whenSettled([this, text, kana] {
+            host_.deleteSelection();
+            startAgain(text, kana);
+        });
+        return;
     }
+    host_.deleteBeforeCaret(text);
+    const std::u32string chars = toU32(text);
+    if (history_.size() >= chars.size() &&
+        history_.compare(history_.size() - chars.size(), chars.size(), chars) == 0) {
+        history_.erase(history_.size() - chars.size());
+    }
+    startAgain(text, kana);
+}
+
+void Session::startAgain(const std::string &text, const std::u32string &kana) {
     clear();
     composer_.insertLiteral(kana);
     reconverted_ = text;

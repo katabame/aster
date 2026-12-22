@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -312,14 +313,27 @@ public:
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     bool canReplace() override { return surrounding() != nullptr; }
+    void settle(std::function<void(bool)> then) override;
+    void unsettle() override;
     void deleteAround(const std::string &left, const std::string &right) override;
     std::string selectedText() override;
     void deleteSelection() override;
     // The application (or the user in it) may have changed the text.
-    void forgetExpected() { told_.reset(); }
+    void forgetExpected() {
+        told_.reset();
+        seen_.reset();
+    }
     void told();
     // Does what waits for the application to tell what is in it.
     void goOn();
+    void noteKey(const fcitx::KeyEvent &event);
+    void hideAlt();
+    void endSettling(bool safe);
+    bool settling() const { return settle_ != Settle::No; }
+    void forgetKeys() { // another field is chosen
+        endSettling(false);
+        down_.clear();
+    }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::optional<size_t> englishRank(const std::string &word) override;
@@ -358,7 +372,15 @@ private:
     void showPreedit(const std::string &text);
     static std::u32string leftOf(const Around &around);
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
+    static bool samePlace(const Around &a, const Around &b);
     void askToTell(const std::string &text);
+    bool tellsAll(const Around &around) const;
+    void settleIn(uint64_t microseconds);
+    void pressArrow();
+    static Around moved(Around place);
+    static std::string selectedIn(const Around &around);
+    void askAgain();
+    void press(const fcitx::Key &key);
 
     AsterEngine *engine_;
     fcitx::InputContext *ic_;
@@ -376,6 +398,25 @@ private:
     std::string probe_;    // the character put there to make it tell
     int extra_ = 0;        // and to delete, where that is not done anyway
     std::unique_ptr<fcitx::EventSourceTime> waitTimer_;
+    // settle(): waiting for the modifier keys to go up, then for the application
+    // to tell where the caret is after an arrow key.
+    enum class Settle { No, Keys, Arrow, Told };
+    Settle settle_ = Settle::No;
+    std::function<void(bool)> then_;
+    Around before_; // what was told before that key
+    Around place_;  // where the caret, or the selection, was
+    // What was told last, if there is something else for the Session, and where
+    // the caret is in that.
+    struct Seen {
+        Around told, right;
+        unsigned int caret = 0;
+    };
+    std::optional<Seen> seen_;
+    fcitx::SurroundingText shown_; // that, to be read
+    std::set<int> down_;           // the modifier keys that are held
+    std::unique_ptr<fcitx::EventSourceTime> settleTimer_;
+    bool deleted_ = false; // text, and nothing was committed since (askAgain)
+    std::unique_ptr<fcitx::EventSourceTime> askTimer_;
 };
 
 struct AsterState : public fcitx::InputContextProperty {

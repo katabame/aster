@@ -162,11 +162,13 @@ bool Session::finishProofreading() {
     if (proof.words.empty()) {
         host_.notify("誤変換らしい所は見つかりませんでした");
     } else if (text != proof.text && same) {
-        undo_.reset();
-        pieces_.clear();
-        host_.deleteSelection();
-        host_.commit(toU8(text));
-        history_ += text;
+        whenSettled([this, text] {
+            undo_.reset();
+            pieces_.clear();
+            host_.deleteSelection();
+            host_.commit(toU8(text));
+            history_ += text;
+        });
     }
     return true;
 }

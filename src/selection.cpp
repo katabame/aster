@@ -111,7 +111,7 @@ void Session::onSelectionChange(const ConversionResult &result) {
             result.candidates.front().empty()) {
             selectionChange_.reset();
             if (same) {
-                host_.notify("読みが分かりません");
+                leaveText("読みが分かりません");
             }
             replayQueuedKeys();
             return;
@@ -257,15 +257,16 @@ void Session::restyle(const std::string &text, const ConversionResult &result) {
         if (changed == "0") {
             told = "書き換えられる文末がありません（" + style + " にそろえるところでした）";
         } else {
-            replaceSelection(text, result.candidates[0]);
-            told = changed + " 文を " + style + " に書き換えました（Ctrl+BackSpace で戻せます）";
+            std::string done =
+                changed + " 文を " + style + " に書き換えました（Ctrl+BackSpace で戻せます）";
             if (left != "0") {
-                told += "。" + left + " 文は書き換えられませんでした";
+                done += "。" + left + " 文は書き換えられませんでした";
             }
+            replaceSelection(text, result.candidates[0], done);
         }
     }
     if (!told.empty()) {
-        host_.notify(told);
+        leaveText(told);
     }
 }
 
@@ -275,12 +276,12 @@ void Session::respell(const std::string &text, std::u32string_view words, size_t
     const Respelled respelled = respellMarks(words, config_);
     changed += respelled.changed;
     if (changed == 0) {
-        host_.notify("設定と違う表記はありません");
+        leaveText("設定と違う表記はありません");
         return;
     }
-    replaceSelection(text, toU8(respelled.text));
-    host_.notify(std::to_string(changed) +
-                 " か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
+    replaceSelection(text, toU8(respelled.text),
+                     std::to_string(changed) +
+                         " か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
 }
 
 // What may be done with the selected text (none: nothing is selected, or nothing
@@ -493,19 +494,51 @@ void Session::viewMenu(SessionView &view) const {
     view.aux = "選択した文字列を: " + cut(text);
 }
 
-// Puts `after` in the place of the selected text, `before`; Ctrl+BackSpace
-// puts that back.
-void Session::replaceSelection(const std::string &before, const std::string &after) {
-    clear();
-    pieces_.clear();
-    host_.deleteSelection();
-    host_.commit(after);
-    history_ += toU32(after);
-    Undo undo;
-    undo.text = undo.shown = after;
-    undo.replaced = before;
-    undo_ = std::move(undo);
-    updateUI();
+// Runs `then`, which replaces text in the application, once that is safe. Keys
+// typed meanwhile wait.
+void Session::whenSettled(std::function<void()> then) {
+    const uint64_t id = newRequestId();
+    settlingId_ = pendingId_ = id;
+    host_.settle([this, id, then = std::move(then)](bool safe) {
+        if (settlingId_ != id) {
+            return; // given up meanwhile
+        }
+        settlingId_ = pendingId_ = 0;
+        if (safe) {
+            then();
+        } else {
+            leaveText("選択されている文字を正しく受け取れないので、変えませんでした");
+        }
+        replayQueuedKeys();
+    });
+}
+
+// Tells why a text in the application stays as it is. Keys typed ahead are not
+// for that: they would take its place.
+void Session::leaveText(const std::string &told) {
+    queuedKeys_.clear();
+    host_.notify(told);
+}
+
+// Puts `after` in the place of the selected text, `before`, and tells the user
+// `told`; Ctrl+BackSpace puts that back.
+void Session::replaceSelection(const std::string &before, const std::string &after,
+                               const std::string &told) {
+    whenSettled([this, before, after, told] {
+        clear();
+        pieces_.clear();
+        host_.deleteSelection();
+        host_.commit(after);
+        history_ += toU32(after);
+        Undo undo;
+        undo.text = undo.shown = after;
+        undo.replaced = before;
+        undo_ = std::move(undo);
+        updateUI();
+        if (!told.empty()) {
+            host_.notify(told);
+        }
+    });
 }
 
 } // namespace aster

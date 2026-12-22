@@ -129,7 +129,7 @@ bool Session::wantsKey(const Key &key) const {
     auto &self = const_cast<Session &>(*this);
     const auto action = idleAction(key);
     if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
-        (action == KeyAction::UndoCommit && self.canUndo()) ||
+        (action == KeyAction::UndoCommit && self.toldOfCommit() != Told::Nothing) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
         (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
@@ -387,6 +387,7 @@ bool Session::feedKey(const Key &key) {
             updateUI();
         } else if (key.sym == Key::Sym::Escape) {
             cancelPending();
+            host_.unsettle();
             queuedKeys_.clear();
             restoreReconverted();
             updateUI();
@@ -477,6 +478,13 @@ bool Session::dispatchKey(const Key &key) {
     }
     const bool left = state == KeyState::Idle && reconvertsLeft(key, action);
     if ((action == KeyAction::UndoCommit && undoCommit()) || (left && reconvertCommit())) {
+        added_.reset();
+        return true;
+    }
+    if (action == KeyAction::UndoCommit && toldOfCommit() == Told::End) {
+        // (The application would delete the last word of it.)
+        host_.notify("ここでは戻せません。アプリの「元に戻す」（Ctrl+Z など）を使ってください");
+        undo_.reset();
         added_.reset();
         return true;
     }
@@ -683,6 +691,7 @@ void Session::cancelPending() {
     selectionChange_.reset();
     rewriteId_ = 0;
     rewriting_ = {};
+    settlingId_ = 0;
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -3028,11 +3037,15 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
 }
 
 // Whether what was committed last is still left of the caret.
-bool Session::canUndo() {
+bool Session::canUndo() { return toldOfCommit() == Told::All; }
+
+// How much of what was committed last is told left of the caret. Only all of it
+// can be taken back; some applications tell no more than its end (GTK 4 a line,
+// Chrome some 600 characters).
+Session::Told Session::toldOfCommit() {
     if (!undo_) {
-        return false;
+        return Told::Nothing;
     }
-    const auto before = host_.textBeforeCaret(toU32(undo_->shown).size());
     // (RichEdit still tells the sign shown while composing where the commit
     // put a line break.)
     auto plain = [](const std::string &text) {
@@ -3040,7 +3053,15 @@ bool Session::canUndo() {
         std::replace(out.begin(), out.end(), U'⏎', U'\n');
         return out;
     };
-    return before && plain(*before) == plain(undo_->shown);
+    const std::u32string shown = plain(undo_->shown);
+    const auto before = host_.textBeforeCaret(shown.size());
+    if (!before) {
+        return Told::Nothing;
+    }
+    const std::u32string left = plain(*before);
+    return left == shown                               ? Told::All
+           : !left.empty() && shown.ends_with(left) ? Told::End
+                                                       : Told::Nothing;
 }
 
 // Puts the selected candidate, or else what was just committed as a whole

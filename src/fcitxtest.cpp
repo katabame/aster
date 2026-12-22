@@ -45,18 +45,55 @@ void key(AddonInstance *frontend, ICUUID uuid, const char *name) {
         << "key not handled: " << name;
 }
 
+// The same as from a keyboard: with the key for Alt, which goes up last.
+void altKey(AddonInstance *frontend, ICUUID uuid, const char *name) {
+    frontend->call<ITestFrontend::sendKeyEvent>(uuid, Key("Alt_L"), false);
+    key(frontend, uuid, (std::string("Alt+") + name).c_str());
+    frontend->call<ITestFrontend::sendKeyEvent>(uuid, Key("Alt+Alt_L"), true);
+}
+
 struct TestRunner {
     Instance *instance;
     EventDispatcher *dispatcher;
     AddonInstance *frontend = nullptr;
     ICUUID uuid{};
     InputContext *ic = nullptr;
+    // The application, for the keys that are passed on to it.
+    std::unique_ptr<HandlerTableEntry<EventHandler>> application;
+    unsigned int hidden = 0; // characters selected right of the caret: it does not tell
+    int arrows = 0, controls = 0, alts = 0; // that it got
     // A step returns false to be run again later (used to wait for something).
     std::vector<std::function<bool()>> steps;
     size_t next = 0;
     std::unique_ptr<EventSourceTime> timer;
 
     bool busy() const { return ic->inputPanel().auxUp().toString() == "変換中…"; }
+
+    // An arrow key moves its caret, or leaves what is selected; it tells a
+    // little later.
+    void pressed(const Key &key) {
+        controls += key.sym() == FcitxKey_Control_L;
+        alts += key.sym() == FcitxKey_Alt_L;
+        const bool left = key.sym() == FcitxKey_Left;
+        if (!left && key.sym() != FcitxKey_Right) {
+            return;
+        }
+        ++arrows;
+        dispatcher->schedule([this, left] {
+            auto &text = ic->surroundingText();
+            unsigned int caret = left ? std::min(text.cursor(), text.anchor())
+                                      : std::max(text.cursor(), text.anchor());
+            if (hidden != 0) {
+                caret += left ? 0 : hidden;
+                hidden = 0;
+            } else if (text.cursor() == text.anchor()) {
+                caret += left ? -1 : 1;
+            }
+            const std::string all = text.text();
+            text.setText(all, caret, caret);
+            ic->updateSurroundingText();
+        });
+    }
 
     // Runs the next step once the engine is idle (no background conversion).
     void poll() {
@@ -115,6 +152,21 @@ void setup(TestRunner &t) {
     auto u = t.uuid;
     auto expect = [f](const char *text) {
         f->call<ITestFrontend::pushCommitExpectation>(text);
+    };
+
+    t.application = instance->watchEvent(
+        EventType::InputContextForwardKey, EventWatcherPhase::Default, [&t](Event &event) {
+            const auto &key = static_cast<ForwardKeyEvent &>(event);
+            if (!key.isRelease()) {
+                t.pressed(key.rawKey());
+            }
+        });
+    // Waits until the application has the text.
+    auto has = [ic = t.ic](const char *text) -> std::function<bool()> {
+        return [ic, text, tries = std::make_shared<int>(0)] {
+            FCITX_ASSERT(++*tries < 4000) << ic->surroundingText().text() << " is not " << text;
+            return ic->surroundingText().text() == text;
+        };
     };
 
     // 1. Plain hiragana commit with Return.
@@ -510,9 +562,11 @@ void setup(TestRunner &t) {
     //      caret. A key that turns the input method on (which Fcitx leaves to it
     //      while it is on) does not.
     for (const char *with : {"Alt+semicolon", "Henkan_Mode"}) {
-        t.steps.push_back(step([=, ic = t.ic] {
+        const bool alt = with[0] == 'A';
+        t.steps.push_back(step([=, &t, ic = t.ic] {
             ic->surroundingText().setText("前。嘔吐。後", 4, 4);
             ic->updateSurroundingText();
+            t.controls = 0;
             FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Super+semicolon"), false));
             RawConfig keys;
             keys.setValueByPath("Hotkey/ActivateKeys/0", with);
@@ -522,7 +576,14 @@ void setup(TestRunner &t) {
             RawConfig none;
             none.setValueByPath("Hotkey/ActivateKeys/0", "Hangul_Hanja");
             instance->globalConfig().load(none, true);
-            FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, Key(with), false));
+            FCITX_ASSERT(t.controls == 0);
+            if (alt) {
+                altKey(f, u, "semicolon");
+            } else {
+                key(f, u, with);
+            }
+            // (The application is not to open its menu for Alt alone.)
+            FCITX_ASSERT(t.controls == (alt ? 1 : 0)) << t.controls;
         }));
         t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
             if (ic->inputPanel().auxUp().toString().find("おうと") == std::string::npos) {
@@ -538,11 +599,45 @@ void setup(TestRunner &t) {
             return true;
         });
     }
+    // 25a. Alt pressed while a conversion runs is not passed on when it is done.
+    t.steps.push_back(step([=, &t] {
+        t.alts = 0;
+        expect("電車");
+        typeString(f, u, "densha");
+        key(f, u, "space");
+        key(f, u, "Return");
+        f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt_L"), false);
+        f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+Alt_L"), true);
+    }));
+    t.steps.push_back(step([&t] { FCITX_ASSERT(t.alts == 0) << t.alts; }));
+    // 25a'. The application tells of a caret, but 重要な is selected there: it
+    //       stays. (Left takes the selection away, and moves no caret.)
+    t.steps.push_back(step([=, &t, ic = t.ic] {
+        ic->surroundingText().setText("前。これは重要な話。後", 5, 5);
+        ic->updateSurroundingText();
+        t.hidden = 3;
+        t.arrows = 0;
+        altKey(f, u, "semicolon");
+    }));
+    t.steps.push_back([=, &t, ic = t.ic, tries = std::make_shared<int>(0)] {
+        if (t.arrows < 2) { // (and back, in case that it did not tell)
+            FCITX_ASSERT(++*tries < 4000) << "no arrow key: " << t.arrows;
+            return false;
+        }
+        FCITX_ASSERT(ic->surroundingText().text() == "前。これは重要な話。後");
+        FCITX_ASSERT(ic->inputPanel().clientPreedit().toString().empty());
+        // What is typed next is typed as ever.
+        ic->surroundingText().invalidate();
+        expect("あい");
+        typeString(f, u, "ai");
+        key(f, u, "Return");
+        return true;
+    });
     // 25b. Alt+; with a word selected: other words for it, the last in the list.
     t.steps.push_back(step([=, ic = t.ic] {
         ic->surroundingText().setText("前。重要な点。後", 5, 2);
         ic->updateSurroundingText();
-        key(f, u, "Alt+semicolon");
+        altKey(f, u, "semicolon");
         const auto list = ic->inputPanel().candidateList();
         FCITX_ASSERT(list && list->size() > 1 &&
                      list->candidate(list->size() - 1).text().toString().find("言い換え") == 0);
@@ -552,7 +647,14 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 2);
         expect("大切な");
         key(f, u, "1");
-        FCITX_ASSERT(ic->surroundingText().text() == "前。大切な点。後")
+        FCITX_ASSERT(ic->surroundingText().text() == "前。重要な点。後"); // (not yet)
+    }));
+    t.steps.push_back(has("前。大切な点。後"));
+    // ... Control+BackSpace puts it back.
+    t.steps.push_back(step([=, ic = t.ic] {
+        expect("重要な");
+        key(f, u, "Control+BackSpace");
+        FCITX_ASSERT(ic->surroundingText().text() == "前。重要な点。後")
             << ic->surroundingText().text();
         ic->surroundingText().invalidate();
     }));
