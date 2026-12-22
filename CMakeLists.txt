@@ -153,6 +153,7 @@ add_library(aster-input STATIC
   src/apps.cpp
   src/typo.cpp
   src/mixed.cpp
+  src/respell.cpp
   src/thumbshift.cpp
   src/notation.cpp
   src/segments.cpp

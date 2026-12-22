@@ -117,6 +117,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          "誤変換の指摘のとおりに直す", false, false, true),
     info(A::Restyle, "Restyle", "",
          "選択した文章の文体を変える（です・ます / だ・である）", false, false, true),
+    info(A::Respell, "Respell", "",
+         "選択した文章の表記を設定のとおりにそろえる", false, false, true),
     // (Alt+;: hardly any application uses it. Of those that tell what is in
     // them, only Excel does: Session::idleAction leaves it that.)
     info(A::EditSelection, "EditSelection", "Alt+semicolon",

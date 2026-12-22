@@ -35,6 +35,7 @@
 #include "apps.h"
 #include "computed.h"
 #include "reading.h"
+#include "respell.h"
 #include "restyle.h"
 #include "localbackend.h"
 #include "userdictionary.h"
@@ -1201,6 +1202,76 @@ void selectionTests() {
         expect("restyle-own-key", c.session.wantsKey(restyle) ? "y" : "n", "y");
         c.host.isSensitive = true;
         expect("restyle-sensitive", c.session.wantsKey(restyle) ? "y" : "n", "n");
+    }
+    // As the settings have it: the marks at once.
+    {
+        Case c(config, "これは，１つ目．\nこれは，２つ目．\n");
+        c.session.processKey(edit);
+        // (windows/tiptest.cpp chooses the second.)
+        expect("respell-list", c.menu(),
+               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに）");
+        const auto &last = c.host.view.candidates.back();
+        expect("respell-listed", last.text + " " + last.comment,
+               "表記をそろえる（設定のとおりに） 4 か所");
+        c.session.processKey(edit);
+        c.choose("表記", edit);
+        expect("respell-done", c.state(), "前。これは、１つ目。\nこれは、２つ目。\n|");
+        expect("respell-told", c.host.notified,
+               "4 か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
+        c.session.processKey(undo);
+        expect("respell-undone", c.state(), "前。これは，１つ目．\nこれは，２つ目．\n|");
+        Case d(config, "これは、１つ目。");
+        expect("respell-not-listed", d.choose("表記", edit) ? "y" : "n", "n");
+        for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
+            Case e(config, aster::toU8(std::u32string(length, U'，')));
+            expect("respell-length " + std::to_string(length), e.session.wantsKey(edit) ? "y" : "n",
+                   length > aster::kMaxSelection ? "n" : "y");
+        }
+    }
+    // The words: by the backend, before the marks.
+    for (const char *how : {"words", "none", "old", "no data", "moved"}) {
+        const std::string what = how;
+        aster::SessionConfig own = config;
+        own.notation = true;
+        Case c(own, what == "none" ? "来て。" : "来て下さい，今．");
+        expect("respell-wants " + what, c.choose("表記", edit) ? "y" : "n", "y");
+        expect("respell-asked " + what,
+               std::string(c.backend.submitted.back().kind == RequestKind::Respell ? "y " : "n ") +
+                   c.asked(), what == "none" ? "y other 来て。" : "y other 来て下さい，今．");
+        auto result = resultFor(c.backend.submitted.back(),
+                                {what == "none" ? "来て。" : what == "old" ? "来て下さい、今。" : "来てください，今．"},
+                                {what == "none" ? "0" : "1"});
+        result.kind = what == "old" ? RequestKind::Conversion : RequestKind::Respell;
+        if (what == "no data") {
+            result.modelAvailable = false;
+            result.candidates.clear();
+            result.learned.clear();
+        }
+        if (what == "moved") {
+            c.host.selected = "別";
+        }
+        c.session.onResult(result);
+        expect("respell-words " + what,
+               c.state() + " " + aster::toU8(aster::toU32(c.host.notified).substr(0, 4)),
+               what == "words"   ? "前。来てください、今。| 3 か所"
+               : what == "none"  ? "前。|来て。 設定と違"
+               : what == "moved" ? "前。|別 "
+                                 : "前。来て下さい、今。| 2 か所");
+    }
+    {
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Respell, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key respell = Key::character('T');
+        respell.ctrl = respell.shift = true;
+        Case c(own, "これは．");
+        expect("respell-own-key", c.session.wantsKey(respell) ? "y" : "n", "y");
+        c.session.processKey(respell);
+        expect("respell-own-key-done", c.state(), "前。これは。|");
+        c.host.selected = "これは。";
+        expect("respell-own-key-nothing", c.session.wantsKey(respell) ? "y" : "n", "n");
+        c.host.selected = "これは．";
+        c.host.isSensitive = true;
+        expect("respell-sensitive", c.session.wantsKey(respell) ? "y" : "n", "n");
     }
 }
 
@@ -3833,6 +3904,192 @@ static void backupTests() {
     backup::restore(w, file, &done);
     expect("backup-romaji-other-kept", read(dir / "w/romaji.tsv") + (done.romaji ? "y" : "n"),
            "kq\tかう\nn");
+    fs::remove_all(dir);
+}
+
+// Texts that are there already, as the settings have them.
+static void respellTests() {
+    using Width = aster::SessionConfig::AlnumWidth;
+    aster::SessionConfig plain, jis, half, full, space, symbols, brackets, wave, narrow, all;
+    aster::parsePunctuation("，．", jis);
+    half.alnumWidth = Width::Half;
+    full.alnumWidth = Width::Full;
+    space.spaceAroundAlnum = true;
+    aster::setSymbols("（）：!?", false, false, symbols);
+    aster::setSymbols("（）［］！？", false, false, brackets);
+    aster::setSymbols("", false, true, wave);
+    aster::setSymbols("", true, false, narrow);
+    aster::setSymbols("（）", false, true, all);
+    all.alnumWidth = Width::Half;
+    all.spaceAroundAlnum = true;
+    struct Item {
+        const aster::SessionConfig &config;
+        const char *text;
+        const char *want; // (and how many places)
+    };
+    for (const auto &[config, text, want] : std::vector<Item>{
+             {plain, "これは，テストです．", "これは、テストです。 2"},
+             {plain, "これは、テストです。", "これは、テストです。 0"},
+             {plain, "１つ目，\n\n２つ目．\n", "１つ目、\n\n２つ目。\n 2"},
+             // Not punctuation: in a number, of a heading, of a figure, …
+             {plain, "１，０００円と３．１４", "１，０００円と３．１４ 0"},
+             {plain, "１．はじめに", "１．はじめに 0"},
+             {plain, "　Ａ．概要", "　Ａ．概要 0"},
+             {plain, "図２．構成", "図２．構成 0"},
+             {plain, "そして．．．", "そして．．． 0"},
+             {plain, "約３０００．", "約３０００。 1"},
+             {plain, "（約３０００．）と", "（約３０００。）と 1"},
+             {plain, "ＯＳはＬｉｎｕｘ．次に", "ＯＳはＬｉｎｕｘ。次に 1"},
+             {plain, "a, b. c", "a, b. c 0"},
+             {jis, "前、後。", "前，後． 2"},
+             {jis, "前，後．", "前，後． 0"},
+             {plain, "Ａ４！（1）～", "Ａ４！（1）～ 0"},
+             {half, "Ａ４を１０枚", "A4を10枚 2"},
+             {half, "１２：３０に１，０００円", "12:30に1,000円 2"},
+             {half, "２０２６／１２／２２（火）", "2026/12/22（火） 1"},
+             {half, "３、４。", "3、4。 2"},
+             {full, "A4を10枚、100%", "Ａ４を１０枚、１００% 3"},
+             {full, "12:30にC++とa@b.jpとfoo_barへ", "12:30にC++とa@b.jpとfoo_barへ 0"},
+             {full, "Hello World", "Hello World 0"},
+             {full, "New Yorkの (IBM 701) とCPU", "New Yorkの (IBM 701) とＣＰＵ 1"},
+             {full, "第 3 回と 10 個", "第 ３ 回と １０ 個 2"},
+             {full, "(Linux)の", "(Ｌｉｎｕｘ)の 1"},
+             {space, "第3回Linux入門", "第 3 回 Linux 入門 4"},
+             {space, "第 3 回、Linux。", "第 3 回、Linux。 0"},
+             {space, "https://example.com/を見る", "https://example.com/を見る 0"},
+             {symbols, "例(れい):これ！", "例（れい）：これ! 3"},
+             {symbols, "Linux(リナックス)と関数(f)", "Linux（リナックス）と関数（f） 4"},
+             {symbols, "(f)です", "（f）です 2"},
+             {symbols, "例、(a (1))", "例、（a （1）） 3"},
+             {symbols, "f(x)とif (a) { b(c); }", "f(x)とif (a) { b(c); } 0"},
+             {symbols, "時刻:12:30から", "時刻：12:30から 1"},
+             {symbols, "すごい！？", "すごい!? 1"},
+             {symbols, "1)はじめ", "1）はじめ 1"},
+             {symbols, "詳細(https://example.com/a_(b))を", "詳細（https://example.com/a_(b)）を 2"},
+             {symbols, "見て:https://example.com:80/", "見て：https://example.com:80/ 1"},
+             {symbols, "絵文字は:smile:です", "絵文字は:smile:です 0"},
+             {brackets, "[例](https://example.com)と[例]", "[例](https://example.com)と［例］ 2"},
+             {brackets, "すごい!? Hello! です", "すごい！？ Hello! です 1"},
+             {wave, "あ～い〜う~え", "あ〜い〜う〜え 2"},
+             {narrow, "あ～い！", "あ~い! 2"},
+             {all, "Ａ４(紙)を１～３枚．", "A4（紙）を 1〜3 枚。 6"}}) {
+        const auto out = aster::respellMarks(aster::toU32(text), config);
+        expect(std::string("respell ") + text, aster::toU8(out.text) + " " + std::to_string(out.changed), want);
+        const auto again = aster::respellMarks(out.text, config);
+        expect(std::string("respell-again ") + text,
+               aster::toU8(again.text) + " " + std::to_string(again.changed),
+               aster::toU8(out.text) + " 0");
+    }
+    // The words.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-respell";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                            "2 名詞,非自立,一般,*,*,*,*\n3 助詞,格助詞,一般,*,*,*,を\n"
+                            "4 動詞,自立,*,*,一段,基本形,*\n5 動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる\n"
+                            "6 動詞,自立,*,*,五段動詞,未然形,*\n7 形容詞,自立,*,*,形容詞・アウオ段,ガル接続,*\n"
+                            "8 副詞,助詞類接続,*,*,*,*,*\n9 名詞,接尾,一般,*,*,*,*\n";
+    std::string costs = "10\n";
+    for (int i = 0; i < 100; ++i) {
+        costs += "0\n";
+    }
+    std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+    std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+    std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+        << "いい\tいい\t1000\t7\t7\nいい\t良い\t1200\t7\t7\nいいかげん\tいい加減\t1000\t7\t1\n"
+           "いいかげん\t良い加減\t1000\t7\t1\nいいほん\t良い本\t1100\t7\t1\nおなじ\t同じ\t1000\t3\t3\n"
+           "おなじこと\t同じ事\t1000\t3\t2\nおまち\tお待ち\t1000\t1\t1\nおまちください\tお待ちください\t1000\t1\t5\n"
+           "おまちください\tお待ち下さい\t1000\t1\t5\nかげん\t加減\t1000\t1\t1\nきて\t来て\t1000\t4\t4\n"
+           "くださ\tくださ\t2800\t6\t6\nくださ\t下さ\t3500\t6\t6\nください\tください\t1000\t5\t5\n"
+           "ください\t下さい\t1200\t5\t5\nこと\tこと\t1000\t2\t2\nこと\t事\t1500\t2\t2\n"
+           "こども\t子ども\t1000\t1\t1\nこども\t子供\t1000\t1\t1\nこどもたち\t子供達\t1000\t1\t9\n"
+           "こどものほん\tこどもの本\t1000\t1\t1\nこどものほん\t子供の本\t1000\t1\t1\n"
+           "それほど\tそれほど\t1000\t8\t8\nそれほど\tそれ程\t1000\t8\t8\nそれほどたかく\tそれ程高く\t1000\t8\t7\n"
+           "たかく\t高く\t1000\t7\t7\nたち\tたち\t1000\t9\t9\nたち\t達\t1000\t9\t9\n"
+           "できごと\t出来事\t2000\t1\t1\nできる\tできる\t1000\t4\t4\nできる\t出来る\t1500\t4\t4\n"
+           "ない\tない\t1000\t7\t7\nない\t無い\t1000\t7\t7\nなさけない\t情けない\t1000\t7\t7\n"
+           "なさけない\t情け無い\t1000\t7\t7\nなんでも\t何でも\t1000\t1\t1\nなんでもない\t何でもない\t1000\t1\t7\n"
+           "の\tの\t100\t3\t3\nほん\t本\t1000\t1\t1\nまだ\tまだ\t1000\t8\t8\nまだない\tまだない\t1000\t8\t7\n"
+           "みる\t見る\t1000\t4\t4\nよ\tよ\t1000\t7\t7\nよ\t良\t1000\t7\t7\nよい\t良い\t1000\t7\t7\n"
+           "よいほん\t良い本\t1000\t7\t1\nわすれもの\t忘れもの\t1000\t1\t1\nわすれもの\t忘れ物\t1000\t1\t1\n"
+           "わたしたち\t私たち\t1000\t1\t1\nわたしたち\t私達\t1000\t1\t1\nを\tを\t100\t3\t3\n";
+    {
+        aster::Dictionary dictionary;
+        aster::Connection connection;
+        aster::Notation notation;
+        aster::UserDictionary user;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        connection.assign(costs, pos);
+        notation.load(ASTER_SOURCE_DIR "/data/notation.tsv");
+        auto respell = [&](const char *setting, const char *text, bool data = true) {
+            notation.prefer(setting);
+            const auto out = aster::respellWords(
+                aster::toU32(text), notation,
+                data ? aster::ReadingData{&dictionary, &connection, nullptr, &user}
+                     : aster::ReadingData{});
+            return aster::toU8(out.text) + " " + std::to_string(out.changed);
+        };
+        const char *text = "来て下さい，\n出来事を見る事を出来る。";
+        expect("respell-words", respell("ください, こと, できる", text),
+               "来てください，\n出来事を見ることをできる。 3");
+        expect("respell-words-kanji", respell("下さい", "来てください"), "来て下さい 1");
+        // Of another word, part of one, or the end of one.
+        expect("respell-words-other", respell("ください, よい", "評価が下され、良化した良さ。"),
+               "評価が下され、良化したよさ。 1");
+        expect("respell-words-ending", respell("無い", "本ではない。高くない。本はない。"),
+               "本ではない。高くない。本は無い。 1");
+        // In the words of the dictionary that are several, not in those that are one.
+        expect("respell-words-in", respell("ください, こと, ほど, もの, たち, 子ども",
+                                           "お待ち下さい。同じ事。それ程高く。子供達。忘れ物。"),
+               "お待ちください。同じこと。それほど高く。子どもたち。忘れ物。 4");
+        expect("respell-words-in-kanji",
+               respell("下さい, 無い", "お待ちください。まだない。情けない。何でもない。"),
+               "お待ち下さい。まだ無い。情けない。何でもない。 2");
+        expect("respell-words-names", respell("子ども", "こどもの本。子供の本。"),
+               "こどもの本。子どもの本。 1");
+        // (良い reads いい and よい.)
+        expect("respell-words-good", respell("いい", "良い本。良い。"), "いい本。いい。 2");
+        expect("respell-words-phrase", respell("良い", "いい。いい加減。"), "良い。いい加減。 1");
+        // One word, but of those that change at their end, too.
+        expect("respell-words-at-end", respell("たち", "私達"), "私たち 1");
+        // A kanji that nothing reads: the others are still found.
+        expect("respell-words-unread", respell("ください", "說を下さい。"), "說をください。 1");
+        expect("respell-words-off", respell("", text), std::string(text) + " 0");
+        expect("respell-words-no-data", respell("ください", text, false), std::string(text) + " 0");
+        user.assign("ください\t下さい\t名詞\n");
+        expect("respell-words-user", respell("ください, こと", text),
+               "来て下さい，\n出来事を見ることを出来る。 1");
+    }
+    {
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::optional<aster::ConversionResult> answer;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                answer = std::move(r);
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        aster::ZenzOptions options;
+        options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+        backend.setOptions(options);
+        backend.setNotation(ASTER_SOURCE_DIR "/data/notation.tsv", "ください");
+        aster::ConversionRequest request;
+        request.id = 1;
+        request.kind = aster::RequestKind::Respell;
+        request.kana = U"来て下さい。";
+        request.length = request.kana.size();
+        backend.submit(std::move(request));
+        std::unique_lock lock(mutex);
+        arrived.wait_for(lock, std::chrono::seconds(10), [&] { return answer.has_value(); });
+        expect("respell-backend",
+               answer && answer->candidates.size() == 1 && answer->learned.size() == 1
+                   ? answer->candidates[0] + " " + answer->learned[0]
+                   : "none",
+               "来てください。 1");
+    }
     fs::remove_all(dir);
 }
 
@@ -8597,6 +8854,7 @@ int main() {
     historyContextTests();
     backupTests();
     notationDataTests();
+    respellTests();
     segmentTests();
     historyChangesTests();
     inflectionTests();

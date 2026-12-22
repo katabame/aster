@@ -706,6 +706,26 @@ int main() {
         }
     }
 
+    // Two lines as the settings have them (the second that is offered, after
+    // the style): neither this nor taking it back adds a line break.
+    {
+        const std::wstring before = L"前\r\nこれは，１つ目．\r\nこれは，２つ目．\r\n後";
+        SetWindowTextW(edit, before.c_str());
+        SendMessageW(edit, EM_SETSEL, 2, 19); // (a line break is one character)
+        pump(50);
+        const bool took = typist.altSemicolon();
+        typist.key('2');
+        check("selection: two lines", edit, L"前\r\nこれは、１つ目。\r\nこれは、２つ目。\r\n後");
+        const bool undone = typist.control(VK_BACK);
+        check("selection: two lines undone", edit, before);
+        if (!took || !undone) {
+            std::cerr << "FAIL selection: two lines, taken " << took << ", undone " << undone
+                      << "\n";
+            tellLeftOfCaret(threadMgr, clientId, edit);
+            ++failures;
+        }
+    }
+
     // Windows gives an input method Alt+; from a keyboard too (if the keys of
     // one come to Aster here at all).
     {

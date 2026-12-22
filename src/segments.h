@@ -40,6 +40,12 @@ struct AlignedWord {
 std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_view reading,
                                     const SegmentData &data);
 
+// The words that one of the dictionary is made of: it has many of several
+// (お待ち下さい, 良い本, 子供の頃), whose first and last have the parts of
+// speech that it has at its ends (`lid`, `rid`). Empty: it is one word.
+std::vector<AlignedWord> partsOf(std::u32string_view word, std::u32string_view reading, int lid,
+                                 int rid, const SegmentData &data);
+
 // A part of a sentence that is converted on its own (文節): a word and what
 // depends on it (学校では).
 struct TextSegment {

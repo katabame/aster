@@ -8,9 +8,9 @@
 #include "utf8.h"
 
 #include <algorithm>
-#include <bitset>
 #include <charconv>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -21,6 +21,7 @@ namespace {
 // characters (kept as they are), and of a word of the user's.
 constexpr int kKanaCost = 10000;
 constexpr int kKanjiCost = 14000;
+constexpr int kUnreadCost = 100000; // (no words are passed over for it)
 constexpr int kOtherCost = 1000;
 constexpr int kUserCost = 500;
 // A word after another when the parts of speech are not known.
@@ -48,13 +49,14 @@ struct Node {
     const Node *previous = nullptr;
 };
 
-// The first bytes of a word, to pass over nearly all of the dictionary.
+// The first three bytes of a word, to pass over nearly all of the dictionary.
+constexpr size_t kHeads = 0x10000;
 size_t headOf(std::string_view s) {
     size_t h = 0;
     for (size_t i = 0; i < 3 && i < s.size(); ++i) {
         h = h * 31 + static_cast<unsigned char>(s[i]);
     }
-    return h & 0xffff;
+    return h % kHeads;
 }
 
 } // namespace
@@ -66,6 +68,9 @@ std::optional<std::u32string> findReading(std::u32string_view text, const Readin
     }
     std::u32string reading;
     for (const auto &word : *words) {
+        if (word.reading.empty()) {
+            return std::nullopt;
+        }
         reading += word.reading;
     }
     return reading;
@@ -78,24 +83,38 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
     }
     const std::string bytes = toU8(text);
     // Byte offsets of the characters, and back.
-    std::vector<size_t> charAt(bytes.size() + 1, 0);
-    std::bitset<0x10000> heads;
-    {
-        size_t at = 0;
-        for (size_t i = 0; i < n; ++i) {
-            charAt[at] = i;
-            heads.set(headOf(std::string_view(bytes).substr(at)));
-            at += toU8(std::u32string(1, text[i])).size();
-        }
-        charAt[bytes.size()] = n;
+    std::vector<size_t> byteAt, charAt(bytes.size() + 1, 0);
+    for (size_t i = 0, at = 0; i < n; ++i) {
+        byteAt.push_back(at);
+        charAt[at] = i;
+        at += toU8(std::u32string(1, text[i])).size();
     }
+    charAt[bytes.size()] = n;
+    // Where words with these first bytes may be: the first character (n: none),
+    // and the one after each.
+    std::vector<size_t> firstOf(kHeads, n), nextOf(n, n);
+    for (size_t i = n; i-- > 0;) {
+        size_t &first = firstOf[headOf(std::string_view(bytes).substr(byteAt[i]))];
+        nextOf[i] = std::exchange(first, i);
+    }
+
+    // The first place of a word, and the next one after `last` (n: none).
+    auto placeOf = [&](std::string_view word, std::optional<size_t> last = std::nullopt) {
+        const bool brief = word.size() < 3; // (AI: the text has more bytes there)
+        auto after = [&](size_t i) { return brief ? i + 1 : nextOf[i]; };
+        size_t i = last ? after(*last) : brief ? 0 : firstOf[headOf(word)];
+        while (i < n && bytes.compare(byteAt[i], word.size(), word) != 0) {
+            i = after(i);
+        }
+        return i;
+    };
 
     std::vector<std::vector<Node>> from(n); // by begin
     auto add = [&](std::string_view word, std::string_view reading, int lid, int rid, int cost) {
-        for (size_t at = bytes.find(word); at != std::string::npos; at = bytes.find(word, at + 1)) {
+        for (size_t i = placeOf(word); i < n; i = placeOf(word, i)) {
             Node node;
-            node.begin = charAt[at];
-            node.end = charAt[at + word.size()];
+            node.begin = i;
+            node.end = charAt[byteAt[i] + word.size()];
             node.reading = toU32(reading);
             node.lid = lid;
             node.rid = rid;
@@ -108,8 +127,7 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
         data.dictionary->forEach([&](std::string_view reading, std::string_view word,
                                      std::string_view rest) {
             // (Words of one or two bytes are ASCII, which reads as it is.)
-            if (word.size() < 3 || !heads.test(headOf(word)) ||
-                bytes.find(word) == std::string::npos) {
+            if (word.size() < 3 || placeOf(word) == n) {
                 return;
             }
             // 三月 is also listed as 3がつ.
@@ -158,10 +176,7 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
             if (data.readings) {
                 node.reading = data.readings->commonReading(c == U'々' && i > 0 ? text[i - 1] : c);
             }
-            if (node.reading.empty()) {
-                continue;
-            }
-            node.cost = kKanjiCost;
+            node.cost = node.reading.empty() ? kUnreadCost : kKanjiCost;
         } else {
             node.reading = katakanaToHiragana(std::u32string(1, c));
             node.cost = isKana(c) ? kKanaCost : kOtherCost;

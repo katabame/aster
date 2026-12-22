@@ -21,10 +21,15 @@ public:
     // What is part of a word, a time or an address stays (Q&A, 12:30,
     // https://…), and nothing gets wider in a `secret` text.
     void apply(std::u32string &text, bool secret = false) const;
+    // The same for a text that was not typed here: a symbol gets wider only
+    // beside a character that is `japanese`, and brackets do so in pairs.
+    void applyWritten(std::u32string &text, bool (*japanese)(char32_t)) const;
 
     bool operator==(const SymbolForms &) const = default;
 
 private:
+    void applyOnce(std::u32string &text, bool (*japanese)(char32_t)) const;
+
     std::array<char32_t, 128> forms_{};
 };
 

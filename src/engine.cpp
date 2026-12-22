@@ -879,6 +879,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Furigana, &keys.furigana},
         {KeyAction::FixCommit, &keys.fixCommit},
         {KeyAction::Restyle, &keys.restyle},
+        {KeyAction::Respell, &keys.respell},
         {KeyAction::EditSelection, &keys.editSelection},
     };
     static_assert(std::size(options) == kKeyActionCount);
@@ -962,6 +963,7 @@ void AsterEngine::applyConfig() {
         }
     }
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
+    sessionConfig_.notation = !config_.notation->empty();
     applyKeys();
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");

@@ -50,13 +50,11 @@ struct Node {
     const Node *previous = nullptr;
 };
 
-} // namespace
-
-std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_view reading,
-                                    const SegmentData &data) {
+// (`whole`: the word of the dictionary that the text is, to find those in it.)
+std::vector<AlignedWord> align(std::u32string_view text, std::u32string_view reading,
+                               const SegmentData &data, const AlignedWord *whole) {
     const size_t n = reading.size(), m = text.size();
-    if (n == 0 || m == 0 || n > kMaxLength || m > kMaxLength || !data.dictionary ||
-        !data.connection || !data.lattice || !data.lattice->available()) {
+    if (n == 0 || m == 0 || n > kMaxLength || m > kMaxLength) {
         return {};
     }
     const std::string bytes = toU8(text);
@@ -84,7 +82,7 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
         looked[i] = true;
         for (size_t length = 1; i + length <= n; ++length) {
             const bool inDictionary = length <= kMaxWordLength && isKana(hiragana[i + length - 1]);
-            const bool inUser = data.user && length <= data.user->longestReading();
+            const bool inUser = !whole && data.user && length <= data.user->longestReading();
             if (!inDictionary && !inUser) {
                 break;
             }
@@ -120,6 +118,9 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
 
     // The second time, with guesses for words no dictionary has.
     for (const bool guess : {false, true}) {
+        if (guess && whole) {
+            break;
+        }
         std::deque<Node> nodes;
         // Those that end at a place of the reading and of the text.
         std::vector<std::map<size_t, std::vector<const Node *>>> ending(n + 1);
@@ -149,12 +150,16 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
                 };
                 const std::string_view rest = std::string_view(bytes).substr(byteAt[t]);
                 for (const Word &word : wordsAt(i)) {
+                    if (whole && ((i == 0 && (word.length == n || word.lid != whole->lid)) ||
+                                  (i + word.length == n && word.rid != whole->rid))) {
+                        continue;
+                    }
                     if (rest.compare(0, word.text.size(), word.text) == 0) {
                         add(word.length, toU32(word.text).size(), word.lid, word.rid, word.cost,
                             true, word.user);
                     }
                 }
-                if (same(text[t], reading[i])) {
+                if (!whole && same(text[t], reading[i])) {
                     const bool kana = isKana(text[t]);
                     const bool letter = !kana && reading[i] < 0x80 && reading[i] > 0x20;
                     const int id = kana || letter ? noun : symbol;
@@ -197,6 +202,27 @@ std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_vie
         return out;
     }
     return {};
+}
+
+} // namespace
+
+std::vector<AlignedWord> alignWords(std::u32string_view text, std::u32string_view reading,
+                                    const SegmentData &data) {
+    if (!data.dictionary || !data.connection || !data.lattice || !data.lattice->available()) {
+        return {};
+    }
+    return align(text, reading, data, nullptr);
+}
+
+std::vector<AlignedWord> partsOf(std::u32string_view word, std::u32string_view reading, int lid,
+                                 int rid, const SegmentData &data) {
+    if (!data.dictionary || !data.connection || !data.connection->loaded()) {
+        return {};
+    }
+    AlignedWord whole;
+    whole.lid = lid;
+    whole.rid = rid;
+    return align(word, reading, data, &whole);
 }
 
 std::vector<TextSegment> findSegments(std::u32string_view text, std::u32string_view reading,

@@ -20,8 +20,9 @@ public:
     };
     struct Group {
         std::string reading; // of the stems
-        std::string pos;     // the start of Mozc's name of the part of speech
-        bool whole = false;  // the word is the stem, nothing follows
+        std::string pos;     // the start of Mozc's name of the part of speech (or several: a|b)
+        bool whole = false;  // the word is the stem, no ending follows
+        std::string ending;  // parts of speech of the words that change if they end with it (私達)
         std::vector<Form> forms;
         std::optional<size_t> preferred;
     };
@@ -43,6 +44,11 @@ public:
     // when nothing is).
     std::string apply(const std::string &text, std::u32string_view reading,
                       const SegmentData &data) const;
+    // The same for one word (`reading` in hiragana, `lid` and `rid` as in
+    // Connection) between `before` and `after`.
+    std::string applyToWord(std::string word, const std::string &reading, int lid, int rid,
+                            std::u32string_view before, std::u32string_view after,
+                            const SegmentData &data) const;
     // Puts the preferred way first among the candidates for `reading`; what
     // was first comes after it.
     void applyTo(std::vector<std::string> &candidates, std::u32string_view reading,

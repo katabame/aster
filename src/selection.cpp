@@ -1,17 +1,21 @@
 // The part of the session that changes a text selected in the application:
-// into hiragana, katakana or another width, with the readings of its kanji, or
-// in another style. What is to be done is chosen from a list (EditSelection),
-// which begins with converting it again (reconvert.cpp).
+// into hiragana, katakana or another width, with the readings of its kanji, in
+// another style, or as the settings have it. What is to be done is chosen from a
+// list (EditSelection), which begins with converting it again (reconvert.cpp).
 // Text with kanji is read first.
 
 #include "session.h"
 
 #include "furigana.h"
 #include "kana.h"
+#include "letters.h"
+#include "respell.h"
 #include "segments.h"
 #include "utf8.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <utility>
 
 namespace aster {
 
@@ -160,11 +164,7 @@ void Session::onSelectionChange(const ConversionResult &result) {
     replayQueuedKeys();
 }
 
-// The selected text, if it is Japanese text whose style may be changed.
-std::string Session::restylable() {
-    return composing() ? std::string() : restylable(host_.selectedText());
-}
-
+// The text (as selected), if it is Japanese text whose style may be changed.
 std::string Session::restylable(const std::string &text) const {
     if (composing()) {
         return {};
@@ -177,27 +177,69 @@ std::string Session::restylable(const std::string &text) const {
 }
 
 bool Session::restyleSelection() {
-    std::string text = restylable();
+    const std::string text = restylable(host_.selectedText());
     if (text.empty()) {
         return false;
     }
-    ConversionRequest request;
-    request.id = newRequestId();
-    request.kind = RequestKind::Restyle;
-    request.kana = toU32(text);
-    request.length = request.kana.size();
-    request.useHistory = false;
-    restyled_ = std::move(text);
-    restyleId_ = pendingId_ = request.id; // keys typed meanwhile wait
-    submit(std::move(request));
+    requestRewriting(RequestKind::Restyle, text);
     return true;
 }
 
-void Session::onRestyle(const ConversionResult &result) {
-    const std::string text = std::move(restyled_);
-    restyled_.clear();
-    restyleId_ = 0;
+// The text, if the settings may have it otherwise: which words they have is for
+// the backend to find.
+std::string Session::respellable(const std::string &text) const {
+    const std::u32string chars = toU32(text);
+    if (composing() || host_.sensitive() || chars.size() > kMaxSelection) {
+        return {};
+    }
+    const bool words =
+        config_.notation && std::any_of(chars.begin(), chars.end(), isJapaneseLetter);
+    return words || respellMarks(chars, config_).changed > 0 ? text : std::string();
+}
+
+bool Session::respellSelection() {
+    const std::string text = respellable(host_.selectedText());
+    if (text.empty()) {
+        return false;
+    }
+    if (config_.notation) {
+        requestRewriting(RequestKind::Respell, text);
+    } else {
+        respell(text, toU32(text), 0);
+    }
+    return true;
+}
+
+// Has the backend write the selected text in another way.
+void Session::requestRewriting(RequestKind kind, const std::string &text) {
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = kind;
+    request.kana = toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = false;
+    rewriting_ = {kind, text};
+    rewriteId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    submit(std::move(request));
+}
+
+void Session::onRewritten(const ConversionResult &result) {
+    const Rewriting asked = std::exchange(rewriting_, {});
+    rewriteId_ = 0;
     pendingId_ = 0;
+    if (asked.kind == RequestKind::Restyle) {
+        restyle(asked.text, result);
+    } else if (host_.selectedText() == asked.text) {
+        // (Without an answer the marks are still changed.)
+        const bool found = result.kind == RequestKind::Respell && !result.candidates.empty() &&
+                           !result.learned.empty();
+        respell(asked.text, toU32(found ? result.candidates[0] : asked.text),
+                found ? std::strtoul(result.learned[0].c_str(), nullptr, 10) : 0);
+    }
+    replayQueuedKeys();
+}
+
+void Session::restyle(const std::string &text, const ConversionResult &result) {
     std::string told;
     if (result.kind != RequestKind::Restyle) {
         told = "文体を変えられません（変換サーバーが古い版です）";
@@ -223,7 +265,20 @@ void Session::onRestyle(const ConversionResult &result) {
     if (!told.empty()) {
         host_.notify(told);
     }
-    replayQueuedKeys();
+}
+
+// Writes the selected text as the settings have it. In `words`, `changed` of its
+// words already are.
+void Session::respell(const std::string &text, std::u32string_view words, size_t changed) {
+    const Respelled respelled = respellMarks(words, config_);
+    changed += respelled.changed;
+    if (changed == 0) {
+        host_.notify("設定と違う表記はありません");
+        return;
+    }
+    replaceSelection(text, toU8(respelled.text));
+    host_.notify(std::to_string(changed) +
+                 " か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
 }
 
 // What may be done with the selected text (none: nothing is selected, or nothing
@@ -246,6 +301,9 @@ std::vector<KeyAction> Session::selectionActions() {
     }
     if (!restylable(text).empty()) {
         actions.push_back(A::Restyle);
+    }
+    if (!respellable(text).empty()) {
+        actions.push_back(A::Respell);
     }
     return actions;
 }
@@ -316,6 +374,8 @@ void Session::chooseFromMenu(size_t index) {
         reconvertSelected();
     } else if (action == KeyAction::Restyle) {
         restyleSelection();
+    } else if (action == KeyAction::Respell) {
+        respellSelection();
     } else {
         changeSelection(action);
     }
@@ -340,11 +400,14 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::FullAlpha: name = "全角英数"; break;
         case KeyAction::HalfAlpha: name = "半角英数"; break;
         case KeyAction::Furigana: name = "ふりがな"; break;
-        default: name = "文体をそろえる（です・ます / だ・である）"; break;
+        case KeyAction::Restyle: name = "文体をそろえる（です・ます / だ・である）"; break;
+        default: name = "表記をそろえる（設定のとおりに）"; break;
         }
         if (action == KeyAction::Reconvert) {
             becomes = cut(kanaOfLetters(menu_->text)); // (kyouha: きょうは)
-        } else if (action != KeyAction::Furigana && action != KeyAction::Restyle &&
+        } else if (action == KeyAction::Respell && !config_.notation) {
+            becomes = std::to_string(respellMarks(text, config_).changed) + " か所";
+        } else if (changesSelection(action) && action != KeyAction::Furigana &&
                    !(isKanaAction(action) && hasKanji(text))) {
             becomes = cut(changed(action, text)); // (with kanji, it is to be read first)
         }

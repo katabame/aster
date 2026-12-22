@@ -64,6 +64,10 @@ enum class RequestKind {
                 // keys that make no whole kana yet, and the reading is for the
                 // first `length` of the result (servers before 0.21.0 answer
                 // with a conversion)
+    Respell,    // `kana` is a text as it was written: the only candidate is the
+                // text with its words as the setting Notation has them, and
+                // `learned` says how many were changed (servers before 0.21.0
+                // answer with a conversion)
 };
 
 struct ConversionRequest {

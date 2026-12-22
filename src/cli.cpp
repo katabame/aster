@@ -11,6 +11,7 @@
 #include "lattice.h"
 #include "update.h"
 #include "reading.h"
+#include "respell.h"
 #include "restyle.h"
 #include "segments.h"
 #include "typo.h"
@@ -239,6 +240,8 @@ void usage() {
                  "  -R  show how the given texts are read (as reconversion does)\n"
                  "  -S  show the given texts with their sentences in the other style\n"
                  "      (です・ます or だ・である; as Restyle does): text, style, changed, left\n"
+                 "  --respell  show the given texts with their words as --notation has them (as\n"
+                 "      Respell does): text, changed\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  -E  find the English words in keys typed as romaji (githubnipushsuru): the\n"
@@ -428,6 +431,7 @@ int main(int argc, char **argv) {
     bool latticeOnly = false;
     bool noLattice = false;
     bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
+    bool showRespelled = false;
     bool showEnglish = false;
     bool noRightContext = false;
     bool learn = false;
@@ -500,6 +504,7 @@ int main(int argc, char **argv) {
         else if (a == "-L") noLattice = true;
         else if (a == "-R") showReading = true;
         else if (a == "-S") showRestyled = true;
+        else if (a == "--respell") showRespelled = true;
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "-E") showEnglish = true;
@@ -559,7 +564,12 @@ int main(int argc, char **argv) {
         std::cerr << "cannot read " << userPath << " (it must be UTF-8 or UTF-16)\n";
         return 1;
     }
-    if (showRestyled || showWords) {
+    aster::Notation notation;
+    if (!preferred.empty()) {
+        notation.load(findSourceData("ASTER_NOTATION", "notation.tsv"));
+        notation.prefer(preferred);
+    }
+    if (showRestyled || showRespelled || showWords) {
         aster::KanjiReadings kanji;
         if (!extrasPath.empty()) {
             kanji.load(extrasPath);
@@ -574,6 +584,11 @@ int main(int argc, char **argv) {
                               << "\t" << aster::toU8(word.reading) << "\t"
                               << (word.lid >= 0 ? connection.posName(word.lid) : "?") << "\n";
                 }
+                return;
+            }
+            if (showRespelled) {
+                const auto respelled = aster::respellWords(aster::toU32(input), notation, data);
+                std::cout << aster::toU8(respelled.text) << "\t" << respelled.changed << "\n";
                 return;
             }
             const auto restyled = aster::restyle(aster::toU32(input), data);
@@ -610,11 +625,6 @@ int main(int argc, char **argv) {
         }
         for (const auto &input : inputs) show(input);
         return 0;
-    }
-    aster::Notation notation;
-    if (!preferred.empty()) {
-        notation.load(findSourceData("ASTER_NOTATION", "notation.tsv"));
-        notation.prefer(preferred);
     }
     if (!segmentsPath.empty()) {
         return printSegments(segmentsPath, {&dictionary, &connection, &lattice,

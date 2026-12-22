@@ -2,6 +2,7 @@
 
 #include "kana.h"
 #include "reading.h"
+#include "respell.h"
 #include "restyle.h"
 #include "segments.h"
 #include "typo.h"
@@ -358,6 +359,16 @@ void ConversionWorker::run() {
                                           std::to_string(restyled->changed),
                                           std::to_string(restyled->left)};
                     }
+                }
+            } else if (request->kind == RequestKind::Respell) {
+                result.modelAvailable = data.dictionary && data.dictionary->loaded() &&
+                                        data.connection && data.connection->loaded();
+                if (result.modelAvailable && data.notation) {
+                    const auto respelled = respellWords(
+                        request->kana, *data.notation,
+                        {data.dictionary, data.connection, data.readings, data.user});
+                    result.candidates.push_back(toU8(respelled.text));
+                    result.learned.push_back(std::to_string(respelled.changed));
                 }
             } else if (request->kind == RequestKind::English) {
                 std::u32string keys = request->kana;

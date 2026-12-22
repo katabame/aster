@@ -30,7 +30,7 @@ std::optional<std::u32string> findReading(std::u32string_view text, const Readin
 struct ReadWord {
     size_t begin = 0;
     size_t end = 0;
-    std::u32string reading;
+    std::u32string reading; // (empty: a kanji that nothing reads)
     int lid = -1; // parts of speech, as in Connection (-1: not known)
     int rid = -1;
     bool known = false; // a word of a dictionary (not a character alone)

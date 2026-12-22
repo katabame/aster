@@ -137,6 +137,8 @@ FCITX_CONFIGURATION(
                                    defaultKeys(KeyAction::FixCommit), keyConstrain()};
     fcitx::KeyListOption restyle{this, "Restyle", keyActionDescription(KeyAction::Restyle),
                                  defaultKeys(KeyAction::Restyle), keyConstrain()};
+    fcitx::KeyListOption respell{this, "Respell", keyActionDescription(KeyAction::Respell),
+                                 defaultKeys(KeyAction::Respell), keyConstrain()};
     fcitx::KeyListOption editSelection{this, "EditSelection",
                                        keyActionDescription(KeyAction::EditSelection),
                                        defaultKeys(KeyAction::EditSelection), keyConstrain()};);

@@ -598,6 +598,7 @@ void TextService::loadConfig() {
     }
     setSymbols(s.get("Symbols"), s.getBool("HalfWidthSymbols", false), s.getBool("WaveDash", false),
                config_);
+    config_.notation = !s.get("Notation").empty();
     discordPresence_ = s.getBool("DiscordPresence", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);

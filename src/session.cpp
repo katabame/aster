@@ -133,7 +133,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
         (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
-        (action == KeyAction::Restyle && !self.restylable().empty()) ||
+        (action == KeyAction::Restyle && !self.restylable(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Respell && !self.respellable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && undo_->replaced.empty()) || !self.leftOfCaret().text.empty()))) {
@@ -498,6 +499,7 @@ bool Session::dispatchKey(const Key &key) {
     if ((action == KeyAction::Reconvert && reconvertSelected()) ||
         (action == KeyAction::FixCommit && startProofreading()) ||
         (action == KeyAction::Restyle && restyleSelection()) ||
+        (action == KeyAction::Respell && respellSelection()) ||
         (action == KeyAction::EditSelection && openSelectionMenu()) || (left && reconvertLeft())) {
         return true;
     }
@@ -677,8 +679,8 @@ void Session::cancelPending() {
     englishId_ = 0;
     selectionId_ = 0;
     selectionChange_.reset();
-    restyleId_ = 0;
-    restyled_.clear();
+    rewriteId_ = 0;
+    rewriting_ = {};
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -722,8 +724,8 @@ bool Session::onResult(ConversionResult &result) {
         onSelectionChange(result);
         return true;
     }
-    if (restyleId_ != 0 && result.id == restyleId_) {
-        onRestyle(result);
+    if (rewriteId_ != 0 && result.id == rewriteId_) {
+        onRewritten(result);
         return true;
     }
     if (newWordId_ != 0 && result.id == newWordId_) {

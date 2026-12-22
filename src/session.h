@@ -80,6 +80,7 @@ struct SessionConfig {
     // learned keep them as they are.
     SymbolForms symbols;
     std::shared_ptr<const RomajiTable> symbolTable; // null: needs no other table
+    bool notation = false;               // there are words to write in one way: 下さい as ください
     Keymap keymap;                       // which key does what while composing
 };
 
@@ -526,7 +527,6 @@ private:
     bool changeSelection(KeyAction action);
     void onSelectionChange(const ConversionResult &result);
     void replaceSelection(const std::string &before, const std::string &after);
-    std::string restylable();
     std::vector<KeyAction> selectionActions();
     bool openSelectionMenu();
     enum class MenuKey { Choose, Next, Prev, Stop, Nothing };
@@ -535,7 +535,12 @@ private:
     void chooseFromMenu(size_t index);
     void viewMenu(SessionView &view) const;
     bool restyleSelection();
-    void onRestyle(const ConversionResult &result);
+    void restyle(const std::string &text, const ConversionResult &result);
+    std::string respellable(const std::string &text) const;
+    bool respellSelection();
+    void respell(const std::string &text, std::u32string_view words, size_t changed);
+    void requestRewriting(RequestKind kind, const std::string &text);
+    void onRewritten(const ConversionResult &result);
 
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
     bool canUndo();
@@ -692,8 +697,12 @@ private:
     };
     std::optional<SelectionChange> selectionChange_;
     uint64_t selectionId_ = 0;      // request for its reading, or its segments
-    std::string restyled_;          // selected text in the other style, once it comes
-    uint64_t restyleId_ = 0;        // the request
+    struct Rewriting {
+        RequestKind kind = RequestKind::Restyle; // or Respell
+        std::string text;                        // as it was selected
+    };
+    Rewriting rewriting_;
+    uint64_t rewriteId_ = 0; // the request for it
     Reread reread_;                 // the text whose reading was asked for
     uint64_t readingId_ = 0;        // the request (or that for its segments)
     // A predicted or a selected word being added to the user's dictionary, once
