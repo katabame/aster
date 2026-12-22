@@ -71,7 +71,7 @@ WORDNET = "https://github.com/bond-lab/wnja"
 WORDNET_FILES = {
     "wnjpn-ok.tab.gz": "releases/download/v1.1/wnjpn-ok.tab.gz",
     "wnjpn-def.tab.gz": "releases/download/v1.1/wnjpn-def.tab.gz",
-    "wordnet-LICENSE": f"raw/{WORDNET_REV}/LICENSE",
+    "wordnet-license.txt": f"raw/{WORDNET_REV}/docs/license.txt", # (LICENSE is a link to it)
 }
 
 # Senses kept per word.
@@ -242,7 +242,7 @@ def main() -> None:
     )
     (out / "wordnet-LICENSE.txt").write_bytes(
         b"meanings.tsv: Japanese words from Japanese WordNet 1.1,\n"
-        b"https://github.com/bond-lab/wnja.\n\n" + (src / "wordnet-LICENSE").read_bytes()
+        b"https://github.com/bond-lab/wnja.\n\n" + (src / "wordnet-license.txt").read_bytes()
     )
     (out / "dictionary-LICENSE.txt").write_bytes((src / "README.txt").read_bytes())
     (out / "mozc-LICENSE.txt").write_bytes((src / "LICENSE").read_bytes())

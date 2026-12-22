@@ -183,7 +183,7 @@ done
 curl -fsSL -o "$work/ejdict-LICENSE" "$ejdict/LICENSE"
 curl -fsSL -o "$work/wnjpn-ok.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-ok.tab.gz"
 curl -fsSL -o "$work/wnjpn-def.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-def.tab.gz"
-curl -fsSL -o "$work/wordnet-LICENSE" "$wordnet/raw/$wordnet_rev/LICENSE"
+curl -fsSL -o "$work/wordnet-LICENSE" "$wordnet/raw/$wordnet_rev/docs/license.txt"
 gzip -dc "$work/wnjpn-ok.tab.gz" > "$work/wnjpn-ok.tab"
 gzip -dc "$work/wnjpn-def.tab.gz" > "$work/wnjpn-def.tab"
 echo "Building the meanings..."
