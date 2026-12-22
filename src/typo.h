@@ -21,6 +21,11 @@ struct TypoFix {
     Kind kind = Kind::Swap;
 };
 
+// Calls `each` with the keys as they would be with one slip taken back, which
+// was at one of the keys [first, last).
+void forEachSlip(std::string_view typed, size_t first, size_t last,
+                 const std::function<void(const std::string &keys, TypoFix::Kind kind)> &each);
+
 // The readings `typed` gives with one slip taken back: kana only, each once,
 // and not the reading of `typed` itself.
 std::vector<TypoFix> typoFixes(std::string_view typed);

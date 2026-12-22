@@ -197,6 +197,11 @@ private:
         options.dictionaryPath =
             findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
         options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");
+        if (settings.getBool("CorrectEnglish", true)) {
+            options.englishPath = findDataFile(settings, "", "ASTER_ENGLISH", "english.txt");
+            options.englishNamesPath =
+                findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
+        }
         options.threads = settings.getInt("Threads", 0, 0, 64);
         if (options.threads <= 0) {
             const unsigned hw = std::thread::hardware_concurrency();

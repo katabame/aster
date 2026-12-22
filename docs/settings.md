@@ -113,7 +113,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `ChordInput` | 無効 | ローマ字の[同時押し](input.md#同時押し入力)で入力する |
 | `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)を直した候補を出す（arigatuo → ありがとう） |
 | `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |
-| `CorrectEnglish` | 有効 | かなのまま打った英単語を、打ったつづりで出す（へっぉ → hello） |
+| `CorrectEnglish` | 有効 | [かなのまま打った英単語](input.md#かなのまま打った英単語correctenglish)を見分ける（へっぉ → hello、ぎてゅbに → githubに） |
 | `EnableEnglishCompletion` | 有効 | 英単語モードで英単語を補完する |
 | `EnableEmojiShortcodes` | 有効 | `:+1:` のような[絵文字コード](input.md#絵文字コード)を使う |
 

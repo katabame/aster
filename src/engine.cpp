@@ -1047,6 +1047,11 @@ void AsterEngine::applyConfig() {
     options.dictionaryPath =
         resolveDataFile(*config_.dictionaryPath, "ASTER_DICTIONARY", "dictionary.tsv");
     options.extrasPath = extrasPath;
+    if (*config_.correctEnglish) {
+        options.englishPath = englishPath;
+        options.englishNamesPath =
+            resolveDataFile("", "ASTER_ENGLISH_NAMES", "english-names.tsv");
+    }
     options.threads = *config_.threads;
     if (options.threads <= 0) {
         const unsigned hw = std::thread::hardware_concurrency();
@@ -1054,7 +1059,8 @@ void AsterEngine::applyConfig() {
     }
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
-    options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath);
+    options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
+                    stampOf(options.englishPath) + stampOf(options.englishNamesPath);
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);

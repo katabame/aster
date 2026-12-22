@@ -120,8 +120,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     // (Alt+;: hardly any application uses it. Of those that tell what is in
     // them, only Excel does: Session::idleAction leaves it that.)
     info(A::EditSelection, "EditSelection", "Alt+semicolon",
-         "選択した文字列を変える（再変換・ひらがな・カタカナ・英数字の幅・ふりがな・文体）。"
-         "選択していなければ、カーソルの左を再変換",
+         "選択した文字列の変え方の一覧。選択がなければ左を再変換",
          false, false, true),
 }};
 

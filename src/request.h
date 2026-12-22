@@ -56,6 +56,11 @@ enum class RequestKind {
                 // says which ("polite" or "plain"), how many were changed and how
                 // many could not be (none: no sentence ends in either; servers
                 // before 0.20.0 answer with a conversion)
+    English,    // `kana` has the keys typed (githubnipushsuru): if there are
+                // English words among the romaji, the result's `kana` is the
+                // reading with them left in (githubにpushする), its candidates
+                // are the words and `learned` how they are usually written
+                // (GitHub; servers before 0.21.0 answer with a conversion)
 };
 
 struct ConversionRequest {

@@ -127,9 +127,7 @@ bool Session::reconvertCommit() {
     Undo taken = *undo_;
     undoCommit();
     if (mode_ == Mode::Input && pendingId_ == 0) { // committed without converting
-        composer_.flush();
-        tryCorrectKeyShift();
-        startConversion(composer_.kana().size());
+        convertTyped();
     }
     reconverted_ = taken.shown;
     takenBack_ = std::move(taken);

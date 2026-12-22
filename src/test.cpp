@@ -21,6 +21,7 @@
 #include "wordsuggest.h"
 #include "worker.h"
 #include "meanings.h"
+#include "mixed.h"
 #include "protocol.h"
 #include "notation.h"
 #include "backup.h"
@@ -2337,6 +2338,7 @@ void sessionTests() {
         session.processKey(Key::special(S::Escape));
         aster::SessionConfig off = config;
         off.correctKeyShift = false;
+        off.correctEnglish = false;
         FakeBackend backend2;
         aster::Session plain(backend2, host, off);
         typeKeys(plain, "lupijs");
@@ -6110,6 +6112,10 @@ void englishTests() {
         typeKeys(session, keys);
         session.processKey(Key::special(S::Space));
         const std::string before = host.view.preeditText();
+        if (backend.submitted.back().kind == aster::RequestKind::English) {
+            auto none = resultFor(backend.submitted.back(), {});
+            session.onResult(none);
+        }
         auto result = resultFor(backend.submitted.back(), std::move(candidates));
         session.onResult(result);
         return before;
@@ -6167,6 +6173,8 @@ void englishTests() {
         for (const std::string learned : {"ジャヴァ", "じゃゔぁ"}) {
             typeKeys(session, "java");
             session.processKey(Key::special(S::Space));
+            auto none = resultFor(backend.submitted.back(), {});
+            session.onResult(none);
             auto result = resultFor(backend.submitted.back(), {learned});
             result.learned = {learned};
             session.onResult(result);
@@ -6175,6 +6183,219 @@ void englishTests() {
             session.processKey(Key::special(S::Escape));
             session.processKey(Key::special(S::Escape));
         }
+    }
+}
+
+// English words among romaji (kyouhagithubnipushsuru): the backend finds them.
+void mixedTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    {
+        std::string may;
+        for (const char *reading : {"きょうは", "ぎてゅb", "へっぉ", "10ー4・2=", "12がつ", "5km",
+                                    "ゔぁいおりん", "あ、ぃ"}) {
+            may += aster::mayHaveEnglish(aster::toU32(reading)) ? "y" : "n";
+        }
+        expect("mixed-may", may, "nyynnyyy");
+        aster::EnglishNames names;
+        names.assign("# a comment\ngithub\tGitHub\r\nnpm\tnpm\nbroken\n\tno\nempty\t\n");
+        expect("mixed-names", (names.find("github") ? *names.find("github") : "-") + "," +
+                                  (names.find("npm") ? *names.find("npm") : "-") + "," +
+                                  (names.find("broken") || names.find("empty") || names.find("")
+                                       ? "?" : "-"),
+               "GitHub,npm,-");
+    }
+    {
+        // With a tiny dictionary.
+        const char *pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                          "2 助詞,格助詞,一般,*,*,*,*\n3 記号,一般,*,*,*,*,*\n"
+                          "4 名詞,サ変接続,*,*,*,*,*\n5 動詞,自立,*,*,サ変・スル,基本形,*\n";
+        const int costs[6][6] = {{0, 0, 4000, 0, 0, 2000},   {0, 3000, 0, 0, 3000, 5000},
+                                 {3000, 0, 2000, 0, 0, 0},   {0, 0, 0, 0, 0, 0},
+                                 {0, 3000, 0, 0, 3000, 0},   {0, 3000, 3000, 0, 3000, 3000}};
+        std::string connectionText = "6\n";
+        for (const auto &row : costs) {
+            for (const int c : row) connectionText += std::to_string(c) + "\n";
+        }
+        aster::Connection connection;
+        connection.assign(connectionText, pos);
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-mixed.tsv";
+        std::vector<std::string> rows = {"きょう\t今日\t3000\t1\t1", "は\tは\t100\t2\t2",
+                                         "に\tに\t100\t2\t2",       "を\tを\t100\t2\t2",
+                                         "する\tする\t1000\t5\t5",   "ほん\t本\t3000\t1\t1",
+                                         "ばいおりん\tバイオリン\t4000\t1\t1",
+                                         "ゔぁいおりん\tヴァイオリン\t4000\t1\t1",
+                                         "ありがとう\t有難う\t2000\t1\t1"};
+        std::sort(rows.begin(), rows.end());
+        {
+            std::ofstream out(path, std::ios::binary);
+            for (const auto &row : rows) out << row << '\n';
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path.string());
+            const aster::LatticeConverter lattice(dictionary, connection);
+            aster::WordList words;
+            words.assign("the\npush\npull\nrequest\nhub\napple\ntou\n");
+            aster::EnglishNames names;
+            names.assign("github\tGitHub\nkm\tkm\n");
+            aster::UserDictionary user;
+            user.assign("fcitx\tFcitx 5\t固有名詞\n");
+            const aster::MixedData data{&dictionary, &connection, &lattice, &user, &words, &names};
+            for (const auto &[typed, want] : {
+                     std::pair("kyouhagithubnipushsuru", "きょうはgithubにpushする/GitHub,push"),
+                     std::pair("pullrequestwosuru", "pullrequestをする/pull request"),
+                     std::pair("honnapple", "ほんapple/apple"),
+                     std::pair("honapplewo", "ほんappleを/apple"), // (n before a vowel)
+                     std::pair("fcitxha", "fcitxは/Fcitx 5"),        // the user's
+                     std::pair("5kmha", "5kmは/km"),
+                     std::pair("github", "github/GitHub"),
+                     std::pair("vaiorinwo", "-"),  // a word of Japanese
+                     std::pair("arigtou", "-"),    // a slip: an a is missing
+                     std::pair("kyouhawwww", "-"), // laughing
+                     std::pair("kyouha", "-"), std::pair("ok", "-")}) {
+                const auto found = aster::findEnglish(typed, data);
+                std::string got = found ? aster::toU8(found->reading) + "/" : "-";
+                for (size_t i = 0; found && i < found->words.size(); ++i) {
+                    got += (i ? "," : "") + found->words[i].written;
+                }
+                expect(std::string("mixed-") + typed, got, want);
+            }
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    // The answer of the backend: the reading, and the words.
+    auto answer = [](aster::Session &session, FakeBackend &backend, const std::string &reading,
+                     std::vector<std::string> words, std::vector<std::string> written) {
+        auto result = resultFor(backend.submitted.back(), std::move(words), std::move(written));
+        result.kana = aster::toU32(reading);
+        result.length = result.kana.size();
+        session.onResult(result);
+    };
+    auto converted = [](aster::Session &session, FakeBackend &backend,
+                        std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    auto asked = [](const FakeBackend &backend) {
+        const auto &request = backend.submitted.back();
+        return std::string(request.kind == aster::RequestKind::English ? "English " : "") +
+               aster::toU8(request.kana);
+    };
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyouhagithubnipushsuru");
+        session.processKey(Key::special(S::Space));
+        expect("mixed-ask", asked(backend), "English kyouhagithubnipushsuru");
+        expect("mixed-wait", host.view.aux, "変換中…");
+        session.processKey(Key::special(S::Return)); // waits for both answers
+        answer(session, backend, "きょうはgithubにpushする", {"github", "push"}, {"GitHub", "push"});
+        expect("mixed-convert", asked(backend), "きょうはgithubにpushする");
+        expect("mixed-queued", host.committed, "");
+        converted(session, backend, {"今日はgithubにpushする", "京はgithubにpushする"});
+        expect("mixed-committed", host.committed, "今日はgithubにpushする");
+        expect("mixed-learned", backend.recorded.empty() ? "" : backend.recorded[0].first,
+               "きょうはgithubにpushする");
+        // Taken back: the candidates are there again, with the usual spelling
+        // second and the keys as they were typed.
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        session.processKey(undo);
+        expect("mixed-candidates", candidateTexts(host.view),
+               "今日はgithubにpushする,今日はGitHubにpushする,京はgithubにpushする,"
+               "きょうはgithubにpushする,キョウハgithubニpushスル,ｷｮｳﾊgithubﾆpushｽﾙ,"
+               "きょうはｇｉｔｈｕｂにｐｕｓｈする,kyouhagithubnipushsuru,");
+        expect("mixed-aux", host.view.aux, "きょうはgithubにpushする  [1/8]");
+        session.processKey(Key::special(S::F10));
+        expect("mixed-f10", host.view.preeditText(), "kyouhagithubnipushsuru");
+        // Back to typing: the words are there, and are not asked for again.
+        session.processKey(Key::special(S::Escape));
+        expect("mixed-back", host.view.preeditText(), "きょうはgithubにpushする");
+        session.processKey(Key::special(S::Space));
+        expect("mixed-again", asked(backend), "きょうはgithubにpushする");
+        converted(session, backend, {"今日はgithubにpushする"});
+        expect("mixed-again-written", candidateTexts(host.view).substr(0, 57),
+               "今日はgithubにpushする,今日はGitHubにpushする");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        expect("mixed-escape", host.view.preeditText(), "");
+    }
+    {
+        // A word by itself: the kana may be meant, too.
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("google\n");
+        aster::Session session(backend, host, config);
+        typeKeys(session, "google");
+        session.processKey(Key::special(S::Space));
+        expect("mixed-alone-wait", asked(backend) + " " + host.view.preeditText(),
+               "English google google");
+        answer(session, backend, "google", {"google"}, {"Google"});
+        expect("mixed-alone-convert", asked(backend), "ごおgぇ");
+        converted(session, backend, {"語をgぇ"});
+        expect("mixed-alone", candidateTexts(host.view).substr(0, 24), "google,Google,語をgぇ");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("mixed-alone-written", host.committed + std::to_string(backend.recorded.size()),
+               "Google1");
+        // It comes first the next time, until google is chosen again.
+        for (const bool again : {false, true}) {
+            backend.recorded.clear();
+            typeKeys(session, "google");
+            session.processKey(Key::special(S::Space));
+            answer(session, backend, "google", {"google"}, {"Google"});
+            converted(session, backend, {"語をgぇ"}, {"Google"});
+            expect("mixed-alone-learned", candidateTexts(host.view).substr(0, 14), "Google,google,");
+            if (again) session.processKey(Key::special(S::Space));
+            session.processKey(Key::special(S::Return));
+            expect("mixed-alone-again", backend.recorded.empty() ? "" : backend.recorded[0].second,
+                   again ? "google" : "Google");
+        }
+    }
+    {
+        // Not known (or the server is of another version): converted as it is.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyouhagithubni");
+        session.processKey(Key::special(S::Space));
+        auto old = resultFor(backend.submitted.back(), {"kyouhagithubni"}, {"kyouhagithubni"});
+        old.kind = aster::RequestKind::Conversion;
+        session.onResult(old);
+        expect("mixed-old-server", asked(backend), "きょうはぎてゅbに");
+        converted(session, backend, {"今日はぎてゅbに"});
+        session.processKey(Key::special(S::Return));
+        expect("mixed-old-committed", host.committed, "今日はぎてゅbに");
+        // Escape while it is asked for.
+        host.committed.clear();
+        typeKeys(session, "kyouhagithubni");
+        session.processKey(Key::special(S::Space));
+        const auto late = backend.submitted.back();
+        session.processKey(Key::special(S::Escape));
+        expect("mixed-cancelled", host.view.preeditText() + host.view.aux, "きょうはぎてゅbに");
+        auto result = resultFor(late, {"github"}, {"GitHub"});
+        result.kana = U"きょうはgithubに";
+        session.onResult(result);
+        expect("mixed-late", host.view.preeditText() + host.view.aux, "きょうはぎてゅbに");
+        session.processKey(Key::special(S::Escape));
+        // Japanese is not asked about, nor what was edited.
+        typeKeys(session, "kyouha");
+        session.processKey(Key::special(S::Space));
+        expect("mixed-japanese", asked(backend), "きょうは");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "githubx");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::Space));
+        expect("mixed-edited", asked(backend), "ぎてゅb");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
     }
 }
 
@@ -7745,6 +7966,7 @@ int main() {
     undoTests();
     punctuationTests();
     englishTests();
+    mixedTests();
     blockTests();
     punctuationCandidateTests();
     modelNameTests();

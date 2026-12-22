@@ -22,6 +22,8 @@ struct ZenzOptions {
     std::string modelPath;
     std::string dictionaryPath; // optional word dictionary (used by the worker)
     std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
+    std::string englishPath;    // optional english.txt and english-names.tsv: the
+    std::string englishNamesPath; // words that may be among romaji (worker)
     int threads = 4;
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;

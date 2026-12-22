@@ -86,7 +86,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::Number, "ThumbShiftTime", L"親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500},
     {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
     {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
-    {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を、そのつづりで出す（へっぉ → hello）", "true"},
+    {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", "true"},
     {kInput, Kind::Check, "EnableEnglishCompletion", L"英単語を補完する（Shift+英字で始めた語）", "true"},
     {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
 
@@ -703,7 +703,9 @@ private:
                         WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                             LVS_NOSORTHEADER,
                         kLeft, kTop, kInner, 430, kIdKeyList);
-        addColumns(keys, {{L"操作", 240}, {L"キー", 310}});
+        addColumns(keys, {{L"操作", 280}, {L"キー", 270}});
+        SendMessageW(keys, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
+                     LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP); // (some are longer than that)
         add(kKeys, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, kTop + 442, 340, 24, kIdKeyEdit);
         add(kKeys, L"BUTTON", L"割り当てる", WS_TABSTOP, kLeft + 350, kTop + 441, 110, 26, kIdKeySet);
         add(kKeys, L"BUTTON", L"既定に戻す", WS_TABSTOP, kLeft + 470, kTop + 441, 110, 26,

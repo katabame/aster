@@ -241,6 +241,8 @@ void usage() {
                  "      (です・ます or だ・である; as Restyle does): text, style, changed, left\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
+                 "  -E  find the English words in keys typed as romaji (githubnipushsuru): the\n"
+                 "      reading, the words as they are usually written, its cost and that of a slip\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
@@ -408,6 +410,7 @@ int main(int argc, char **argv) {
     bool latticeOnly = false;
     bool noLattice = false;
     bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
+    bool showEnglish = false;
     bool noRightContext = false;
     std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
@@ -474,6 +477,7 @@ int main(int argc, char **argv) {
         else if (a == "-S") showRestyled = true;
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
+        else if (a == "-E") showEnglish = true;
         else if (a == "--segments") segmentsPath = next();
         else if (a == "--notation") preferred = next();
         else if (a == "--gpu") options.gpu = true;
@@ -590,6 +594,40 @@ int main(int argc, char **argv) {
     if (!segmentsPath.empty()) {
         return printSegments(segmentsPath, {&dictionary, &connection, &lattice,
                                             user.empty() ? nullptr : &user}, notation);
+    }
+    if (showEnglish) {
+        aster::WordList words;
+        aster::EnglishNames names;
+        if (!lattice.available() || !words.load(findDataFile("ASTER_ENGLISH", "english.txt"))) {
+            std::cerr << "no lattice, or no english.txt: run aster-download-model\n";
+            return 1;
+        }
+        names.load(findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv"));
+        const aster::MixedData data{&dictionary, &connection, &lattice,
+                                    user.empty() ? nullptr : &user, &words, &names};
+        auto show = [&](const std::string &typed) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto best = aster::bestMixed(typed, data);
+            const bool taken = aster::findEnglish(typed, data).has_value();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0).count() / 2;
+            std::cout << typed << "\t" << (best ? aster::toU8(best->reading) : "-");
+            if (best) {
+                std::cout << "\t";
+                for (size_t i = 0; i < best->words.size(); ++i) {
+                    std::cout << (i ? ", " : "") << best->words[i].written;
+                }
+                std::cout << "\t" << best->cost << "\t"
+                          << (best->slip ? std::to_string(*best->slip) : "-")
+                          << (taken ? "" : "\t(a slip)");
+            }
+            std::cout << "\t" << ms << " ms\n";
+        };
+        if (inputs.empty()) {
+            for (std::string line; std::getline(std::cin, line);) show(line);
+        }
+        for (const auto &input : inputs) show(input);
+        return 0;
     }
     if (showTypos) {
         if (!lattice.available()) {

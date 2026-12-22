@@ -39,6 +39,36 @@ bool isLetter(char c) { return c >= 'a' && c <= 'z'; }
 
 } // namespace
 
+void forEachSlip(std::string_view typed, size_t first, size_t last,
+                 const std::function<void(const std::string &keys, TypoFix::Kind kind)> &each) {
+    const std::string keys(typed);
+    last = std::min(last, keys.size());
+    for (size_t i = first; i < last && i + 1 < keys.size(); ++i) {
+        std::string fixed = keys;
+        std::swap(fixed[i], fixed[i + 1]);
+        each(fixed, TypoFix::Kind::Swap);
+    }
+    for (size_t i = first; i < last; ++i) {
+        for (const char c : neighbors(keys[i])) {
+            std::string fixed = keys;
+            fixed[i] = c;
+            each(fixed, TypoFix::Kind::Neighbor);
+        }
+    }
+    for (size_t i = first; i < last; ++i) {
+        std::string fixed = keys;
+        fixed.erase(i, 1);
+        each(fixed, TypoFix::Kind::Extra);
+    }
+    for (size_t i = first; i <= last; ++i) {
+        for (const char c : std::string_view("aiueonkstrhmygdbzjpwf")) {
+            std::string fixed = keys;
+            fixed.insert(i, 1, c);
+            each(fixed, TypoFix::Kind::Missing);
+        }
+    }
+}
+
 std::vector<TypoFix> typoFixes(std::string_view typed) {
     std::vector<TypoFix> out;
     if (typed.size() < kMinKeys || typed.size() > kMaxKeys ||
@@ -46,37 +76,12 @@ std::vector<TypoFix> typoFixes(std::string_view typed) {
         return out;
     }
     std::unordered_set<std::u32string> seen{readingOf(typed)};
-    auto add = [&](const std::string &keys, TypoFix::Kind kind) {
+    forEachSlip(typed, 0, typed.size(), [&](const std::string &keys, TypoFix::Kind kind) {
         std::u32string reading = readingOf(keys);
         if (isCleanReading(reading) && seen.insert(reading).second) {
             out.push_back({std::move(reading), kind});
         }
-    };
-    const std::string keys(typed);
-    for (size_t i = 0; i + 1 < keys.size(); ++i) {
-        std::string fixed = keys;
-        std::swap(fixed[i], fixed[i + 1]);
-        add(fixed, TypoFix::Kind::Swap);
-    }
-    for (size_t i = 0; i < keys.size(); ++i) {
-        for (const char c : neighbors(keys[i])) {
-            std::string fixed = keys;
-            fixed[i] = c;
-            add(fixed, TypoFix::Kind::Neighbor);
-        }
-    }
-    for (size_t i = 0; i < keys.size(); ++i) {
-        std::string fixed = keys;
-        fixed.erase(i, 1);
-        add(fixed, TypoFix::Kind::Extra);
-    }
-    for (size_t i = 0; i <= keys.size(); ++i) {
-        for (const char c : std::string_view("aiueonkstrhmygdbzjpwf")) {
-            std::string fixed = keys;
-            fixed.insert(i, 1, c);
-            add(fixed, TypoFix::Kind::Missing);
-        }
-    }
+    });
     return out;
 }
 

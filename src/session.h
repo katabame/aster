@@ -329,6 +329,11 @@ private:
     // Replaces the composition with what it was meant to be when the keys
     // were typed one key off to the side (before converting all of it).
     void tryCorrectKeyShift();
+    // Converts all that was typed, or what was meant by it.
+    void convertTyped();
+    bool requestEnglish();
+    void onEnglish(const ConversionResult &result);
+    std::string withEnglishWritten(const std::string &text) const;
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
     bool typedMakes(const std::u32string &kana) const;
     bool hasRepeats() const;
@@ -458,7 +463,8 @@ private:
         std::string replaced;    // the selected text it took the place of
         std::string typed;       // the keys (not if committed piece by piece)
         bool typedEdited = false;
-        std::string keyShift;    // the same, if they were one key off
+        std::string keyShift;    // the same, if the reading was corrected
+        std::vector<std::pair<std::string, std::string>> english; // englishWords_
         std::string reconverted; // the text that was converted again
         Converting state;
     };
@@ -600,6 +606,10 @@ private:
     bool typedEdited_ = false; // some were deleted: looked at, so no slip
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word
+    uint64_t englishId_ = 0;    // request for the English words in what was typed
+    // Those words, and how they are usually written (github: GitHub). When there
+    // are any, it was for them that the reading was corrected.
+    std::vector<std::pair<std::string, std::string>> englishWords_;
     uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip
     std::string corrected_;         // the candidate for it
     std::string correctedReading_;  // and how it reads

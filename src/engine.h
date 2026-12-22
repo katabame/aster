@@ -212,7 +212,7 @@ FCITX_CONFIGURATION(
         true};
     fcitx::Option<bool> correctEnglish{
         this, "CorrectEnglish",
-        "かなのまま打った英単語を、そのつづりで出す（へっぉ → hello）", true};
+        "かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", true};
     fcitx::Option<bool> liveConversion{
         this, "LiveConversion", "ライブ変換（入力しながら変換する）", false};
     fcitx::Option<bool> chordInput{

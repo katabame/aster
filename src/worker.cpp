@@ -147,6 +147,24 @@ bool ConversionWorker::ensureModel() {
     connection_.reset();
     dictionary_.reset();
     readings_.reset();
+    english_.reset();
+    englishNames_.reset();
+    if (!options.englishPath.empty()) {
+        auto words = std::make_unique<WordList>();
+        if (words->load(options.englishPath)) {
+            english_ = std::move(words);
+        } else {
+            onError_("failed to open " + options.englishPath);
+        }
+    }
+    if (!options.englishNamesPath.empty()) {
+        auto names = std::make_unique<EnglishNames>();
+        if (names->load(options.englishNamesPath)) {
+            englishNames_ = std::move(names);
+        } else {
+            onError_("failed to open " + options.englishNamesPath);
+        }
+    }
     if (!options.extrasPath.empty()) {
         auto readings = std::make_unique<KanjiReadings>();
         if (readings->load(options.extrasPath)) {
@@ -288,6 +306,19 @@ void ConversionWorker::run() {
                         result.learned = {restyled->style == TextStyle::Polite ? "polite" : "plain",
                                           std::to_string(restyled->changed),
                                           std::to_string(restyled->left)};
+                    }
+                }
+            } else if (request->kind == RequestKind::English) {
+                const auto found = findEnglish(toU8(request->kana),
+                                               {data.dictionary, data.connection, data.lattice,
+                                                data.user, english_.get(), englishNames_.get()},
+                                               cancelled);
+                if (found) {
+                    result.kana = found->reading;
+                    result.length = result.kana.size();
+                    for (const auto &word : found->words) {
+                        result.candidates.push_back(word.typed);
+                        result.learned.push_back(word.written);
                     }
                 }
             } else if (request->kind == RequestKind::Reading) {

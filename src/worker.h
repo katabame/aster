@@ -4,9 +4,11 @@
 #include "homophones.h"
 #include "kanjireadings.h"
 #include "lattice.h"
+#include "mixed.h"
 #include "notation.h"
 #include "request.h"
 #include "userdictionary.h"
+#include "wordlist.h"
 #include "zenz.h"
 
 #include <atomic>
@@ -139,6 +141,8 @@ private:
     std::unique_ptr<KanjiReadings> readings_;
     std::unique_ptr<Connection> connection_;
     std::unique_ptr<LatticeConverter> lattice_;
+    std::unique_ptr<WordList> english_;
+    std::unique_ptr<EnglishNames> englishNames_;
     uint64_t loadedGeneration_ = ~uint64_t{0};
     bool loadFailed_ = false;
 

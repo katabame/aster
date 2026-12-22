@@ -489,7 +489,7 @@ void LocalBackend::deliver(ConversionResult result) {
             latest = false;
         }
         if (result.kind == RequestKind::Segments || result.kind == RequestKind::Review ||
-            result.kind == RequestKind::Proofread) {
+            result.kind == RequestKind::Proofread || result.kind == RequestKind::English) {
             latest = false;
         }
         if (result.kind == RequestKind::Next) {

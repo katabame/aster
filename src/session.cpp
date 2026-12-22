@@ -6,6 +6,7 @@
 #include "kana.h"
 #include "keyshift.h"
 #include "letters.h"
+#include "mixed.h"
 #include "segments.h"
 #include "utf8.h"
 
@@ -673,6 +674,7 @@ void Session::cancelPending() {
     }
     readingId_ = 0;
     reread_ = {};
+    englishId_ = 0;
     selectionId_ = 0;
     selectionChange_.reset();
     restyleId_ = 0;
@@ -710,6 +712,10 @@ std::unordered_set<std::string> learnedElsewhere(ConversionResult &result) {
 bool Session::onResult(ConversionResult &result) {
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
+        return true;
+    }
+    if (englishId_ != 0 && result.id == englishId_) {
+        onEnglish(result);
         return true;
     }
     if (selectionId_ != 0 && result.id == selectionId_) {
@@ -926,6 +932,11 @@ bool Session::onResult(ConversionResult &result) {
             }
         }
     }
+    if (!englishWords_.empty() && !merged.empty()) { // GitHub, after github
+        if (std::string written = withEnglishWritten(merged.front()); !listed(written)) {
+            merged.insert(merged.begin() + 1, std::move(written));
+        }
+    }
     learned_ = result.learned;
     unlearned_ = merged;
     candidates_ = learnedFirst();
@@ -949,7 +960,14 @@ bool Session::onResult(ConversionResult &result) {
             return text == reading || elsewhere_.count(text) ||
                    std::find(learned_.begin(), learned_.end(), text) == learned_.end();
         });
+        const size_t at = static_cast<size_t>(first - candidates_.begin()) + 1;
         std::rotate(first, english, english + 1);
+        if (std::string written = withEnglishWritten(englishTyped_);
+            std::find(candidates_.begin(), candidates_.end(), written) == candidates_.end()) {
+            verbatim_.insert(written);
+            candidates_.insert(candidates_.begin() + static_cast<std::ptrdiff_t>(at),
+                               std::move(written));
+        }
     }
     if (!segments_.empty() && !segments_[active_].fresh) {
         // What the segment was goes on being chosen.
@@ -1152,8 +1170,8 @@ bool Session::canLearn() const {
 void Session::learn(size_t length, const std::string &text) {
     // (A date would be wrong tomorrow.)
     if (!canLearn() || pendingId_ != 0 || computed_.count(text) ||
-        (!englishTyped_.empty() && text == englishTyped_)) {
-        return; // (nor an English word, by what romaji made of its letters)
+        (!englishTyped_.empty() && text == englishTyped_ && learned_.empty())) {
+        return; // (nor an English word: it comes first, unless another was learned)
     }
     const bool converting = mode_ == Mode::Conversion;
     const std::string reading = converting && !corrected_.empty() && text == corrected_
@@ -1715,7 +1733,85 @@ void Session::tryCorrectKeyShift() {
         composer_.insertLiteral(*corrected);
         keyShiftTyped_ = typed_;
         typed_.clear();
+        englishWords_.clear();
     }
+}
+
+void Session::convertTyped() {
+    composer_.flush();
+    tryCorrectKeyShift();
+    if (!requestEnglish()) {
+        startConversion(composer_.kana().size());
+    }
+}
+
+// Asks for the English words among the romaji (kyouhagithubnipushsuru), when
+// there may be some. The conversion follows.
+bool Session::requestEnglish() {
+    const std::u32string kana = composer_.kana();
+    if (!config_.correctEnglish || config_.chordInput || config_.kanaInput || config_.thumbShift ||
+        config_.romajiTable || typed_.empty() || typedEdited_ || composer_.alphaMode() ||
+        !typedMakes(kana) || !mayHaveEnglish(kana)) {
+        return false;
+    }
+    clearPrediction();
+    cancelLive();
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::English;
+    request.kana = toU32(typed_);
+    request.length = request.kana.size();
+    request.useHistory = canLearn();
+    englishId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    submit(std::move(request));
+    updateUI();
+    return true;
+}
+
+void Session::onEnglish(const ConversionResult &result) {
+    englishId_ = 0;
+    pendingId_ = 0;
+    const auto &words = result.candidates;
+    if (result.kind == RequestKind::English && !words.empty() &&
+        words.size() == result.learned.size()) {
+        const bool alone = words.size() == 1 && words.front() == typed_;
+        if (alone) {
+            englishTyped_ = typed_; // its kana may be what was meant all the same
+        } else if (englishTyped_.empty()) {
+            composer_.clear();
+            composer_.insertLiteral(result.kana);
+            keyShiftTyped_ = typed_;
+            typed_.clear();
+        }
+        if (alone || !keyShiftTyped_.empty()) {
+            englishWords_.clear();
+            for (size_t i = 0; i < words.size(); ++i) {
+                englishWords_.emplace_back(words[i], result.learned[i]);
+            }
+        }
+    }
+    startConversion(composer_.kana().size());
+}
+
+// The text with the English words in it as they are usually written.
+std::string Session::withEnglishWritten(const std::string &text) const {
+    std::string out;
+    for (size_t i = 0; i < text.size();) {
+        size_t end = i;
+        while (end < text.size() && isAsciiLetter(static_cast<unsigned char>(text[end]))) {
+            ++end;
+        }
+        if (end == i) {
+            out += text[i++];
+            continue;
+        }
+        const std::string word = text.substr(i, end - i);
+        const auto it = std::find_if(englishWords_.begin(), englishWords_.end(),
+                                     [&word](const auto &known) { return known.first == word; });
+        out += it == englishWords_.end() ? word : it->second;
+        i = end;
+    }
+    return out;
 }
 
 bool Session::handleInputKey(const Key &key) {
@@ -1797,14 +1893,10 @@ bool Session::handleInputKey(const Key &key) {
                 return true;
             }
         }
-        c.flush();
-        tryCorrectKeyShift();
-        startConversion(c.kana().size());
+        convertTyped();
         return true;
     case A::Convert:
-        c.flush();
-        tryCorrectKeyShift();
-        startConversion(c.kana().size());
+        convertTyped();
         return true;
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;
@@ -2811,6 +2903,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
         undo.keyShift = keyShiftTyped_;
         undo.reconverted = reconverted_;
     }
+    undo.english = englishWords_;
     if (mode_ == Mode::Conversion && !undo.pieces) {
         undo.converting = true;
         undo.predicted = predicted_;
@@ -2977,6 +3070,7 @@ bool Session::undoCommit() {
     clear();
     ownBracket_ = closedLast_; // (the one it went over was taken back with it)
     composer_.insertLiteral(undo.kana);
+    englishWords_ = std::move(undo.english);
     if (undo.pieces) {
         startConversion(undo.kana.size());
         return true;
@@ -3249,6 +3343,7 @@ void Session::clear() {
     typed_.clear();
     keyShiftTyped_.clear();
     englishTyped_.clear();
+    englishWords_.clear();
     clearLive();
     candidateComments_.clear();
     noMeaning_.clear();
@@ -3372,7 +3467,7 @@ void Session::updateUI() {
                 view.aux += "  文節 " + std::to_string(active_ + 1) + "/" +
                             std::to_string(segments_.size());
             }
-            if (!keyShiftTyped_.empty()) {
+            if (!keyShiftTyped_.empty() && englishWords_.empty()) {
                 view.aux += "  キーのずれを補正（入力: " + keyShiftTyped_ + "）";
             }
         }
@@ -3420,7 +3515,10 @@ void Session::updateUI() {
             }
             view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
         }
-        if (const std::string live = liveConverted(); !live.empty()) {
+        const std::string live = englishId_ != 0 && !englishTyped_.empty()
+                                     ? englishTyped_ // (how it is written is asked for)
+                                     : liveConverted();
+        if (!live.empty()) {
             view.preedit.push_back({shownLive(live), false});
             view.cursor = view.preedit.back().text.size();
         } else {
