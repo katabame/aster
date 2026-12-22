@@ -73,6 +73,7 @@ void endIfInterrupted() {
 // What the application gets: the keys that go down (and the characters of
 // those with Alt), and its menu, which Alt or F10 alone opens.
 std::vector<std::pair<UINT, WPARAM>> keysGot;
+std::wstring charactersGot;
 int menusOpened = 0;
 WNDPROC windowProc = nullptr;
 
@@ -92,6 +93,9 @@ void pump(DWORD ms) {
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN ||
                 msg.message == WM_SYSCHAR) {
                 keysGot.emplace_back(msg.message, msg.wParam);
+            }
+            if (msg.message == WM_CHAR) {
+                charactersGot += static_cast<wchar_t>(msg.wParam);
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -210,6 +214,17 @@ void pressKeys(std::initializer_list<std::initializer_list<WORD>> groups) {
         }
     }
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+// A key that goes down or up.
+void sendKey(WORD vk, bool down, bool extended = false) {
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = vk;
+    input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    SendInput(1, &input, sizeof(INPUT));
+    pump(20);
 }
 
 void pressTogether(std::initializer_list<WORD> keys) {
@@ -1034,6 +1049,67 @@ int main() {
             std::cerr << "FAIL settings: toggle: still on\n";
             ++failures;
         }
+
+        // An arrow pressed again and again while Alt is held. The application
+        // gets those that are not used, but not as the digits of the keypad,
+        // which type a character once Alt goes up.
+        refocus("[Aster]\r\nKeyRephrase=Alt+Up Alt+Down Alt+Left Alt+Right Alt+h\r\n");
+        auto pressHeld = [&](WORD vk, int times, bool extended, bool letGo = false) {
+            keysGot.clear();
+            charactersGot.clear();
+            sendKey(VK_MENU, true);
+            for (int i = 0; i < times; ++i) {
+                if (letGo && i > 0) {
+                    sendKey(VK_MENU, false);
+                    sendKey(VK_MENU, true);
+                }
+                sendKey(vk, true, extended);
+                sendKey(vk, false, extended);
+            }
+            sendKey(VK_MENU, false);
+            pump(100);
+        };
+        auto expectNoText = [&](const std::string &name, WORD vk, int times,
+                                const std::wstring &want) {
+            const auto got = std::count(keysGot.begin(), keysGot.end(),
+                                        std::pair<UINT, WPARAM>(WM_SYSKEYDOWN, vk));
+            if (charactersGot.empty() && text(edit) == want && got == times) {
+                std::cout << "ok   " << name << "\n";
+                return;
+            }
+            std::cerr << "FAIL " << name << ": the characters";
+            for (const wchar_t ch : charactersGot) {
+                std::cerr << " " << static_cast<unsigned>(ch);
+            }
+            std::cerr << ", the text '" << narrow(text(edit)) << "', the key " << got
+                      << " times\n";
+            ++failures;
+        };
+        for (const auto &[vk, name] : {std::pair<WORD, const char *>{VK_UP, "Up"},
+                                       {VK_DOWN, "Down"},
+                                       {VK_LEFT, "Left"},
+                                       {VK_RIGHT, "Right"}}) {
+            for (int times = 1; times <= 5; ++times) {
+                clear(edit);
+                pressHeld(vk, times, true);
+                expectNoText("Alt+" + std::string(name) + " " + std::to_string(times) + " times",
+                             vk, times, L"");
+            }
+            clear(edit);
+            pressHeld(vk, 3, true, true);
+            expectNoText("Alt+" + std::string(name) + ", Alt let go each time", vk, 3, L"");
+        }
+        clear(edit);
+        pressHeld('H', 3, false);
+        expectNoText("Alt+h 3 times", 'H', 3, L"");
+        // Used: it opens the other words for the selected one.
+        SetWindowTextW(edit, L"前に重要な点だ");
+        SendMessageW(edit, EM_SETSEL, 2, 5);
+        pump(50);
+        pressHeld(VK_UP, 1, true);
+        expectNoText("Alt+Up used", VK_UP, 0, L"前に重要な点だ");
+        typist.key(VK_RETURN);
+        check("Alt+Up: another word", edit, L"前に大事な点だ");
 
         // Repeated consonants stay, with the standard table and with an own one
         // that says the doubling in a rule. Two are still a small tsu.
