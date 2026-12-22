@@ -1,7 +1,7 @@
 # Arch Linux has no llama.cpp package in its official repositories, so this
 # package builds a pinned llama.cpp release and links it statically.
 pkgname=fcitx5-aster
-pkgver=0.20.1
+pkgver=0.21.0
 pkgrel=1
 pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
 arch=('x86_64')

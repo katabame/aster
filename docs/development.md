@@ -37,7 +37,7 @@ fcitx5 -rd                      # Fcitx5 を再起動
 Visual Studio 2022 以降（ARM では C++ の ARM64 と ARM64EC のツールと LLVM も）、CMake、Python、Inno Setup を用意して Git Bash で実行します。
 
 ```sh
-bash packaging/windows/build-installer.sh 0.20.1 dist   # ビルド、テスト、インストーラ作成
+bash packaging/windows/build-installer.sh 0.21.0 dist   # ビルド、テスト、インストーラ作成
 ```
 
 ARM 版の Windows で実行すると、ARM 用のインストーラを作ります。IME の DLL は、ARM と x64 のどちらのアプリからも読めるように、両方のコードを入れた形式（ARM64X）にします（`windows/arm64x.cmake`）。
@@ -50,7 +50,7 @@ GitHub で Release を公開すると、`.github/workflows/release.yml` が各�
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
-  sh packaging/build-package.sh fedora 0.20.1 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
+  sh packaging/build-package.sh fedora 0.21.0 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
 ```
 
 ## コマンドラインの道具
