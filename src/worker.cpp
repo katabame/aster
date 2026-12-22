@@ -1,5 +1,6 @@
 #include "worker.h"
 
+#include "cpushare.h"
 #include "kana.h"
 #include "reading.h"
 #include "respell.h"
@@ -253,6 +254,7 @@ bool ConversionWorker::ensureModel() {
 }
 
 void ConversionWorker::run() {
+    askForShortSlices();
     while (true) {
         std::optional<ConversionRequest> request;
         std::shared_ptr<const UserDictionary> user;

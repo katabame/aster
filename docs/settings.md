@@ -67,7 +67,7 @@ EnableEmoji=false
 | `CheckHomophones` | 無効 | 同音の誤変換らしい語を、確定した後に[知らせる](conversion.md#誤変換の指摘) |
 | `NumCandidates` | 6 | モデルが出す候補の数 |
 | `BeamWidth` | 6 | 探索の幅（大きいほど遅い） |
-| `Threads` | 0 | 変換に使うスレッドの数（0 で自動） |
+| `Threads` | 0 | 変換に使うスレッドの数（0 で自動: CPU の数の半分で、16 まで。Linux では、ほかのプログラムが CPU を使っていると減らす） |
 | `UseGpu` | 無効 | モデルを [GPU](#gpu) で動かす |
 
 ### GPU

@@ -1,5 +1,6 @@
 #include "zenz.h"
 
+#include "cpushare.h"
 #include "gpustate.h"
 #include "kana.h"
 #include "utf8.h"
@@ -247,13 +248,15 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
     vocab_ = llama_model_get_vocab(model_);
 
     nSeq_ = 2 * options.beamWidth + 1;
+    cpus_ = cpuCount();
+    threads_ = options.threads > 0 ? options.threads : std::clamp(cpus_ / 2, 1, 16);
     auto cparams = llama_context_default_params();
     cparams.n_ctx = options.nCtx;
     cparams.n_batch = options.nCtx;
     cparams.n_ubatch = options.nCtx;
     cparams.n_seq_max = nSeq_;
-    cparams.n_threads = options.threads;
-    cparams.n_threads_batch = options.threads;
+    cparams.n_threads = threads_;
+    cparams.n_threads_batch = threads_;
     cparams.kv_unified = true;
     cparams.no_perf = true;
     ctx_ = llama_init_from_model(model_, cparams);
@@ -367,6 +370,10 @@ bool Zenz::decodeBatch(const std::vector<int> &tokens,
         batch.logits[i] = wantLogits[i];
     }
     batch.n_tokens = static_cast<int32_t>(tokens.size());
+    if (options_.threads <= 0) {
+        const int threads = threadsBeside(othersRunning(), cpus_, threads_);
+        llama_set_n_threads(ctx_, threads, threads);
+    }
     const int ret = llama_decode(ctx_, batch);
     llama_batch_free(batch);
     return ret == 0;

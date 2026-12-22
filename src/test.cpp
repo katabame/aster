@@ -1,6 +1,7 @@
 // Minimal unit tests for the parts that do not need the model.
 #include "gpustate.h"
 #include "composer.h"
+#include "cpushare.h"
 #include "dictionary.h"
 #include "evaluation.h"
 #include "discord.h"
@@ -51,6 +52,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #endif
 #include <filesystem>
@@ -7586,6 +7588,53 @@ void statsTests() {
 
 // Which models take the right context, by the name of the file (the path is
 // UTF-8, and may not be one in the code page of Windows).
+// Fewer threads run the model while other programs use the CPUs.
+void cpuShareTests() {
+    auto threads = [](std::vector<int> others, int cpus, int most) {
+        std::string all;
+        for (const int count : others) {
+            all += std::to_string(aster::threadsBeside(count, cpus, most)) + " ";
+        }
+        return all;
+    };
+    expect("threads-beside-32", threads({-1, 0, 16, 20, 24, 32, 99}, 32, 16), "16 16 16 12 8 8 8 ");
+    expect("threads-beside-8", threads({-1, 0, 4, 5, 6, 8, 99}, 8, 4), "4 4 4 3 2 2 2 ");
+    // (Two are worth it even where they have to share their CPUs.)
+    expect("threads-beside-4", threads({-1, 0, 3, 99}, 4, 2), "2 2 2 2 ");
+    expect("threads-beside-1", threads({-1, 0, 1, 99}, 1, 1), "1 1 1 1 ");
+    std::string running;
+    for (const char *told : {"0.42 0.36 0.30 2/2722 1295308\n", "9.0 7.5 3.1 33/2722 5", "0 0 0 1/9 9",
+                             "", "0.42 0.36"}) {
+        running += std::to_string(aster::othersIn(told)) + " ";
+    }
+    expect("others-running", running, "1 32 0 -1 -1 ");
+#ifdef __linux__
+    // The threads that one starts have its slices, where the system knows them.
+    utsname system{};
+    int major = 0, minor = 0;
+    uname(&system);
+    std::sscanf(system.release, "%d.%d", &major, &minor);
+    std::string slices;
+    bool asked = false; // (a sandbox may not let it)
+    std::thread([&slices, &asked] {
+        auto slice = [] {
+            std::ifstream in("/proc/thread-self/sched");
+            for (std::string line; std::getline(in, line);) {
+                if (line.starts_with("se.slice")) {
+                    return line.substr(line.rfind(' ') + 1);
+                }
+            }
+            return std::string("unknown");
+        };
+        asked = aster::askForShortSlices();
+        slices = slice();
+        std::thread([&] { slices += " " + slice(); }).join();
+    }).join();
+    const bool known = asked && std::pair(major, minor) >= std::pair(6, 12) && slices[0] != 'u';
+    expect("short-slices", slices, known ? "100000 100000" : slices);
+#endif
+}
+
 void modelNameTests() {
     std::string got;
     for (const char *path : {"/m/zenz-v3.2-small.gguf", "C:\\v1\\モデル\\zenz-v3.2-small.gguf",
@@ -9063,6 +9112,7 @@ int main() {
     blockTests();
     punctuationCandidateTests();
     modelNameTests();
+    cpuShareTests();
     rightContextTests();
     statsTests();
     reconversionTests();

@@ -203,10 +203,6 @@ private:
                 findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
         }
         options.threads = settings.getInt("Threads", 0, 0, 64);
-        if (options.threads <= 0) {
-            const unsigned hw = std::thread::hardware_concurrency();
-            options.threads = static_cast<int>(std::clamp(hw / 2, 1u, 16u));
-        }
         options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
         backend_.setOptions(options);
         presence_.configure(settings.getBool("DiscordPresence", false),
@@ -591,6 +587,9 @@ int runServer() {
     }
     HANDLE shutdown = CreateEventW(nullptr, TRUE, FALSE, serverShutdownEventName().c_str());
     SetProcessPriorityBoost(GetCurrentProcess(), FALSE);
+    // The threads that run the model wait for each other after every step. At the
+    // usual priority, one that shares its CPU with a busy program holds up all.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     log(kLogName, "started");
     crashStatePath = gpuStatePath();
     std::signal(SIGABRT, onAbort);

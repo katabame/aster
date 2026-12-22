@@ -2,6 +2,7 @@
 #include "backup.h"
 #include "blocklist.h"
 #include "composer.h"
+#include "cpushare.h"
 #include "history.h"
 #include "dictionary.h"
 #include "evaluation.h"
@@ -28,7 +29,6 @@
 #include <fstream>
 #include <algorithm>
 #include <iostream>
-#include <thread>
 
 namespace {
 
@@ -416,7 +416,7 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionDa
 
 int main(int argc, char **argv) {
     aster::ZenzOptions options;
-    options.threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 16u));
+    aster::askForShortSlices(); // (as the worker does)
     options.modelPath = defaultModelPath();
     aster::ZenzCondition cond;
     int n = 0;

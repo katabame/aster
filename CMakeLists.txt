@@ -146,6 +146,7 @@ add_library(aster-input STATIC
   src/backup.cpp
   src/inflection.cpp
   src/computed.cpp
+  src/cpushare.cpp
   src/holidays.cpp
   src/symbols.cpp
   src/reading.cpp

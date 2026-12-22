@@ -24,7 +24,7 @@ struct ZenzOptions {
     std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
     std::string englishPath;    // optional english.txt and english-names.tsv: the
     std::string englishNamesPath; // words that may be among romaji (worker)
-    int threads = 4;
+    int threads = 0;     // 0: half of the CPUs (up to 16), fewer while others use them
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;
     // Run on the GPU, if llama.cpp was built for one and it works: else on the
@@ -122,6 +122,8 @@ private:
     llama_context *ctx_ = nullptr;
     const llama_vocab *vocab_ = nullptr;
     int nSeq_ = 0;
+    int cpus_ = 1;
+    int threads_ = 1; // on a computer that does nothing else
     std::string gpuName_;
     std::mutex mutex_;
 };

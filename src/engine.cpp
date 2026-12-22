@@ -1361,10 +1361,6 @@ void AsterEngine::applyConfig() {
             resolveDataFile("", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
     options.threads = *config_.threads;
-    if (options.threads <= 0) {
-        const unsigned hw = std::thread::hardware_concurrency();
-        options.threads = static_cast<int>(std::clamp(hw / 2, 1u, 16u));
-    }
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
