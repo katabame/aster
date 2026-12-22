@@ -18,6 +18,7 @@
 #include "keyshift.h"
 #include "latin.h"
 #include "lattice.h"
+#include "learnedwords.h"
 #include "wordsuggest.h"
 #include "worker.h"
 #include "meanings.h"
@@ -5596,6 +5597,239 @@ void learningTests() {
     }
 }
 
+// The words in what was chosen, in other sentences.
+void learnedWordTests() {
+    namespace fs = std::filesystem;
+    using aster::LearnedWords;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-learned";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // 0 BOS, 1 noun, 2 particle, 3 surname, 4 sahen, 5 suffix, 6 verb, 7 symbol
+    const std::string pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                            "2 助詞,格助詞,一般,*,*,*,*\n3 名詞,固有名詞,人名,姓,*,*,*\n"
+                            "4 名詞,サ変接続,*,*,*,*,*\n5 名詞,接尾,人名,*,*,*,*\n"
+                            "6 動詞,自立,*,*,サ変・スル,基本形,*\n7 記号,一般,*,*,*,*,*\n";
+    std::string costs = "8\n";
+    for (int i = 0; i < 64; ++i) costs += "100\n";
+    std::vector<std::string> rows = {
+        "さいとう\t斎藤\t3300\t3\t3", "さいとう\t齋藤\t3600\t3\t3",
+        "さいとう\t再登\t7500\t4\t4", // (too rare to matter)
+        "さいとうさん\t斉藤さん\t3000\t3\t5", "さいとうさん\t齋藤さん\t3600\t3\t5",
+        "しどう\t指導\t3400\t4\t4", "しどう\t志道\t5000\t3\t3",
+        "こうえん\t公園\t3000\t1\t1", "こうえん\t講演\t3400\t4\t4",
+        "はし\t橋\t3000\t1\t1", "はし\t箸\t3400\t1\t1", "すべて\t全て\t3000\t1\t1",
+        "すべて\tすべて\t3100\t1\t1", "しりょう\t資料\t3000\t1\t1", "さん\tさん\t500\t5\t5",
+        "れんらく\t連絡\t3000\t4\t4", "する\tする\t500\t6\t6", "に\tに\t100\t2\t2",
+        "の\tの\t100\t2\t2", "は\tは\t100\t2\t2", "きょ\t居\t6000\t1\t1",
+        "けっか\t結果\t3000\t1\t1", "ひょう\t表\t3000\t1\t1", "ひょう\t票\t3200\t1\t1"};
+    std::sort(rows.begin(), rows.end(), [](const std::string &a, const std::string &b) {
+        const auto reading = [](const std::string &row) { return row.substr(0, row.find('\t')); };
+        const auto cost = [](const std::string &row) {
+            const size_t at = row.find('\t', row.find('\t') + 1) + 1;
+            return std::stoi(row.substr(at));
+        };
+        return std::pair(reading(a), cost(a)) < std::pair(reading(b), cost(b));
+    });
+    {
+        std::ofstream out(dir / "dictionary.tsv", std::ios::binary);
+        for (const auto &row : rows) out << row << '\n';
+        std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+        std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+    }
+    const std::string kanji = "いま\t今\t1\tkanji\t\nひ\t日\t1\tkanji\t\nけつ\t結\t1\tkanji\t\n"
+                              "か\t果\t1\tkanji\t\nひょう\t票\t1\tkanji\t\n";
+    std::ofstream(dir / "extras.tsv", std::ios::binary) << kanji;
+    { // (the files are in use until it ends)
+        aster::Dictionary dictionary;
+        aster::Connection connection;
+        aster::KanjiReadings readings;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        connection.assign(costs, pos);
+        readings.assign(kanji);
+        const aster::LatticeConverter lattice(dictionary, connection);
+        aster::UserDictionary user;
+        user.assign("さいとう\t西藤\t姓\n");
+        const aster::SegmentData data{&dictionary, &connection, &lattice, nullptr};
+        const aster::SegmentData withUser{&dictionary, &connection, &lattice, &user};
+        for (const auto &[reading, text, want] : {
+                 std::tuple("さいとうさんに", "齋藤さんに", "さいとう 齋藤 7"),
+                 std::tuple("さいとう", "齋藤", "さいとう 齋藤 7"),
+                 std::tuple("しどうの", "志道の", "しどう 志道 5"), // (指導 is in use, too)
+                 std::tuple("こうえんしています", "講演しています", "こうえん 講演 2"),
+                 std::tuple("すべての", "すべての", "すべて すべて 2"),
+                 // Not in the dictionary, but it reads as that.
+                 std::tuple("けっかひょうを", "結果票を", "けっかひょう 結果票 7"),
+                 std::tuple("きょ", "今日", "-"),              // (a prediction chosen early)
+                 std::tuple("しりょうのけっか", "資料の結果", "-"), // two words
+                 std::tuple("こうえんで", "講演に", "-"), std::tuple("に", "に", "-"),
+                 std::tuple("はし", "🥢", "-"), std::tuple("githubに", "GitHubに", "-"),
+                 std::tuple("", "", "-")}) {
+            const auto word = LearnedWords::wordIn({reading, text}, data, &readings);
+            expect(std::string("learned-word-") + text,
+                   word ? aster::toU8(word->reading) + " " + aster::toU8(word->text) + " " +
+                              std::to_string(static_cast<int>(word->allowance))
+                        : "-",
+                   want);
+        }
+        LearnedWords learned;
+        auto found = [&](std::u32string_view reading) {
+            const auto *word = learned.find(reading);
+            return word ? aster::toU8(word->text) + std::to_string(static_cast<int>(word->allowance))
+                        : std::string("-");
+        };
+        std::vector<LearnedWords::Choice> chosen = {
+            {"さいとうさんに", "齋藤さんに"}, {"こうえんの", "講演の"}, {"はしを", "橋を"},
+            {"はし", "箸"},                 {"すべて", "すべて"},      {"こうえん", "講演"}};
+        learned.assign(chosen, data, &readings);
+        expect("learned-find", found(U"さいとう") + found(U"こうえん") + found(U"はし") +
+                                   found(U"すべて") + found(U"しりょう"),
+               "齋藤7講演2---");
+        // What was chosen long ago counts less, but a name does not, and it does
+        // not contradict what was chosen lately.
+        chosen.clear();
+        for (int i = 0; i < 200; ++i) chosen.push_back({"に", "に"});
+        chosen.push_back({"こうえん", "講演"});
+        chosen.push_back({"さいとう", "齋藤"});
+        chosen.push_back({"はし", "橋"});
+        learned.assign(chosen, data, &readings);
+        std::string told = found(U"こうえん") + found(U"さいとう") + found(U"はし");
+        chosen.front() = {"はし", "箸"};
+        learned.assign(chosen, data, &readings);
+        told += found(U"はし");
+        expect("learned-older", told, "講演1齋藤7橋1箸2");
+        // The words of the latest sentences count, too: 公園 there is a reason
+        // not to write 講演.
+        chosen = {{"こうえんのしりょう", "公園の資料"}, {"さいとうにれんらくする", "齋藤に連絡する"}};
+        learned.assign(chosen, data, &readings);
+        told = found(U"こうえん") + found(U"さいとう") + found(U"れんらく") + " ";
+        chosen.push_back({"こうえん", "講演"});
+        learned.assign(chosen, data, &readings);
+        told += found(U"こうえん") + found(U"しりょう") + " ";
+        // (Older ones are not taken apart.)
+        chosen.insert(chosen.begin(), 200, {"に", "に"});
+        learned.assign(chosen, data, &readings);
+        told += found(U"こうえん") + found(U"さいとう");
+        expect("learned-sentence", told, "公園2齋藤7連絡2 -資料2 講演1-");
+
+        chosen = {{"さいとうさんに", "齋藤さんに"}, {"こうえんの", "講演の"}};
+        learned.assign(chosen, data, &readings);
+        auto variants = [&](const char *text, const char *reading, const aster::SegmentData &with) {
+            std::string out;
+            for (const auto &v : learned.variantsOf(aster::toU32(text), aster::toU32(reading), with)) {
+                out += v.text + std::to_string(static_cast<int>(v.allowance)) + " ";
+            }
+            return out;
+        };
+        expect("learned-variants", variants("斎藤さんに連絡する", "さいとうさんにれんらくする", data),
+               "齋藤さんに連絡する7 ");
+        // 斉藤さん is one word of the dictionary.
+        expect("learned-variants-within",
+               variants("斉藤さんに連絡する", "さいとうさんにれんらくする", data),
+               "齋藤さんに連絡する7 ");
+        expect("learned-variants-all",
+               variants("斎藤の公園の資料", "さいとうのこうえんのしりょう", data),
+               "齋藤の公園の資料7 斎藤の講演の資料2 齋藤の講演の資料9 ");
+        expect("learned-variants-katakana", variants("公園の資料", "コウエンのしりょう", data),
+               "講演の資料2 ");
+        expect("learned-variants-none",
+               variants("齋藤さんに連絡する", "さいとうさんにれんらくする", data) +
+                   variants("資料の結果", "しりょうのけっか", data),
+               "");
+        // The words of the user's dictionary stay.
+        expect("learned-variants-user", variants("西藤に連絡する", "さいとうにれんらくする", withUser),
+               "");
+
+        // Where such a variant goes tells how likely it is.
+        aster::ConversionData with{&dictionary, &readings, &lattice, nullptr, &connection};
+        with.learned = &learned;
+        auto placed = [&](float variant) {
+            std::vector<std::string> candidates = {"公園の資料", "公演の資料", "講演の資料"};
+            aster::ConversionWorker::preferLearned(
+                candidates, U"こうえんのしりょう", with, [&](const std::vector<std::string> &texts) {
+                    std::vector<float> scores(texts.size(), variant);
+                    scores[0] = -1.0f;
+                    return scores;
+                });
+            std::string out;
+            for (const auto &c : candidates) out += c.substr(0, 6) + " ";
+            return out;
+        };
+        expect("learned-first", placed(-2.9f), "講演 公園 公演 ");
+        expect("learned-second", placed(-3.1f), "公園 講演 公演 ");
+        expect("learned-not-likely", placed(-5.1f), "公園 公演 講演 ");
+        {
+            std::vector<std::string> candidates = {"公園の資料", "公演の資料", "講演の資料"};
+            aster::ConversionWorker::preferLearned(
+                candidates, U"こうえんのしりょう", with,
+                [&](const std::vector<std::string> &texts) {
+                    return std::vector<float>(texts.size(),
+                                              -std::numeric_limits<float>::infinity());
+                });
+            expect("learned-not-scored", candidates[0] + candidates[2], "公園の資料講演の資料");
+        }
+        // Without the model the costs of the words tell.
+        aster::ConversionRequest request;
+        request.kana = U"こうえんのしりょう";
+        request.length = request.kana.size();
+        std::string first;
+        for (const auto *words : {static_cast<const LearnedWords *>(nullptr), &std::as_const(learned)}) {
+            with.learned = words;
+            const auto candidates = aster::ConversionWorker::convert(nullptr, with, request);
+            first += candidates.empty() ? "-" : candidates[0] + "/" + candidates[1] + " ";
+        }
+        expect("learned-lattice", first, "公園の資料/講演の資料 講演の資料/公園の資料 ");
+    }
+    {
+        // From choice to conversion, through the backend.
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::map<uint64_t, aster::ConversionResult> results;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                const uint64_t id = r.id;
+                results[id] = std::move(r);
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        aster::ZenzOptions options;
+        options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+        options.extrasPath = aster::toU8Path(dir / "extras.tsv");
+        backend.setOptions(options);
+        backend.setHistoryPath(aster::toU8Path(dir / "history.tsv"));
+        uint64_t id = 0;
+        auto first = [&](bool useHistory = true) {
+            aster::ConversionRequest r;
+            r.id = ++id;
+            r.kana = U"こうえんのしりょう";
+            r.length = r.kana.size();
+            r.useHistory = useHistory;
+            backend.submit(r);
+            std::unique_lock lock(mutex);
+            if (!arrived.wait_for(lock, std::chrono::seconds(10),
+                                  [&] { return results.count(id) > 0; })) {
+                return std::string("<timeout>");
+            }
+            const auto &result = results[id];
+            return result.candidates.empty() ? std::string("-") : result.candidates[0];
+        };
+        std::string told = first() + " ";
+        backend.record("こうえん", "講演", "");
+        told += first() + " ";
+        told += first(false) + " "; // (as in a password field)
+        backend.forget("こうえん", "講演");
+        told += first() + " ";
+        backend.record("こうえん", "講演", "");
+        told += first() + " ";
+        backend.clearHistory();
+        told += first();
+        expect("learned-backend", told,
+               "公園の資料 講演の資料 公園の資料 公園の資料 講演の資料 公園の資料");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 void computedTests() {
     auto join = [](const std::vector<aster::Computed> &list) {
         std::string out;
@@ -8134,6 +8368,7 @@ int main() {
     sessionStateTests();
     userDictionaryTests();
     learningTests();
+    learnedWordTests();
     computedTests();
     undoTests();
     punctuationTests();

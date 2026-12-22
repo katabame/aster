@@ -159,6 +159,7 @@ add_library(aster-input STATIC
   src/hepburn.cpp
   src/furigana.cpp
   src/homophones.cpp
+  src/learnedwords.cpp
   src/wordsuggest.cpp
   src/sync.cpp
   src/gpustate.cpp

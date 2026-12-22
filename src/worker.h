@@ -4,6 +4,7 @@
 #include "homophones.h"
 #include "kanjireadings.h"
 #include "lattice.h"
+#include "learnedwords.h"
 #include "mixed.h"
 #include "notation.h"
 #include "request.h"
@@ -50,6 +51,7 @@ struct ConversionData {
     const Connection *connection = nullptr;
     const Notation *notation = nullptr;
     Ranking ranking = {};
+    const LearnedWords *learned = nullptr; // of what the user chose before
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
@@ -72,6 +74,10 @@ public:
     void setUserDictionary(std::shared_ptr<const UserDictionary> user);
     // The ways to write words the user prefers, from the next request on.
     void setNotation(std::shared_ptr<const Notation> notation);
+    // What the user chose before, the latest first, from the next request on:
+    // the words in it are used in other sentences (null: nothing).
+    using Choices = std::vector<LearnedWords::Choice>;
+    void setChoices(std::shared_ptr<const Choices> choices);
     // Loads the model in the background if it is not loaded yet.
     void preload();
     void submit(ConversionRequest request);
@@ -111,6 +117,12 @@ public:
     // What was committed with a word in other kanji (see RequestKind::Review).
     static std::string review(Zenz &zenz, const ConversionRequest &request,
                               const std::function<bool()> &cancelled, const ConversionData &data);
+    // Puts the first candidate for `reading` with the words the user chose
+    // before in place of its own first, if it is nearly as likely, or second.
+    // `score` tells how likely texts are (natural logarithms).
+    using Scores = std::function<std::vector<float>(const std::vector<std::string> &texts)>;
+    static void preferLearned(std::vector<std::string> &candidates, std::u32string_view reading,
+                              const ConversionData &data, const Scores &score);
     // Writes the candidates for `reading` as the user prefers.
     static void applyNotation(std::vector<std::string> &candidates, std::u32string_view reading,
                               const ConversionData &data);
@@ -118,6 +130,7 @@ public:
 private:
     void run();
     void suggest(const ConversionRequest &request, const UserDictionary *user);
+    void learnFrom(std::shared_ptr<const Choices> choices); // worker thread only
     bool ensureModel(); // worker thread only
 
     ResultCallback onResult_;
@@ -133,6 +146,7 @@ private:
     uint64_t optionsGeneration_ = 0;
     std::shared_ptr<const UserDictionary> user_;
     std::shared_ptr<const Notation> notation_;
+    std::shared_ptr<const Choices> choices_;
     std::atomic<uint64_t> latestId_{0};
 
     // Worker thread state.
@@ -143,6 +157,8 @@ private:
     std::unique_ptr<LatticeConverter> lattice_;
     std::unique_ptr<WordList> english_;
     std::unique_ptr<EnglishNames> englishNames_;
+    LearnedWords learned_;
+    std::shared_ptr<const Choices> learnedFrom_;
     uint64_t loadedGeneration_ = ~uint64_t{0};
     bool loadFailed_ = false;
 

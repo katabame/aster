@@ -96,6 +96,7 @@ public:
 private:
     // With mutex_ held; the words are those for the program from then on.
     void refreshUserDictionary(const std::string &program);
+    void refreshChoices();        // the same: the worker uses the words in the history
     void takeHistoryChanges();    // the same: what other programs changed
     bool saveHistory();           // the same
     Sync *sync();                 // with mutex_ held; null: no sync
@@ -109,6 +110,7 @@ private:
 
     std::mutex mutex_; // guards everything below
     UserHistory history_;
+    uint64_t choicesRevision_ = 0; // of the history the worker has
     std::string historyPath_;
     bool historyUnsaved_ = false; // saving it failed
     std::filesystem::file_time_type historyDirectoryTime_{}; // when last looked

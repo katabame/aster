@@ -262,6 +262,19 @@ void LocalBackend::refreshUserDictionary(const std::string &program) {
     }
 }
 
+void LocalBackend::refreshChoices() {
+    if (history_.revision() == choicesRevision_) {
+        return;
+    }
+    choicesRevision_ = history_.revision();
+    auto choices = std::make_shared<ConversionWorker::Choices>();
+    choices->reserve(history_.size());
+    for (const auto &entry : history_.entries()) {
+        choices->push_back({entry.reading, entry.text});
+    }
+    worker_.setChoices(std::move(choices));
+}
+
 bool LocalBackend::saveHistory() {
     historyUnsaved_ = !history_.save(historyPath_);
     return !historyUnsaved_;
@@ -322,6 +335,7 @@ void LocalBackend::submit(ConversionRequest request) {
             return;
         }
         takeHistoryChanges();
+        refreshChoices();
         typed_ += request.kind != RequestKind::Next && request.kind != RequestKind::Review;
         latestId_ = request.id;
         latest_ = request;
@@ -355,6 +369,7 @@ void LocalBackend::preload() {
     {
         std::lock_guard lock(mutex_);
         takeHistoryChanges();
+        refreshChoices();
     }
     worker_.preload();
 }

@@ -107,14 +107,14 @@ void UserHistory::record(const std::string &reading, const std::string &text,
     while (entries_.size() > capacity_) {
         entries_.pop_back();
     }
+    ++revision_;
 }
 
 bool UserHistory::forget(const std::string &reading, const std::string &text) {
-    const size_t before = entries_.size();
-    entries_.remove_if([&](const Entry &e) {
+    ++revision_;
+    return entries_.remove_if([&](const Entry &e) {
         return e.text == text && e.reading.compare(0, reading.size(), reading) == 0;
-    });
-    return entries_.size() != before;
+    }) > 0;
 }
 
 bool UserHistory::assign(std::vector<Entry> entries) {
@@ -126,10 +126,12 @@ bool UserHistory::assign(std::vector<Entry> entries) {
     }
     entries_.assign(std::make_move_iterator(entries.begin()),
                     std::make_move_iterator(entries.end()));
+    ++revision_;
     return true;
 }
 
 bool UserHistory::erase(const std::string &reading, const std::string &text) {
+    ++revision_;
     return entries_.remove_if([&](const Entry &e) {
         return e.reading == reading && e.text == text;
     }) > 0;
@@ -301,6 +303,7 @@ bool UserHistory::load(const std::string &path) {
         entries.resize(capacity_);
     }
     entries_.assign(std::make_move_iterator(entries.begin()), std::make_move_iterator(entries.end()));
+    ++revision_;
     return true;
 }
 

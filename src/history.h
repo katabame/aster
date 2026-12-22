@@ -58,9 +58,14 @@ public:
     // Puts the learned texts for `reading` first, keeping the rest in order.
     void rerank(const std::string &reading, std::vector<std::string> &candidates) const;
 
-    void clear() { entries_.clear(); }
+    void clear() {
+        entries_.clear();
+        ++revision_;
+    }
     size_t size() const { return entries_.size(); }
     const std::list<Entry> &entries() const { return entries_; }
+    // Another number whenever the entries may have changed.
+    uint64_t revision() const { return revision_; }
     // Replaces everything (most recent first). False: it was the same.
     bool assign(std::vector<Entry> entries);
     // Forgets only this reading of `text` (forget() takes longer ones too).
@@ -89,6 +94,7 @@ public:
 private:
     size_t capacity_;
     std::list<Entry> entries_;
+    uint64_t revision_ = 0;
 };
 
 // Changes to the history by another program (aster-cli, the settings window).

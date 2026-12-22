@@ -92,6 +92,46 @@ void ConversionWorker::setNotation(std::shared_ptr<const Notation> notation) {
     notation_ = std::move(notation);
 }
 
+void ConversionWorker::setChoices(std::shared_ptr<const Choices> choices) {
+    std::lock_guard lock(mutex_);
+    choices_ = std::move(choices);
+}
+
+void ConversionWorker::preferLearned(std::vector<std::string> &candidates,
+                                     std::u32string_view reading, const ConversionData &data,
+                                     const Scores &score) {
+    if (!data.learned || candidates.empty()) {
+        return;
+    }
+    const auto variants =
+        data.learned->variantsOf(toU32(candidates.front()), reading,
+                                 {data.dictionary, data.connection, data.lattice, data.user});
+    if (variants.empty()) {
+        return;
+    }
+    std::vector<std::string> texts = {candidates.front()};
+    for (const auto &variant : variants) {
+        texts.push_back(variant.text);
+    }
+    const auto scores = score(texts);
+    const LearnedWords::Variant *best = nullptr;
+    float most = 0.0f; // by how much it is more likely than it has to be
+    for (size_t i = 0; i < variants.size(); ++i) {
+        if (!std::isfinite(scores[0]) || !std::isfinite(scores[i + 1])) {
+            continue;
+        }
+        const float margin = scores[i + 1] - scores[0] + variants[i].allowance;
+        if (margin > -variants[i].allowance && (!best || margin > most)) {
+            best = &variants[i];
+            most = margin;
+        }
+    }
+    if (best) {
+        std::erase(candidates, best->text);
+        candidates.insert(candidates.begin() + (most > 0.0f ? 0 : 1), best->text);
+    }
+}
+
 void ConversionWorker::applyNotation(std::vector<std::string> &candidates,
                                      std::u32string_view reading, const ConversionData &data) {
     if (data.notation) {
@@ -143,6 +183,8 @@ bool ConversionWorker::ensureModel() {
     }
     loadedGeneration_ = generation;
     zenz_.reset();
+    learned_.clear();
+    learnedFrom_.reset();
     lattice_.reset();
     connection_.reset();
     dictionary_.reset();
@@ -214,6 +256,7 @@ void ConversionWorker::run() {
         std::optional<ConversionRequest> request;
         std::shared_ptr<const UserDictionary> user;
         std::shared_ptr<const Notation> notation;
+        std::shared_ptr<const Choices> choices;
         bool doPreload = false;
         std::deque<ConversionRequest> suggesting;
         {
@@ -228,6 +271,7 @@ void ConversionWorker::run() {
             suggesting.swap(suggesting_);
             user = user_;
             notation = notation_;
+            choices = choices_;
             doPreload = preloadRequested_;
             preloadRequested_ = false;
         }
@@ -240,6 +284,7 @@ void ConversionWorker::run() {
         if (!request) {
             if (doPreload) {
                 ensureModel();
+                learnFrom(std::move(choices));
             }
             continue;
         }
@@ -263,8 +308,14 @@ void ConversionWorker::run() {
         result.kana = request->kana;
         result.length = request->length;
         result.modelAvailable = ensureModel();
-        const ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
-                                  user.get(), connection_.get(), notation.get()};
+        ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
+                            user.get(), connection_.get(), notation.get()};
+        // (What was chosen says nothing about whether a text is right: Review.)
+        if (request->useHistory && (request->kind == RequestKind::Conversion ||
+                                    request->kind == RequestKind::Correction)) {
+            learnFrom(std::move(choices));
+            data.learned = &learned_;
+        }
         if (!cancelled()) {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
@@ -376,6 +427,15 @@ void ConversionWorker::run() {
         if (!cancelled()) {
             onResult_(std::move(result));
         }
+    }
+}
+
+void ConversionWorker::learnFrom(std::shared_ptr<const Choices> choices) {
+    if (choices != learnedFrom_) {
+        learned_.assign(choices ? *choices : Choices(),
+                        {dictionary_.get(), connection_.get(), lattice_.get(), nullptr},
+                        readings_.get());
+        learnedFrom_ = std::move(choices);
     }
 }
 
@@ -539,6 +599,16 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 }
                 add(head);
             }
+            if (boundary == 0 && data.learned) {
+                const LatticePrior costs(data, reading);
+                preferLearned(candidates, reading, data, [&](const std::vector<std::string> &texts) {
+                    std::vector<float> scores;
+                    for (const auto &text : texts) {
+                        scores.push_back(-costs.penalty(text));
+                    }
+                    return scores;
+                });
+            }
         }
     };
     if (!zenz) {
@@ -631,6 +701,10 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
     if (candidates.empty() && !(cancelled && cancelled())) {
         // A reading too long for the model's context.
         latticeOnly();
+    } else if (!(cancelled && cancelled())) {
+        preferLearned(candidates, reading, data, [&](const std::vector<std::string> &texts) {
+            return zenz->score(toU8(reading), request.condition, texts, cancelled);
+        });
     }
     return candidates;
 }

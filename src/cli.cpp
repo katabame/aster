@@ -251,6 +251,9 @@ void usage() {
                  "  --no-right-context  --eval without the right contexts of the file\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
                  "               the misses as reading, first candidate and answer\n"
+                 "  --learn      --eval with the segments of the sentences before learned\n"
+                 "  --chose READING TEXT  convert as if TEXT had been chosen before (for its words;\n"
+                 "               again for more of them, the latest last)\n"
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
                  "  --segments FILE  the answers of FILE (as for --eval) cut into segments\n"
                  "  --backup FILE    save the settings, dictionaries and learned texts to a file\n"
@@ -332,8 +335,9 @@ int printSegments(const std::string &path, const aster::SegmentData &data,
     return failed + different > 0 ? 1 : 0;
 }
 
-int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::ConversionData &data,
-                 aster::ZenzCondition condition, int numCandidates, bool noRightContext) {
+int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionData data,
+                 aster::ZenzCondition condition, int numCandidates, bool noRightContext,
+                 bool learn) {
     std::ifstream in(path, std::ios::binary);
     std::vector<aster::EvalItem> items;
     size_t badLine = 0;
@@ -347,7 +351,14 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::Conver
     }
     size_t correct = 0, folded = 0, expected = 0, found = 0, errors = 0, length = 0;
     std::vector<double> times;
+    aster::LearnedWords learned;
+    std::vector<aster::LearnedWords::Choice> chosen; // in the sentences before
+    const aster::SegmentData segmentData{data.dictionary, data.connection, data.lattice, data.user};
+    if (learn) {
+        data.learned = &learned;
+    }
     for (const auto &item : items) {
+        learned.assign(chosen, segmentData, data.readings);
         aster::ConversionRequest request;
         request.kana = aster::toU32(item.reading);
         request.length = request.kana.size();
@@ -362,6 +373,13 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, const aster::Conver
         aster::ConversionWorker::applyNotation(candidates, request.kana, data);
         times.push_back(std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t0).count());
+        if (learn && item.kind == aster::EvalItem::Kind::Expect) {
+            for (const auto &segment : aster::findSegments(aster::toU32(item.answers.front()),
+                                                           request.kana, segmentData)) {
+                chosen.insert(chosen.begin(), {aster::toU8(segment.reading), aster::toU8(segment.text)});
+            }
+            chosen.resize(std::min(chosen.size(), size_t{2000})); // as many as the history keeps
+        }
         const auto outcome = aster::evaluate(item, candidates);
         correct += outcome.correct;
         folded += outcome.correctFolded;
@@ -412,6 +430,8 @@ int main(int argc, char **argv) {
     bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
     bool showEnglish = false;
     bool noRightContext = false;
+    bool learn = false;
+    std::vector<aster::LearnedWords::Choice> chosen;
     std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
@@ -461,6 +481,11 @@ int main(int argc, char **argv) {
             }
         }
         else if (a == "--eval") evalPath = next();
+        else if (a == "--learn") learn = true;
+        else if (a == "--chose") {
+            const std::string reading = next();
+            chosen.insert(chosen.begin(), {reading, next()});
+        }
         else if (a == "-n") n = nextNumber();
         else if (a == "-c") cond.leftContext = next();
         else if (a == "-C") cond.rightContext = next();
@@ -703,13 +728,16 @@ int main(int argc, char **argv) {
         std::cerr << "failed to open " << extrasPath << "\n";
         return 1;
     }
-    const aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
-                                     readings.empty() ? nullptr : &readings,
-                                     lattice.available() && !noLattice ? &lattice : nullptr,
-                                     user.empty() ? nullptr : &user, &connection, &notation, ranking};
+    aster::ConversionData data{dictionary.loaded() ? &dictionary : nullptr,
+                               readings.empty() ? nullptr : &readings,
+                               lattice.available() && !noLattice ? &lattice : nullptr,
+                               user.empty() ? nullptr : &user, &connection, &notation, ranking};
     if (!evalPath.empty()) {
-        return evaluateFile(evalPath, zenz, data, cond, n, noRightContext);
+        return evaluateFile(evalPath, zenz, data, cond, n, noRightContext, learn);
     }
+    aster::LearnedWords learned;
+    learned.assign(chosen, {data.dictionary, data.connection, data.lattice, data.user}, data.readings);
+    data.learned = &learned;
     // (Words of exactly the reading are put first by LocalBackend.)
     auto run = [&](const std::string &input) {
         std::string reading = input;
