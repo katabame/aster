@@ -117,7 +117,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 - MinGW でのクロスビルドと Wine でのテストができます。ただし Wine では TSF の登録が動かないので、TSF は GitHub Actions の Windows ジョブ（`aster-tip-test`）で確かめます。
 - MinGW のビルド（Fedora の `mingw64-*`・`mingw32-*` パッケージ）: 64bit は `cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=/usr/share/mingw/toolchain-mingw64.cmake -DASTER_BUNDLED_LLAMA=ON -DCMAKE_BUILD_TYPE=Release`、32bit の DLL は `toolchain-mingw32.cmake` と `-DASTER_TIP_ONLY=ON` を使います。
 - MinGW に足りない TSF の宣言は `windows/tsfcompat.h` で補っています。
-- RichEdit は、確定で改行を入れても、その位置の文字を TSF には変換中に表示していた `⏎` のまま返します。カーソルの前の文字列を確定した文字列と比べるときは `⏎` も改行として扱います（`Session::canUndo`、`TextService::eraseBeforeCaret`）。TSF から見える文字列は `aster-tip-test` の `tellLeftOfCaret` で出力できます。
+- RichEdit（Windows 11 のメモ帳も）は、改行を 1 文字（`\r`）で持ちます。`\r\n` を書き込むと、窓の中身は正しくなりますが、`SetText` が `S_FALSE` を返し、TSF はその後もずっと、書き込む前の文字列を教えます（取り消せなくなる）。そのため確定の改行は、カーソルの周りの文字列と同じ形で書き、まだ改行を見ていなければ、RichEdit では `\r`、ほかでは `\r\n` にします（`TextService::lineBreak`）。`Session::canUndo` と `TextService::eraseBeforeCaret` は、同じことが起きるほかのアプリのために、変換中に表示していた `⏎` も改行として扱います。TSF から見える文字列は `aster-tip-test` の `tellLeftOfCaret` で出力できます。
 - Windows のヘッダーは `small` などをマクロとして定義しているので、識別子に使わないでください。
 - インストーラは `packaging/windows/build-installer.sh <version> <outdir>` で作ります（Git Bash、Inno Setup）。辞書データは `packaging/windows/build-data.py` が作ります。
 - GUID（CLSID とプロファイル）は `windows/common.h` にあります。インストール済みの環境と合わなくなるので、変えないでください。

@@ -55,7 +55,10 @@ std::string join(const std::vector<std::string> &list) {
 void lineFeedTests() {
     expect("line-feeds", withLineFeeds(L"a\r\nb\rc\nd\r\n\r\n\r") == L"a\nb\nc\nd\n\n\n");
     expect("line-feeds-sign", withLineFeeds(L"a\u23CEb\r\n") == L"a\u23CEb\n");
-    expect("line-feeds-rich-edit", withLineFeeds(L"a\u23CEb\r", true) == L"a\nb\n");
+    expect("line-break", lineBreakOf(L"a\r\nb") == L"\r\n" && lineBreakOf(L"a\rb\n") == L"\r" &&
+                             lineBreakOf(L"a\nb") == L"\n" && lineBreakOf(L"ab").empty());
+    expect("line-break-cut", lineBreakOf(L"\na").empty() && lineBreakOf(L"a\r").empty() &&
+                                 lineBreakOf(L"\na\r\nb") == L"\r\n");
 }
 
 void colorTests() {

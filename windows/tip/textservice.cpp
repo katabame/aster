@@ -67,13 +67,11 @@ LONG utf16Length(const std::string &utf8) { return static_cast<LONG>(widen(utf8)
 
 bool keyDown(const BYTE *state, int vk) { return (state[vk] & 0x80) != 0; }
 
-// Text that TSF tells, as the session has it.
-std::string told(std::wstring_view text) {
+bool inRichEdit() {
     wchar_t name[64] = {}; // (RichEdit50W, WindowsForms10.RichEdit20W..., ...)
     GetClassNameW(GetFocus(), name, 64);
     CharLowerW(name);
-    return narrow(withLineFeeds(text, std::wstring_view(name).find(L"richedit") !=
-                                          std::wstring_view::npos));
+    return std::wstring_view(name).find(L"richedit") != std::wstring_view::npos;
 }
 
 } // namespace
@@ -175,7 +173,8 @@ public:
                 if (!buffer.empty() && buffer[0] >= 0xDC00 && buffer[0] < 0xE000) {
                     buffer.erase(0, 1); // half a character
                 }
-                const auto text = toU32(told(buffer));
+                service_->noteLineBreak(buffer);
+                const auto text = toU32(narrow(withLineFeeds(buffer)));
                 before = toU8(text.substr(text.size() - std::min(text.size(), length)));
             }
         });
@@ -219,7 +218,9 @@ public:
             ULONG read = 0;
             if (SUCCEEDED(range->GetText(ec, 0, text.data(), static_cast<ULONG>(text.size()),
                                          &read))) {
-                service_->selectedText_ = told(std::wstring_view(text).substr(0, read));
+                text.resize(read);
+                service_->noteLineBreak(text);
+                service_->selectedText_ = narrow(withLineFeeds(text));
             }
             service_->readSurroundings(ec, context);
         });
@@ -1178,6 +1179,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     }
     leftContext_.reset();
     rightContext_.clear();
+    lineBreak_.clear();
     sensitive_ = false;
     if (candidateWindow_) {
         candidateWindow_->hide();
@@ -1252,8 +1254,10 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
             eraseBeforeCaret(ec, context, widen(op.text));
         } else if (op.commit) {
             std::wstring text = widen(op.text);
-            for (size_t at = 0; (at = text.find(L'\n', at)) != std::wstring::npos; at += 2) {
-                text.replace(at, 1, L"\r\n"); // line breaks of a phrase
+            const std::wstring lineBreak = this->lineBreak(); // (of a phrase, or several lines)
+            for (size_t at = 0; (at = text.find(L'\n', at)) != std::wstring::npos;
+                 at += lineBreak.size()) {
+                text.replace(at, 1, lineBreak);
             }
             commitText(ec, context, text, widen(op.right));
         } else if (op.moveRight) {
@@ -1291,6 +1295,18 @@ bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> 
     return done;
 }
 
+void TextService::noteLineBreak(std::wstring_view text) {
+    if (auto found = lineBreakOf(text); !found.empty()) {
+        lineBreak_ = std::move(found);
+    }
+}
+
+// RichEdit has one character for a line break. It takes two as well, but TSF
+// goes on telling the text from before then (SetText returns S_FALSE).
+std::wstring TextService::lineBreak() const {
+    return !lineBreak_.empty() ? lineBreak_ : inRichEdit() ? L"\r" : L"\r\n";
+}
+
 void TextService::eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text) {
     TF_SELECTION selection{};
     ULONG fetched = 0;
@@ -1323,8 +1339,8 @@ void TextService::eraseBeforeCaret(TfEditCookie ec, ITfContext *context,
     ComPtr<ITfRange> before;
     before.attach(selection.range);
     before->Collapse(ec, TF_ANCHOR_START);
-    // Applications keep the line breaks of a phrase in different ways, and
-    // RichEdit tells the sign that stood for them in the composition.
+    // Applications keep the line breaks of a phrase in different ways, or
+    // tell the sign that stood for them in the composition (see lineBreak).
     ComPtr<ITfRange> range;
     for (const wchar_t *lineBreak : {L"\r\n", L"\r", L"\n", L"\u23CE"}) {
         std::wstring want;
@@ -1587,6 +1603,7 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
             ULONG length = 0;
             if (SUCCEEDED(left->GetText(ec, 0, buffer, kContextLength, &length))) {
                 std::wstring_view text(buffer, length);
+                noteLineBreak(text);
                 if (!text.empty() && text[0] >= 0xDC00 && text[0] < 0xE000) {
                     text.remove_prefix(1); // half a character
                 }
@@ -1605,6 +1622,7 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
             ULONG length = 0;
             if (SUCCEEDED(right->GetText(ec, 0, buffer, kContextLength, &length))) {
                 std::wstring_view text(buffer, length);
+                noteLineBreak(text);
                 if (!text.empty() && text.back() >= 0xD800 && text.back() < 0xDC00) {
                     text.remove_suffix(1); // half a character
                 }

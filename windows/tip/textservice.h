@@ -136,6 +136,9 @@ private:
     void readSurroundings(TfEditCookie ec, ITfContext *context);
     // Reads the document now (false when the application does not let us).
     bool readNow(const std::function<void(TfEditCookie, ITfContext *)> &read);
+    // Learns from the application's text how it has its line breaks.
+    void noteLineBreak(std::wstring_view text);
+    std::wstring lineBreak() const;
     void eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
     void eraseBeforeCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
 
@@ -210,6 +213,7 @@ private:
     std::optional<std::string> leftContext_;
     std::string rightContext_; // the text right of the caret
     std::string selectedText_; // as read last
+    std::wstring lineBreak_;   // of the document, once it has told one
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps
     std::string program_;           // the application this is in
