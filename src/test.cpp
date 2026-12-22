@@ -2852,6 +2852,37 @@ void sessionTests() {
 
 } // namespace
 
+// A wrong consonant that is deleted: the one before it takes the keys that
+// follow again.
+void deletedLetterTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    auto type = [](const std::string &keys, const aster::SessionConfig &config) {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        for (const char c : keys) { // (<: BackSpace, ^: to the left)
+            session.processKey(c == '<'   ? Key::special(S::BackSpace)
+                               : c == '^' ? Key::special(S::Left)
+                                          : Key::character(static_cast<unsigned char>(c)));
+        }
+        return host.view.preeditText();
+    };
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    for (const auto &[keys, want] :
+         {std::pair("kz<a", "か"), std::pair("gt<akkou", "がっこう"), std::pair("kyb<ou", "きょう"),
+          std::pair("shs<a", "しゃ"), std::pair("kanb<", "かん"), std::pair("kanb<a", "かんあ"),
+          std::pair("tt<a", "っあ"), std::pair("kitt<<e", "きえ"), std::pair("akz<^i", "あいk"),
+          std::pair("gitb<hub", "ぎてゅb"),
+          // English words stay as they are.
+          std::pair("HTML<l", "HTMl"), std::pair("Gitx<hub", "Github")}) {
+        expect(std::string("deleted-") + keys, type(keys, config), want);
+    }
+    config.romajiTable = aster::RomajiTable::parse("kq\tかい\n");
+    expect("deleted-table", type("kz<q", config), "かい");
+}
+
 void evaluationTests() {
     std::istringstream in("# comment\n"
                           "expect\t前。\tさんびゃくえん\t３００円\t三百円\n"
@@ -8183,6 +8214,7 @@ int main() {
         expect("load", loaded.lookup("はし").front() + loaded.lookup("あ").front(), "橋亜");
         std::filesystem::remove(path);
     }
+    deletedLetterTests();
     evaluationTests();
     gpuStateTests();
     modelTests();

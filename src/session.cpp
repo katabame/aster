@@ -2614,6 +2614,17 @@ void Session::trimTyped() {
         if (readingOf(std::string_view(typed_).substr(0, length), romajiTable()) == kana) {
             typed_.resize(length);
             typedEdited_ = true;
+            // The letters before the one that was deleted go on with the keys
+            // that follow (kz, BackSpace, a: か).
+            Composer again = composer_;
+            again.clear();
+            for (const char c : typed_) {
+                again.insert(c);
+            }
+            if (!composer_.alphaMode() && again.displayText() == composer_.displayText() &&
+                again.displayCursor() == composer_.displayCursor()) {
+                composer_ = std::move(again);
+            }
             return;
         }
     }
