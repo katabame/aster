@@ -97,4 +97,36 @@ std::vector<TF_PRESERVEDKEY> keysToPreserve(const std::vector<Hotkey> &keys) {
     return result;
 }
 
+std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held) {
+    std::vector<INPUT> inputs;
+    auto add = [&inputs](WORD vk, UINT scan, DWORD flags) {
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = vk;
+        input.ki.wScan = static_cast<WORD>(scan);
+        input.ki.dwFlags = flags;
+        inputs.push_back(input);
+    };
+    if (key.ctrl && !held(VK_CONTROL)) {
+        add(VK_CONTROL, MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC), 0);
+    }
+    if (key.alt && !held(VK_MENU)) {
+        add(VK_MENU, MapVirtualKeyW(VK_MENU, MAPVK_VK_TO_VSC), 0);
+    }
+    if (key.shift && !held(VK_SHIFT)) {
+        add(VK_SHIFT, MapVirtualKeyW(VK_SHIFT, MAPVK_VK_TO_VSC), 0);
+    }
+    if (key.super && !held(VK_LWIN) && !held(VK_RWIN)) {
+        add(VK_LWIN, MapVirtualKeyW(VK_LWIN, MAPVK_VK_TO_VSC), KEYEVENTF_EXTENDEDKEY);
+    }
+    // (Bit 24 of the key's lParam: the arrows, not those of the keypad.)
+    add(static_cast<WORD>(key.native), (key.nativeState >> 16) & 0xff,
+        ((key.nativeState >> 24) & 1) ? KEYEVENTF_EXTENDEDKEY : 0);
+    for (size_t i = inputs.size(); i-- > 0;) {
+        inputs.push_back(inputs[i]);
+        inputs.back().ki.dwFlags |= KEYEVENTF_KEYUP;
+    }
+    return inputs;
+}
+
 } // namespace aster::win

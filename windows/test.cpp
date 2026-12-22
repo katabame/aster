@@ -194,6 +194,30 @@ void settingsTests() {
         keysToPreserve(parseHotkeys("Zenkaku_Hankaku Alt+grave Control+space Control+Alt+j"));
     expect("preserve-toggle",
            toggles.size() == 1 && holds(toggles, 'J', TF_MOD_CONTROL | TF_MOD_ALT));
+    // A key that waited for a conversion, with what was held then.
+    auto again = [](const Key &key, std::vector<int> held) {
+        std::string keys;
+        for (const INPUT &input : pressAgain(key, [&held](int vk) {
+                 return std::find(held.begin(), held.end(), vk) != held.end();
+             })) {
+            keys += (keys.empty() ? "" : " ") + std::string(input.ki.dwFlags & KEYEVENTF_KEYUP ? "-" : "+") +
+                    std::to_string(input.ki.wVk) +
+                    (input.ki.dwFlags & KEYEVENTF_EXTENDEDKEY ? "e" : "");
+        }
+        return keys;
+    };
+    Key waited;
+    waited.native = 'S';
+    waited.nativeState = 0x1f0001;
+    expect("press-again", again(waited, {}) == "+83 -83");
+    waited.ctrl = waited.shift = true;
+    expect("press-again-modifiers", again(waited, {}) == "+17 +16 +83 -83 -16 -17");
+    expect("press-again-held", again(waited, {VK_CONTROL}) == "+16 +83 -83 -16");
+    waited = {};
+    waited.native = VK_LEFT;
+    waited.nativeState = 0x14b0001;
+    waited.alt = true;
+    expect("press-again-arrow", again(waited, {}) == "+18 +37e -37e -18");
     expect("key-names", symOf(VK_NONCONVERT) == Key::Sym::Muhenkan &&
                             symOf('A') == Key::Sym::Other);
 }

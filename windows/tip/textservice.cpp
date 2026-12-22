@@ -110,17 +110,8 @@ public:
     void forwardKey(const Key &key) override {
         // The key comes back through the key sink, where nothing is being
         // composed any more, and reaches the application.
-        INPUT inputs[2] = {};
-        for (auto &input : inputs) {
-            input.type = INPUT_KEYBOARD;
-            input.ki.wVk = static_cast<WORD>(key.native);
-            input.ki.wScan = static_cast<WORD>((key.nativeState >> 16) & 0xff);
-            if ((key.nativeState >> 24) & 1) {
-                input.ki.dwFlags = KEYEVENTF_EXTENDEDKEY; // arrows, not the keypad's
-            }
-        }
-        inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
-        SendInput(2, inputs, sizeof(INPUT));
+        auto inputs = pressAgain(key, [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; });
+        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     }
     bool escapeTurnsOff() const override { return service_->escapeOff_; }
     std::optional<std::string> surroundingText() override { return service_->leftContext_; }

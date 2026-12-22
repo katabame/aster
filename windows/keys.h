@@ -5,6 +5,7 @@
 
 #include "tsfcompat.h"
 
+#include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -24,5 +25,9 @@ std::optional<TF_PRESERVEDKEY> preservedKey(const KeyBinding &binding, HKL layou
 std::vector<TF_PRESERVEDKEY> keysToPreserve(const Keymap &keymap, HKL layout,
                                             std::string_view program = {});
 std::vector<TF_PRESERVEDKEY> keysToPreserve(const std::vector<Hotkey> &keys);
+
+// A key as a keyboard would send it once more: down and up, and with it those
+// of its modifiers that are not held any more.
+std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held);
 
 } // namespace aster::win

@@ -191,21 +191,29 @@ private:
     ITfKeystrokeMgr *keystrokes_;
 };
 
-// Presses the keys together, as a keyboard does: they come as messages.
-void pressTogether(std::initializer_list<WORD> keys) {
+// Presses keys as a keyboard does: they come as messages. Those of a group go
+// down together, and one group follows the other at once.
+void pressKeys(std::initializer_list<std::initializer_list<WORD>> groups) {
     std::vector<INPUT> inputs;
-    for (const WORD vk : keys) {
-        INPUT input{};
-        input.type = INPUT_KEYBOARD;
-        input.ki.wVk = vk;
-        input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
-        inputs.push_back(input);
-    }
-    for (size_t i = keys.size(); i-- > 0;) {
-        inputs.push_back(inputs[i]);
-        inputs.back().ki.dwFlags = KEYEVENTF_KEYUP;
+    for (const auto &keys : groups) {
+        const size_t first = inputs.size();
+        for (const WORD vk : keys) {
+            INPUT input{};
+            input.type = INPUT_KEYBOARD;
+            input.ki.wVk = vk;
+            input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+            inputs.push_back(input);
+        }
+        for (size_t i = inputs.size(); i-- > first;) {
+            inputs.push_back(inputs[i]);
+            inputs.back().ki.dwFlags = KEYEVENTF_KEYUP;
+        }
     }
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+void pressTogether(std::initializer_list<WORD> keys) {
+    pressKeys({keys});
     pump(300);
 }
 
@@ -840,6 +848,21 @@ int main() {
         press({'A'});
         press({VK_RETURN});
         check("keyboard: on again", edit, L"あ", 5000);
+
+        // Typed ahead, while it converts: Control is up again by the time that
+        // the key is passed on.
+        clear(edit);
+        press({'A'});
+        keysGot.clear();
+        pressKeys({{VK_SPACE}, {VK_RETURN}, {VK_CONTROL, 'S'}});
+        const auto got = [](WPARAM vk) {
+            return std::any_of(keysGot.begin(), keysGot.end(),
+                               [vk](const auto &key) { return key.second == vk; });
+        };
+        for (const ULONGLONG end = GetTickCount64() + 5000; !got('S') && GetTickCount64() < end;) {
+            pump(50);
+        }
+        expectKeys("typed ahead", {{WM_KEYDOWN, 'S'}});
     }
 
     // A text too long to be changed (and to be read whole) stays: what was
