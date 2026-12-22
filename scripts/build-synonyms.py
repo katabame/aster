@@ -160,12 +160,14 @@ def main() -> None:
     lines = []
     for word, others in found.items():
         best_first = sorted(others.values(), key=lambda other: (-other[0], other[2]))
-        lines += [(word.encode(), place, said) for place, (_, _, said) in enumerate(best_first[:WORDS])]
+        # (一目 is a word that reads ひとめ, and another that reads いちもく.)
+        once = list(dict.fromkeys(said for _, _, said in best_first if said != word))
+        lines += [(word.encode(), place, said) for place, said in enumerate(once[:WORDS])]
     lines.sort()
     with open(sys.argv[2], "wb") as out:
         for word, place, said in lines:
             out.write(word + f"\t{said}\t{place}\n".encode())
-    print(f"{len(lines)} lines, {len(found)} words")
+    print(f"{len(lines)} lines, {len({word for word, _, _ in lines})} words")
 
 
 if __name__ == "__main__":

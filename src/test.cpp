@@ -1513,6 +1513,8 @@ void rephraseTests() {
         {"ま", {"間"}},
         {"とても", {"非常に"}},
         {"手伝", {"支援"}},
+        {"優しい", {"優しい", "親しい"}},
+        {"荒い", {"荒い"}},
     };
     auto said = [&](const char *text, const char *after = "") {
         std::string out;
@@ -1547,6 +1549,9 @@ void rephraseTests() {
            "苦しい 困難だ=困難|苦しい 困難だ=困難");
     expect("rephrase-adjective-forms", said("美しく", "咲く") + "|" + said("美しかった"),
            "愛らしく=愛らしい|愛らしかった=愛らしい");
+    // (A word is none for itself.)
+    expect("rephrase-itself", said("優しく", "笑う") + "|" + said("優しい") + "|" + said("荒く"),
+           "親しく=親しい|親しい|");
     // 上がる is not 上 and がる, 考えた not 考え and た.
     expect("rephrase-other-word",
            said("上がる") + said("上がって") + said("考えた") + said("まだ") + said("手伝って") + "|" +

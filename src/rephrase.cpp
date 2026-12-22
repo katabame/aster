@@ -99,10 +99,13 @@ std::vector<Rephrasing> rephrase(std::u32string_view text, std::u32string_view a
     auto add = [&](std::u32string_view word, std::u32string_view ending,
                    std::u32string_view behind) {
         const std::string written = toU8(word) + toU8(ending) + toU8(behind);
-        if (written != toU8(text) &&
-            std::none_of(out.begin(), out.end(), [&](const auto &o) { return o.text == written; })) {
+        const bool added =
+            written != toU8(text) &&
+            std::none_of(out.begin(), out.end(), [&](const auto &o) { return o.text == written; });
+        if (added) {
             out.push_back({written, toU8(word)});
         }
+        return added;
     };
     // The longest word it begins with.
     for (size_t length = text.size(); length > 0 && out.empty(); --length) {
@@ -119,8 +122,7 @@ std::vector<Rephrasing> rephrase(std::u32string_view text, std::u32string_view a
         if (out.empty() && !behind.empty() && startsWithAny(behind, kAdjective) &&
             !isHiragana(word)) { // 美しく
             for (std::u32string other : without(U"い", word, synonyms)) {
-                if (!other.ends_with(U'い')) { // (いい has no other forms)
-                    add(other, {}, behind);
+                if (!other.ends_with(U'い') && add(other, {}, behind)) { // (いい has no other forms)
                     out.back().word += "い";
                 }
             }
