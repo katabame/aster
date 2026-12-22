@@ -370,7 +370,7 @@ private:
     // around the caret after them.
     std::vector<std::function<void()>> waiting_;
     fcitx::SurroundingText held_;
-    enum class Wait { No, ToAsk, Asked, Told, Inserted };
+    enum class Wait { No, ToAsk, Asked, Told, Cleared, Inserted };
     Wait wait_ = Wait::No;
     bool settled_ = false; // deletes now
     std::string probe_;    // the character put there to make it tell

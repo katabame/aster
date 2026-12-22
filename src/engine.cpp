@@ -183,11 +183,12 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
 
 // Chrome (159) tells what there is when the caret moves, and a commit alone
 // does not move it: it stays where it was behind the composition. It deletes
-// nothing while something is composed, and by what it told last, where it takes
-// what was composed then to be there still. So a character is composed
-// (Wait::Asked: it tells), and committed (Wait::Inserted: that moves no caret
-// either), to be deleted along with the rest. What was asked for after the
-// deletion waits with it.
+// nothing while something is composed, and only what fits the text that it
+// thinks there is, where it takes what was composed when it told last to be
+// there still. So a character is composed (Wait::Asked: it tells), taken back
+// (Wait::Cleared: that puts its idea of the text right) and committed
+// (Wait::Inserted: that moves no caret either), to be deleted along with the
+// rest. What was asked for after the deletion waits with it.
 void FcitxHost::askToTell(const std::string &text) {
     if (wait_ != Wait::ToAsk || text.empty()) {
         return;
@@ -209,8 +210,11 @@ void FcitxHost::waitFor(uint64_t microseconds) {
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t) {
             if (wait_ == Wait::Told) {
-                wait_ = Wait::Inserted;
+                wait_ = Wait::Cleared;
                 showPreedit("");
+                waitFor(kSettleTime);
+            } else if (wait_ == Wait::Cleared) {
+                wait_ = Wait::Inserted;
                 ic_->commitString(probe_);
                 waitFor(kSettleTime);
             } else {
@@ -229,9 +233,11 @@ void FcitxHost::goOn() {
         showPreedit("");
     }
     // An application that told of the character deletes as much as it is asked.
+    // (夏 alone and the 夏 put behind it end like 夏夏: it did not tell.)
     const std::u32string left = leftOf(aroundOf(ic_->surroundingText()));
     const std::u32string probe = toU32(probe_), want = leftOf(expected_);
-    const bool counts = wait_ == Wait::Inserted && sameEnd(left, want + probe);
+    const bool counts =
+        wait_ == Wait::Inserted && left != want && sameEnd(left, want + probe);
     wait_ = Wait::No;
     told_.reset();
     extra_ = counts ? static_cast<int>(probe.size()) : 0;
