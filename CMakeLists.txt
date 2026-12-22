@@ -227,6 +227,7 @@ if(ASTER_BUILD_WINDOWS)
 
   add_library(aster-win STATIC
     windows/common.cpp
+    windows/keys.cpp
     windows/colors.cpp
     windows/pipe.cpp
     windows/pipebackend.cpp

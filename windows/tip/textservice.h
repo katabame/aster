@@ -5,6 +5,7 @@
 #include "comptr.h"
 #include "dictionary.h"
 #include "extras.h"
+#include "keys.h"
 #include "meanings.h"
 #include "shortcodes.h"
 #include "pipebackend.h"
@@ -111,6 +112,11 @@ private:
     void showMode();
     // A key goes to the application.
     void keyPassed(const Key &key);
+    // Registers the keys that would not come here otherwise, as they are now
+    // (again when the keyboard layout is another one).
+    void preserveKeys();
+    void preserveKeysOfLayout();
+    void unpreserveKeys();
     ComPtr<ITfCompartment> learningCompartment() const;
     bool learningPaused() const;
     void setLearningPaused(bool paused);
@@ -173,6 +179,13 @@ private:
     std::vector<Hotkey> toggleKeys_; // turn on or off (半角/全角)
     std::vector<Hotkey> onKeys_;
     std::vector<Hotkey> offKeys_;
+    struct PreservedKey {
+        GUID guid{};
+        TF_PRESERVEDKEY key{};
+    };
+    std::vector<PreservedKey> preservedKeys_; // registered with TSF
+    unsigned preservedCount_ = 0;             // so far
+    HKL preservedLayout_ = nullptr;
     std::unique_ptr<PipeBackend> backend_;
     bool discordPresence_ = false; // tell the server what was committed
     std::unique_ptr<Host> host_;

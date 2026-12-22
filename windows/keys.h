@@ -1,0 +1,28 @@
+#pragma once
+
+#include "common.h"
+#include "keymap.h"
+
+#include "tsfcompat.h"
+
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace aster::win {
+
+// The key with a name of its own that a virtual key is (Sym::Other: none).
+Key::Sym symOf(unsigned vk);
+
+// A key of the settings as TSF wants one that a text service registers. The
+// keyboard layout says where a character is. nullopt: it is on no key there,
+// or it needs the Windows key, which TSF does not know.
+std::optional<TF_PRESERVEDKEY> preservedKey(const KeyBinding &binding, HKL layout);
+
+// The keys that TSF gives to a text service only if it has registered them:
+// those with Alt. Without the ones that the program keeps for itself.
+std::vector<TF_PRESERVEDKEY> keysToPreserve(const Keymap &keymap, HKL layout,
+                                            std::string_view program = {});
+std::vector<TF_PRESERVEDKEY> keysToPreserve(const std::vector<Hotkey> &keys);
+
+} // namespace aster::win

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "keymap.h"
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,5 +18,9 @@ bool listsApp(std::string_view list, std::string_view program);
 // "foot, code = 山田/エンジニア; thunderbird = 山田/営業" (empty: none there).
 // nullopt when the program is not in it.
 std::optional<std::string> profileFor(std::string_view list, std::string_view program);
+
+// Whether a key of an action is left to the program, which has it for
+// something of its own: Excel selects the visible cells with Alt+;.
+bool leavesKey(KeyAction action, const KeyBinding &key, std::string_view program);
 
 } // namespace aster

@@ -9,6 +9,7 @@
 #include "colors.h"
 #include "common.h"
 #include "gpustate.h"
+#include "keys.h"
 #include "discord.h"
 #include "pipe.h"
 #include "pipebackend.h"
@@ -161,6 +162,40 @@ void settingsTests() {
     expect("hotkey-space", !matchHotkey(keys, VK_SPACE, false, false, false));
     expect("hotkey-f13", matchHotkey(keys, VK_F13, false, false, false));
     expect("hotkey-none", parseHotkeys("none").empty());
+
+    // The keys that TSF gives only to those that registered them.
+    const HKL layout = GetKeyboardLayout(0);
+    auto holds = [](const std::vector<TF_PRESERVEDKEY> &keys, UINT vk, UINT modifiers) {
+        return std::count_if(keys.begin(), keys.end(), [&](const TF_PRESERVEDKEY &key) {
+                   return key.uVKey == vk && key.uModifiers == modifiers;
+               }) == 1;
+    };
+    auto on = [&](const char *key) {
+        const auto binding = parseKeyBinding(key);
+        return binding ? preservedKey(*binding, layout) : std::nullopt;
+    };
+    const UINT semicolon = LOBYTE(VkKeyScanExW(L';', layout));
+    const UINT exclam = LOBYTE(VkKeyScanExW(L'!', layout));
+    const auto defaults = keysToPreserve(Keymap(), layout, "C:\\Windows\\notepad.exe");
+    expect("preserve-default", defaults.size() == 1 && holds(defaults, semicolon, TF_MOD_ALT));
+    expect("preserve-excel", keysToPreserve(Keymap(), layout, "C:\\Office\\EXCEL.EXE").empty());
+    Keymap keymap;
+    keymap.set(KeyAction::Convert, parseKeyBindings("space Alt+Return Alt+Shift+k Super+Alt+k"));
+    keymap.set(KeyAction::HalfAlpha, parseKeyBindings("F10 Alt+Return"));
+    keymap.set(KeyAction::EditSelection, {});
+    const auto chosen = keysToPreserve(keymap, layout);
+    expect("preserve-chosen", chosen.size() == 2 && holds(chosen, VK_RETURN, TF_MOD_ALT) &&
+                                  holds(chosen, 'K', TF_MOD_ALT | TF_MOD_SHIFT));
+    const auto shifted = on("Alt+exclam"); // (the character needs Shift)
+    expect("preserve-shifted", shifted && shifted->uVKey == exclam &&
+                                   shifted->uModifiers == (TF_MOD_ALT | TF_MOD_SHIFT));
+    expect("preserve-super", !on("Super+semicolon"));
+    const auto toggles =
+        keysToPreserve(parseHotkeys("Zenkaku_Hankaku Alt+grave Control+space Control+Alt+j"));
+    expect("preserve-toggle",
+           toggles.size() == 1 && holds(toggles, 'J', TF_MOD_CONTROL | TF_MOD_ALT));
+    expect("key-names", symOf(VK_NONCONVERT) == Key::Sym::Muhenkan &&
+                            symOf('A') == Key::Sym::Other);
 }
 
 // Collects results from the backend's thread.

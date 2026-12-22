@@ -121,7 +121,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          "選択した文章の表記を設定のとおりにそろえる", false, false, true),
     info(A::Rephrase, "Rephrase", "", "選択した語の言い換えを選ぶ", false, false, true),
     // (Alt+;: hardly any application uses it. Of those that tell what is in
-    // them, only Excel does: Session::idleAction leaves it that.)
+    // them, only Excel does: leavesKey leaves it that.)
     info(A::EditSelection, "EditSelection", "Alt+semicolon",
          "選択した文字列の変え方の一覧。選択がなければ左を再変換",
          false, false, true),

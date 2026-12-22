@@ -80,4 +80,9 @@ std::optional<std::string> profileFor(std::string_view list, std::string_view pr
     return std::nullopt;
 }
 
+bool leavesKey(KeyAction action, const KeyBinding &key, std::string_view program) {
+    return action == KeyAction::EditSelection && key.alt && key.sym == Key::Sym::Char &&
+           key.ch == ';' && listsApp("excel", program);
+}
+
 } // namespace aster

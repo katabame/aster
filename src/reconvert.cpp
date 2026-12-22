@@ -26,9 +26,7 @@ constexpr size_t kMaxLeft = 40;    // characters read to find the last segment
 // What a key does with nothing composed.
 std::optional<KeyAction> Session::idleAction(const Key &key) const {
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
-    // (Alt+; selects the visible cells in Excel.)
-    if (action == KeyAction::EditSelection && key.alt && key.sym == Key::Sym::Char &&
-        key.ch == ';' && listsApp("excel", host_.program())) {
+    if (action && leavesKey(*action, bindingOf(key), host_.program())) {
         return std::nullopt;
     }
     return action;

@@ -19,6 +19,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace aster::win;
@@ -69,11 +70,29 @@ void endIfInterrupted() {
     ExitProcess(own ? 1 : kInterrupted);
 }
 
+// What the application gets: the keys that go down (and the characters of
+// those with Alt), and its menu, which Alt or F10 alone opens.
+std::vector<std::pair<UINT, WPARAM>> keysGot;
+int menusOpened = 0;
+WNDPROC windowProc = nullptr;
+
+LRESULT CALLBACK noMenu(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_KEYMENU) {
+        ++menusOpened; // (it would wait for keys)
+        return 0;
+    }
+    return CallWindowProcW(windowProc, window, message, wParam, lParam);
+}
+
 void pump(DWORD ms) {
     const ULONGLONG end = GetTickCount64() + ms;
     do {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN ||
+                msg.message == WM_SYSCHAR) {
+                keysGot.emplace_back(msg.message, msg.wParam);
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -393,6 +412,8 @@ int main() {
         std::cerr << "cannot create the test window\n";
         return 2;
     }
+    windowProc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(noMenu)));
     // RichEdit talks to TSF directly when asked to.
     SendMessageW(edit, EM_SETEDITSTYLE, SES_USECTF, SES_USECTF);
     SetForegroundWindow(window);
@@ -746,23 +767,79 @@ int main() {
         }
     }
 
-    // Windows gives an input method Alt+; from a keyboard too (if the keys of
-    // one come to Aster here at all).
+    // From a keyboard. Windows gives an input method the keys with Alt only if
+    // it has registered them, and the application does not get those then: it
+    // must have the ones that were not used, once.
     {
+        const WORD semicolon = LOBYTE(VkKeyScanW(L';'));
+        auto expectKeys = [](const char *name, std::vector<std::pair<UINT, WPARAM>> want,
+                             int menus = 0) {
+            std::erase_if(keysGot, [](const auto &key) { // (the modifiers)
+                return key.second == VK_MENU || key.second == VK_CONTROL;
+            });
+            if (keysGot == want && menusOpened == menus) {
+                std::cout << "ok   keyboard: " << name << "\n";
+            } else {
+                std::cerr << "FAIL keyboard: " << name << ": the application got";
+                for (const auto &[message, key] : keysGot) {
+                    std::cerr << std::hex << " 0x" << message << "/0x" << key << std::dec;
+                }
+                std::cerr << ", its menu " << menusOpened << " times\n";
+                ++failures;
+            }
+        };
+        auto press = [](std::initializer_list<WORD> keys) {
+            keysGot.clear();
+            menusOpened = 0;
+            pressTogether(keys);
+        };
         clear(edit);
-        pressTogether({'A'});
-        pressTogether({VK_RETURN});
-        if (!waitForText(edit, L"あ", 3000)) {
-            std::cout << "     keys from a keyboard do not come to Aster here: '"
-                      << narrow(text(edit)) << "'\n";
-        } else {
-            SetWindowTextW(edit, L"前にひらがなした");
-            SendMessageW(edit, EM_SETSEL, 2, 6);
-            pump(50);
-            pressTogether({VK_MENU, static_cast<WORD>(LOBYTE(VkKeyScanW(L';')))});
-            pressTogether({'2'});
-            check("selection: from a keyboard", edit, L"前にヒラガナした");
+        for (const WORD letter : {'K', 'Y', 'O', 'U'}) {
+            press({letter});
         }
+        press({VK_F10});
+        expectKeys("F10", {});
+        press({VK_RETURN});
+        check("keyboard: half-alpha", edit, L"kyou", 5000);
+        press({VK_F10});
+        expectKeys("F10 with nothing composed", {{WM_SYSKEYDOWN, VK_F10}}, 1);
+
+        SetWindowTextW(edit, L"前にひらがなした");
+        SendMessageW(edit, EM_SETSEL, 2, 6);
+        pump(50);
+        press({VK_MENU, semicolon});
+        expectKeys("Alt+;", {});
+        press({'2'});
+        check("keyboard: katakana", edit, L"前にヒラガナした");
+        press({VK_CONTROL, VK_BACK});
+        check("keyboard: undo", edit, L"前にひらがなした");
+
+        // Nothing to convert.
+        const std::vector<std::pair<UINT, WPARAM>> passed = {{WM_SYSKEYDOWN, semicolon},
+                                                             {WM_SYSCHAR, L';'}};
+        clear(edit);
+        press({VK_MENU, semicolon});
+        expectKeys("Alt+; with nothing there", passed);
+        // (An application that asks TSF about its keys itself.)
+        keysGot.clear();
+        if (typist.altSemicolon()) {
+            std::cerr << "FAIL keyboard: Alt+; taken with nothing there\n";
+            ++failures;
+        }
+        expectKeys("Alt+; asked for", {});
+
+        // Windows itself turns it off and on with Alt+`.
+        press({VK_MENU, VK_OEM_3});
+        press({'A'});
+        expectKeys("off", {{WM_KEYDOWN, 'A'}});
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        press({VK_MENU, semicolon});
+        expectKeys("off, Alt+;", passed);
+        press({VK_MENU, VK_OEM_3});
+        clear(edit);
+        press({'A'});
+        press({VK_RETURN});
+        check("keyboard: on again", edit, L"あ", 5000);
     }
 
     // A text too long to be changed (and to be read whole) stays: what was
@@ -921,6 +998,19 @@ int main() {
         typist.type("kqsha");
         typist.key(VK_RETURN);
         check("settings: own romaji table changed", edit, L"かくしゃ", 5000);
+
+        // A key with Alt that turns it off and on.
+        refocus("[Aster]\r\nKeyToggle=Alt+j\r\n");
+        pressTogether({VK_MENU, 'J'});
+        const bool stoppedByKey = !typist.send('A');
+        pressTogether({VK_MENU, 'J'});
+        typist.type("a");
+        typist.key(VK_RETURN);
+        check("settings: toggle", edit, L"あ", 5000);
+        if (!stoppedByKey) {
+            std::cerr << "FAIL settings: toggle: still on\n";
+            ++failures;
+        }
 
         // Repeated consonants stay, with the standard table and with an own one
         // that says the doubling in a rule. Two are still a small tsu.

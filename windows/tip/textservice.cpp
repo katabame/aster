@@ -10,7 +10,9 @@
 #include <inputscope.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
+#include <iterator>
 #include <new>
 
 namespace aster::win {
@@ -18,6 +20,7 @@ namespace aster::win {
 namespace {
 
 constexpr UINT kResultMessage = WM_APP + 1;
+constexpr UINT kActivatedMessage = WM_APP + 2;
 constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
 constexpr LONG kContextLength = 40;
 constexpr UINT_PTR kNoticeTimer = 1;
@@ -462,6 +465,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     setOpen(!startOff_); // start in hiragana mode
     openChanged(readOpen());
     started_ = true;
+    if (messageWindow_) { // (the keyboard layout may still be that of the last language)
+        PostMessageW(messageWindow_, kActivatedMessage, 0, 0);
+    }
     backend_->preload();
     return S_OK;
 }
@@ -497,6 +503,7 @@ STDMETHODIMP TextService::Deactivate() {
         }
         compartmentCookie_ = TF_INVALID_COOKIE;
     }
+    unpreserveKeys();
     if (keySinkAdvised_) {
         ComPtr<ITfKeystrokeMgr> keystrokes;
         if (SUCCEEDED(threadMgr_.as(keystrokes))) {
@@ -532,6 +539,7 @@ void TextService::refreshConfig() {
         return;
     }
     loadConfig();
+    preserveKeys();
     backend_->setUsageEnabled(discordPresence_);
 }
 
@@ -694,6 +702,12 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
         }
         return 0;
     }
+    if (message == kActivatedMessage) {
+        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            self->preserveKeysOfLayout();
+        }
+        return 0;
+    }
     if (message == WM_TIMER && wParam == kNoticeTimer) {
         KillTimer(hwnd, kNoticeTimer);
         auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -821,28 +835,11 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     case VK_NUMLOCK:
     case VK_SCROLL:
         return std::nullopt; // modifiers alone are never for us
-    case VK_SPACE: key.sym = S::Space; return key;
-    case VK_RETURN: key.sym = S::Return; return key;
-    case VK_BACK: key.sym = S::BackSpace; return key;
-    case VK_DELETE: key.sym = S::Delete; return key;
-    case VK_LEFT: key.sym = S::Left; return key;
-    case VK_RIGHT: key.sym = S::Right; return key;
-    case VK_UP: key.sym = S::Up; return key;
-    case VK_DOWN: key.sym = S::Down; return key;
-    case VK_HOME: key.sym = S::Home; return key;
-    case VK_END: key.sym = S::End; return key;
-    case VK_PRIOR: key.sym = S::PageUp; return key;
-    case VK_NEXT: key.sym = S::PageDown; return key;
-    case VK_TAB: key.sym = S::Tab; return key;
-    case VK_ESCAPE: key.sym = S::Escape; return key;
-    case VK_CONVERT: key.sym = S::Henkan; return key;
-    case VK_NONCONVERT: key.sym = S::Muhenkan; return key;
-    case VK_F6: key.sym = S::F6; return key;
-    case VK_F7: key.sym = S::F7; return key;
-    case VK_F8: key.sym = S::F8; return key;
-    case VK_F9: key.sym = S::F9; return key;
-    case VK_F10: key.sym = S::F10; return key;
     default: break;
+    }
+    key.sym = symOf(static_cast<unsigned>(vk));
+    if (key.sym != S::Other) {
+        return key;
     }
     if (key.ctrl && !key.alt && !key.super && vk >= 'A' && vk <= 'Z') {
         key.sym = S::Char;
@@ -883,6 +880,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
     if (!session_) {
         return S_OK;
     }
+    preserveKeysOfLayout();
     if (modeShown_ && !open_) {
         hideNotice(); // typing goes on without the input method
     }
@@ -995,9 +993,99 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lPa
     return S_OK;
 }
 
-STDMETHODIMP TextService::OnPreservedKey(ITfContext *, REFGUID, BOOL *eaten) {
-    if (eaten) {
-        *eaten = FALSE;
+void TextService::preserveKeys() {
+    ComPtr<ITfKeystrokeMgr> keystrokes;
+    if (!threadMgr_ || FAILED(threadMgr_.as(keystrokes))) {
+        return;
+    }
+    preservedLayout_ = GetKeyboardLayout(0);
+    std::vector<TF_PRESERVEDKEY> wanted;
+    auto want = [&wanted](const std::vector<TF_PRESERVEDKEY> &keys) {
+        wanted.insert(wanted.end(), keys.begin(), keys.end());
+    };
+    want(keysToPreserve(toggleKeys_));
+    want(keysToPreserve(onKeys_));
+    want(keysToPreserve(offKeys_));
+    if (open_) {
+        want(keysToPreserve(config_.keymap, preservedLayout_, program_));
+    }
+    auto same = [](const TF_PRESERVEDKEY &a, const TF_PRESERVEDKEY &b) {
+        return a.uVKey == b.uVKey && a.uModifiers == b.uModifiers;
+    };
+    // (What is wanted still stays as it is: it may be the key that turns the
+    // input method on or off just now.)
+    std::erase_if(preservedKeys_, [&](const PreservedKey &old) {
+        if (std::any_of(wanted.begin(), wanted.end(),
+                        [&](const TF_PRESERVEDKEY &key) { return same(key, old.key); })) {
+            return false;
+        }
+        keystrokes->UnpreserveKey(old.guid, &old.key);
+        return true;
+    });
+    for (const auto &key : wanted) {
+        if (std::any_of(preservedKeys_.begin(), preservedKeys_.end(),
+                        [&](const PreservedKey &old) { return same(key, old.key); })) {
+            continue;
+        }
+        GUID guid = kPreservedKey;
+        ++preservedCount_;
+        guid.Data4[6] = static_cast<BYTE>(preservedCount_ >> 8);
+        guid.Data4[7] = static_cast<BYTE>(preservedCount_);
+        const HRESULT result =
+            keystrokes->PreserveKey(clientId_, guid, &key, kDisplayName,
+                                    static_cast<ULONG>(std::size(kDisplayName) - 1));
+        if (SUCCEEDED(result)) {
+            preservedKeys_.push_back({guid, key});
+        } else {
+            char text[96];
+            std::snprintf(text, sizeof(text), "PreserveKey(0x%02x, 0x%04x): 0x%08lx", key.uVKey,
+                          key.uModifiers, static_cast<unsigned long>(result));
+            log(L"tip", text);
+        }
+    }
+}
+
+void TextService::preserveKeysOfLayout() {
+    if (GetKeyboardLayout(0) != preservedLayout_) {
+        preserveKeys();
+    }
+}
+
+void TextService::unpreserveKeys() {
+    ComPtr<ITfKeystrokeMgr> keystrokes;
+    if (threadMgr_ && SUCCEEDED(threadMgr_.as(keystrokes))) {
+        for (const auto &old : preservedKeys_) {
+            keystrokes->UnpreserveKey(old.guid, &old.key);
+        }
+    }
+    preservedKeys_.clear();
+}
+
+// One of the keys of preserveKeys. TSF does not give it to the application,
+// whatever `eaten` says.
+STDMETHODIMP TextService::OnPreservedKey(ITfContext *context, REFGUID guid, BOOL *eaten) {
+    if (!eaten) {
+        return E_INVALIDARG;
+    }
+    *eaten = FALSE;
+    const auto found =
+        std::find_if(preservedKeys_.begin(), preservedKeys_.end(),
+                     [&](const PreservedKey &one) { return IsEqualGUID(one.guid, guid); });
+    if (found == preservedKeys_.end()) {
+        return S_OK;
+    }
+    const UINT vk = found->key.uVKey; // (turning it on or off changes the list)
+    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    const LPARAM lParam = 1 | static_cast<LPARAM>(scan & 0xff) << 16 |
+                          ((scan & 0xff00) ? 1 << 24 : 0) | 1 << 29; // (extended; Alt is held)
+    BOOL wanted = FALSE;
+    OnTestKeyDown(context, vk, lParam, &wanted);
+    if (wanted) {
+        OnKeyDown(context, vk, lParam, eaten);
+    }
+    if (const HWND focus = GetFocus(); !*eaten && focus) {
+        const bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
+        PostMessageW(focus, ctrl ? WM_KEYDOWN : WM_SYSKEYDOWN, vk, lParam);
     }
     return S_OK;
 }
@@ -1131,6 +1219,7 @@ void TextService::openChanged(bool open) {
     if (modeButton_) {
         modeButton_->setOpen(open);
     }
+    preserveKeys();
     showMode();
 }
 
