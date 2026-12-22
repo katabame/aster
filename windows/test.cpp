@@ -123,7 +123,7 @@ void settingsTests() {
                                        "UseContext=On\r\n");
     expect("settings-string", s.get("Profile") == "東京の会社員", s.get("Profile"));
     expect("settings-clamp", s.getInt("NumCandidates", 6, 1, 16) == 16);
-    expect("settings-invalid", s.getInt("PageSize", 9, 1, 9) == 9);
+    expect("settings-invalid", s.getInt("PageSize", 9, 1, 10) == 9);
     expect("settings-missing", s.getInt("Threads", 0, 0, 64) == 0);
     expect("settings-false", !s.getBool("EnableEmoji", true));
     expect("settings-true", s.getBool("UseContext", false));
@@ -222,6 +222,16 @@ void settingsTests() {
     waited.ctrl = waited.shift = true;
     expect("press-again-modifiers", again(waited, {}) == "+17 +16 +83 -83 -16 -17");
     expect("press-again-held", again(waited, {VK_CONTROL}) == "+16 +83 -83 -16");
+    // Shift went down since: Return that waited is not Shift+Return.
+    Key plain;
+    plain.native = VK_RETURN;
+    plain.nativeState = 0x1c0001;
+    expect("press-again-shift-since", again(plain, {VK_SHIFT, VK_LSHIFT}) == "-160 +13 -13 +160");
+    expect("press-again-control-since",
+           again(plain, {VK_CONTROL, VK_RCONTROL, VK_SHIFT, VK_RSHIFT}) ==
+               "-161 -163e +13 -13 +161 +163e");
+    expect("press-again-alt-since",
+           again(plain, {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}) == "+13 -13");
     waited = {};
     waited.native = VK_LEFT;
     waited.nativeState = 0x14b0001;

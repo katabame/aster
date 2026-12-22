@@ -104,7 +104,7 @@ constexpr Field kFields[] = {
     {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
     {kConversion, Kind::Check, "UseGpu", L"変換に GPU を使う（Vulkan。使えないときは CPU で動く）", "false"},
 
-    {kCandidates, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 9},
+    {kCandidates, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 10},
     {kCandidates, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
     {kCandidates, Kind::Check, "ShowMeaningList", L"候補の横に短い意味を並べる（同音異義語の使い分け）", "true"},
     {kCandidates, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},

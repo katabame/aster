@@ -252,6 +252,26 @@ void checkPlace() {
     expect("place-long", placed(3, "今日はいい天気なので少し遠くの公園まで歩いて行くことにしました", left, false));
 }
 
+// Ten a page: the tenth has the number of its key, 0 (and not 10., which is wider).
+void checkTen(const std::string &directory) {
+    aster::win::CandidateWindow window([](int) {});
+    auto drawn = [&](size_t count) {
+        aster::SessionView v = view(std::vector<std::string>(count, "橋"));
+        v.pageSize = 10;
+        v.description.clear();
+        window.show(v, {200, 200, 300, 220});
+        pumpMessages(50);
+        Capture c;
+        capture(c);
+        return c;
+    };
+    const Capture nine = drawn(9), ten = drawn(10);
+    expect("ten-numbers", nine.width > 0 && ten.width == nine.width && ten.height > nine.height);
+    if (!directory.empty()) {
+        saveBmp(ten, (directory + "/ten.bmp").c_str());
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -270,5 +290,6 @@ int main(int argc, char **argv) {
     settings.border = RGB(0x00, 0x3c, 0x79);
     check("own", settings, directory);
     checkPlace();
+    checkTen(directory);
     return failures == 0 ? 0 : 1;
 }

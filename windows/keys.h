@@ -34,7 +34,8 @@ bool besideKeypad(unsigned vk);
 LPARAM preservedLParam(unsigned vk);
 
 // A key as a keyboard would send it once more: down and up, and with it those
-// of its modifiers that are not held any more.
+// of its modifiers that are not held any more. Shift and Control that went down
+// since are up for it.
 std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held);
 
 } // namespace aster::win

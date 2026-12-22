@@ -3,6 +3,7 @@
 #include "apps.h"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace aster::win {
@@ -111,7 +112,14 @@ LPARAM preservedLParam(unsigned vk) {
            1 << 29; // (Alt is held)
 }
 
-std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held) {
+std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)> &held) {
+    Key key = pressed;
+    if (key.native == 0 && key.ch != 0) { // a letter of a chord, as a character
+        const SHORT found = VkKeyScanW(static_cast<wchar_t>(key.ch));
+        key.native = LOBYTE(found);
+        key.nativeState = MapVirtualKeyW(LOBYTE(found), MAPVK_VK_TO_VSC) << 16;
+        key.shift = (HIBYTE(found) & 1) != 0;
+    }
     std::vector<INPUT> inputs;
     auto add = [&inputs](WORD vk, UINT scan, DWORD flags) {
         INPUT input{};
@@ -121,6 +129,21 @@ std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &he
         input.ki.dwFlags = flags;
         inputs.push_back(input);
     };
+    // (Not Alt and the Windows key, which open a menu when they go up alone.
+    // With Alt, Control may be AltGr.)
+    std::vector<INPUT> back;
+    for (const auto &[vk, wanted, flags] :
+         {std::tuple<WORD, bool, DWORD>{VK_LSHIFT, key.shift, 0},
+          {VK_RSHIFT, key.shift, 0},
+          {VK_LCONTROL, key.ctrl || held(VK_MENU), 0},
+          {VK_RCONTROL, key.ctrl || held(VK_MENU), KEYEVENTF_EXTENDEDKEY}}) {
+        if (!wanted && held(vk)) {
+            add(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), flags | KEYEVENTF_KEYUP);
+            back.push_back(inputs.back());
+            back.back().ki.dwFlags = flags;
+        }
+    }
+    const size_t first = inputs.size();
     if (key.ctrl && !held(VK_CONTROL)) {
         add(VK_CONTROL, MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC), 0);
     }
@@ -136,10 +159,11 @@ std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &he
     // (Bit 24 of the key's lParam: the arrows, not those of the keypad.)
     add(static_cast<WORD>(key.native), (key.nativeState >> 16) & 0xff,
         ((key.nativeState >> 24) & 1) ? KEYEVENTF_EXTENDEDKEY : 0);
-    for (size_t i = inputs.size(); i-- > 0;) {
+    for (size_t i = inputs.size(); i-- > first;) {
         inputs.push_back(inputs[i]);
         inputs.back().ki.dwFlags |= KEYEVENTF_KEYUP;
     }
+    inputs.insert(inputs.end(), back.begin(), back.end());
     return inputs;
 }
 

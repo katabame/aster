@@ -85,6 +85,7 @@ private:
         bool commit = false;
         bool erase = false; // delete `text` left of the caret
         bool moveRight = false; // the caret, by a character
+        bool changesText() const { return commit || erase || moveRight; }
         std::string text;   // commit, erase
         std::string right;  // commit: goes right of the caret; erase: is there
         SessionView view;  // update
@@ -112,6 +113,10 @@ private:
     void showMode();
     // A key goes to the application.
     void keyPassed(const Key &key);
+    // Whether it is the key that forwardKey had pressed again. The session is
+    // told once the application has it.
+    bool returns(const Key &key) const;
+    void keyReturned();
     // Registers the keys that would not come here otherwise, as they are now
     // (again when the keyboard layout is another one).
     void preserveKeys();
@@ -220,6 +225,8 @@ private:
     bool shortcodesLoaded_ = false;
 
     std::vector<Op> ops_;
+    std::optional<Key> returning_; // pressed again, for the application
+    bool returned_ = false;        // it came down
     SessionView shownView_;
     bool noticeShown_ = false; // shownView_ is a notice, which kNoticeTimer takes away
     bool modeShown_ = false;   // the one of showMode

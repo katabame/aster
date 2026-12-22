@@ -74,6 +74,7 @@ void endIfInterrupted() {
 // those with Alt), and its menu, which Alt or F10 alone opens.
 std::vector<std::pair<UINT, WPARAM>> keysGot;
 std::wstring charactersGot;
+int shiftedReturns = 0; // Return with Shift held
 int menusOpened = 0;
 WNDPROC windowProc = nullptr;
 
@@ -93,6 +94,7 @@ void pump(DWORD ms) {
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN ||
                 msg.message == WM_SYSCHAR) {
                 keysGot.emplace_back(msg.message, msg.wParam);
+                shiftedReturns += msg.wParam == VK_RETURN && (GetKeyState(VK_SHIFT) & 0x8000);
             }
             if (msg.message == WM_CHAR) {
                 charactersGot += static_cast<wchar_t>(msg.wParam);
@@ -196,8 +198,9 @@ private:
 };
 
 // Presses keys as a keyboard does: they come as messages. Those of a group go
-// down together, and one group follows the other at once.
-void pressKeys(std::initializer_list<std::initializer_list<WORD>> groups) {
+// down together, and one group follows the other at once. `held` goes down after
+// all of them, and stays.
+void pressKeys(std::initializer_list<std::initializer_list<WORD>> groups, WORD held = 0) {
     std::vector<INPUT> inputs;
     for (const auto &keys : groups) {
         const size_t first = inputs.size();
@@ -212,6 +215,12 @@ void pressKeys(std::initializer_list<std::initializer_list<WORD>> groups) {
             inputs.push_back(inputs[i]);
             inputs.back().ki.dwFlags = KEYEVENTF_KEYUP;
         }
+    }
+    if (held) {
+        inputs.push_back(inputs.front());
+        inputs.back().ki.wVk = held;
+        inputs.back().ki.wScan = static_cast<WORD>(MapVirtualKeyW(held, MAPVK_VK_TO_VSC));
+        inputs.back().ki.dwFlags = 0;
     }
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
@@ -739,6 +748,11 @@ int main() {
         pump(50);
         const bool f7 = typist.key(VK_F7);
         const bool took = typist.altSemicolon();
+        // (A letter does nothing while the list is there. It stays in sight.)
+        if (!windowShown(true, 2000) || !typist.key('A') || (pump(300), !windowShown(true, 0))) {
+            std::cerr << "FAIL selection: the list is not there after a letter\n";
+            ++failures;
+        }
         typist.key('2');
         check("selection: katakana", edit, L"前にヒラガナした");
         const bool undone = typist.control(VK_BACK);
@@ -798,7 +812,8 @@ int main() {
         auto expectKeys = [](const char *name, std::vector<std::pair<UINT, WPARAM>> want,
                              int menus = 0) {
             std::erase_if(keysGot, [](const auto &key) { // (the modifiers)
-                return key.second == VK_MENU || key.second == VK_CONTROL;
+                return key.second == VK_MENU || key.second == VK_CONTROL ||
+                       key.second == VK_SHIFT;
             });
             if (keysGot == want && menusOpened == menus) {
                 std::cout << "ok   keyboard: " << name << "\n";
@@ -878,6 +893,45 @@ int main() {
             pump(50);
         }
         expectKeys("typed ahead", {{WM_KEYDOWN, 'S'}});
+
+        // The second Return is for the application, and what is typed after it
+        // comes after it: it must not commit that. Nor is it one with the Shift
+        // that went down since.
+        for (const bool shifted : {false, true}) {
+            const std::string name =
+                std::string("typed ahead, Return") + (shifted ? " and Shift" : "");
+            clear(edit);
+            press({'A'});
+            keysGot.clear();
+            shiftedReturns = 0;
+            pressKeys({{VK_SPACE}, {VK_RETURN}, {VK_RETURN}, {'I'}}, shifted ? VK_SHIFT : 0);
+            auto second = [&] {
+                const std::wstring all = text(edit);
+                const size_t at = all.find(L'\n');
+                return at == std::wstring::npos || at < 2 ? std::wstring() : all.substr(at + 1);
+            };
+            for (const ULONGLONG end = GetTickCount64() + 5000;
+                 second() != L"い" && GetTickCount64() < end;) {
+                pump(50);
+            }
+            if (shifted) {
+                sendKey(VK_SHIFT, false);
+            }
+            expectKeys(name.c_str(), {{WM_KEYDOWN, VK_RETURN}});
+            press({VK_F7});
+            press({VK_RETURN});
+            pump(300);
+            if (second() != L"イ" || shiftedReturns != 0) {
+                std::cerr << "FAIL keyboard: " << name << ": the text '" << narrow(text(edit))
+                          << "', with Shift " << shiftedReturns << " times\n";
+                ++failures;
+            }
+        }
+        // What was committed a moment ago is taken back, typed ahead or not.
+        clear(edit);
+        press({'A'});
+        pressKeys({{VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+        check("keyboard: undone ahead", edit, L"ア", 10000);
     }
 
     // A text too long to be changed (and to be read whole) stays: what was
@@ -1036,6 +1090,19 @@ int main() {
         typist.type("kqsha");
         typist.key(VK_RETURN);
         check("settings: own romaji table changed", edit, L"かくしゃ", 5000);
+
+        // Learning stopped with a key, which is told, and begun again.
+        refocus("[Aster]\r\nKeyPauseLearning=Control+q\r\n");
+        pump(3000); // (anything told before is gone)
+        for (const char *what : {"stopped", "begun again"}) {
+            const bool before = windowShown(false, 5000);
+            const bool took = typist.control('Q');
+            if (before || !took || !windowShown(true, 2000)) {
+                std::cerr << "FAIL settings: learning " << what << ": taken " << took
+                          << ", something told before " << before << "\n";
+                ++failures;
+            }
+        }
 
         // A key with Alt that turns it off and on.
         refocus("[Aster]\r\nKeyToggle=Alt+j\r\n");
@@ -1304,6 +1371,33 @@ int main() {
             ++failures;
         } else {
             std::cout << "ok   escape off\n";
+        }
+
+        // Typed ahead of a conversion, such an Escape is given to the application
+        // once that is committed, and so is what was typed after it.
+        clear(edit);
+        typist.type("a");
+        keysGot.clear();
+        pressKeys({{VK_SPACE}, {VK_RETURN}, {VK_ESCAPE}, {'S'}, {'T'}});
+        auto ends = [edit] {
+            const std::wstring all = text(edit);
+            return all.size() > 2 && all.compare(all.size() - 2, 2, L"st") == 0;
+        };
+        for (const ULONGLONG end = GetTickCount64() + 10000; !ends() && GetTickCount64() < end;) {
+            pump(50);
+        }
+        const decltype(keysGot) want = {
+            {WM_KEYDOWN, VK_ESCAPE}, {WM_KEYDOWN, 'S'}, {WM_KEYDOWN, 'T'}};
+        if (!ends() || keysGot != want) {
+            std::cerr << "FAIL keyboard: typed ahead, Escape: the text '" << narrow(text(edit))
+                      << "', and the application got";
+            for (const auto &[message, key] : keysGot) {
+                std::cerr << std::hex << " 0x" << message << "/0x" << key << std::dec;
+            }
+            std::cerr << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   keyboard: typed ahead, Escape\n";
         }
     }
 

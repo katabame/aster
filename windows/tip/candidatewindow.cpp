@@ -143,7 +143,8 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor, bool squ
         Row row;
         row.index = square ? -1 : i; // (nothing to click)
         if (view.conversion) {
-            row.label = std::to_wstring(i - first + 1) + L".";
+            const int number = i - first + 1;
+            row.label = std::to_wstring(number == 10 ? 0 : number) + L"."; // (the key for it)
         }
         row.text = widen(view.candidates[i].text);
         row.comment = widen(view.candidates[i].comment);

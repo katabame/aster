@@ -26,6 +26,8 @@ constexpr LONG kContextLength = 40;
 constexpr UINT_PTR kNoticeTimer = 1;
 constexpr UINT kNoticeMs = 2500;
 constexpr UINT kModeMs = 1000;
+constexpr UINT_PTR kReturnTimer = 2; // (it comes at once, if it does)
+constexpr UINT kReturnMs = 300;
 
 // Conversion mode reported to the system while the input method is on
 // (hiragana, full width, romaji input) and off.
@@ -84,12 +86,9 @@ class TextService::Host final : public SessionHost {
 public:
     explicit Host(TextService *service) : service_(service) {}
 
-    void commit(const std::string &text) override {
-        Op op;
-        op.commit = true;
-        op.text = text;
-        service_->ops_.push_back(std::move(op));
-    }
+    // (What is done to the text is left of what is typed next, already before
+    // it is in the document: see surroundingText.)
+    void commit(const std::string &text) override { commitAround(text, {}); }
     void update(const SessionView &view) override {
         Op op;
         op.view = view;
@@ -101,26 +100,44 @@ public:
         op.text = left;
         op.right = right;
         service_->ops_.push_back(std::move(op));
+        if (auto &before = service_->leftContext_) {
+            *before += left;
+        }
+        service_->rightContext_.insert(0, right);
     }
     void moveRight() override {
         Op op;
         op.moveRight = true;
         service_->ops_.push_back(std::move(op));
+        auto &before = service_->leftContext_;
+        if (auto after = toU32(service_->rightContext_); before && !after.empty()) {
+            *before += toU8(after.substr(0, 1));
+            service_->rightContext_ = toU8(after.substr(1));
+        }
     }
     void forwardKey(const Key &key) override {
-        // The key comes back through the key sink, where nothing is being
-        // composed any more, and reaches the application.
+        // The key comes back through the key sink, which lets it through (see
+        // returns).
         auto inputs = pressAgain(key, [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; });
-        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
-    }
-    bool escapeTurnsOff() const override { return service_->escapeOff_; }
-    std::optional<std::string> surroundingText() override { return service_->leftContext_; }
-    std::string textAfterCaret() override {
-        if (!service_->composition_) { // the caret may have moved since
-            service_->readNow([&](TfEditCookie ec, ITfContext *context) {
-                service_->readSurroundings(ec, context);
-            });
+        const auto count = static_cast<UINT>(inputs.size());
+        if (!service_->messageWindow_ ||
+            SendInput(count, inputs.data(), sizeof(INPUT)) != count) {
+            log(L"tip", "a key could not be given back: " + std::to_string(GetLastError()));
+            return; // (an application in a sandbox, perhaps)
         }
+        service_->returning_ = key;
+        service_->returned_ = false;
+        SetTimer(service_->messageWindow_, kReturnTimer, kReturnMs, nullptr);
+    }
+    bool pressing() const override { return service_->returning_.has_value(); }
+    void flush() override { service_->requestEdit(); }
+    bool escapeTurnsOff() const override { return service_->escapeOff_; }
+    std::optional<std::string> surroundingText() override {
+        readAround();
+        return service_->leftContext_;
+    }
+    std::string textAfterCaret() override {
+        readAround();
         return service_->rightContext_;
     }
     bool sensitive() const override { return service_->sensitive_; }
@@ -315,6 +332,17 @@ public:
     }
 
 private:
+    // The caret may have moved since what is around it was read. (Not while
+    // something is composed, nor when what was done is not in the text yet.)
+    void readAround() {
+        if (!service_->composition_ &&
+            std::none_of(service_->ops_.begin(), service_->ops_.end(),
+                         [](const Op &op) { return op.changesText(); })) {
+            service_->readNow([this](TfEditCookie ec, ITfContext *context) {
+                service_->readSurroundings(ec, context);
+            });
+        }
+    }
     const Extras &extras() {
         if (!service_->extrasLoaded_) {
             service_->extrasLoaded_ = true;
@@ -557,7 +585,7 @@ void TextService::loadConfig() {
     config_.profile = s.get("Profile");
     config_.useContext = s.getBool("UseContext", true);
     config_.numCandidates = s.getInt("NumCandidates", 6, 1, 16);
-    config_.pageSize = s.getInt("PageSize", 9, 1, 9);
+    config_.pageSize = s.getInt("PageSize", 9, 1, 10);
     config_.enablePrediction = s.getBool("EnablePrediction", true);
     config_.numPredictions = s.getInt("NumPredictions", 4, 1, 9);
     config_.enableLearning = s.getBool("EnableLearning", true);
@@ -696,6 +724,12 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
     if (message == kActivatedMessage) {
         if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
             self->preserveKeysOfLayout();
+        }
+        return 0;
+    }
+    if (message == WM_TIMER && wParam == kReturnTimer) { // the key did not come (or go up)
+        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            self->keyReturned();
         }
         return 0;
     }
@@ -857,6 +891,9 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
     if (!foreground && candidateWindow_) {
         candidateWindow_->hide();
     }
+    if (!foreground && session_ && session_->dismissOffer()) { // (it would take keys unseen)
+        requestEdit();
+    }
     if (foreground) {
         refreshConfig();
     }
@@ -882,7 +919,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
             focusContext_ = ComPtr<ITfContext>(context); // wantsKey may read it
         }
         if (auto key = translateKey(wParam, lParam)) {
-            *eaten = session_->wantsKey(*key);
+            const bool returning = returns(*key);
+            returned_ = returned_ || returning;
+            *eaten = !returning && session_->wantsKey(*key);
             if (!*eaten) { // it never gets to processKey
                 if (session_->keyPassed(*key)) {
                     requestEdit();
@@ -926,10 +965,21 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     if (!key) {
         return S_OK;
     }
+    if (returns(*key)) { // (an application that did not ask whether it is wanted)
+        if (!std::exchange(returned_, true)) {
+            if (session_->keyPassed(*key)) {
+                requestEdit();
+            }
+            keyPassed(*key);
+        }
+        return S_OK;
+    }
     if (!composition_ && context) {
         focusContext_ = ComPtr<ITfContext>(context);
     }
-    hideNotice();
+    if (noticeShown_) { // (not a list, which may take the key without a change)
+        hideNotice();
+    }
     *eaten = session_->processKey(*key) ? TRUE : FALSE;
     requestEdit();
     if (!*eaten) {
@@ -940,7 +990,25 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
 
 void TextService::keyPassed(const Key &key) {
     if (escapeOff_ && open_ && isEscape(key)) {
+        session_->giveBackQueued(); // typed after it, while it was on its way
         setOpen(false);
+    }
+}
+
+bool TextService::returns(const Key &key) const {
+    return returning_ && key.native == returning_->native && key.shift == returning_->shift &&
+           key.ctrl == returning_->ctrl && key.alt == returning_->alt &&
+           key.super == returning_->super;
+}
+
+void TextService::keyReturned() {
+    if (messageWindow_) {
+        KillTimer(messageWindow_, kReturnTimer);
+    }
+    returning_.reset();
+    returned_ = false;
+    if (session_ && session_->keyArrived()) {
+        requestEdit();
     }
 }
 
@@ -959,6 +1027,9 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM lParam
     if (!eaten) {
         return E_INVALIDARG;
     }
+    if (returned_ && wParam == returning_->native) {
+        keyReturned(); // (the application has had it, and the character it types)
+    }
     *eaten = toggleKey(wParam) != Toggle::None ||
                      (session_ && open_ && session_->wantsRelease(releasedKey(wParam, lParam)))
                  ? TRUE
@@ -969,6 +1040,9 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM lParam
 STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
+    }
+    if (returned_ && wParam == returning_->native) {
+        keyReturned();
     }
     *eaten = toggleKey(wParam) != Toggle::None ? TRUE : FALSE;
     if (*eaten || !session_ || !open_) {
