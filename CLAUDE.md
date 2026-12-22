@@ -28,7 +28,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 ## 構成
 
 - `src/session.*`: 入力の状態遷移（キー処理、変換、予測、学習）。プラットフォームに依存しません。プラットフォーム側は `SessionHost`、変換は `Backend`（`src/request.h`）を通して呼びます。ライブ変換（設定 `LiveConversion`）は、入力が変わるたびに読み全体の変換を求め（`requestLive`）、届いてから予測を求めます（`Backend` は最新の要求だけを処理するため）。Enter は変換が届くまで待ってから確定します（`waitForLive`）。結果は `Live` に、入力中のかな（`kana`）と読み（`reading`）を分けて持ちます。英単語がありそうなときは、先に `RequestKind::English` で読みを求めるので、2 つは違うことがあります（ぎてゅb と github）。確定するときに、`composeLive` が入力中の文字列を読みに置き換えます。
-- `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。
+- `src/engine.*`: Fcitx5 アダプタ（薄い層）。`src/localbackend.*` は同じプロセス内で変換する `Backend` です（`ConversionWorker` + `UserHistory`）。ユーザー辞書の語と学習を答えに足すのは、`Conversion` と `Prediction` だけです（`deliver`。ほかの答えの `candidates` は候補ではない）。
 - `src/composer.*`・`src/romaji.*`・`src/kana.*`: 入力中の文字列（かなと未確定のローマ字）、ローマ字 → かな、かなの変換と候補が読みに合うかの照合（`alignsWithReading`）。`src/extras.*`: `mozc-extras.tsv` の記号・顔文字・単漢字・異体字・誤読・絵文字の候補。
 - `src/zenz.*`: llama.cpp による変換（制約付きビームサーチ、予測、辞書語のスコア計算）。出力の終わりは EOS だけでなく EOG のトークンすべてで数えます（zenz-v3 はトークン 3 で終える。EOS だけだと辞書語のスコアが大きく下がる）。プロンプトに BOS を付けてはいけません（zenz は BOS なしで学習していて、BOS の番号は `[PAD]`。付けると精度が大きく下がる）。モデルのファイル名は `kModelFileNames`（v3.2 がなければ、0.12 以前の v3.1 を使う）。`src/dictionary.*`: Mozc 辞書の TSV（`読み<TAB>語<TAB>コスト<TAB>左品詞ID<TAB>右品詞ID`。読み、コストの順にバイト順でソート済み。4 列目以降は `Entry::extra`）をメモリマップして二分探索します。同じ形式・並びの TSV（`meanings.tsv`、`mozc-extras.tsv` など）にも使います。
 - `src/worker.*`: `ConversionWorker`。別スレッドで変換し、最新の要求だけを処理します。変換は zenz の候補、Mozc 方式の候補、読みが一致する辞書語を zenz の確率（と Mozc のコスト）で並べます。Mozc のコストは上位 300 経路から引き（`latticePaths`）、zenz で採点するのは、zenz が Mozc 方式の 1 位を出さなかったときの上位 4 経路だけです（`scoredPaths`。部分変換では、zenz が出していないものをいつも採点する）。部分変換は読み全体を変換してから区切ります。

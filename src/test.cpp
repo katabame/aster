@@ -4187,6 +4187,14 @@ void userDictionaryTests() {
         expect("userdict-backend", convert(1, U"あすた", K::Conversion, true), "/Aster,");
         expect("userdict-backend-prediction", convert(2, U"あす", K::Prediction, true), "/Aster,");
         expect("userdict-backend-private", convert(3, U"あすた", K::Conversion, false), "/Aster,");
+        // Of no other kind: it would be taken for the answer (a text in another
+        // style, say) and put in the place of what is selected.
+        for (const K kind : {K::Correction, K::Segments, K::Next, K::Review, K::Proofread,
+                             K::Restyle, K::English, K::Respell}) {
+            const auto id = 100 + static_cast<uint64_t>(kind);
+            expect("userdict-backend-kind-" + std::to_string(id - 100),
+                   convert(id, U"あすた", kind, false), "/");
+        }
         backend.record("あすた", "明日他");
         aster::addUserWords(path, {{"あすた", "ASTER", "", ""}});
         expect("userdict-backend-reload", convert(4, U"あすた", K::Conversion, true),

@@ -477,7 +477,6 @@ void LocalBackend::deliver(ConversionResult result) {
         std::lock_guard lock(mutex_);
         bool latest = result.id == latestId_;
         if (result.kind == RequestKind::Suggest) {
-            latest = false;
             const auto asked = suggesting_.find(result.id);
             if (!result.candidates.empty()) {
                 const std::string &reading = result.learned[0], &text = result.candidates[0];
@@ -493,7 +492,7 @@ void LocalBackend::deliver(ConversionResult result) {
         }
         if (result.kind == RequestKind::Reading) {
             // A text chosen before: its reading is known.
-            if (result.id == latestId_ && latest_.useHistory) {
+            if (latest && latest_.useHistory) {
                 if (std::string reading = history_.readingOf(
                         toU8(result.kana),
                         result.candidates.empty() ? std::string() : result.candidates.front());
@@ -501,11 +500,6 @@ void LocalBackend::deliver(ConversionResult result) {
                     result.candidates = {std::move(reading)};
                 }
             }
-            latest = false;
-        }
-        if (result.kind == RequestKind::Segments || result.kind == RequestKind::Review ||
-            result.kind == RequestKind::Proofread || result.kind == RequestKind::English) {
-            latest = false;
         }
         if (result.kind == RequestKind::Next) {
             if (latest && latest_.useHistory) {
@@ -526,7 +520,6 @@ void LocalBackend::deliver(ConversionResult result) {
                 result.candidates = std::move(texts);
                 result.learned = std::move(readings);
             }
-            latest = false;
         }
         if (result.kind == RequestKind::Correction) {
             if (latest && latest_.useHistory && !result.candidates.empty()) {
@@ -537,8 +530,11 @@ void LocalBackend::deliver(ConversionResult result) {
                     result.candidates = {found.front().text};
                 }
             }
-            latest = false;
         }
+        // The rest is for what was typed: the candidates of the other kinds are
+        // no ways to write their `kana` (which may be the reading of a word).
+        latest = latest && (result.kind == RequestKind::Conversion ||
+                            result.kind == RequestKind::Prediction);
         if (latest && userDictionary_) {
             // The user's own words come before the model's.
             auto words = result.kind == RequestKind::Prediction
