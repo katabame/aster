@@ -302,6 +302,7 @@ public:
     bool learningDisabled() const override;
     std::optional<std::string> profile() const override;
     std::string program() const override;
+    bool turnsOn(const Key &key) const override;
     void notify(const std::string &text) override;
     bool editWord(const std::string &reading, const std::string &stored) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
@@ -415,6 +416,8 @@ public:
     fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
     bool escapeTurnsOff(const std::string &program) const;
+    // Whether Fcitx turns the input method on with the key.
+    bool turnsOn(const Key &key) const;
     // A key goes to the application.
     void keyPassed(const Key &key, fcitx::InputContext *ic);
 

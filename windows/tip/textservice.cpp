@@ -133,6 +133,7 @@ public:
     }
     bool sensitive() const override { return service_->sensitive_; }
     std::optional<std::string> profile() const override { return service_->appProfile_; }
+    std::string program() const override { return service_->program_; }
     void notify(const std::string &text) override {
         Op op;
         op.notice = true;
@@ -600,11 +601,12 @@ void TextService::loadConfig() {
     discordPresence_ = s.getBool("DiscordPresence", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);
-    startOff_ = listsApp(s.get("OffApps"), narrow(program));
-    escapeOff_ = listsApp(s.get("EscapeOffApps"), narrow(program));
+    program_ = narrow(program);
+    startOff_ = listsApp(s.get("OffApps"), program_);
+    escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
     showMode_ = s.getBool("ShowMode", true);
-    learningDisabled_ = listsApp(s.get("NoLearningApps"), narrow(program));
-    appProfile_ = profileFor(s.get("AppProfiles"), narrow(program));
+    learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
+    appProfile_ = profileFor(s.get("AppProfiles"), program_);
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;
@@ -774,7 +776,8 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     key.nativeState = static_cast<uint64_t>(lParam);
     key.shift = keyDown(state, VK_SHIFT);
     key.ctrl = keyDown(state, VK_CONTROL);
-    key.alt = keyDown(state, VK_MENU) || keyDown(state, VK_LWIN) || keyDown(state, VK_RWIN);
+    key.alt = keyDown(state, VK_MENU);
+    key.super = keyDown(state, VK_LWIN) || keyDown(state, VK_RWIN);
 
     // Which key it is. The scan codes of the main keys are those of Linux but
     // for the keys of ろ and ー; the extended ones (the keypad's /) are not
@@ -825,7 +828,7 @@ std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
     case VK_F10: key.sym = S::F10; return key;
     default: break;
     }
-    if (key.ctrl && !key.alt && vk >= 'A' && vk <= 'Z') {
+    if (key.ctrl && !key.alt && !key.super && vk >= 'A' && vk <= 'Z') {
         key.sym = S::Char;
         key.ch = static_cast<char>('a' + (vk - 'A'));
         return key;

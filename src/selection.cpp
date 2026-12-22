@@ -1,6 +1,7 @@
 // The part of the session that changes a text selected in the application:
 // into hiragana, katakana or another width, with the readings of its kanji, or
-// in another style. What is to be done is chosen from a list (EditSelection).
+// in another style. What is to be done is chosen from a list (EditSelection),
+// which begins with converting it again (reconvert.cpp).
 // Text with kanji is read first.
 
 #include "session.h"
@@ -230,10 +231,13 @@ void Session::onRestyle(const ConversionResult &result) {
 std::vector<KeyAction> Session::selectionActions() {
     using A = KeyAction;
     std::vector<KeyAction> actions;
-    if (composing() || proof_) {
+    if (composing()) {
         return actions;
     }
     const std::string text = host_.selectedText(); // (asked once: Windows reads it each time)
+    if (!reconvertible(text).empty()) {
+        actions.push_back(A::Reconvert);
+    }
     for (const KeyAction action :
          {A::Hiragana, A::Katakana, A::HalfKatakana, A::FullAlpha, A::HalfAlpha, A::Furigana}) {
         if (!selectionFor(action, text).empty()) {
@@ -264,10 +268,13 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     if (!menu_) {
         return std::nullopt;
     }
-    const bool plain = !key.ctrl && !key.alt;
-    if (key.sym == Key::Sym::Char && plain && key.ch >= '1' &&
-        static_cast<size_t>(key.ch - '1') < menu_->actions.size()) {
-        return std::pair(MenuKey::Choose, static_cast<size_t>(key.ch - '1'));
+    const bool plain = !hasModifier(key);
+    // (Alt may still be held: Alt+; opened the list. 0 is the tenth.)
+    if (key.sym == Key::Sym::Char && !key.ctrl && !key.super && key.ch >= '0' && key.ch <= '9') {
+        const size_t index = key.ch == '0' ? 9 : static_cast<size_t>(key.ch - '1');
+        if (index < menu_->actions.size()) {
+            return std::pair(MenuKey::Choose, index);
+        }
     }
     if (config_.keymap.lookup(key, KeyState::Idle) == KeyAction::EditSelection) {
         return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
@@ -305,7 +312,9 @@ void Session::chooseFromMenu(size_t index) {
         return; // (something else is selected by now)
     }
     const KeyAction action = menu.actions[index];
-    if (action == KeyAction::Restyle) {
+    if (action == KeyAction::Reconvert) {
+        reconvertSelected();
+    } else if (action == KeyAction::Restyle) {
         restyleSelection();
     } else {
         changeSelection(action);
@@ -324,6 +333,7 @@ void Session::viewMenu(SessionView &view) const {
     for (const KeyAction action : menu_->actions) {
         std::string name, becomes;
         switch (action) {
+        case KeyAction::Reconvert: name = "再変換"; break;
         case KeyAction::Hiragana: name = "ひらがな"; break;
         case KeyAction::Katakana: name = "カタカナ"; break;
         case KeyAction::HalfKatakana: name = "半角カナ"; break;
@@ -332,8 +342,10 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Furigana: name = "ふりがな"; break;
         default: name = "文体をそろえる（です・ます / だ・である）"; break;
         }
-        if (action != KeyAction::Furigana && action != KeyAction::Restyle &&
-            !(isKanaAction(action) && hasKanji(text))) {
+        if (action == KeyAction::Reconvert) {
+            becomes = cut(kanaOfLetters(menu_->text)); // (kyouha: きょうは)
+        } else if (action != KeyAction::Furigana && action != KeyAction::Restyle &&
+                   !(isKanaAction(action) && hasKanji(text))) {
             becomes = cut(changed(action, text)); // (with kanji, it is to be read first)
         }
         view.candidates.push_back({name, becomes});

@@ -41,7 +41,8 @@ struct Key {
     char32_t kana = 0;  // what it types in thumb-shift input, once that is known
     bool shift = false;
     bool ctrl = false;
-    bool alt = false; // Alt or another modifier (Super, ...)
+    bool alt = false;
+    bool super = false; // Super (the Windows key) or Hyper
 
     // The platform's own key, so that a key can be handed back to the
     // application (SessionHost::forwardKey).
@@ -63,9 +64,12 @@ struct Key {
     }
 };
 
+// Whether a key is held that makes it do something else than type (not Shift).
+inline bool hasModifier(const Key &key) { return key.ctrl || key.alt || key.super; }
+
 // Escape, or Ctrl+[, which is the same key to a terminal.
 inline bool isEscape(const Key &key) {
-    return !key.alt && !key.shift &&
+    return !key.alt && !key.super && !key.shift &&
            (key.ctrl ? key.sym == Key::Sym::Char && key.ch == '[' : key.sym == Key::Sym::Escape);
 }
 

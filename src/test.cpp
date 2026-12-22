@@ -119,6 +119,12 @@ struct FakeHost : aster::SessionHost {
     void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
     bool escapes = false;
     bool escapeTurnsOff() const override { return escapes; }
+    bool turnsOnWith = false; // 変換 turns the input method on
+    bool turnsOn(const aster::Key &key) const override {
+        return turnsOnWith && key.sym == aster::Key::Sym::Henkan;
+    }
+    std::string app;
+    std::string program() const override { return app; }
     bool sensitive() const override { return isSensitive; }
     // The application tells what is in it: `committed`, the caret at its end,
     // and `selected`.
@@ -127,7 +133,7 @@ struct FakeHost : aster::SessionHost {
     int deletedSelections = 0;
     bool tellsSigns = false; // ⏎ for line breaks, as RichEdit does
     std::optional<std::string> textBeforeCaret(size_t length) override {
-        if (!tells) return std::nullopt;
+        if (!tells || !selected.empty()) return std::nullopt;
         auto text = aster::toU32(committed);
         if (tellsSigns) std::replace(text.begin(), text.end(), U'\n', U'⏎');
         return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
@@ -515,6 +521,20 @@ void bracketTests() {
         auto converted = resultFor(backend.submitted.back(), {"亜」"});
         session.onResult(converted);
         session.processKey(Key::special(S::Return));
+        expect("bracket-reconverted-alone", [&] {
+            FakeBackend backend;
+            FakeHost host;
+            host.tells = true;
+            host.selected = "「";
+            aster::Session session(backend, host, config);
+            session.processKey(Key::special(S::Henkan));
+            for (int i = 0; i < 2; ++i) { // how it reads, and the conversion
+                auto result = resultFor(backend.submitted.back(), {"「"});
+                session.onResult(result);
+            }
+            session.processKey(Key::special(S::BackSpace));
+            return host.committed + "[" + host.view.preeditText() + "]";
+        }(), "[「]");
         expect("bracket-around-reconverted", host.committed + "|" + host.after, "「「亜」|」");
     }
     expect("bracket-two-keys", type("z["), "『|』|");
@@ -922,8 +942,8 @@ void selectionTests() {
     using S = aster::Key::Sym;
     aster::SessionConfig config;
     config.enablePrediction = false;
-    Key edit = Key::character('Y'); // EditSelection
-    edit.ctrl = edit.shift = true;
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
     Key undo = Key::special(S::BackSpace);
     undo.ctrl = true;
     struct Case {
@@ -998,17 +1018,18 @@ void selectionTests() {
         Case c(other, "ひらがな");
         c.session.processKey(edit);
         c.session.releaseKey(edit);
-        c.session.processKey(Key::character('1')); // (カタカナ: ひらがな would not change it)
-        c.session.releaseKey(Key::character('1'));
+        c.session.processKey(Key::character('2')); // (カタカナ: ひらがな would not change it)
+        c.session.releaseKey(Key::character('2'));
         expect("selection-config " + std::to_string(i), c.state(), "前。ヒラガナ|");
         c.session.processKey(undo);
         expect("selection-config-undo " + std::to_string(i), c.state(), "前。ひらがな|");
     }
     // Only what would change it is offered, and nothing if nothing would.
     for (const auto &[text, offered] : std::vector<std::pair<std::string, std::string>>{
-             {"ひらがな", "カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
+             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
              {"ABC", "全角英数"},
-             {"東京だ。", "ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である）"},
+             {"kyouha", "再変換 全角英数"},
+             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である）"},
              {"", ""},
              {"二\n行", ""}}) {
         Case c(config, text);
@@ -1027,8 +1048,9 @@ void selectionTests() {
         // Moving in the list, and leaving it.
         Case c(config, "ひらがな");
         c.session.processKey(edit);
-        expect("selection-menu-aux", c.host.view.aux + " " + c.host.view.candidates[0].comment,
+        expect("selection-menu-aux", c.host.view.aux + " " + c.host.view.candidates[1].comment,
                "選択した文字列を: ひらがな ヒラガナ");
+        c.session.processKey(Key::special(S::Down));
         c.session.processKey(Key::special(S::Down));
         c.session.processKey(Key::special(S::Return));
         expect("selection-menu-moved", c.state(), "前。ﾋﾗｶﾞﾅ|");
@@ -1047,6 +1069,35 @@ void selectionTests() {
         expect("selection-menu-again", f.session.wantsKey(edit) ? "y" : "n", "y");
         f.session.processKey(edit);
         expect("selection-menu-closed", f.state() + " " + f.menu(), "前。|ひらがな ");
+        // Alt may be held still when the digit is typed. No other character is
+        // one of them.
+        Case g(config, "ひらがな");
+        g.session.processKey(edit);
+        g.session.processKey(Key::character(':'));
+        g.session.processKey(Key::character('0'));
+        expect("selection-menu-no-digit", g.state(), "前。|ひらがな");
+        Key two = Key::character('2');
+        two.alt = true;
+        expect("selection-menu-alt-wants", g.session.wantsKey(two) ? "y" : "n", "y");
+        g.session.processKey(two);
+        expect("selection-menu-alt", g.state(), "前。ヒラガナ|");
+        // The first of them: converting it again.
+        Case h(config, "汽車");
+        h.session.processKey(edit);
+        h.session.processKey(Key::special(S::Return));
+        expect("selection-again-asked", h.asked(), "reading 汽車");
+        h.answer({"きしゃ"});
+        h.answer({"記者", "汽車"});
+        h.session.processKey(Key::special(S::Return));
+        expect("selection-again", h.state(), "前。記者|");
+        Case i(config, "kyouha");
+        i.session.processKey(edit);
+        expect("selection-again-letters", i.host.view.candidates[0].comment, "きょうは");
+        // Super+; is another key.
+        Case j(config, "ひらがな");
+        Key super = Key::character(';');
+        super.super = true;
+        expect("selection-super", j.session.wantsKey(super) ? "y" : "n", "n");
     }
     {
         // With kanji: its reading first.
@@ -1479,8 +1530,8 @@ void sentencePhraseTests() {
         c.commit("yorosiku", "よろしく");
         c.commit("onegaisimasu", "お願いします");
         c.host.selected = "お願いします";
-        Key edit = Key::character('Y');
-        edit.ctrl = edit.shift = true;
+        Key edit = Key::character(';');
+        edit.alt = true;
         c.session.processKey(edit);
         expect("phrase-enter-chooses", c.session.processKey(Key::special(S::Return)) ? "y" : "n", "y");
         expect("phrase-enter-chose", c.asked(), "no");
@@ -2301,6 +2352,7 @@ void sessionTests() {
             std::string out;
             if (b->ctrl) out += "C-";
             if (b->alt) out += "A-";
+            if (b->super) out += "W-";
             if (b->shift) out += "S-";
             out += b->sym == S::Char ? std::string(1, b->ch) : std::to_string(static_cast<int>(b->sym));
             return out;
@@ -2311,6 +2363,8 @@ void sessionTests() {
         expect("keyname-case", name("SPACE"), name("space"));
         expect("keyname-symbol", name("Control+comma"), "C-,");
         expect("keyname-plus", name("Control++"), "C-+");
+        expect("keyname-alt", name("Alt+semicolon"), "A-;");
+        expect("keyname-super", name("Super+semicolon"), "W-;");
         expect("keyname-unknown", name("Hyperspace"), "(none)");
         expect("keyname-bad-modifier", name("Foo+a"), "(none)");
         std::vector<std::string> unknown;
@@ -5795,6 +5849,23 @@ void undoTests() {
         expect("undo-hiragana", host.view.preeditText() + "/" + host.committed, "あいう/");
         typeKeys(session, "e");
         expect("undo-go-on", host.view.preeditText(), "あいうえ");
+        // F10 gives the keys typed, as before the commit.
+        for (const auto &[keys, want] : std::vector<std::pair<std::string, std::string>>{
+                 {"warai", "warai"}, {"warai ", "warai"}, {"xtu", "xtu"}}) {
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+            for (const char c : keys) {
+                session.processKey(c == ' ' ? Key::special(S::Space) : Key::character(c));
+            }
+            if (session.busy()) {
+                auto result = resultFor(backend.submitted.back(), {"笑い"});
+                session.onResult(result);
+            }
+            session.processKey(Key::special(S::Return));
+            session.processKey(undo);
+            session.processKey(Key::special(S::F10));
+            expect("undo-f10 " + keys, host.view.preeditText(), want);
+        }
     }
     {
         // An application that does not tell, or has something else there.
@@ -6509,6 +6580,164 @@ void reconversionTests() {
         session.onResult(result);
         session.processKey(Key::special(S::Return));
         expect("letters-commit", host.committed, "記者");
+    }
+    // Nothing selected: what is left of the caret, with either key.
+    Key alt = Key::character(';');
+    alt.alt = true;
+    struct Left {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Left(const aster::SessionConfig &config, const std::string &text)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = text;
+        }
+        std::string asked() const {
+            if (backend.submitted.empty()) {
+                return "-";
+            }
+            const auto &r = backend.submitted.back();
+            return (r.kind == K::Reading ? "reading " : r.kind == K::Segments ? "segments " : "") +
+                   aster::toU8(r.kana);
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> readings = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(readings));
+            session.onResult(result);
+        }
+        std::string state() const { return host.committed + "[" + host.view.preeditText() + "]"; }
+        std::string wants(const Key &key) { return session.wantsKey(key) ? "y" : "n"; }
+    };
+    for (const Key &key : {alt, henkan}) {
+        const std::string name = key.alt ? "-alt" : "-henkan";
+        // What was committed last, with its candidates; Escape puts it back,
+        // and what was learned with it.
+        Left c(config, "前の");
+        typeKeys(c.session, "kisha");
+        c.session.processKey(Key::special(S::Space));
+        c.answer({"記者", "汽車"});
+        c.session.processKey(Key::special(S::Return));
+        expect("left-wants" + name, c.wants(key), "y");
+        c.session.processKey(key);
+        expect("left-last" + name, c.state() + candidateTexts(c.host.view).substr(0, 14),
+               "前の[記者]記者,汽車,");
+        c.session.processKey(Key::special(S::Escape));
+        expect("left-last-escape" + name, c.state(), "前の記者[]");
+        expect("left-last-learns" + name,
+               std::to_string(c.backend.recorded.size()) + std::to_string(c.backend.forgotten.size()),
+               "21");
+        c.session.processKey(key); // (again)
+        c.session.processKey(Key::special(S::Space));
+        c.session.processKey(Key::special(S::Return));
+        expect("left-last-other" + name, c.state(), "前の汽車[]");
+        // Committed as typed: it is converted now.
+        Left d(config, "");
+        typeKeys(d.session, "kisha");
+        d.session.processKey(Key::special(S::Return));
+        d.session.processKey(key);
+        expect("left-typed" + name, d.asked() + d.state(), "きしゃ[きしゃ]");
+        d.session.processKey(Key::special(S::Escape));
+        expect("left-typed-escape" + name, d.state(), "きしゃ[]");
+        // Letters typed with the input method off.
+        Left e(config, "I am kyouha,");
+        expect("left-letters-wants" + name, e.wants(key), "y");
+        e.session.processKey(key);
+        expect("left-letters" + name, e.asked() + e.state(), "きょうは、I am [きょうは、]");
+        e.session.processKey(Key::special(S::Escape));
+        expect("left-letters-escape" + name, e.state(), "I am kyouha,[]");
+        Left f(config, "x(kyouha,");
+        f.session.processKey(key);
+        expect("left-letters-only" + name, f.asked() + f.state(), "きょうは、x([きょうは、]");
+        // Japanese: the last segment since the mark before it.
+        Left g(config, "前。第3回は今日の天気");
+        expect("left-japanese-wants" + name, g.wants(key), "y");
+        g.session.processKey(key);
+        expect("left-japanese" + name, g.asked(), "reading 第3回は今日の天気");
+        g.session.processKey(Key::special(S::Space)); // typed ahead
+        g.answer({"だい3かいはきょうのてんき"});
+        expect("left-segments" + name, g.asked() + g.state(),
+               "segments だい3かいはきょうのてんき\uEE01第3回は今日の天気前。第3回は今日の天気[]");
+        g.answer({"第3回は", "今日の", "天気"}, {"だい3かいは", "きょうの", "てんき"});
+        expect("left-converts" + name, g.asked() + g.state(), "てんき前。第3回は今日の[てんき]");
+        g.answer({"天気", "転機"});
+        expect("left-ahead" + name, g.state(), "前。第3回は今日の[転機]");
+        g.session.processKey(Key::special(S::Escape));
+        expect("left-escape" + name, g.state(), "前。第3回は今日の天気[]");
+        // Taken back after it was committed, the text before can be had still.
+        g.session.processKey(key);
+        g.answer({"だい3かいはきょうのてんき"});
+        g.answer({"第3回は", "今日の", "天気"}, {"だい3かいは", "きょうの", "てんき"});
+        g.answer({"転機"});
+        g.session.processKey(Key::special(S::Return));
+        expect("left-committed" + name, g.state(), "前。第3回は今日の転機[]");
+        g.session.processKey(key);
+        expect("left-again" + name, g.state(), "前。第3回は今日の[転機]");
+        g.session.processKey(Key::special(S::Escape));
+        expect("left-again-escape" + name, g.state(), "前。第3回は今日の転機[]");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        g.session.processKey(undo);
+        g.session.processKey(Key::special(S::Escape));
+        expect("left-undo-escape" + name, g.state(), "前。第3回は今日の天気[]");
+        // It cannot be taken apart, or read; or it changed meanwhile.
+        Left h(config, "東京");
+        h.session.processKey(key);
+        h.answer({"とうきょう"});
+        h.answer({});
+        expect("left-whole" + name, h.asked() + h.state(), "とうきょう[とうきょう]");
+        for (const int when : {0, 1, 2}) {
+            Left i(config, "東京");
+            i.session.processKey(key);
+            if (when == 0) {
+                i.answer({});
+            } else {
+                if (when == 2) {
+                    i.answer({"とうきょう"});
+                }
+                i.host.committed = "京都";
+                i.answer({"とうきょう"});
+            }
+            expect("left-stays" + name + std::to_string(when),
+                   i.state() + i.host.notified + (i.session.busy() ? "y" : "n"),
+                   when == 0 ? "東京[]読みが分かりませんn" : "京都[]n");
+        }
+        // Nothing to convert.
+        for (const char *text : {"", "です。", "東京 ", "hello", "12", "東京\n"}) {
+            Left i(config, text);
+            expect(std::string("left-none ") + text, i.wants(key), "n");
+            i.session.processKey(key);
+            expect(std::string("left-none-asked ") + text, i.asked(), "-");
+        }
+        Left i(config, "東京");
+        i.host.isSensitive = true;
+        expect("left-password" + name, i.wants(key), "n");
+        i.host.isSensitive = false;
+        i.host.selected = "二\n行"; // (something is selected, but nothing to change)
+        expect("left-selected" + name, i.wants(key), "n");
+        i.host.tells = false;
+        expect("left-silent" + name, i.wants(key), "n");
+        // Alt+; is Excel's own.
+        Left j(config, "東京");
+        j.host.app = "C:\\Program Files\\Microsoft Office\\EXCEL.EXE";
+        expect("left-excel" + name, j.wants(key) + (j.session.processKey(key) ? "y" : "n"),
+               key.alt ? "nn" : "yy");
+        // A key that turns the input method on, or a thumb key.
+        Left k(config, "東京");
+        k.host.turnsOnWith = true;
+        expect("left-turns-on" + name, k.wants(key), key.alt ? "y" : "n");
+        aster::SessionConfig thumbs = config;
+        thumbs.thumbShift = true;
+        Left l(thumbs, "東京");
+        l.session.processKey(key);
+        l.session.releaseKey(key);
+        expect("left-thumb" + name, l.asked(), key.alt ? "reading 東京" : "-");
+        // After another key the last commit is as any other text.
+        Left m(config, "");
+        typeKeys(m.session, "kisha");
+        m.session.processKey(Key::special(S::Return));
+        m.session.processKey(Key::special(S::Left));
+        m.session.processKey(key);
+        expect("left-later" + name, m.asked(), "reading きしゃ");
     }
     {
         // The selected text goes into the user's dictionary.

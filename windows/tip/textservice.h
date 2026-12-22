@@ -209,6 +209,7 @@ private:
     std::string selectedText_; // as read last
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps
+    std::string program_;           // the application this is in
     bool startOff_ = false;         // in OffApps
     bool escapeOff_ = false;        // in EscapeOffApps
     bool showMode_ = true;          // tell when it is turned on or off

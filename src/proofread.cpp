@@ -188,7 +188,7 @@ std::optional<Session::ProofKey> Session::proofKey(const Key &key) const {
         return std::nullopt;
     }
     const bool asking = proof_->at < proof_->words.size();
-    const bool plain = !key.ctrl && !key.alt;
+    const bool plain = !hasModifier(key);
     if (asking && key.sym == Key::Sym::Char && plain && (key.ch == '1' || key.ch == '2')) {
         return key.ch == '1' ? ProofKey::Change : ProofKey::Keep;
     }

@@ -155,6 +155,9 @@ public:
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
     virtual std::string program() const { return {}; }
+    // Whether the key is one that turns the input method on (which is on): it
+    // may be pressed without a look at whether that is needed.
+    virtual bool turnsOn(const Key & /*key*/) const { return false; }
     // Text left of the caret, if the application tells.
     virtual std::optional<std::string> surroundingText() { return std::nullopt; }
     // Text right of the caret (of what is selected), if the application tells.
@@ -453,6 +456,10 @@ private:
         bool computed = false;   // it is, or has, a date or a result
         bool known = false;      // a live conversion that was learned before
         std::string replaced;    // the selected text it took the place of
+        std::string typed;       // the keys (not if committed piece by piece)
+        bool typedEdited = false;
+        std::string keyShift;    // the same, if they were one key off
+        std::string reconverted; // the text that was converted again
         Converting state;
     };
     static uint64_t newRequestId();
@@ -518,10 +525,29 @@ private:
     std::string selectedWord();
     std::string wordIn(const std::string &text) const;
     std::u32string kanaOfLetters(const std::string &text) const;
+
+    // Converting again what is in the application (reconvert.cpp).
+    struct LeftText {
+        std::string text;    // what is left of the caret
+        std::u32string kana; // that its letters make (empty: it is to be read)
+    };
+    struct Reread {
+        std::string text;       // as it is in the application
+        bool left = false;      // left of the caret, not selected
+        std::u32string reading; // of all of it, once its segments are asked for
+    };
+    std::optional<KeyAction> idleAction(const Key &key) const;
+    bool reconvertsLeft(const Key &key, std::optional<KeyAction> action) const;
     std::string reconvertible();
-    bool requestReading();
+    std::string reconvertible(const std::string &text) const;
+    LeftText leftOfCaret();
+    bool reconvertCommit();
+    bool reconvertSelected();
+    bool reconvertLeft();
+    void requestReading(std::string text, bool left);
     void onReading(const ConversionResult &result);
-    void convertAgain(const std::string &text, const std::u32string &kana);
+    void convertLast(const Reread &text, const ConversionResult &result);
+    void convertAgain(const std::string &text, const std::u32string &kana, bool left);
     bool restoreReconverted();
     void clear();
     void updateUI();
@@ -641,8 +667,8 @@ private:
     uint64_t selectionId_ = 0;      // request for its reading, or its segments
     std::string restyled_;          // selected text in the other style, once it comes
     uint64_t restyleId_ = 0;        // the request
-    std::string readingText_;       // selected text whose reading was asked for
-    uint64_t readingId_ = 0;        // the request
+    Reread reread_;                 // the text whose reading was asked for
+    uint64_t readingId_ = 0;        // the request (or that for its segments)
     // A predicted or a selected word being added to the user's dictionary, once
     // its whole reading is found.
     struct NewWord {
@@ -653,6 +679,7 @@ private:
     NewWord newWord_;
     uint64_t newWordId_ = 0;        // the request
     std::string reconverted_;       // the text being converted again, as it was
+    std::optional<Undo> takenBack_; // and the commit of it, if that was the last
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it

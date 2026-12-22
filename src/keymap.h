@@ -40,13 +40,15 @@ enum class KeyAction {
     Forget,        // converting: forget that the candidate was learned
     PauseLearning, // any time: stop learning, or learn again
     UndoCommit,    // nothing composed: take back what was just committed
-    Reconvert,     // nothing composed: convert the selected text again
+    Reconvert,     // nothing composed: convert the selected text again, or
+                   // what is left of the caret
     AddWord,       // converting, or just committed: add it to the user's dictionary
     Block,         // converting: never show the candidate again for the reading
     Furigana,      // converting: the candidate with its reading, in one way or another
     FixCommit,     // nothing composed: put the other kanji offered where they belong
     Restyle,       // text selected: its sentences in the other style (です・ます, だ・である)
-    EditSelection, // text selected: choose what to make of it (kana, width, furigana, style)
+    EditSelection, // text selected: choose what to make of it (kana, width, furigana, style);
+                   // nothing selected: Reconvert
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -73,6 +75,7 @@ struct KeyBinding {
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
+    bool super = false; // the Windows key
 
     bool operator==(const KeyBinding &) const = default;
 };

@@ -105,8 +105,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::PauseLearning, "PauseLearning", "", "学習を止める / 再開する", true, true, true),
     info(A::UndoCommit, "UndoCommit", "Control+BackSpace", "確定を取り消す",
          false, false, true),
-    info(A::Reconvert, "Reconvert", "Henkan_Mode", "選択した文字列を再変換", false,
-         false, true),
+    info(A::Reconvert, "Reconvert", "Henkan_Mode",
+         "選択した文字列か、カーソルの左を再変換", false, false, true),
     info(A::AddWord, "AddWord", "Control+Shift+d",
          "ユーザー辞書に登録", false, true,
          true),
@@ -117,10 +117,12 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          "誤変換の指摘のとおりに直す", false, false, true),
     info(A::Restyle, "Restyle", "",
          "選択した文章の文体を変える（です・ます / だ・である）", false, false, true),
-    // (Ctrl+Shift+Y: the applications seldom use it, and not on what is selected.)
-    info(A::EditSelection, "EditSelection", "Control+Shift+y",
-         "選択した文字列を変える（ひらがな・カタカナ・英数字の幅・ふりがな・文体）", false, false,
-         true),
+    // (Alt+;: hardly any application uses it. Of those that tell what is in
+    // them, only Excel does: Session::idleAction leaves it that.)
+    info(A::EditSelection, "EditSelection", "Alt+semicolon",
+         "選択した文字列を変える（再変換・ひらがな・カタカナ・英数字の幅・ふりがな・文体）。"
+         "選択していなければ、カーソルの左を再変換",
+         false, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -144,6 +146,7 @@ KeyBinding bindingOf(const Key &key) {
         KeyBinding binding = charBinding(key.ch, key.shift);
         binding.ctrl = key.ctrl;
         binding.alt = key.alt;
+        binding.super = key.super;
         return binding;
     }
     KeyBinding binding;
@@ -151,11 +154,12 @@ KeyBinding bindingOf(const Key &key) {
     binding.shift = key.shift;
     binding.ctrl = key.ctrl;
     binding.alt = key.alt;
+    binding.super = key.super;
     return binding;
 }
 
 std::optional<KeyBinding> parseKeyBinding(std::string_view text) {
-    bool shift = false, ctrl = false, alt = false;
+    bool shift = false, ctrl = false, alt = false, super = false;
     // Modifiers are joined with "+"; the key itself may be "+".
     while (true) {
         const size_t plus = text.find('+');
@@ -167,9 +171,10 @@ std::optional<KeyBinding> parseKeyBinding(std::string_view text) {
             ctrl = true;
         } else if (modifier == "shift") {
             shift = true;
-        } else if (modifier == "alt" || modifier == "super" || modifier == "meta" ||
-                   modifier == "hyper") {
+        } else if (modifier == "alt" || modifier == "meta") {
             alt = true;
+        } else if (modifier == "super" || modifier == "hyper" || modifier == "win") {
+            super = true;
         } else {
             return std::nullopt;
         }
@@ -208,6 +213,7 @@ std::optional<KeyBinding> parseKeyBinding(std::string_view text) {
     }
     binding.ctrl = ctrl;
     binding.alt = alt;
+    binding.super = super;
     return binding;
 }
 

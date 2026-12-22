@@ -506,6 +506,38 @@ void setup(TestRunner &t) {
         ic->surroundingText().invalidate();
         return true;
     });
+    // 25a. With nothing selected Alt+; and 変換 convert what is left of the
+    //      caret. A key that turns the input method on (which Fcitx leaves to it
+    //      while it is on) does not.
+    for (const char *with : {"Alt+semicolon", "Henkan_Mode"}) {
+        t.steps.push_back(step([=, ic = t.ic] {
+            ic->surroundingText().setText("前。嘔吐。後", 4, 4);
+            ic->updateSurroundingText();
+            FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Super+semicolon"), false));
+            RawConfig keys;
+            keys.setValueByPath("Hotkey/ActivateKeys/0", with);
+            instance->globalConfig().load(keys, true);
+            FCITX_ASSERT(instance->globalConfig().activateKeys().size() == 1);
+            FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key(with), false));
+            RawConfig none;
+            none.setValueByPath("Hotkey/ActivateKeys/0", "Hangul_Hanja");
+            instance->globalConfig().load(none, true);
+            FCITX_ASSERT(f->call<ITestFrontend::sendKeyEvent>(u, Key(with), false));
+        }));
+        t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+            if (ic->inputPanel().auxUp().toString().find("おうと") == std::string::npos) {
+                FCITX_ASSERT(++*tries < 4000) << "no reconversion with " << with;
+                return false;
+            }
+            FCITX_ASSERT(ic->surroundingText().text() == "前。。後") << ic->surroundingText().text();
+            expect("嘔吐"); // Escape: as it was
+            key(f, u, "Escape");
+            FCITX_ASSERT(ic->surroundingText().text() == "前。嘔吐。後")
+                << ic->surroundingText().text();
+            ic->surroundingText().invalidate();
+            return true;
+        });
+    }
     // 25b. Control+Shift+H looks at the selected text again. (The dictionary here
     //      is too small to find anything: the text stays.)
     t.steps.push_back(step([=, ic = t.ic] {

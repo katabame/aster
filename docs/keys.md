@@ -63,12 +63,15 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | Tab | 続きの言葉を選ぶ（[`PredictNext`](conversion.md#続きの予測) を有効にし、出ているときだけ） |
 | Ctrl+Shift+H | 誤変換の指摘のとおりに直す（[`CheckHomophones`](conversion.md#誤変換の指摘) を有効にし、出ているときだけ） |
 | Ctrl+Shift+H（文章を選択しているとき） | [誤変換らしい所を探す](conversion.md#文章の見直し) |
-| 変換（文字を選択しているとき） | 選択した文字列を[再変換](conversion.md#確定の取り消しと再変換)。オフのまま打ったローマ字は、かなにして変換 |
-| Ctrl+Shift+Y（文字を選択しているとき） | 選択した文字列を変える。ひらがな・カタカナ・半角カナ・全角英数・半角英数・[ふりがな](conversion.md#ふりがな)・[文体をそろえる](conversion.md#文体をそろえる)から、候補ウィンドウで選ぶ（数字か Enter。Esc かもう一度 Ctrl+Shift+Y でやめる） |
+| 変換、Alt+; | カーソルの左を[再変換](conversion.md#確定の取り消しと再変換)。確定した直後なら、その確定を変換中に戻す |
+| 変換（文字を選択しているとき） | 選択した文字列を再変換 |
+| Alt+;（文字を選択しているとき） | 選択した文字列を変える。再変換・ひらがな・カタカナ・半角カナ・全角英数・半角英数・[ふりがな](conversion.md#ふりがな)・[文体をそろえる](conversion.md#文体をそろえる)から、候補ウィンドウで選ぶ（数字か Enter。Esc かもう一度 Alt+; でやめる） |
+
+US 配列のキーボードには変換キーがないので、Alt+; を使ってください。Excel は Alt+; を「可視セルだけを選択」に使うので、Excel ではアプリに渡します（変換キーは使えます）。
 
 Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品詞・コメントを直す画面が開きます。
 
-選択した文字列を Ctrl+Shift+Y で変えた直後は、Ctrl+BackSpace で元の文字列に戻せます。一覧には、選択が変わるものだけが出ます（ひらがなだけの文字列に「ひらがな」は出ない）。どれも変わらない選択では、キーはアプリに渡ります。F6〜F10 や Ctrl+Shift+F は、何も入力していないときはアプリのものです（ブラウザーなどのショートカットと重ならないように、選択への操作はこのキー 1 つにまとめている）。
+選択した文字列を Alt+; で変えた直後は、Ctrl+BackSpace で元の文字列に戻せます。一覧には、選択が変わるものだけが出ます（ひらがなだけの文字列に「ひらがな」は出ない）。どれも変わらない選択と、カーソルの左に再変換できるものがないときは、キーはアプリに渡ります。F6〜F10 や Ctrl+Shift+F は、何も入力していないときはアプリのものです（ブラウザーなどのショートカットと重ならないように、選択への操作はこのキー 1 つにまとめている）。
 
 ## 文節ごとの変換
 
@@ -99,7 +102,7 @@ KeyCommit=Return Control+m Control+l
 KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 ```
 
-キーは Fcitx5 と同じ名前で書きます（大文字と小文字は区別しません）。修飾キーは `Control+`（`Ctrl+`）、`Shift+`、`Alt+` です。キーの名前は次のとおりです。
+キーは Fcitx5 と同じ名前で書きます（大文字と小文字は区別しません）。修飾キーは `Control+`（`Ctrl+`）、`Shift+`、`Alt+`、`Super+`（Windows キー）です。キーの名前は次のとおりです。
 
 - `space`、`Return`、`BackSpace`、`Delete`、`Tab`、`Escape`
 - `Left`、`Right`、`Up`、`Down`、`Home`、`End`、`Page_Up`、`Page_Down`
@@ -128,11 +131,11 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
 | `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、文字を選択しているとき: その文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
-| `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を再変換 |
+| `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を、選択していないとき: カーソルの左を再変換 |
 | `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |
 | `Furigana` | Control+Shift+f | 変換中: 選んでいる候補にふりがなを付ける |
 | `Restyle` | なし | 文章を選択しているとき: 一覧を出さずに、文末の文体をそろえる（です・ます / だ・である） |
-| `EditSelection` | Control+Shift+y | 文字を選択しているとき: 変え方の一覧を出す |
+| `EditSelection` | Alt+semicolon | 文字を選択しているとき: 変え方の一覧を出す、選択していないとき: カーソルの左を再変換 |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |

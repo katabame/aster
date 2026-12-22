@@ -71,8 +71,9 @@ Key toKey(const fcitx::Key &fkey) {
     const auto states = fkey.states();
     key.shift = states.test(fcitx::KeyState::Shift);
     key.ctrl = states.test(fcitx::KeyState::Ctrl);
-    key.alt = states.testAny(fcitx::KeyStates{fcitx::KeyState::Alt, fcitx::KeyState::Super,
-                                              fcitx::KeyState::Super2, fcitx::KeyState::Hyper});
+    key.alt = states.test(fcitx::KeyState::Alt);
+    key.super = states.testAny(fcitx::KeyStates{fcitx::KeyState::Super, fcitx::KeyState::Super2,
+                                                fcitx::KeyState::Hyper});
     switch (fkey.sym()) {
     case FcitxKey_space: key.sym = S::Space; break;
     case FcitxKey_Return:
@@ -101,7 +102,7 @@ Key toKey(const fcitx::Key &fkey) {
         if (fkey.sym() >= FcitxKey_exclam && fkey.sym() <= FcitxKey_asciitilde) {
             key.sym = S::Char;
             key.ch = static_cast<char>(fkey.sym());
-            if ((key.ctrl || key.alt) && std::isalpha(static_cast<unsigned char>(key.ch))) {
+            if (hasModifier(key) && std::isalpha(static_cast<unsigned char>(key.ch))) {
                 // Fcitx writes Control+k as Control+K: the letter, and Shift
                 // only if it is held.
                 key.ch = static_cast<char>(std::tolower(static_cast<unsigned char>(key.ch)));
@@ -447,6 +448,8 @@ bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_-
 std::optional<std::string> FcitxHost::profile() const { return engine_->profileOf(ic_->program()); }
 
 std::string FcitxHost::program() const { return ic_->program(); }
+
+bool FcitxHost::turnsOn(const Key &key) const { return engine_->turnsOn(key); }
 
 void FcitxHost::notify(const std::string &text) { engine_->showNotice(text, ic_); }
 
@@ -1094,6 +1097,13 @@ bool AsterEngine::escapeTurnsOff(const std::string &program) const {
     return listsApp(*config_.escapeOffApps, program);
 }
 
+// (Fcitx keeps the key only while the input method is off.)
+bool AsterEngine::turnsOn(const Key &key) const {
+    const fcitx::Key pressed(static_cast<fcitx::KeySym>(key.native),
+                             fcitx::KeyStates(static_cast<uint32_t>(key.nativeState)));
+    return pressed.checkKeyList(instance_->globalConfig().activateKeys());
+}
+
 void AsterEngine::keyPassed(const Key &key, fcitx::InputContext *ic) {
     if (isEscape(key) && escapeTurnsOff(ic->program())) {
         turnOff(ic);
@@ -1150,7 +1160,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     const int code = keyEvent.rawKey().code();
     key.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
     key.time = static_cast<uint32_t>(keyEvent.time());
-    if (key.sym == Key::Sym::Char && (key.ctrl || key.alt)) {
+    if (key.sym == Key::Sym::Char && hasModifier(key)) {
         // The normalized key drops Shift from Control+Shift+K.
         key.shift = keyEvent.rawKey().states().test(fcitx::KeyState::Shift);
     }

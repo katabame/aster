@@ -16,8 +16,10 @@
 #include <filesystem>
 #include <iterator>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <string>
+#include <vector>
 
 using namespace aster::win;
 
@@ -124,6 +126,8 @@ public:
         return shift ? send(vk, {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT})
                      : send(vk, {VK_CONTROL, VK_LCONTROL});
     }
+    // Alt+; (another key on a Japanese keyboard than on others).
+    bool altSemicolon() { return send(LOBYTE(VkKeyScanW(L';')), {VK_MENU, VK_LMENU}); }
     // As the system does: the key is sent only if it is wanted.
     bool send(WPARAM vk, std::initializer_list<int> held = {}) {
         BYTE before[256], state[256];
@@ -167,6 +171,24 @@ public:
 private:
     ITfKeystrokeMgr *keystrokes_;
 };
+
+// Presses the keys together, as a keyboard does: they come as messages.
+void pressTogether(std::initializer_list<WORD> keys) {
+    std::vector<INPUT> inputs;
+    for (const WORD vk : keys) {
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = vk;
+        input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        inputs.push_back(input);
+    }
+    for (size_t i = keys.size(); i-- > 0;) {
+        inputs.push_back(inputs[i]);
+        inputs.back().ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    pump(300);
+}
 
 bool waitForText(HWND edit, const std::wstring &want, DWORD ms) {
     const ULONGLONG end = GetTickCount64() + ms;
@@ -599,8 +621,8 @@ int main() {
     // 変換 converts the selected text again; Escape puts it back.
     {
         clear(edit);
-        if (typist.key(VK_CONVERT)) {
-            std::cerr << "FAIL reconvert: taken with nothing selected\n";
+        if (typist.send(VK_CONVERT) || typist.altSemicolon()) {
+            std::cerr << "FAIL reconvert: taken with nothing there\n";
             ++failures;
         }
         SetWindowTextW(edit, L"前に嘔吐した");
@@ -624,26 +646,82 @@ int main() {
         }
     }
 
-    // Ctrl+Shift+Y, then 1 (カタカナ: the first that changes it), makes the
-    // selected text katakana; Ctrl+BackSpace puts it back. F7 is the
-    // application's then.
-    {
-        SetWindowTextW(edit, L"前にひらがなした");
+    // With nothing selected it is what is left of the caret: the letters typed
+    // with Aster off, or the last segment; and so with Alt+;. (There may be no
+    // dictionary here but the user's, and nothing to take a text apart with.)
+    for (const bool alt : {false, true}) {
+        const std::string name = std::string("left of the caret, ") + (alt ? "Alt+;" : "変換");
+        auto again = [&] { return alt ? typist.altSemicolon() : typist.send(VK_CONVERT); };
+        SetWindowTextW(edit, L"前のkyouhaの後");
+        SendMessageW(edit, EM_SETSEL, 8, 8);
+        pump(50);
+        bool took = again();
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check((name + ": letters").c_str(), edit, L"前のキョウハの後");
+        SetWindowTextW(edit, L"前。嘔吐。後");
+        SendMessageW(edit, EM_SETSEL, 4, 4);
+        pump(50);
+        took = again() && took;
+        typist.key(VK_F7);
+        check((name + ": composing").c_str(), edit, L"前。オウト。後");
+        typist.key(VK_ESCAPE);
+        check((name + ": escape").c_str(), edit, L"前。嘔吐。後", 5000);
+        // What was committed last, by its own candidates.
+        clear(edit);
+        typist.type("aiu");
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check((name + ": commit").c_str(), edit, L"アイウ", 5000);
+        took = again() && took;
+        typist.key(VK_F6);
+        typist.key(VK_RETURN);
+        check((name + ": the last").c_str(), edit, L"あいう", 5000);
+        // Nothing to convert before the caret: the key is the application's.
+        SetWindowTextW(edit, L"前。後");
         SendMessageW(edit, EM_SETSEL, 2, 2);
         pump(50);
-        const bool without = typist.control('Y', true);
+        if (!took || again()) {
+            std::cerr << "FAIL " << name << ": taken " << took << "\n";
+            ++failures;
+        }
+    }
+
+    // Alt+;, then 2 (カタカナ: the second that is offered), makes the selected
+    // text katakana; Ctrl+BackSpace puts it back. F7 is the application's then.
+    {
+        SetWindowTextW(edit, L"前にひらがなした");
         SendMessageW(edit, EM_SETSEL, 2, 6);
         pump(50);
         const bool f7 = typist.key(VK_F7);
-        const bool took = typist.control('Y', true);
-        typist.key('1');
+        const bool took = typist.altSemicolon();
+        typist.key('2');
         check("selection: katakana", edit, L"前にヒラガナした");
         const bool undone = typist.control(VK_BACK);
         check("selection: undo", edit, L"前にひらがなした");
-        if (without || f7 || !took || !undone) {
-            std::cerr << "FAIL selection: with nothing selected " << without << ", F7 " << f7
-                      << ", taken " << took << ", undone " << undone << "\n";
+        if (f7 || !took || !undone) {
+            std::cerr << "FAIL selection: F7 " << f7 << ", taken " << took << ", undone " << undone
+                      << "\n";
             ++failures;
+        }
+    }
+
+    // Windows gives an input method Alt+; from a keyboard too (if the keys of
+    // one come to Aster here at all).
+    {
+        clear(edit);
+        pressTogether({'A'});
+        pressTogether({VK_RETURN});
+        if (!waitForText(edit, L"あ", 3000)) {
+            std::cout << "     keys from a keyboard do not come to Aster here: '"
+                      << narrow(text(edit)) << "'\n";
+        } else {
+            SetWindowTextW(edit, L"前にひらがなした");
+            SendMessageW(edit, EM_SETSEL, 2, 6);
+            pump(50);
+            pressTogether({VK_MENU, static_cast<WORD>(LOBYTE(VkKeyScanW(L';')))});
+            pressTogether({'2'});
+            check("selection: from a keyboard", edit, L"前にヒラガナした");
         }
     }
 
@@ -658,7 +736,7 @@ int main() {
         SendMessageW(edit, EM_SETSEL, 0, -1);
         pump(50);
         const std::wstring before = text(edit);
-        const bool took = typist.control('Y', true);
+        const bool took = typist.altSemicolon();
         typist.key(took ? VK_RETURN : VK_F7);
         pump(1000);
         if (took || text(edit) != before) {

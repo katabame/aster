@@ -32,13 +32,13 @@ bool endsSentence(const std::string &text) {
 }
 
 bool isPlainTab(const Key &key) {
-    return key.sym == Key::Sym::Tab && !key.shift && !key.ctrl && !key.alt;
+    return key.sym == Key::Sym::Tab && !key.shift && !hasModifier(key);
 }
 
 // A key as it is called in a message: Ctrl+Shift+H.
 std::string nameOf(const KeyBinding &key) {
     std::string out = std::string(key.ctrl ? "Ctrl+" : "") + (key.alt ? "Alt+" : "") +
-                      (key.shift ? "Shift+" : "");
+                      (key.super ? "Super+" : "") + (key.shift ? "Shift+" : "");
     if (key.sym != Key::Sym::Char) {
         return {}; // (no name for it here)
     }
@@ -437,7 +437,7 @@ bool Session::handleNextSelectKey(const Key &key) {
     }
     const int total = static_cast<int>(next_.size());
     // (In kana input the digits of the main keyboard type kana.)
-    if (key.sym == Key::Sym::Char && !kana && !key.ctrl && !key.alt && key.ch >= '1' && key.ch < '1' + total) {
+    if (key.sym == Key::Sym::Char && !kana && !hasModifier(key) && key.ch >= '1' && key.ch < '1' + total) {
         commitNext(key.ch - '1');
         return true;
     }
