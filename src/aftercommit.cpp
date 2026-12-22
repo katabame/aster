@@ -35,17 +35,6 @@ bool isPlainTab(const Key &key) {
     return key.sym == Key::Sym::Tab && !key.shift && !hasModifier(key);
 }
 
-// A key as it is called in a message: Ctrl+Shift+H.
-std::string nameOf(const KeyBinding &key) {
-    std::string out = std::string(key.ctrl ? "Ctrl+" : "") + (key.alt ? "Alt+" : "") +
-                      (key.super ? "Super+" : "") + (key.shift ? "Shift+" : "");
-    if (key.sym != Key::Sym::Char) {
-        return {}; // (no name for it here)
-    }
-    const char c = key.ch >= 'a' && key.ch <= 'z' ? static_cast<char>(key.ch - 'a' + 'A') : key.ch;
-    return out + c;
-}
-
 } // namespace
 
 // Called before the text goes into the application.
@@ -380,10 +369,15 @@ bool Session::wantsAfterCommit(const Key &key) const {
 }
 
 bool Session::keyPassed(const Key &key) {
-    if (key.sym == Key::Sym::Return && !composing()) {
+    if (key.sym == Key::Sym::Other || !idle()) {
+        return false;
+    }
+    if (key.sym == Key::Sym::Return) {
         endSentence();
     }
-    if (key.sym == Key::Sym::Other || composing() || !dismissAfterCommit()) {
+    undo_.reset(); // (as after any other key: see dispatchKey)
+    added_.reset();
+    if (!dismissAfterCommit()) {
         return false;
     }
     updateUI();
@@ -458,8 +452,8 @@ bool Session::handleNextSelectKey(const Key &key) {
     }
     // Anything else takes the word and then does what it does.
     commitNext(nextSelected_);
-    if (!dispatchKey(key)) {
-        host_.forwardKey(key); // (it was taken from the application already)
+    if (!waits(key) && !dispatchKey(key)) {
+        giveBack(key); // (it was taken from the application already)
     }
     return true;
 }
@@ -505,6 +499,11 @@ bool Session::fixCommit() {
     return true;
 }
 
+std::string Session::hint(KeyAction action, const char *after, const char *before) const {
+    const auto &keys = config_.keymap.keys(action);
+    return keys.empty() ? std::string() : before + nameOf(keys.front()) + after;
+}
+
 // Shows it, where nothing is composed.
 void Session::viewAfterCommit(SessionView &view) const {
     if (menu_) {
@@ -532,16 +531,12 @@ void Session::viewAfterCommit(SessionView &view) const {
         view.aux = "Tab で続きを選択";
     }
     if (suggested_) {
-        const auto &keys = config_.keymap.keys(KeyAction::AddWord);
-        const std::string key = keys.empty() ? std::string() : nameOf(keys.front());
-        view.aux = "登録しますか: " + suggested_->text + (key.empty() ? "" : "（" + key + "）") +
+        view.aux = "登録しますか: " + suggested_->text + hint(KeyAction::AddWord, "）", "（") +
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }
     if (fix_) {
-        const auto &keys = config_.keymap.keys(KeyAction::FixCommit);
-        const std::string key =
-            keys.empty() || !host_.canReplace() ? std::string() : nameOf(keys.front());
-        view.aux = "もしかして: " + fix_->instead + (key.empty() ? "" : "（" + key + " で直す）") +
+        view.aux = "もしかして: " + fix_->instead +
+                   (host_.canReplace() ? hint(KeyAction::FixCommit, " で直す）", "（") : "") +
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }
 }

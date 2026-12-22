@@ -90,6 +90,9 @@ KeyBinding bindingOf(const Key &key);
 // accepted too). nullopt for a key the input method does not know.
 std::optional<KeyBinding> parseKeyBinding(std::string_view text);
 
+// A key as it is called in a message: Ctrl+Shift+H, Alt+↑, 変換.
+std::string nameOf(const KeyBinding &key);
+
 // Parses keys separated by spaces or commas ("none" is no key). Unknown keys
 // are left out and returned in `unknown`.
 std::vector<KeyBinding> parseKeyBindings(std::string_view text,

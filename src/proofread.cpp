@@ -151,9 +151,11 @@ bool Session::finishProofreading() {
     }
     const Proof proof = std::move(*proof_);
     std::u32string text = proof.text;
+    size_t changed = 0;
     for (auto word = proof.words.rbegin(); word != proof.words.rend(); ++word) {
         if (word->take) {
             text.replace(word->begin, word->length, word->instead);
+            ++changed;
         }
     }
     const bool same = host_.selectedText() == proof.shown;
@@ -162,13 +164,9 @@ bool Session::finishProofreading() {
     if (proof.words.empty()) {
         host_.notify("誤変換らしい所は見つかりませんでした");
     } else if (text != proof.text && same) {
-        whenSettled([this, text] {
-            undo_.reset();
-            pieces_.clear();
-            host_.deleteSelection();
-            host_.commit(toU8(text));
-            history_ += text;
-        });
+        replaceSelection(proof.shown, toU8(text),
+                         std::to_string(changed) + " か所を直しました" +
+                             hint(KeyAction::UndoCommit, " で戻せます）", "（"));
     }
     return true;
 }

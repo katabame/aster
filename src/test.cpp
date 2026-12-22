@@ -121,8 +121,20 @@ struct FakeHost : aster::SessionHost {
         return canEdit;
     }
     void commit(const std::string &text) override { committed += text; }
-    void update(const aster::SessionView &v) override { view = v; }
-    void forwardKey(const aster::Key &key) override { forwarded.push_back(key); }
+    void update(const aster::SessionView &v) override {
+        view = v;
+        telling.clear();
+    }
+    std::function<void(const aster::Key &)> passed; // Session::keyPassed
+    bool slow = false;          // what the host presses takes a while to get there
+    bool forwardsLater = false; // and is a key as any other then, as on Windows
+    bool underway = false;
+    bool pressing() const override { return underway; }
+    void forwardKey(const aster::Key &key) override {
+        forwarded.push_back(key);
+        if (!forwardsLater && passed) passed(key);
+        underway = slow || forwardsLater;
+    }
     bool escapes = false;
     bool escapeTurnsOff() const override { return escapes; }
     bool turnsOnWith = false; // 変換 turns the input method on
@@ -168,7 +180,8 @@ struct FakeHost : aster::SessionHost {
         ++deletedSelections;
     }
     std::string notified;
-    void notify(const std::string &text) override { notified = text; }
+    std::string telling; // the same, until something else is drawn
+    void notify(const std::string &text) override { notified = telling = text; }
     std::optional<std::string> appProfile;
     std::optional<std::string> profile() const override { return appProfile; }
     bool noLearning = false;
@@ -258,6 +271,294 @@ std::string candidateTexts(const aster::SessionView &view) {
     std::string out;
     for (const auto &c : view.candidates) out += c.text + ",";
     return out;
+}
+
+// Keys typed while something is waited for do what they would have done after it.
+void typedAheadTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        explicit Case(const aster::SessionConfig &config) : session(backend, host, config) {
+            host.tells = true;
+            host.passed = [this](const Key &key) { session.keyPassed(key); };
+        }
+        // Letters, _ for Space, / for Return, < for Tab, ! for Escape.
+        void press(const std::string &keys) {
+            for (const char c : keys) {
+                session.processKey(c == '_'   ? Key::special(S::Space)
+                                   : c == '/' ? Key::special(S::Return)
+                                   : c == '<' ? Key::special(S::Tab)
+                                   : c == '!' ? Key::special(S::Escape)
+                                              : Key::character(c, c >= 'A' && c <= 'Z'));
+            }
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session.onResult(result);
+        }
+        // The application got the key that it was given back.
+        void arrive() {
+            host.underway = false;
+            if (host.forwardsLater) session.keyPassed(host.forwarded.back());
+            session.keyArrived();
+        }
+        std::string state() const {
+            return host.committed + "|" + host.view.preeditText() + "|" +
+                   std::to_string(host.forwarded.size());
+        }
+    };
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    for (const bool windows : {false, true}) {
+        // A key that is given back takes a while to get there. What was typed
+        // after it waits, and so does what is typed until then.
+        Case c(config);
+        c.host.slow = !windows;
+        c.host.forwardsLater = windows;
+        c.press("a_//i");
+        c.answer({"亜"});
+        expect("ahead-given-back", c.state(), "亜||1");
+        expect("ahead-given-back-wants",
+               c.session.wantsKey(Key::character('u')) && c.session.busy() ? "y" : "n", "y");
+        c.press("u/");
+        expect("ahead-waits", c.state(), "亜||1");
+        c.arrive();
+        expect("ahead-arrived", c.state() + (c.session.busy() ? "busy" : ""), "亜いう||1");
+        expect("ahead-arrived-once", c.session.keyArrived() ? "y" : "n", "n");
+        // One after the other. (The first commits.)
+        c.press("e_///o");
+        c.answer({"絵"});
+        expect("ahead-two", c.state(), "亜いう絵||2");
+        c.arrive();
+        expect("ahead-two-second", c.state(), "亜いう絵||3");
+        c.arrive();
+        expect("ahead-two-arrived", c.state(), "亜いう絵|お|3");
+        // Turned off meanwhile: nothing is waited for any more.
+        c.session.reset();
+        c.press("e_//u");
+        c.answer({"絵"});
+        expect("ahead-reset-before", c.session.busy() ? "y" : "n", "y");
+        c.session.reset();
+        expect("ahead-reset", c.session.busy() || c.session.keyArrived() ? "y" : "n", "n");
+        // But the key is still on its way.
+        c.press("i");
+        expect("ahead-reset-next", c.state(), "亜いう絵お絵||4");
+        c.arrive();
+        expect("ahead-reset-arrived", c.state(), "亜いう絵お絵|い|4");
+    }
+    for (const bool windows : {false, true}) {
+        // Escape pressed until then has nothing to cancel: it is a key as any other.
+        Case c(config);
+        c.host.slow = !windows;
+        c.host.forwardsLater = windows;
+        c.press("a_//");
+        c.answer({"亜"});
+        c.press("!");
+        expect("ahead-escape-waits", c.state(), "亜||1");
+        c.arrive();
+        expect("ahead-escape", c.state(), "亜||2");
+        c.arrive();
+        c.press("a_//i");
+        c.answer({"亜"});
+        c.press("!u");
+        c.arrive();
+        expect("ahead-escape-composed", c.state(), "亜亜|う|3");
+    }
+    {
+        // It got there while something else is waited for: that goes on.
+        Case c(config);
+        c.host.slow = true;
+        c.press("a_//i");
+        c.answer({"亜"});
+        c.session.reset();
+        c.host.underway = false;
+        c.press("u_");
+        expect("ahead-arrived-late", c.session.keyArrived() || !c.session.busy() ? "y" : "n", "n");
+        c.answer({"鵜"});
+        expect("ahead-arrived-late-answer", c.state(), "亜|鵜|1");
+    }
+    for (const bool later : {false, true}) {
+        // Escape turns it off here: what is typed after it is for the application.
+        // On Windows the key is on its way when more is typed; Fcitx turns it off
+        // before that.
+        for (const bool chords : {false, true}) {
+            aster::SessionConfig with = config;
+            with.chordInput = chords;
+            Case c(with);
+            c.host.escapes = true;
+            c.host.slow = !later;
+            c.host.forwardsLater = later;
+            auto type = [&](const std::string &keys) {
+                for (const char key : keys) {
+                    c.press(std::string(1, key));
+                    if (key != 'n') c.session.releaseKey(Key::character(key)); // (n stays down)
+                }
+            };
+            type(later ? "a_/!k" : "a_/!kan");
+            c.answer({"亜"});
+            expect("ahead-off-waits", c.state(), "亜||1");
+            if (later) type("an");
+            c.session.giveBackQueued(); // (the host turns it off)
+            c.session.reset();
+            std::string keys;
+            for (const Key &key : c.host.forwarded) keys += key.sym == S::Char ? key.ch : key.sym == S::Return ? '/' : '!';
+            expect(std::string("ahead-off") + (later ? "-later" : "") + (chords ? "-chords" : ""),
+                   c.state() + keys, "亜||4!kan");
+            c.host.underway = false;
+            expect("ahead-off-busy", c.session.keyArrived() || c.session.busy() ? "y" : "n", "n");
+        }
+    }
+    {
+        // Live conversion: Return waits for it, and is still the first to be
+        // done (it was typed before 'u').
+        aster::SessionConfig live = config;
+        live.liveConversion = true;
+        Case c(live);
+        c.press("kyou_ai/u");
+        c.answer({"今日"});
+        expect("ahead-live-waits", c.state(), "今日|あい|0");
+        c.answer({"愛"});
+        expect("ahead-live", c.state(), "今日愛|う|0");
+    }
+    {
+        // Tab before the predictions are there: they are waited for, also after
+        // the live conversion, which goes first. Without any, it converts.
+        aster::SessionConfig predicting;
+        Case c(predicting);
+        c.press("kyou<");
+        c.answer({});
+        expect("ahead-tab-none", c.backend.submitted.back().kind == RequestKind::Conversion ? "y" : "n", "y");
+        c.answer({"今日", "京"});
+        expect("ahead-tab-none-converted", candidateTexts(c.host.view).substr(0, 11), "今日,京,");
+        predicting.liveConversion = true;
+        Case d(predicting);
+        d.press("kyou<");
+        d.answer({"今日"});
+        expect("ahead-tab-live", d.backend.submitted.back().kind == RequestKind::Prediction ? "y" : "n", "y");
+        d.answer({"今日は", "京都"});
+        expect("ahead-tab-live-chosen", d.host.view.conversion ? d.host.view.preeditText() : "", "今日は");
+    }
+    {
+        // A capital letter typed before the English words were found asks for
+        // nothing: what was asked is of the keys before it.
+        aster::SessionConfig live;
+        live.liveConversion = true;
+        live.enablePrediction = false;
+        Case c(live);
+        c.host.words.assign("bskyuing\n");
+        c.press("github");
+        expect("ahead-english-asked", c.backend.submitted.back().kind == RequestKind::English ? "y" : "n", "y");
+        c.press("Skyu/");
+        auto found = resultFor(c.backend.submitted.back(), {"github"}, {"GitHub"});
+        found.kana = U"github";
+        found.length = 6;
+        c.session.onResult(found);
+        for (int i = 0; i < 5 && c.session.busy(); ++i) {
+            expect("ahead-english-reading", c.backend.submitted.back().kana.empty() ? "empty" : "", "");
+            c.answer({"ぎてゅb"});
+        }
+        expect("ahead-english", c.session.busy() ? "busy" : c.host.view.preeditText(), "");
+    }
+    {
+        // Return that ends a sentence, as when it is not typed ahead.
+        aster::SessionConfig phrases = config;
+        phrases.predictPhrases = true;
+        for (const bool later : {false, true}) {
+            Case c(phrases);
+            c.host.forwardsLater = later;
+            c.press("yorosiku_");
+            c.answer({"よろしく"});
+            c.press("/onegaisimasu_//");
+            c.answer({"お願いします"});
+            if (later) c.arrive();
+            expect(later ? "ahead-sentence-later" : "ahead-sentence",
+                   c.backend.submitted.back().kind == RequestKind::Phrase ? "y" : "n", "y");
+        }
+    }
+    {
+        // A key that goes to the application is one after the commit too, also
+        // where only wantsKey hears of it (Windows).
+        for (const S sym : {S::F7, S::Return, S::Other}) {
+            Case c(config);
+            c.press("a/");
+            Key undo = Key::special(S::BackSpace);
+            undo.ctrl = true;
+            const bool before = c.session.wantsKey(undo);
+            c.session.keyPassed(Key::special(sym));
+            expect("passed-forgets-" + std::to_string(static_cast<int>(sym)),
+                   std::string(before ? "y" : "n") + (c.session.wantsKey(undo) ? "y" : "n"),
+                   sym == S::Other ? "yy" : "yn"); // (Control going down)
+        }
+        // The key of the chord may still be down.
+        aster::SessionConfig chords = config;
+        chords.chordInput = true;
+        Case c(chords);
+        c.press("a/");
+        c.session.keyPassed(Key::special(S::F7));
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        c.session.processKey(undo);
+        expect("passed-forgets-chord", c.state(), "あ||0");
+    }
+}
+
+// What is told: which key does it (the user may have others), and that it is not
+// taken away at once.
+void noticeTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    std::string names;
+    for (const char *key : {"Control+Shift+h", "Alt+Up", "Henkan", "Shift+Tab", "Control+comma", "Super+F7"}) {
+        names += aster::nameOf(*aster::parseKeyBinding(key)) + " ";
+    }
+    expect("key-names", names, "Ctrl+Shift+H Alt+↑ 変換 Shift+Tab Ctrl+, Super+F7 ");
+    for (const auto &[keys, want] : {std::pair{"Tab Down", "Tab で予測を選択"},
+                                     {"Control+n Tab", "Ctrl+N で予測を選択"},
+                                     {"none", ""}}) {
+        aster::SessionConfig config;
+        config.keymap.set(aster::KeyAction::Predict, aster::parseKeyBindings(keys));
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "kyou");
+        auto result = resultFor(backend.submitted.back(), {"今日", "京都"});
+        session.onResult(result);
+        expect(std::string("hint-") + keys, host.view.aux, want);
+    }
+    {
+        // Two that look the same are one.
+        aster::SessionConfig config;
+        config.alnumWidth = aster::SessionConfig::AlnumWidth::Half;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "dai3");
+        auto result = resultFor(backend.submitted.back(), {"第3回", "大３", "第３回"}, {"第３"});
+        session.onResult(result);
+        expect("prediction-looks", candidateTexts(host.view), "第3,第3回,大3,");
+    }
+    {
+        // Learning stopped and begun again with a key, with nothing composed.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.keymap.set(aster::KeyAction::PauseLearning, aster::parseKeyBindings("Control+q"));
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        Key pause = Key::character('q');
+        pause.ctrl = true;
+        session.processKey(pause);
+        std::string told = host.telling;
+        session.processKey(pause);
+        expect("pause-told", told + "|" + host.telling, "学習停止中|学習を再開しました");
+        typeKeys(session, "a");
+        session.processKey(pause);
+        expect("pause-told-composing", host.view.aux + "|" + host.telling, "学習停止中|");
+    }
 }
 
 // Escape typed ahead of a conversion: it takes that back, but not once Return
@@ -513,6 +814,124 @@ void bracketTests() {
     expect("bracket-together-alone", type("a]$"), "あ」||");
     expect("bracket-together-secret", type("[a]$", true), "「あ」||");
     {
+        // Arrow keys that move the caret take a while to get to the application.
+        // What is typed until then waits: it would be on the other side.
+        struct Slow : Host {
+            void commitAround(const std::string &left, const std::string &right) override {
+                Host::commitAround(left, right);
+                underway = true;
+            }
+            void moveRight() override {
+                Host::moveRight();
+                underway = true;
+            }
+        } host;
+        FakeBackend backend;
+        aster::Session session(backend, host, config);
+        std::string states;
+        auto note = [&] {
+            states += host.committed + "|" + host.after + "|" + host.view.preeditText() + " ";
+        };
+        auto arrive = [&] {
+            host.underway = false;
+            session.keyArrived();
+            note();
+        };
+        typeKeys(session, "ka");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "[a");
+        auto result = resultFor(backend.submitted.back(), {"可"});
+        session.onResult(result);
+        note();
+        arrive();
+        expect("bracket-ahead", states, "可「|」| 可「|」|あ ");
+        states.clear();
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "]i");
+        note();
+        arrive();
+        expect("bracket-over-ahead", states, "可「あ」|| 可「あ」||い ");
+        states.clear();
+        typeKeys(session, "]"); // (more than one at once)
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "[u]");
+        note();
+        arrive();
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "e");
+        note();
+        arrive();
+        expect("bracket-together-ahead", states,
+               "可「あ」い」「|」| 可「あ」い」「|」|う」 可「あ」い」「う」|| 可「あ」い」「う」||え ");
+        // A key that commits what goes over one, and types something itself.
+        auto convert = [&](const std::string &keys, const std::string &text) {
+            session.processKey(Key::special(S::Escape));
+            host.committed = "「";
+            host.after = "」";
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Space));
+            auto answer = resultFor(backend.submitted.back(), {text});
+            session.onResult(answer);
+            states.clear();
+        };
+        convert("a]", "亜」");
+        typeKeys(session, "i");
+        note();
+        arrive();
+        expect("bracket-over-by-letter", states, "「亜」|| 「亜」||い ");
+        convert("a]", "亜」");
+        typeKeys(session, "[u");
+        note();
+        arrive();
+        arrive();
+        expect("bracket-over-by-bracket", states, "「亜」|| 「亜」「|」| 「亜」「|」|う ");
+    }
+    {
+        // It may tell of them late: what is typed ahead does not need that. What is
+        // typed later goes by what it tells.
+        struct Late : Host {
+            bool telling = false;
+            bool moves = true;
+            bool movesCaret() const override { return moves; }
+            std::string textAfterCaret() override { return telling ? after : ""; }
+        } host;
+        FakeBackend backend;
+        aster::Session session(backend, host, config);
+        auto ahead = [&](const std::string &keys) {
+            typeKeys(session, "ka");
+            session.processKey(Key::special(S::Space));
+            for (const char c : "$" + keys) {
+                session.processKey(c == '$' ? Key::special(S::Return) : Key::character(c));
+            }
+            auto result = resultFor(backend.submitted.back(), {"可"});
+            host.committed.clear();
+            host.after.clear();
+            session.onResult(result);
+            const std::string all = host.committed + "|" + host.after + "|" + host.view.preeditText();
+            session.reset();
+            return all;
+        };
+        expect("bracket-ahead-untold", ahead("[a$]i"), "可「あ」||い");
+        expect("bracket-ahead-untold-together", ahead("[(a)]$"), "可「(あ)」||");
+        expect("bracket-ahead-untold-return", ahead("[a$$]"), "可「あ|」|」"); // (it moved)
+        typeKeys(session, "[");
+        session.processKey(Key::character('a'));
+        session.processKey(Key::special(S::Return));
+        host.committed.clear();
+        typeKeys(session, "]");
+        expect("bracket-untold", host.committed + "|" + host.view.preeditText(), "|」");
+        session.reset();
+        // Where the caret cannot be moved there is nothing to be put right of it.
+        host.telling = true;
+        host.moves = false;
+        host.after = "」";
+        host.committed.clear();
+        typeKeys(session, "[a]");
+        session.processKey(Key::special(S::Return));
+        expect("bracket-no-caret", host.committed + "|" + host.after, "「あ」|」");
+    }
+    {
         // Taken back, and converted again, with another one around it.
         struct Around : Host {
             std::string selected;
@@ -673,6 +1092,50 @@ void alnumTests() {
         }
         return out;
     };
+    // Choosing a segment does not change how it looks: 3個 stays, or ３個 where that
+    // was chosen, though both are among its candidates.
+    for (const bool wide : {false, true}) {
+        for (const bool both : {true, false}) {
+            const std::string name = std::string(wide ? "wide" : "half") + (both ? "" : " alone");
+            const std::string look = wide ? "３個です" : "3個です";
+            aster::SessionConfig config;
+            config.enablePrediction = false;
+            config.alnumWidth = W::Half;
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session(backend, host, config);
+            auto answer = [&](std::vector<std::string> texts, std::vector<std::string> readings = {}) {
+                auto result = resultFor(backend.submitted.back(), std::move(texts), std::move(readings));
+                session.onResult(result);
+            };
+            typeKeys(session, "sannkodesu");
+            session.processKey(Key::special(S::Space));
+            if (wide) {
+                answer({"３個です", "3個です", "三個です"});
+                session.processKey(Key::special(S::Down));
+            } else {
+                answer({"３個です", "三個です"});
+            }
+            expect("alnum-segment-whole " + name, host.view.preeditText(), look);
+            session.processKey(Key::special(S::Right));
+            answer({"３個", "です"}, {"さんこ", "です"});
+            expect("alnum-segment-asked " + name, host.view.preeditText(), look);
+            answer(both ? std::vector<std::string>{"３個", "3個", "三個"}
+                        : std::vector<std::string>{"３個", "三個"});
+            expect("alnum-segment-active " + name, host.view.preeditText(), look);
+            session.processKey(Key::special(S::Right));
+            answer({"です", "デス"});
+            expect("alnum-segment-next " + name, host.view.preeditText(), look);
+            session.processKey(Key::special(S::Return));
+            expect("alnum-segment-commit " + name, host.committed, look);
+            std::string learned;
+            for (const auto &[reading, text] : backend.recorded) {
+                learned += reading + ":" + text + " ";
+            }
+            expect("alnum-segment-learned " + name, learned,
+                   std::string("さんこです:") + (both && !wide ? "3個です " : "３個です "));
+        }
+    }
     expect("alnum-keep", convert(W::Keep, false, "a", {"２０２６年のLinux"}),
            "２０２６年のLinux|２０２６年のLinux");
     expect("alnum-half", convert(W::Half, false, "a", {"２０２６年のＬｉｎｕｘ"}),
@@ -936,6 +1399,60 @@ void furiganaTests() {
     host.committed.clear();
     session.processKey(Key::special(S::Return));
     expect("furigana-segments-commit", host.committed, "学校（がっこう）に行（い）く");
+    // Committed before the candidates of the segment are there.
+    for (const auto then : {S::Return, S::Right}) {
+        convert();
+        session.processKey(add);
+        segments();
+        session.processKey(Key::special(S::Right));
+        segments();
+        if (then == S::Right) {
+            session.processKey(Key::special(S::Right));
+        }
+        expect("furigana-segments-asking", host.view.preeditText(), "学校（がっこう）に行（い）く");
+        host.committed.clear();
+        session.processKey(Key::special(S::Return));
+        expect("furigana-segments-early", host.committed, "学校（がっこう）に行（い）く");
+    }
+    // Those of one candidate do not come to the segments of another.
+    convert();
+    session.processKey(add);
+    segments();
+    session.processKey(Key::special(S::Down));
+    session.processKey(Key::special(S::Right));
+    auto other = resultFor(backend.submitted.back(), {"学校に", "逝く"}, {"がっこうに", "いく"});
+    session.onResult(other);
+    auto active = resultFor(backend.submitted.back(), {"学校に"});
+    session.onResult(active);
+    expect("furigana-segments-other", host.view.preeditText(), "学校に逝く");
+    session.processKey(Key::special(S::Return));
+    // A width that was chosen stays, in the segment and once another is selected.
+    {
+        aster::SessionConfig half = config;
+        half.alnumWidth = aster::SessionConfig::AlnumWidth::Half;
+        FakeBackend asked;
+        FakeHost shown;
+        aster::Session widths(asked, shown, half);
+        auto answer = [&](std::vector<std::string> texts, std::vector<std::string> readings = {}) {
+            auto result = resultFor(asked.submitted.back(), std::move(texts), std::move(readings));
+            widths.onResult(result);
+        };
+        typeKeys(widths, "sannkomiru");
+        widths.processKey(Key::special(S::Henkan));
+        answer({"3個見る"});
+        widths.processKey(Key::special(S::Right));
+        answer({"3個", "見る"}, {"さんこ", "みる"});
+        answer({"3個", "３個"});
+        widths.processKey(add);
+        expect("furigana-width", shown.view.preeditText(), "3個（さんこ）見（み）る");
+        widths.processKey(Key::special(S::Down));
+        expect("furigana-width-chosen", shown.view.preeditText(), "３個（さんこ）見（み）る");
+        widths.processKey(Key::special(S::Right));
+        answer({"見る"});
+        expect("furigana-width-next", shown.view.preeditText(), "３個（さんこ）見（み）る");
+        widths.processKey(Key::special(S::Return));
+        expect("furigana-width-commit", shown.committed, "３個（さんこ）見（み）る");
+    }
 }
 
 void userSpaceTests() {
@@ -1463,7 +1980,8 @@ void settlingTests() {
                    "waits busy前。以外と簡単だ。");
             c.settle(safe);
             expect("settle-proof", c.waits() + c.state() + c.host.notified,
-                   safe ? "-前。意外と簡単だ。||" : "-前。|以外と簡単だ。|" + refused);
+                   safe ? "-前。意外と簡単だ。||1 か所を直しました（Ctrl+BackSpace で戻せます）"
+                        : "-前。|以外と簡単だ。|" + refused);
         }
     }
     {
@@ -1764,6 +2282,12 @@ void proofreadTests() {
         c.session.processKey(Key::special(S::Return));
         expect("proof-done", c.state(), "前の文。意外と簡単だ。　そうだ。確率は五分だ！||");
         expect("proof-over", c.session.offering() ? "y" : "n", "n");
+        expect("proof-told", c.host.telling, "2 か所を直しました（Ctrl+BackSpace で戻せます）");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        expect("proof-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("proof-undo", c.state(), "前の文。" + text + "||");
     }
     {
         // Only some of them, by number; before the rest was looked at.
@@ -1775,6 +2299,7 @@ void proofreadTests() {
         c.answer({"確率"}, {"0 2"});
         c.session.selectCandidate(0);
         expect("proof-some", c.state(), "前の文。以外と簡単だ。　そうだ。確率は五分だ！||");
+        expect("proof-some-told", c.host.telling.substr(0, 2), "1 ");
     }
     for (const char *end : {"escape", "keep", "letter", "moved", "none", "old", "no model"}) {
         // The text stays as it is.
@@ -1892,6 +2417,8 @@ void suggestWordTests() {
         expect("suggest-added", c.backend.added.empty() ? "" : c.backend.added.back().first + "=" +
                                                                   c.backend.added.back().second,
                "やまだはなこ=山田花子");
+        expect("suggest-told", c.host.telling.substr(0, std::string("ユーザー辞書に登録しました").size()),
+               "ユーザー辞書に登録しました");
         expect("suggest-gone", c.host.view.aux, "");
         c.session.processKey(add);
         expect("suggest-edit", c.host.edited, "やまだはなこ=山田花子");
@@ -5943,6 +6470,41 @@ static void thumbShiftTests() {
     result = resultFor(backend.submitted.back(), {"葉"});
     session.onResult(result);
     expect("thumb-return", host.committed, "葉");
+    session.abandon();
+    // A capital letter typed ahead begins an English word, whose letters are no
+    // kana; and what follows a word that waits to be committed is.
+    {
+        Key capital = Key::character('A', true);
+        capital.code = 30;
+        host.committed.clear();
+        type("hh^ 200> 20>^ 200");
+        session.processKey(capital);
+        type("ss^ 200");
+        result = resultFor(backend.submitted.back(), {"葉"});
+        session.onResult(result);
+        expect("thumb-ahead-english", host.committed + "," + host.view.preeditText(), "葉,As");
+        session.abandon();
+        aster::SessionConfig live = config;
+        live.liveConversion = true;
+        FakeBackend other;
+        FakeHost app;
+        aster::Session waiting(other, app, live);
+        auto press = [&](char c, unsigned code, bool shift = false) {
+            Key key = Key::character(c, shift);
+            key.code = code;
+            key.time = 5000 + code * 1000;
+            waiting.processKey(key);
+            waiting.releaseKey(key);
+        };
+        press('h', 35);
+        press('j', 36);
+        press('A', 30, true);
+        waiting.processKey(Key::special(S::Return));
+        press('h', 35);
+        auto converted = resultFor(other.submitted.back(), {"旗A"});
+        waiting.onResult(converted);
+        expect("thumb-ahead-kana", app.committed + "," + app.view.preeditText(), "旗A,は");
+    }
 
     // Shift goes down before the thumb key goes up: it is up all the same.
     {
@@ -6083,6 +6645,44 @@ static void typoTests() {
         expect("typo-forgotten", app.committed + " " +
                                      (other.recorded.empty() ? "-" : other.recorded.back().first),
                "有難う ありがつお");
+    }
+    {
+        // Blocked: for what is typed (chosen from the list), or for the reading
+        // that may be meant.
+        for (const char *reading : {"ありがつお", "ありがとう", "ほか"}) {
+            FakeBackend other;
+            FakeHost app;
+            const auto path = std::filesystem::temp_directory_path() / "aster-test-blocked-typo.tsv";
+            std::filesystem::remove(path);
+            app.blocked.setPath(path.string());
+            aster::Session again(other, app, config);
+            auto correct = [&] {
+                typeKeys(again, "arigatuo");
+                again.processKey(Key::special(S::Space));
+                auto result = resultFor(other.submitted.back(), {"有賀津尾", "蟻が津尾"});
+                again.onResult(result);
+                result = resultFor(other.submitted.back(), {"有難う"});
+                result.kind = K::Correction;
+                result.kana = U"ありがとう";
+                again.onResult(result);
+                const std::string shown = app.view.candidates[1].text;
+                return shown;
+            };
+            expect("typo-block-before", correct(), "有難う");
+            if (reading == std::string("ありがつお")) {
+                again.processKey(Key::special(S::Space));
+                Key block = Key::special(S::Delete, true);
+                block.ctrl = true;
+                again.processKey(block);
+            } else {
+                app.blocked.add(reading, "有難う");
+            }
+            again.processKey(Key::special(S::Escape));
+            again.processKey(Key::special(S::Escape));
+            expect(std::string("typo-blocked-") + reading, correct(),
+                   reading == std::string("ほか") ? "有難う" : "蟻が津尾");
+            std::filesystem::remove(path);
+        }
     }
     // Too late to go second: the user is choosing already.
     convert("arigatuo");
@@ -9208,6 +9808,8 @@ int main() {
     settlingTests();
     kanjiPartsTests();
     escapeTests();
+    typedAheadTests();
+    noticeTests();
     symbolTests();
     alnumTests();
     bracketTests();

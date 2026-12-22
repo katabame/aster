@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
+#include <utility>
 
 namespace aster {
 
@@ -217,6 +219,25 @@ std::optional<KeyBinding> parseKeyBinding(std::string_view text) {
     binding.alt = alt;
     binding.super = super;
     return binding;
+}
+
+std::string nameOf(const KeyBinding &key) {
+    static constexpr std::pair<S, const char *> kNames[] = {
+        {S::Space, "Space"},   {S::Return, "Enter"},      {S::BackSpace, "BackSpace"},
+        {S::Delete, "Delete"}, {S::Left, "←"},            {S::Right, "→"},
+        {S::Up, "↑"},          {S::Down, "↓"},            {S::Home, "Home"},
+        {S::End, "End"},       {S::PageUp, "PageUp"},     {S::PageDown, "PageDown"},
+        {S::Tab, "Tab"},       {S::Escape, "Esc"},        {S::Henkan, "変換"},
+        {S::Muhenkan, "無変換"}, {S::F6, "F6"},           {S::F7, "F7"},
+        {S::F8, "F8"},         {S::F9, "F9"},             {S::F10, "F10"}};
+    std::string name(1, static_cast<char>(std::toupper(static_cast<unsigned char>(key.ch))));
+    if (key.sym != S::Char) {
+        const auto it = std::find_if(std::begin(kNames), std::end(kNames),
+                                     [&](const auto &named) { return named.first == key.sym; });
+        name = it == std::end(kNames) ? "" : it->second;
+    }
+    return std::string(key.ctrl ? "Ctrl+" : "") + (key.alt ? "Alt+" : "") +
+           (key.super ? "Super+" : "") + (key.shift ? "Shift+" : "") + name;
 }
 
 std::vector<KeyBinding> parseKeyBindings(std::string_view text, std::vector<std::string> *unknown) {

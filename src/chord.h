@@ -25,6 +25,8 @@ public:
     std::string release(char letter);
     // Ends the chord before another key is handled. Returns its romaji.
     std::string take();
+    // The same, but returns the letters as they were pressed.
+    std::string takeKeys();
     // Whether the key is held down as part of a chord (its release is ours).
     bool holds(char letter) const;
     // Whether a chord is being pressed, not yet typed.

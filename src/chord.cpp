@@ -3,6 +3,7 @@
 #include "romaji.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace aster {
 
@@ -77,6 +78,8 @@ std::string Chord::take() {
     chord_.clear();
     return romaji;
 }
+
+std::string Chord::takeKeys() { return std::exchange(chord_, {}); }
 
 bool Chord::holds(char letter) const { return down_.find(letter) != std::string::npos; }
 

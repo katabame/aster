@@ -139,11 +139,21 @@ public:
     }
     // Moves the caret over the character right of it.
     virtual void moveRight() {}
+    // Whether those two can move it (else brackets are typed as they are).
+    virtual bool movesCaret() const { return true; }
     // Shows the composition and the candidates.
     virtual void update(const SessionView &view) = 0;
     // Gives a key back to the application (a key that was queued while a
     // conversion was running, and turned out not to be for the input method).
+    // Session::keyPassed is called for it, as for any key that goes there.
     virtual void forwardKey(const Key &key) = 0;
+    // Whether a key that the host pressed (one given back, or an arrow that moves
+    // the caret) has yet to get to the application, where what is committed or
+    // composed now may be before it. Session::keyArrived is called once it did.
+    virtual bool pressing() const { return false; }
+    // Puts what was done so far into the text, where that waits until a key is
+    // done with (Windows): the next one is about to be handled.
+    virtual void flush() {}
     // Whether Escape turns the input method off here when it goes to the
     // application (the user's setting).
     virtual bool escapeTurnsOff() const { return false; }
@@ -282,6 +292,12 @@ public:
     // A key that wantsKey did not want went to the application: what is offered
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);
+    // The application has got the key that the host pressed (pressing), or never
+    // will: the keys typed since go on. True: there is something to redraw.
+    bool keyArrived();
+    // The host turns the input method off because of an Escape: what was typed
+    // after that, ahead of a conversion, is for the application as well.
+    void giveBackQueued();
     // Whether something is offered after a commit (nothing is composed).
     bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_ || proof_ || menu_); }
     // Takes it away, e.g. because the caret moved. True: there was something.
@@ -304,16 +320,30 @@ private:
     bool takeKey(const Key &key); // processKey, but for the end of a sentence
     bool feedKey(const Key &key);
     bool dispatchKey(const Key &key);
+    // (A key of a chord that was typed may still be down.)
+    bool idle() const {
+        return composer_.empty() && mode_ != Mode::Conversion && !chord_.pending();
+    }
     bool isChordKey(const Key &key) const;
     void typeChord(const std::string &romaji);
     size_t closedBrackets(const std::string &text);
     // What is composed was in the application with its closing bracket: that
     // right of the caret is another.
     bool ownBracket_ = false;
+    // Those that were put right of the caret by keys typed ahead: an application
+    // may not tell of them yet.
+    std::u32string closing_;
+    std::u32string rightOfCaret();
     bool closedLast_ = false; // what was committed last went over a bracket
     void closeBracket();
     void takeBackBrackets();
+    // How to do something: `before`, the name of its key and `after` it. Empty
+    // when the user has no key for it.
+    std::string hint(KeyAction action, const char *after, const char *before = "") const;
     void replayQueuedKeys();
+    void giveBack(const Key &key);
+    void waitForKey();
+    bool waits(const Key &key);
     bool commitQueued() const;
     void cancelPending();
     void requestPrediction();
@@ -326,6 +356,7 @@ private:
     const Live *liveShown() const;
     Live composeLive();
     bool waitForLive(const Key &key);
+    void keepForLive(const Key &key);
     void clearPrediction();
     void selectSuggestions();
     void updateCompletions();
@@ -336,6 +367,12 @@ private:
     void insertChar(char ch);
     ThumbFace thumbOf(const Key &key) const;
     bool isHeldThumb(const Key &key) const;
+    // Whether a letter belongs to an English word or a shortcode, whatever makes
+    // kana otherwise. (A key typed while converting begins anew.)
+    bool typesLetters() const {
+        return mode_ == Mode::Input &&
+               (composer_.alphaMode() || shortcodeMode_ || completionSelected_ >= 0);
+    }
     bool thumbShiftActive(const Key &key) const;
     bool processThumbShift(const Key &key);
     void pressedAlone(const Key &key);
@@ -374,6 +411,8 @@ private:
         bool chosen = false; // learned on its own
         bool computed = false; // a date and so on: not learned
         bool known = false;    // learned before
+        bool symbol = false;   // an emoji and so on: without furigana
+        bool asIs = false;     // not in the width that is set (distinct_)
     };
     // A conversion and its candidates, to go back to.
     struct Converting {
@@ -402,7 +441,8 @@ private:
     void onFurigana(const ConversionResult &result);
     bool hasFurigana() const;
     void clearFurigana();
-    std::string withFurigana(const std::string &text, const std::u32string &reading) const;
+    std::string withFurigana(const std::string &text, const std::u32string &reading,
+                             bool asIs) const;
     // The selected candidate as it is committed.
     std::string shownSelected() const;
     std::string shownSegment(const Segment &segment) const;
@@ -419,6 +459,7 @@ private:
     void leaveSegments();
     void activateSegment(size_t index);
     void storeSegment();
+    void selectAsShown(Segment &segment);
     void moveBoundary(bool expand);
     bool convertFresh();
     // Whether a key goes on from a segment whose candidates are on their way.
@@ -491,6 +532,7 @@ private:
     struct Live {
         std::u32string typed;   // all there was then
         std::u32string kana;    // the beginning of it the text stands for
+        std::string keys;       // and the keys, while its English words are asked for
         std::u32string reading; // how that was read: with its English words in it
         std::vector<std::pair<std::string, std::string>> words; // as englishWords_
         std::string word;       // it is this English word (`reading` is its kana)
@@ -726,6 +768,7 @@ private:
     Rewriting rewriting_;
     uint64_t rewriteId_ = 0; // the request for it
     uint64_t settlingId_ = 0; // waiting for the host (whenSettled)
+    uint64_t arrivingId_ = 0; // waiting for a key to get to the application (waitForKey)
     Reread reread_;                 // the text whose reading was asked for
     uint64_t readingId_ = 0;        // the request (or that for its segments)
     // A predicted or a selected word being added to the user's dictionary, once

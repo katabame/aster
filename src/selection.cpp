@@ -258,7 +258,8 @@ void Session::restyle(const std::string &text, const ConversionResult &result) {
             told = "書き換えられる文末がありません（" + style + " にそろえるところでした）";
         } else {
             std::string done =
-                changed + " 文を " + style + " に書き換えました（Ctrl+BackSpace で戻せます）";
+                changed + " 文を " + style + " に書き換えました" +
+                hint(KeyAction::UndoCommit, " で戻せます）", "（");
             if (left != "0") {
                 done += "。" + left + " 文は書き換えられませんでした";
             }
@@ -280,8 +281,8 @@ void Session::respell(const std::string &text, std::u32string_view words, size_t
         return;
     }
     replaceSelection(text, toU8(respelled.text),
-                     std::to_string(changed) +
-                         " か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
+                     std::to_string(changed) + " か所を設定のとおりに書き換えました" +
+                         hint(KeyAction::UndoCommit, " で戻せます）", "（"));
 }
 
 // What may be done with the selected text (none: nothing is selected, or nothing

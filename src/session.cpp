@@ -119,7 +119,8 @@ bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゟ') || (c >= U'゠' &&
 } // namespace
 
 bool Session::wantsKey(const Key &key) const {
-    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending()) {
+    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending() ||
+        host_.pressing()) {
         return true; // everything goes to the input method while composing
     }
     if (thumbs_.aloneSoFar() && key.sym != Key::Sym::Other) {
@@ -155,11 +156,12 @@ bool Session::wantsKey(const Key &key) const {
 
 // The kana the key types in kana input (0: none).
 char32_t Session::kanaOf(const Key &key) const {
-    if (key.kana != 0) {
-        return key.kana; // thumb-shift input
+    if (key.kana != 0) { // thumb-shift input
+        // (Typed ahead, it may turn out to be a letter of a word.)
+        return typesLetters() && key.ch != 0 ? 0 : key.kana;
     }
     // (A key may type a kana where the layout has no character: Shift+0.)
-    if (!config_.kanaInput || config_.thumbShift || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
+    if (!config_.kanaInput || config_.thumbShift || hasModifier(key) || typesLetters() ||
         (key.sym != Key::Sym::Char && key.sym != Key::Sym::Other)) {
         return 0;
     }
@@ -185,9 +187,10 @@ bool Session::typeKey(const Key &key) {
 }
 
 bool Session::isChordKey(const Key &key) const {
-    // Letters that make romaji (not those of an English word or a shortcode).
-    return config_.chordInput && !config_.thumbShift && !config_.kanaInput && !config_.romajiTable && key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) &&
-           key.ch >= 'a' && key.ch <= 'z' && !composer_.alphaMode() && !shortcodeMode_;
+    // Letters that make romaji.
+    return config_.chordInput && !config_.thumbShift && !config_.kanaInput && !config_.romajiTable &&
+           key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) && key.ch >= 'a' &&
+           key.ch <= 'z' && !typesLetters();
 }
 
 namespace {
@@ -216,8 +219,8 @@ ThumbFace Session::thumbOf(const Key &key) const {
 // Whether the key is for thumb-shift input: a thumb key or a key with kana.
 // Shift+letter starts an English word, where the keys are what they are.
 bool Session::thumbShiftActive(const Key &key) const {
-    if (!config_.thumbShift || hasModifier(key) || composer_.alphaMode() || shortcodeMode_ ||
-        completionSelected_ >= 0) {
+    // (While something is waited for, only kanaOf can tell, once it is done.)
+    if (!config_.thumbShift || hasModifier(key) || (pendingId_ == 0 && typesLetters())) {
         return false;
     }
     return thumbOf(key) != ThumbFace::Plain ||
@@ -320,6 +323,7 @@ bool Session::releaseKey(const Key &key) {
     if (!wantsRelease(key)) {
         return false;
     }
+    waitForKey();
     if (config_.thumbShift) {
         thumbs_.releaseKey(key.code);
         if (isHeldThumb(key) && thumbs_.releaseThumb(thumbs_.held())) {
@@ -338,9 +342,9 @@ void Session::typeChord(const std::string &romaji) {
 }
 
 bool Session::processKey(const Key &key) {
-    const bool idle = !composing();
+    const bool nothing = idle();
     const bool taken = takeKey(key);
-    if (!taken && idle && key.sym == Key::Sym::Return) {
+    if (!taken && nothing && key.sym == Key::Sym::Return) {
         endSentence(); // (it went to the application)
     }
     return taken;
@@ -350,6 +354,10 @@ bool Session::takeKey(const Key &key) {
     if (proof_ || menu_) { // (nothing is typed then: no chords, no thumb keys)
         thumbs_.forgetKey();
         return dispatchKey(key);
+    }
+    waitForKey();
+    if (pendingId_ == 0) { // (nothing is typed ahead)
+        closing_.clear();
     }
     if (isChordKey(key)) {
         chord_.press(key.ch);
@@ -366,8 +374,10 @@ bool Session::takeKey(const Key &key) {
 bool Session::feedKey(const Key &key) {
     if (pendingId_ != 0) {
         // A conversion is running in the background.
-        if (isEscape(key) && host_.escapeTurnsOff() && commitQueued()) {
-            queuedKeys_.push_back(key); // leaves, once that is committed
+        if (pendingId_ == arrivingId_ ||
+            (isEscape(key) && host_.escapeTurnsOff() && commitQueued())) {
+            // (Nothing to cancel; or it leaves, once that is committed.)
+            queuedKeys_.push_back(key);
         } else if (key.sym == Key::Sym::Escape && (segmentsId_ != 0 || !segments_.empty())) {
             // Back to the conversion of the whole.
             backend_.cancel();
@@ -447,9 +457,9 @@ bool Session::dispatchKey(const Key &key) {
             if (action == KeyAction::AddWord && suggested_) {
                 const Learned word = std::move(*suggested_);
                 dismissAfterCommit();
+                updateUI(); // (before the notice, which it would take away)
                 newWord_ = {word.text, word.text, word.reading};
                 saveWord(word.reading);
-                updateUI();
                 return true;
             }
             if (action != KeyAction::FixCommit) {
@@ -467,13 +477,18 @@ bool Session::dispatchKey(const Key &key) {
         }
     }
     if (action == KeyAction::PauseLearning) {
-        host_.setLearningPaused(!host_.learningPaused());
+        const bool paused = !host_.learningPaused();
+        host_.setLearningPaused(paused);
         if (mode_ == Mode::Input && pendingId_ == 0) {
             clearPrediction(); // ask again, with or without what was learned
             clearLive();
         }
         added_.reset();
-        updateUI();
+        if (composing()) {
+            updateUI(); // (which tells that it is stopped)
+        } else {
+            host_.notify(paused ? "学習停止中" : "学習を再開しました");
+        }
         return true;
     }
     const bool left = state == KeyState::Idle && reconvertsLeft(key, action);
@@ -536,7 +551,7 @@ constexpr std::pair<char32_t, char32_t> kPairs[] = {
 // How many closing brackets at the end of a text to be committed are there
 // already, right of the caret (「 went first, then きょう」 was typed).
 size_t Session::closedBrackets(const std::string &text) {
-    if (!config_.autoCloseBrackets || text.empty() || host_.sensitive()) {
+    if (!config_.autoCloseBrackets || text.empty() || host_.sensitive() || !host_.movesCaret()) {
         return 0;
     }
     const std::u32string chars = toU32(text);
@@ -560,11 +575,15 @@ size_t Session::closedBrackets(const std::string &text) {
     if (closing == 0) {
         return 0;
     }
-    const std::u32string after = toU32(host_.textAfterCaret());
+    const std::u32string after = rightOfCaret();
     while (closing > 0 && after.substr(0, closing) != chars.substr(chars.size() - closing)) {
         --closing;
     }
     return closing;
+}
+
+std::u32string Session::rightOfCaret() {
+    return closing_.empty() ? toU32(host_.textAfterCaret()) : closing_;
 }
 
 // A bracket typed with nothing before it goes into the application at once:
@@ -584,8 +603,8 @@ void Session::closeBracket() {
         })) {
         return;
     }
-    const std::u32string after = toU32(host_.textAfterCaret());
-    if (host_.sensitive()) { // (known once the application was read)
+    const std::u32string after = rightOfCaret();
+    if (host_.sensitive() || !host_.movesCaret()) { // (known once the application was read)
         return;
     }
     for (const auto &[open, close] : kPairs) {
@@ -593,6 +612,7 @@ void Session::closeBracket() {
             leave();
             const std::string left = toU8(typed);
             host_.commitAround(left, toU8(std::u32string(1, close)));
+            closing_.insert(0, 1, close);
             history_ += typed;
             return;
         }
@@ -600,6 +620,7 @@ void Session::closeBracket() {
             if (after.substr(0, 1) == typed) {
                 leave();
                 host_.moveRight();
+                closing_.erase(0, 1);
                 history_ += typed;
             }
             return;
@@ -637,6 +658,7 @@ void Session::takeBackBrackets() {
     }
     host_.update(SessionView()); // nothing is composed while the text around it changes
     host_.deleteAround(toU8(left), toU8(right));
+    closing_.clear();
     if (history_.size() >= missing && history_.compare(history_.size() - missing, missing, left) == 0) {
         history_.erase(history_.size() - missing);
     }
@@ -645,19 +667,72 @@ void Session::takeBackBrackets() {
 }
 
 void Session::replayQueuedKeys() {
-    while (!queuedKeys_.empty() && pendingId_ == 0) {
+    while (!queuedKeys_.empty()) {
+        waitForKey();
+        if (pendingId_ != 0) {
+            return;
+        }
+        host_.flush(); // (the key may ask for the text around the caret)
+        if (queuedKeys_.empty()) {
+            return; // (the application ended the composition)
+        }
         const Key key = queuedKeys_.front();
         queuedKeys_.pop_front();
         if (!dispatchKey(key)) {
             // Not for us (e.g. Return after everything was committed).
-            host_.forwardKey(key);
+            giveBack(key);
         }
     }
+}
+
+// Gives a key that was taken to the application after all.
+void Session::giveBack(const Key &key) {
+    closing_.clear();
+    host_.forwardKey(key);
+}
+
+void Session::giveBackQueued() {
+    for (const Key &key : std::exchange(queuedKeys_, {})) {
+        host_.forwardKey(key);
+    }
+    for (const char letter : chord_.takeKeys()) {
+        host_.forwardKey(Key::character(letter));
+    }
+}
+
+// The keys after one that the host pressed wait until that got to the
+// application: what they type could be there first, and a Return commit that.
+void Session::waitForKey() {
+    if (pendingId_ == 0 && host_.pressing()) {
+        arrivingId_ = pendingId_ = newRequestId();
+    }
+}
+
+// The same for a key that committed something and goes on from there: whether the
+// caret has yet to get over a bracket. It is done once it did.
+bool Session::waits(const Key &key) {
+    if (!host_.pressing()) {
+        return false;
+    }
+    queuedKeys_.push_front(key);
+    waitForKey();
+    return true;
+}
+
+bool Session::keyArrived() {
+    const uint64_t id = std::exchange(arrivingId_, 0);
+    if (id == 0 || id != pendingId_) {
+        return false;
+    }
+    pendingId_ = 0;
+    replayQueuedKeys();
+    return true;
 }
 
 void Session::reset() {
     chord_.clear();
     thumbs_.clear();
+    closing_.clear();
     dismissOffer();
     commitAll();
     queuedKeys_.clear();
@@ -692,6 +767,7 @@ void Session::cancelPending() {
     rewriteId_ = 0;
     rewriting_ = {};
     settlingId_ = 0;
+    arrivingId_ = 0;
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -792,15 +868,19 @@ bool Session::onResult(ConversionResult &result) {
         removeBlocked(result.candidates, toU8(result.kana), true);
         removeBlocked(result.learned, toU8(result.kana), true);
         // Texts learned for readings starting with this one come first.
-        std::vector<std::string> suggestions;
+        std::vector<std::string> suggestions, looks; // (as they are shown)
         suggestionsLearned_ = result.learned;
         suggestionsUnlearned_ = result.candidates;
         const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 0));
         for (auto *list : {&result.learned, &result.candidates}) {
             for (auto &cand : *list) {
-                if (suggestions.size() < limit &&
-                    std::find(suggestions.begin(), suggestions.end(), cand) == suggestions.end()) {
+                if (suggestions.size() == limit) {
+                    break;
+                }
+                std::string look = shown(cand);
+                if (std::find(looks.begin(), looks.end(), look) == looks.end()) {
                     suggestions.push_back(std::move(cand));
+                    looks.push_back(std::move(look));
                 }
             }
         }
@@ -809,7 +889,11 @@ bool Session::onResult(ConversionResult &result) {
         if (pendingId_ == result.id) {
             // Tab was pressed before the predictions arrived.
             pendingId_ = 0;
-            selectSuggestions();
+            if (suggestions_.empty()) {
+                convertTyped(); // (as it does where there are none)
+            } else {
+                selectSuggestions();
+            }
             replayQueuedKeys();
         } else {
             updateUI();
@@ -982,9 +1066,7 @@ bool Session::onResult(ConversionResult &result) {
     selected_ = 0;
     if (!segments_.empty()) {
         if (!segments_[active_].fresh) {
-            selected_ = static_cast<int>(std::find(candidates_.begin(), candidates_.end(),
-                                                   segments_[active_].text) -
-                                         candidates_.begin());
+            selectAsShown(segments_[active_]);
         }
         segments_[active_].fresh = false;
         storeSegment();
@@ -996,6 +1078,23 @@ bool Session::onResult(ConversionResult &result) {
     replayQueuedKeys();
     requestCorrection();
     return true;
+}
+
+// Selects what the segment was, so that it goes on looking as it did: 3個 may be
+// another candidate than ３個, which the setting shows like that.
+void Session::selectAsShown(Segment &segment) {
+    auto it = std::find_if(candidates_.begin(), candidates_.end(), [&](const std::string &text) {
+        return shown(text) == segment.shown;
+    });
+    if (it == candidates_.end()) {
+        it = std::find(candidates_.begin(), candidates_.end(), segment.text);
+        if (segment.shown == segment.text) {
+            distinct_.insert(segment.text); // (it was chosen as it is)
+        }
+    } else if (segment.text == segment.initial) {
+        segment.initial = *it; // (not something else that the user chose)
+    }
+    selected_ = static_cast<int>(it - candidates_.begin());
 }
 
 // Asks whether the keys typed were a slip (arigatuo), once the conversion of
@@ -1030,6 +1129,12 @@ void Session::onCorrection(ConversionResult &result) {
         return;
     }
     expandTemplates(result);
+    // (Blocked for what was typed, or for what may be meant.)
+    removeBlocked(result.candidates, toU8(composer_.kana()), false);
+    removeBlocked(result.candidates, toU8(result.kana), false);
+    if (result.candidates.empty()) {
+        return;
+    }
     const std::string text = std::move(result.candidates.front());
     const auto it = std::find(candidates_.begin(), candidates_.end(), text);
     if (it != candidates_.end() && it - candidates_.begin() <= 1) {
@@ -1311,6 +1416,7 @@ bool Session::requestLive() {
     request.kana.insert(typed_.size() - pending.size(), 1, kSegmentsSeparator);
     request.length = request.kana.size();
     request.useHistory = canLearn();
+    liveNext_.keys = typed_;
     liveId_ = request.id;
     submit(std::move(request));
     return true;
@@ -1332,16 +1438,18 @@ void Session::convertLive() {
 void Session::onLive(ConversionResult &result) {
     const bool waiting = pendingId_ == liveId_; // Enter was pressed before it arrived
     liveId_ = 0;
-    if (liveNext_.reading.empty()) {
-        // The English words: now what they are in is converted.
+    if (!liveNext_.keys.empty()) {
+        // The English words: now what they are in is converted. (More may have
+        // been typed since, which asked for nothing: a capital letter.)
+        const size_t keys = std::exchange(liveNext_.keys, {}).size();
         const auto &words = result.candidates;
         if (result.kind == RequestKind::English && !words.empty() &&
-            words.size() == result.learned.size() && result.length <= typed_.size()) {
+            words.size() == result.learned.size() && result.length <= keys) {
             for (size_t i = 0; i < words.size(); ++i) {
                 liveNext_.words.emplace_back(words[i], result.learned[i]);
             }
             // (Each of the letters after it is one in what is shown.)
-            const size_t rest = typed_.size() - result.length;
+            const size_t rest = keys - result.length;
             liveNext_.whole = liveNext_.kana.size() + rest >= liveNext_.typed.size();
             liveNext_.kana = liveNext_.typed.substr(
                 0, liveNext_.typed.size() - std::min(rest, liveNext_.typed.size()));
@@ -1432,10 +1540,16 @@ bool Session::waitForLive(const Key &key) {
     if (liveId_ == 0) {
         return false;
     }
-    pendingId_ = liveId_;
-    queuedKeys_.push_back(key);
-    updateUI();
+    keepForLive(key);
     return true;
+}
+
+// The key is for what comes with the live conversion, or after it. (Those that
+// were typed after the key may be waiting already.)
+void Session::keepForLive(const Key &key) {
+    pendingId_ = liveId_;
+    queuedKeys_.push_front(key);
+    updateUI();
 }
 
 void Session::submit(ConversionRequest request) {
@@ -2002,6 +2116,10 @@ bool Session::handleInputKey(const Key &key) {
                 selectSuggestions();
                 return true;
             }
+            if (liveId_ != 0) { // (the predictions are asked for after it)
+                keepForLive(key);
+                return true;
+            }
             if (predictionId_ != 0 && requestedKana_ == c.fixedKana()) {
                 // Wait for the running prediction; keys typed meanwhile are queued.
                 pendingId_ = predictionId_;
@@ -2050,7 +2168,9 @@ bool Session::handleConversionKey(const Key &key) {
         if (printableAscii(key) != 0 || kanaOf(key) != 0) {
             // Typing during conversion: commit everything, then start new input.
             commitAll();
-            typeKey(key);
+            if (!waits(key)) {
+                typeKey(key);
+            }
         }
         return true;
     }
@@ -2300,9 +2420,11 @@ void Session::clearSegments() {
     freshId_ = 0;
 }
 
+// (Segments keep them while the candidates of the active one are missing.)
 bool Session::hasFurigana() const {
-    return furigana_ >= 0 && mode_ == Mode::Conversion && !candidates_.empty() &&
-           (!segments_.empty() || furiganaOf_ == candidates_[selected_]);
+    return furigana_ >= 0 && mode_ == Mode::Conversion &&
+           (!segments_.empty() ||
+            (!candidates_.empty() && furiganaOf_ == candidates_[selected_]));
 }
 
 void Session::clearFurigana() {
@@ -2404,11 +2526,13 @@ void Session::onFurigana(const ConversionResult &result) {
     replayQueuedKeys();
 }
 
-std::string Session::withFurigana(const std::string &text, const std::u32string &reading) const {
+// `asIs`: not in the width that is set.
+std::string Session::withFurigana(const std::string &text, const std::u32string &reading,
+                                  bool asIs) const {
     const auto style = static_cast<FuriganaStyle>(furigana_);
     std::string out;
     for (const auto &part : splitFurigana(toU32(text), reading)) {
-        const std::string piece = shown(toU8(part.text), reading);
+        const std::string piece = asIs ? toU8(part.text) : shown(toU8(part.text), reading);
         out = joined(out, part.reading.empty()
                               ? writePlain(piece, style)
                               : writeFurigana(piece, toU8(part.reading), style));
@@ -2424,11 +2548,11 @@ std::string Session::shownSelected() const {
     if (!segments_.empty()) {
         return computed_.count(text) || verbatim_.count(text) || templates_.count(text)
                    ? writePlain(shown(text), static_cast<FuriganaStyle>(furigana_))
-                   : withFurigana(text, converted());
+                   : withFurigana(text, converted(), distinct_.count(text) > 0);
     }
     std::string out;
     for (const auto &[part, reading] : furiganaParts_) {
-        out = joined(out, withFurigana(part, reading));
+        out = joined(out, withFurigana(part, reading, distinct_.count(text) > 0));
     }
     return out;
 }
@@ -2437,9 +2561,9 @@ std::string Session::shownSegment(const Segment &segment) const {
     if (!hasFurigana() || segment.fresh) {
         return segment.shown;
     }
-    return segment.computed || templates_.count(segment.text)
+    return segment.computed || segment.symbol || templates_.count(segment.text)
                ? writePlain(segment.shown, static_cast<FuriganaStyle>(furigana_))
-               : withFurigana(segment.text, segment.reading);
+               : withFurigana(segment.text, segment.reading, segment.asIs);
 }
 
 // Takes the selected candidate apart into segments. False: it is none of what
@@ -2449,6 +2573,9 @@ bool Session::requestSegments(bool last) {
     const std::u32string kana = composer_.kana();
     if (computed_.count(text) || verbatim_.count(text) || templates_.count(text)) {
         return false;
+    }
+    if (!hasFurigana()) {
+        clearFurigana(); // (another candidate has them)
     }
     correctionId_ = 0; // superseded
     if (convLength_ < kana.size()) {
@@ -2483,6 +2610,7 @@ void Session::onSegments(const ConversionResult &result) {
     const std::string text = candidates_[selected_];
     const bool corrected = !corrected_.empty() && text == corrected_;
     const std::string reading = corrected ? correctedReading_ : toU8(composer_.kana());
+    const bool asIs = distinct_.count(text) > 0; // ３個, chosen beside 3個
     std::string texts, readings;
     std::vector<Segment> segments;
     if (result.kind == RequestKind::Segments &&
@@ -2496,7 +2624,8 @@ void Session::onSegments(const ConversionResult &result) {
             }
             texts += part;
             readings += result.learned[i];
-            segments.push_back({kana, part, shown(part, kana), part});
+            segments.push_back({kana, part, asIs ? part : shown(part, kana), part});
+            segments.back().asIs = asIs;
         }
     }
     if (segments.size() < 2 || texts != text || readings != reading) {
@@ -2563,6 +2692,8 @@ void Session::storeSegment() {
     segment.shown = shown(segment.text);
     segment.chosen = segment.text != segment.initial;
     segment.computed = computed_.count(segment.text) > 0;
+    segment.symbol = verbatim_.count(segment.text) > 0;
+    segment.asIs = distinct_.count(segment.text) > 0;
     segment.known =
         std::find(learned_.begin(), learned_.end(), segment.text) != learned_.end();
 }
@@ -3299,6 +3430,7 @@ void Session::commitText(const std::string &text, bool converted) {
     for (size_t i = 0; i < closed; ++i) {
         host_.moveRight();
     }
+    closing_.erase(0, closed);
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
     }
@@ -3631,7 +3763,8 @@ void Session::updateUI() {
         } else {
             view.preedit.push_back({toU8(text), false});
             view.cursor = toU8(text.substr(0, cursor)).size();
-            view.aux = completionIsShortcode_ ? "絵文字  Tab で選択" : "英単語  Tab で補完";
+            view.aux = completionIsShortcode_ ? "絵文字" + hint(KeyAction::Predict, " で選択", "  ")
+                                              : "英単語" + hint(KeyAction::Predict, " で補完", "  ");
         }
         view.pageSize = std::max(config_.numPredictions, 1);
         for (const auto &c : completions_) {
@@ -3647,7 +3780,7 @@ void Session::updateUI() {
             for (const auto &s : suggestions_) {
                 view.candidates.push_back({shown(s), ""});
             }
-            view.aux += view.aux.empty() ? "Tab で予測を選択" : "  Tab で予測を選択";
+            view.aux += hint(KeyAction::Predict, " で予測を選択", view.aux.empty() ? "" : "  ");
         }
         const Live *live = liveShown();
         if (englishId_ != 0 && !englishTyped_.empty()) { // (how it is written is asked for)

@@ -153,7 +153,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 
 - Linux: Fcitx5 のトレイアイコンのメニューの「学習を止める」。Fcitx5 を再起動すると元に戻ります。
 - Windows: タスクバーの「あ」を右クリックして「学習を止める」。すべてのアプリで止まり、サインアウトすると元に戻ります。
-- キーで切り替えるには、[キーの割り当て](keys.md#キーの割り当て)の `PauseLearning`（Windows は `KeyPauseLearning`）を設定します。
+- キーで切り替えるには、[キーの割り当て](keys.md#キーの割り当て)の `PauseLearning`（Windows は `KeyPauseLearning`）を設定します。切り替えるたびに、「学習停止中」か「学習を再開しました」と表示します。
 
 ## 使用状況
 
