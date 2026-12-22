@@ -26,6 +26,13 @@ std::vector<TF_PRESERVEDKEY> keysToPreserve(const Keymap &keymap, HKL layout,
                                             std::string_view program = {});
 std::vector<TF_PRESERVEDKEY> keysToPreserve(const std::vector<Hotkey> &keys);
 
+// Whether a key is one of those beside the keypad (the arrows, Home, Delete,
+// ...), which have the scan codes of the keypad's.
+bool besideKeypad(unsigned vk);
+
+// The lParam of the message for a registered key, which TSF does not tell.
+LPARAM preservedLParam(unsigned vk);
+
 // A key as a keyboard would send it once more: down and up, and with it those
 // of its modifiers that are not held any more.
 std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held);

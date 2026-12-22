@@ -1066,9 +1066,7 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext *context, REFGUID guid, BOOL
         return S_OK;
     }
     const UINT vk = found->key.uVKey; // (turning it on or off changes the list)
-    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
-    const LPARAM lParam = 1 | static_cast<LPARAM>(scan & 0xff) << 16 |
-                          ((scan & 0xff00) ? 1 << 24 : 0) | 1 << 29; // (extended; Alt is held)
+    const LPARAM lParam = preservedLParam(vk);
     BOOL wanted = FALSE;
     OnTestKeyDown(context, vk, lParam, &wanted);
     if (wanted) {

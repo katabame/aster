@@ -97,6 +97,20 @@ std::vector<TF_PRESERVEDKEY> keysToPreserve(const std::vector<Hotkey> &keys) {
     return result;
 }
 
+bool besideKeypad(unsigned vk) {
+    return (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE;
+}
+
+LPARAM preservedLParam(unsigned vk) {
+    // MapVirtualKey gives the scan codes of the keypad for the arrows. Without
+    // the bit for the others, Windows takes them for the digits of a character
+    // code, which it types when Alt goes up (Alt+Up twice: 88, X).
+    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    const bool extended = (scan & 0xff00) || besideKeypad(vk);
+    return 1 | static_cast<LPARAM>(scan & 0xff) << 16 | (extended ? 1 << 24 : 0) |
+           1 << 29; // (Alt is held)
+}
+
 std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held) {
     std::vector<INPUT> inputs;
     auto add = [&inputs](WORD vk, UINT scan, DWORD flags) {

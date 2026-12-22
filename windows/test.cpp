@@ -194,6 +194,15 @@ void settingsTests() {
         keysToPreserve(parseHotkeys("Zenkaku_Hankaku Alt+grave Control+space Control+Alt+j"));
     expect("preserve-toggle",
            toggles.size() == 1 && holds(toggles, 'J', TF_MOD_CONTROL | TF_MOD_ALT));
+    // The arrows are not those of the keypad, which type a character code.
+    for (const UINT vk : {VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT,
+                          VK_INSERT, VK_DELETE}) {
+        expect("preserved-beside-keypad", (preservedLParam(vk) >> 24) & 1);
+    }
+    for (const UINT vk : {UINT{'H'}, semicolon, UINT{VK_RETURN}, UINT{VK_F6}, UINT{VK_NUMPAD8}}) {
+        expect("preserved-others", !((preservedLParam(vk) >> 24) & 1));
+    }
+    expect("preserved-up", preservedLParam(VK_UP) == 0x21480001);
     // A key that waited for a conversion, with what was held then.
     auto again = [](const Key &key, std::vector<int> held) {
         std::string keys;
