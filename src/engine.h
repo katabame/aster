@@ -1,5 +1,6 @@
 #pragma once
 
+#include "apps.h"
 #include "discord.h"
 #include "keymap.h"
 #include "localbackend.h"
@@ -25,6 +26,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -291,6 +293,9 @@ FCITX_CONFIGURATION(
         this, "EscapeOffApps", "Esc でオフにするアプリ（例: foot, gvim）", ""};
     fcitx::Option<std::string> noLearningApps{
         this, "NoLearningApps", "学習しないアプリ（例: keepassxc）", ""};
+    fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> appSettings{
+        this, "AppSettings", "アプリごとの設定（例: foot = LiveConversion=false, Punctuation=，．）", "",
+        {}, {}, {"変えられる設定: " + appSettingNames()}};
     fcitx::Option<std::string> notation{
         this, "Notation",
         "先に出す表記（例: ください, できる, 子ども）", ""};
@@ -528,7 +533,8 @@ public:
 
     AsterState *state(fcitx::InputContext *ic);
     Backend &backend() { return *backend_; }
-    const SessionConfig &sessionConfig() const { return sessionConfig_; }
+    // Those of an application, which stay where they are when they change.
+    const SessionConfig &sessionConfig(const std::string &program);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     const WordList &englishWords() const { return englishWords_; }
     BlockList &blockList() { return blockList_; }
@@ -564,13 +570,17 @@ private:
     // `fileName`, or a file (a name alone: next to the other data).
     std::string tablePath(const std::string &name, std::string_view bundled, const char *env,
                           const std::string &fileName) const;
-    void loadChords();
+    bool loadChords(); // whether they are other ones now
+    // Gives the applications the settings of all (sessionConfig_), and those of their own.
+    void updateSessionConfigs();
 
     void updateLoop();
     void notifyUpdate(const update::Release &release);
     // Tells once that there is no model, or no file of the names that are to be
     // used, and where to get it.
     void notifyMissing();
+    // Tells what in the settings for applications cannot be read.
+    void notifyUnknownSettings();
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
@@ -578,6 +588,7 @@ private:
     fcitx::Instance *instance_;
     AsterConfig config_;
     SessionConfig sessionConfig_;
+    std::map<std::string, SessionConfig> sessionConfigs_; // by the application
     WordList englishWords_;
     BlockList blockList_; // candidates not to show (blocked.tsv)
     Forms forms_;         // how dates and numbers were written (forms.tsv)

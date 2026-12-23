@@ -1434,6 +1434,33 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(noticeOf(ic->inputPanel()).find("ズンダモチ") != std::string::npos)
             << noticeOf(ic->inputPanel());
     }));
+    //     Settings of an application's own, also when they change while it runs.
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto set = [aster](const char *settings) {
+            RawConfig config;
+            config.setValueByPath("AppSettings", settings);
+            aster->setConfig(config);
+        };
+        auto type = [=](const ICUUID &uuid, const char *committed) {
+            expect(committed);
+            typeString(f, uuid, "a,.");
+            key(f, uuid, "Return");
+        };
+        set("testapp = Punctuation=，．; ownapp = Punctuation=，。");
+        type(u, "あ，．");
+        ic->focusOut();
+        auto *own = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("ownapp"));
+        own->focusIn();
+        instance->setCurrentInputMethod(own, "aster", false);
+        type(own->uuid(), "あ，。");
+        set("ownapp = PredictNext=true");
+        type(own->uuid(), "あ、。");
+        own->focusOut();
+        ic->focusIn();
+        type(u, "あ、。");
+        set("");
+    }));
     // 35. Return comes before Fcitx knows what the application told of the last
     //     letter: the commit waits for that, and the next keys wait for it.
     auto app = std::make_shared<std::unique_ptr<WaylandContext>>();

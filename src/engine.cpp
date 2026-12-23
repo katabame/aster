@@ -1267,7 +1267,7 @@ void FcitxHost::update(const SessionView &view) {
 }
 
 AsterState::AsterState(AsterEngine *engine, fcitx::InputContext *ic)
-    : host(engine, ic), session(engine->backend(), host, engine->sessionConfig()) {}
+    : host(engine, ic), session(engine->backend(), host, engine->sessionConfig(ic->program())) {}
 
 // AsterEngine ----------------------------------------------------------------
 
@@ -1477,6 +1477,19 @@ void AsterEngine::notifyMissing() {
     }
 }
 
+void AsterEngine::notifyUnknownSettings() {
+    std::string unknown;
+    for (const auto &setting : unknownAppSettings(*config_.appSettings)) {
+        (unknown += unknown.empty() ? "" : "、") += setting;
+    }
+    if (auto *addon = unknown.empty() ? nullptr : notifications()) {
+        addon->call<fcitx::INotifications::sendNotification>(
+            "Aster", 0, "fcitx-aster", "「アプリごとの設定」に分からないものがあります",
+            unknown + "\n変えられる設定: " + appSettingNames(), std::vector<std::string>{}, -1,
+            nullptr, nullptr);
+    }
+}
+
 AsterEngine::~AsterEngine() {
     {
         std::lock_guard lock(updateMutex_);
@@ -1503,6 +1516,7 @@ void AsterEngine::setConfig(const fcitx::RawConfig &config) {
     config_.load(config, true);
     fcitx::safeSaveAsIni(config_, kConfigFile);
     applyConfig();
+    notifyUnknownSettings();
 }
 
 std::string AsterEngine::resolveDataFile(const std::string &configured, const char *env,
@@ -1539,19 +1553,35 @@ std::string AsterEngine::tablePath(const std::string &name, std::string_view bun
 }
 
 // The table of chords. It is a text file that the user may be changing.
-void AsterEngine::loadChords() {
+bool AsterEngine::loadChords() {
     const std::string &name = *config_.chordTable;
     const std::string path =
         name.empty() ? std::string()
                      : tablePath(name, kStandardChordTable, "ASTER_CHORDS", "chords-standard.tsv");
     const std::string now = name + '\n' + path + '\n' + stampOf(path);
     if (now == chordsPath_) {
-        return;
+        return false;
     }
     chordsPath_ = now;
     sessionConfig_.chordTable = name.empty() ? nullptr : ChordTable::load(path);
     if (!name.empty() && !sessionConfig_.chordTable) {
         FCITX_WARN() << "aster: failed to load the table of chords " << name;
+    }
+    return true;
+}
+
+const SessionConfig &AsterEngine::sessionConfig(const std::string &program) {
+    const auto [config, isNew] = sessionConfigs_.try_emplace(program, sessionConfig_);
+    if (isNew) {
+        applyAppSettings(*config_.appSettings, program, config->second);
+    }
+    return config->second;
+}
+
+void AsterEngine::updateSessionConfigs() {
+    for (auto &[program, config] : sessionConfigs_) {
+        config = sessionConfig_;
+        applyAppSettings(*config_.appSettings, program, config);
     }
 }
 
@@ -1678,6 +1708,10 @@ void AsterEngine::applyConfig() {
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     sessionConfig_.notation = !config_.notation->empty();
     applyKeys();
+    updateSessionConfigs();
+    for (const auto &setting : unknownAppSettings(*config_.appSettings)) {
+        FCITX_WARN() << "aster: unknown setting of an application: " << setting;
+    }
 
     const std::string extrasPath = resolveDataFile("", "ASTER_EXTRAS", "mozc-extras.tsv");
     if (extrasPath != extrasPath_) {
@@ -1862,7 +1896,9 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
     if (modelMissing_ || namesMissing_) {
         notifyMissing();
     }
-    loadChords();
+    if (loadChords()) {
+        updateSessionConfigs();
+    }
     // Load the model in the background so the first conversion is fast.
     backend_->preload();
 }

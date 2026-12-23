@@ -3,6 +3,7 @@
 // Writes config.ini and the user's dictionary. The text service reads
 // config.ini again when it gets the focus; the server when told to.
 
+#include "apps.h"
 #include "backup.h"
 #include "blocklist.h"
 #include "chord.h"
@@ -157,6 +158,7 @@ constexpr Field kFields[] = {
 
     {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
     {kOther, Kind::Text, "EscapeOffApps", L"Esc でオフにするアプリ（例: gvim.exe, WindowsTerminal.exe）", ""},
+    {kOther, Kind::Text, "AppSettings", L"アプリごとの設定（例: WINWORD.EXE = LiveConversion=false, Punctuation=，．）", ""},
     {kOther, Kind::Check, "ShowMode", L"オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
     {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
     {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
@@ -1223,6 +1225,16 @@ private:
             if (field.kind == Kind::Short && !now.empty() && !parseKeyBinding(now)) {
                 complain(field.page, control, L"「" + widen(now) + L"」というキーはありません。");
                 return false;
+            }
+            if (std::string_view(field.key) == "AppSettings") {
+                if (const auto unknown = unknownAppSettings(now); !unknown.empty()) {
+                    complain(field.page, control,
+                             L"「" + widen(unknown[0]) +
+                                 L"」が分かりません。\n「アプリ = 設定=値, 設定=値; アプリ = …」の形で書いてください。"
+                                 L"変えられるのは、次の設定です。\n" +
+                                 widen(appSettingNames()));
+                    return false;
+                }
             }
             if (field.kind == Kind::Color && !now.empty() && !parseColor(now)) {
                 complain(field.page, control,

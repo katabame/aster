@@ -7409,6 +7409,53 @@ static void thumbShiftTests() {
     expect("thumb-english", host.view.preeditText(), "As");
 }
 
+// Settings of one application's own.
+static void appSettingTests() {
+    const std::string list = "WINWORD.EXE = Punctuation=，．, AlnumWidth=full ,spacearoundalnum = On;"
+                             "foot, Visual Studio Code = LiveConversion=true, FullWidthSpace=no,;;"
+                             "kitty,foot=EnablePrediction=0,LiveConversion=False;"
+                             "x = PredictNext=yes, AutoCloseBrackets=1";
+    auto of = [](const std::string &settings, const char *program,
+                 aster::SessionConfig config = {}) {
+        aster::applyAppSettings(settings, program, config);
+        return aster::toU8(std::u32string{config.comma, config.period}) +
+               std::to_string(static_cast<int>(config.alnumWidth)) +
+               (config.spaceAroundAlnum ? "S" : "-") + (config.autoCloseBrackets ? "B" : "-") +
+               (config.fullWidthSpace ? "F" : "-") + (config.liveConversion ? "L" : "-") +
+               (config.enablePrediction ? "P" : "-") + (config.predictNext ? "N" : "-");
+    };
+    expect("app-settings", of(list, "C:\\Office\\winword.exe") + " " + of(list, "foot") + " " +
+                               of(list, "Visual Studio Code.exe") + " " + of(list, "x") + " " +
+                               of(list, "org.mozilla.firefox") + " " + of(list, ""),
+           "，．2S-F-P- 、。0------ 、。0---LP- 、。0-BF-PN 、。0--F-P- 、。0--F-P-");
+    // (Those that it does not name stay, also when the value is none.)
+    aster::SessionConfig changed;
+    changed.alnumWidth = aster::SessionConfig::AlnumWidth::Half;
+    changed.comma = U'，';
+    changed.predictNext = true;
+    expect("app-settings-kept",
+           of("a = AlnumWidth=wide, Punctuation=, PredictNext=, LiveConversion=2", "a", changed) +
+               " " + of("a = AlnumWidth=keep, Punctuation=、。, PredictNext=off", "a", changed),
+           "，。1--F-PN 、。0--F-P-");
+
+    auto unknown = [](const char *settings) {
+        std::string all;
+        for (const auto &setting : aster::unknownAppSettings(settings)) {
+            all += setting + "|";
+        }
+        return all;
+    };
+    expect("app-settings-unknown",
+           unknown(list.c_str()) + "/" + unknown("") + "/" +
+               unknown("a = LiveConvertion=false, PageSize=5 ,AlnumWidth=wide, Punctuation=,.") +
+               "/" + unknown("foot LiveConversion; = LiveConversion=false;foot = ;LiveConversion=true"),
+           "//LiveConvertion=false|PageSize=5|AlnumWidth=wide|Punctuation=|.|/"
+           "foot LiveConversion|LiveConversion=false|true|");
+    expect("app-settings-names", aster::appSettingNames(),
+           "Punctuation, AlnumWidth, SpaceAroundAlnum, AutoCloseBrackets, FullWidthSpace, "
+           "LiveConversion, EnablePrediction, PredictNext");
+}
+
 // Slips of the fingers.
 static void typoTests() {
     auto fixes = [](const char *typed, const char32_t *meant) {
@@ -12450,6 +12497,7 @@ int main() {
     settlingTests();
     kanjiPartsTests();
     escapeTests();
+    appSettingTests();
     typedAheadTests();
     autoCommitTests();
     noticeTests();

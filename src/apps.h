@@ -5,8 +5,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aster {
+
+struct SessionConfig;
 
 // Whether a list of applications (names separated by commas or spaces; a
 // name that has spaces itself stands between commas) has
@@ -18,6 +21,16 @@ bool listsApp(std::string_view list, std::string_view program);
 // "foot, code = 山田/エンジニア; thunderbird = 山田/営業" (empty: none there).
 // nullopt when the program is not in it.
 std::optional<std::string> profileFor(std::string_view list, std::string_view program);
+
+// Changes the settings for a program as a list such as
+// "WINWORD.EXE = Punctuation=，．, AlnumWidth=full; foot, kitty = LiveConversion=false"
+// has them for it (the last one, if it has one twice).
+void applyAppSettings(std::string_view list, std::string_view program, SessionConfig &config);
+// What cannot be read in such a list: settings that there are not, or that
+// cannot be changed for one application, and values that they do not have.
+std::vector<std::string> unknownAppSettings(std::string_view list);
+// Those that can: "Punctuation, AlnumWidth, ...".
+std::string appSettingNames();
 
 // Whether a key of an action is left to the program, which has it for
 // something of its own: Excel selects the visible cells with Alt+;.

@@ -1175,6 +1175,17 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: own romaji table changed", edit, L"かくしゃ", 5000);
 
+        // Settings of this application's own, and those of another.
+        refocus("[Aster]\r\nAppSettings=notepad = AlnumWidth=full; "
+                "aster-tip-test, aster-tip-test-x64 = Punctuation=，．, FullWidthSpace=false\r\n");
+        typist.type("a,.");
+        typist.key(VK_RETURN);
+        check("settings: of the application", edit, L"あ，．", 5000);
+        if (typist.send(VK_SPACE)) {
+            std::cerr << "FAIL settings: of the application: took Space\n";
+            ++failures;
+        }
+
         // Learning stopped with a key, which is told, and begun again.
         refocus("[Aster]\r\nKeyPauseLearning=Control+q\r\n");
         pump(3000); // (anything told before is gone)

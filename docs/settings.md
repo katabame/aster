@@ -210,6 +210,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 |---|---|---|
 | `OffApps` | 空 | オフで始める[アプリ](#アプリごとの設定)。あとから手でオンにできる |
 | `EscapeOffApps` | 空 | 何も入力していないときに Esc か Ctrl+[ を押すとオフにする[アプリ](#アプリごとの設定)（vim など）。キーはアプリにも届く |
+| `AppSettings` | 空 | [特定のアプリだけで変える設定](#特定のアプリだけで変える設定)（例: `foot = LiveConversion=false; WINWORD.EXE = Punctuation=，．`） |
 | `ShowMode`（Windows） | 有効 | オンとオフを切り替えたとき、カーソルのそばに `あ` か `A` を 1 秒だけ表示する |
 | `CheckForUpdates` | 有効 | [新しいリリース](#更新の確認)を確認して通知する |
 | `DiscordPresence` | 無効 | [Discord](#discord-への表示) のプロフィールに、Aster を使っていることを表示する |
@@ -234,7 +235,7 @@ Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単
 
 ## アプリごとの設定
 
-`OffApps`、`EscapeOffApps`、`NoLearningApps`（と `AppProfiles` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
+`OffApps`、`EscapeOffApps`、`NoLearningApps`（と、`AppProfiles`・`AppSettings` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
 
 - Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
 - Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。
@@ -244,6 +245,28 @@ Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単
 `EscapeOffApps` は、vim のように Esc で命令を打つ状態に戻るアプリのためのものです。入力中の Esc は、いつもどおり入力を取り消すだけです。端末の中の vim で使うには、`foot` や `WindowsTerminal.exe` のような端末の名前を書きます（その端末で動くすべてのプログラムで働きます）。
 
 Linux では、どちらも、Fcitx5 の入力メソッドの一覧で Aster より前にキーボードがあることが必要です。
+
+### 特定のアプリだけで変える設定
+
+`AppSettings` には、`アプリ = 設定=値, 設定=値` を `;` で区切って並べます。書いていないアプリと設定では、いつもの値を使います。
+
+```
+foot, WindowsTerminal.exe = LiveConversion=false, FullWidthSpace=false; WINWORD.EXE = Punctuation=，．, AlnumWidth=full
+```
+
+| 変えられる設定 | 値 |
+|---|---|
+| `Punctuation`（句読点） | `、。`、`，．`、`，。`、`、．` |
+| `AlnumWidth`（数字と英字の幅） | `keep`、`half`、`full` |
+| `SpaceAroundAlnum`（日本語と英数字の間に空白） | `true`、`false` |
+| `AutoCloseBrackets`（かっこを閉じる） | `true`、`false` |
+| `FullWidthSpace`（Space で全角の空白） | `true`、`false` |
+| `LiveConversion`（ライブ変換） | `true`、`false` |
+| `EnablePrediction`（入力中の予測） | `true`、`false` |
+| `PredictNext`（続きの予測） | `true`、`false` |
+
+- 設定と設定の間は、半角のカンマ（`,`）で区切ります。同じアプリの同じ設定を 2 回書くと、後に書いたほうを使います
+- 分からない設定や値は、Linux では保存したときに通知で、Windows では設定画面で知らせます
 
 ## モデルと辞書の取得
 

@@ -712,6 +712,10 @@ void TextService::loadConfig() {
     showMode_ = s.getBool("ShowMode", true);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);
+    applyAppSettings(s.get("AppSettings"), program_, config_);
+    for (const auto &setting : unknownAppSettings(s.get("AppSettings"))) {
+        log(L"tip", "config.ini: unknown setting of an application: " + setting);
+    }
 
     // Keys: Key<action>=Control+j Return ... ("none": no key).
     std::vector<std::string> unknown;

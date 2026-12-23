@@ -317,6 +317,23 @@ int wmain(int argc, wchar_t **argv) {
         // (The button puts back what was chosen until then.)
         setText(run.window, GetDlgCtrlID(field(run.window, L"枠")), L"#123456");
         SendMessageW(GetDlgItem(run.window, kIdColorReset), BM_CLICK, 0, 0);
+        // And a setting that no application has of its own.
+        const int apps = GetDlgCtrlID(field(run.window, L"アプリごとの設定"));
+        setText(run.window, apps, L"notepad.exe = LiveConversion=false, PageSize=5");
+        press(run.window, kIdApply);
+        box = run.dialog();
+        std::string told;
+        if (box) {
+            wchar_t text[500] = {};
+            SendMessageW(GetDlgItem(box, 0xFFFF), WM_GETTEXT, 500, reinterpret_cast<LPARAM>(text));
+            told = narrow(text);
+            press(box, IDOK);
+            PostMessageW(box, WM_CLOSE, 0, 0);
+        }
+        expect("bad-app-setting", told.substr(0, told.find("が")), "「PageSize=5」");
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        expect("bad-app-setting-unchanged", contents(config), before);
+        setText(run.window, apps, L"notepad.exe = LiveConversion=false, Punctuation=，．");
         SendMessageW(field(run.window, L"配色"), CB_SETCURSEL, 2, 0);
         setText(run.window, GetDlgCtrlID(field(run.window, L"選んでいる候補の背景")), L"0a3c78");
         if (argc > 1) {
@@ -357,7 +374,9 @@ int wmain(int argc, wchar_t **argv) {
         expect("save-closes", run.ended() ? "y" : "n", "y");
         expect("saved", contents(config),
                "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\n"
-               "NumCandidates=5\r\nKeyCommit=Return\r\nColorScheme=dark\r\n"
+               "NumCandidates=5\r\nKeyCommit=Return\r\n"
+               "AppSettings=notepad.exe = LiveConversion=false, Punctuation=，．\r\n"
+               "ColorScheme=dark\r\n"
                "ColorSelected=#0A3C78\r\nKanaInput=true\r\n"
                "KeyConvert=space Control+k\r\nLiveConversion=true\r\n"
                "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
@@ -371,7 +390,7 @@ int wmain(int argc, wchar_t **argv) {
         };
         setText(run.window, kIdSearch, L"らいぶ");
         expect("search", rows(), "2");
-        setText(run.window, kIdSearch, L"liveconversion");
+        setText(run.window, kIdSearch, L"commitonperiod");
         expect("search-name", rows(), "1");
         setText(run.window, kIdSearch, L"そんな設定はない");
         expect("search-none", rows(), "0");
