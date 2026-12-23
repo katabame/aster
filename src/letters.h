@@ -8,6 +8,8 @@ inline bool isAsciiDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
 inline bool isAsciiLetter(char32_t c) {
     return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z');
 }
+// What the keys type, without the space.
+inline bool isVisibleAscii(char32_t c) { return c > U' ' && c < 0x7F; }
 inline bool isWideAlnum(char32_t c) {
     return (c >= U'０' && c <= U'９') || (c >= U'ａ' && c <= U'ｚ') || (c >= U'Ａ' && c <= U'Ｚ');
 }

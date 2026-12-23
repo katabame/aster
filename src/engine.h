@@ -219,6 +219,9 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> correctEnglish{
         this, "CorrectEnglish",
         "かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", true};
+    fcitx::Option<bool> keepTyped{
+        this, "KeepTyped",
+        "URL・ファイル名・数字の記号を打ったとおりに入れる（https://…、main.cpp、3.14）", true};
     fcitx::Option<bool> liveConversion{
         this, "LiveConversion", "ライブ変換（入力しながら変換する）", false};
     fcitx::Option<bool> chordInput{

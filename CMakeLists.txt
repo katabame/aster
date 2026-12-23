@@ -137,6 +137,7 @@ add_library(aster-input STATIC
   src/kanjiparts.cpp src/kanjireadings.cpp
   src/lattice.cpp
   src/keyshift.cpp
+  src/tokens.cpp
   src/chord.cpp
   src/keymap.cpp
   src/latin.cpp

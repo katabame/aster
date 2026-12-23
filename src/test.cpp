@@ -10,6 +10,7 @@
 #include "holidays.h"
 #include "inflection.h"
 #include "extras.h"
+#include "tokens.h"
 #include "typo.h"
 #include "kana.h"
 #include "kanjireadings.h"
@@ -31,6 +32,7 @@
 #include "romajiedit.h"
 #include "session.h"
 #include "shortcodes.h"
+#include "tokens.h"
 #include "wordlist.h"
 #include "update.h"
 #include "apps.h"
@@ -5845,10 +5847,10 @@ static void alphaTests() {
         session.processKey(Key::special(S::F10));
         expect("half-alpha-retyped", shown(host), "kyou");
         session.processKey(Key::special(S::Escape));
-        // A part of a key's kana: not known, until it is gone, too.
+        // A part of a key's kana: the keys that make it.
         for (int i = 0; i < 2; ++i) session.processKey(Key::special(S::BackSpace));
         session.processKey(Key::special(S::F10));
-        expect("half-alpha-unknown", shown(host), "き");
+        expect("half-alpha-part", shown(host), "ki");
         session.processKey(Key::special(S::Escape));
         session.processKey(Key::special(S::BackSpace));
         typeKeys(session, "ka");
@@ -8205,6 +8207,362 @@ void mixedTests() {
     }
 }
 
+// Addresses, names of files and numbers are typed as they are (3.14, main.cpp).
+void tokenTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    {
+        std::string kept;
+        for (const char *keys : {"3.14", "2,3", "1,000", "1,234,567", "1,0000", "-5", "12/25", "3-4", "5-",
+                                 "03-1234-5678", "3.", "3..5", "1.234,567", "100,00", "1/2/3"}) {
+            for (const bool symbol : aster::symbolsOfNumber(keys)) kept += symbol ? "x" : ".";
+            kept += " ";
+        }
+        expect("number-symbols", kept,
+               ".x.. ... .x... .x...x... ...... x. ..x.. .x. .. ..x....x.... .. .... .x....... ...... .x.x. ");
+    }
+    // What the keys make; <: BackSpace, { and }: the caret left and right.
+    auto typed = [](const std::string &keys, bool keep = true) {
+        aster::Composer composer;
+        composer.setKeepTyped(keep);
+        for (const char c : keys) {
+            c == '<'   ? composer.backspace()
+            : c == '{' ? composer.moveLeft()
+            : c == '}' ? composer.moveRight()
+                       : composer.insert(c);
+        }
+        return aster::toU8(composer.displayText());
+    };
+    for (const auto &[keys, want] : {
+             std::pair("3.14", "3.14"), std::pair("2,3niti", "2、3にち"), std::pair("1,000", "1,000"),
+             std::pair("1,00", "1、00"), std::pair("-5do", "-5ど"), std::pair("a-", "あー"),
+             std::pair("5-", "5ー"), std::pair("12/25ni", "12/25に"), std::pair("12/", "12・"),
+             std::pair("z/", "・"), std::pair("12:30-13:00", "12:30-13:00"), std::pair("12:-5", "12:ー5"),
+             std::pair(".21.1v0", "。21.1v0"), std::pair("1.5n3.2", "1.5ん3.2"),
+              std::pair("3.a", "3。あ"), std::pair("a.5", "あ。5"),
+             // A key less, and what is there already.
+             std::pair("3.1<", "3。"), std::pair("3.1<<", "3"), std::pair("3.1<4", "3.4"),
+             std::pair("1,000<", "1、00"), std::pair("12/25{{}", "12/25"), std::pair("12/25{{1", "12/125"),
+             std::pair("12.{}5", "12。5"), // (the 。 is one by then)
+             // From https:// and ~/ on there is no romaji, up to an end that is none either.
+             std::pair("https:/", "hっtps:・"), std::pair("https://", "https://"),
+             std::pair("https://github.com/", "https://github.com/"),
+             std::pair("konohttps://a.jp", "このhttps://a.jp"), std::pair("~/.config/", "~/.config/"),
+             std::pair("./a", "./a"), std::pair("../ka", "../ka"), std::pair("--no", "--no"),
+             std::pair("a--no", "あーーの"), std::pair("a./a", "あ。・あ"), std::pair("c:\\ka", "c:\\ka"),
+             std::pair("https://<", "hっtps:・"), std::pair("https://a<<", "hっtps:・"),
+             std::pair("https://ab{<c", "https://cb"), std::pair("ky<a", "か"), std::pair("nn<", "")}) {
+        expect(std::string("token-typed-") + keys, typed(keys), want);
+    }
+    expect("token-typed-off", typed("3.14", false) + typed("https://a", false), "3。14hっtps:・・あ");
+    {
+        std::string of;
+        auto rank = [](const std::string &word) {
+            return word == "main" || word == "x" ? std::optional<size_t>(9) : std::nullopt;
+        };
+        for (const char *keys : {"kyouha", "main.cpp", "3.14", "v0.21", "x86_64", "kyou.kaeru", "origin/main",
+                                 "npmjs.com", "karada.kara", "sugo--i", "git--no-verify", "sha-256"}) {
+            of += aster::mayHaveToken(keys) ? "m" : "-";
+            of += aster::showsToken(keys) ? "s" : "-";
+            of += aster::isWholeToken(keys, rank) ? "w" : "-";
+            of += " ";
+        }
+        expect("token-may", of, "--- m-w --- m-w m-w m-- msw msw m-- m-- ms- msw ");
+        expect("token-is", std::string(aster::isToken("main.cpp") ? "y" : "n") + (aster::isToken("v3") ? "y" : "n") +
+                               (aster::isToken("push") ? "y" : "n"),
+               "yyn");
+    }
+    {
+        // With a tiny dictionary.
+        const char *pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                          "2 助詞,格助詞,一般,*,*,*,*\n3 記号,一般,*,*,*,*,*\n"
+                          "4 名詞,サ変接続,*,*,*,*,*\n5 動詞,自立,*,*,サ変・スル,基本形,*\n";
+        const int costs[6][6] = {{0, 0, 4000, 0, 0, 2000},   {0, 3000, 0, 0, 3000, 5000},
+                                 {3000, 0, 2000, 0, 0, 0},   {0, 0, 0, 0, 0, 0},
+                                 {0, 3000, 0, 0, 3000, 0},   {0, 3000, 3000, 0, 3000, 3000}};
+        std::string connectionText = "6\n";
+        for (const auto &row : costs) {
+            for (const int c : row) connectionText += std::to_string(c) + "\n";
+        }
+        aster::Connection connection;
+        connection.assign(connectionText, pos);
+        const auto path = std::filesystem::temp_directory_path() / "aster-test-tokens.tsv";
+        std::vector<std::string> rows = {"きょう\t今日\t3000\t1\t1", "は\tは\t100\t2\t2",
+                                         "に\tに\t100\t2\t2",       "を\tを\t100\t2\t2",
+                                         "の\tの\t100\t2\t2",       "で\tで\t100\t2\t2",
+                                         "する\tする\t1000\t5\t5",   "からだ\t体\t3000\t1\t1",
+                                         "しお\t塩\t3000\t1\t1",     "まいん\tマイン\t6000\t1\t1",
+                                         "こむ\t込む\t3000\t1\t1",   "すごい\t凄い\t3000\t1\t1"};
+        std::sort(rows.begin(), rows.end());
+        {
+            std::ofstream out(path, std::ios::binary);
+            for (const auto &row : rows) out << row << '\n';
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path.string());
+            const aster::LatticeConverter lattice(dictionary, connection);
+            aster::WordList words;
+            words.assign("the\nmain\nuser\nname\ntext\ndecoder\nserver\ntest\nopen\n");
+            aster::EnglishNames names;
+            names.assign("github\tGitHub\n");
+            aster::MixedData data{&dictionary, &connection, &lattice, nullptr, &words, &names, true, true};
+            auto read = [&](const char *keys) {
+                const auto found = aster::findEnglish(keys, data);
+                std::string got = found ? aster::toU8(found->reading) + "/" : "-";
+                for (size_t i = 0; found && i < found->words.size(); ++i) {
+                    got += (i ? "," : "") + found->words[i].written;
+                }
+                return got;
+            };
+            for (const auto &[keys, want] : {
+                     std::pair("main.cppwosuru", "main.cppをする/main.cpp"),
+                     std::pair("kyouhamain.cppwo", "きょうはmain.cppを/main.cpp"),
+                     std::pair("githubnomain.cppwo", "githubのmain.cppを/GitHub,main.cpp"),
+                     std::pair("textdecoder.js", "textdecoder.js/textdecoder.js"),
+                     std::pair("v0.21.1wosuru", "v0.21.1をする/v0.21.1"),
+                     std::pair("openai.comni", "openai.comに/openai.com"),
+                     std::pair("user@example.comni", "user@example.comに/user@example.com"),
+                     std::pair("https://github.com/wosuru", "https://github.com/をする/https://github.com/"),
+                     std::pair("user_namewosuru", "user_nameをする/user_name"),
+                     std::pair("/usr/binni", "/usr/binに//usr/bin"),
+                     std::pair("192.168.0.1ni", "-"), // (a number, as the composer has it)
+                     std::pair("utf-8desuru", "utf-8でする/utf-8"),
+                     // Japanese with the symbols that these have.
+                     std::pair("karada.komu", "-"), std::pair("sio/karada", "-"),
+                     std::pair("sugo--i", "-"), std::pair("kyouha.main", "-")}) {
+                expect(std::string("token-") + keys, read(keys), want);
+            }
+            data.tokens = false;
+            expect("token-off", read("main.cppwosuru"), "-");
+            data.tokens = true;
+            data.english = false; // the one without the other
+            expect("token-without-english", read("main.cppwosuru") + " " + read("githubnisuru"),
+                   "main.cppをする/main.cpp -");
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    auto asked = [](const FakeBackend &backend) {
+        if (backend.submitted.empty()) return std::string("nothing");
+        const auto &request = backend.submitted.back();
+        return std::string(request.kind == aster::RequestKind::English ? "English " : "") +
+               aster::toU8(request.kana);
+    };
+    // The words found in the first `length` keys of the last request.
+    auto answer = [](aster::Session &session, FakeBackend &backend, const std::string &reading, size_t length,
+                     std::vector<std::string> words) {
+        auto result = resultFor(backend.submitted.back(), words, words);
+        result.kana = aster::toU32(reading);
+        result.length = length;
+        session.onResult(result);
+    };
+    auto converted = [](aster::Session &session, FakeBackend &backend, std::vector<std::string> candidates) {
+        auto result = resultFor(backend.submitted.back(), std::move(candidates));
+        session.onResult(result);
+    };
+    {
+        // Shown as typed while typing, without live conversion too.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "main.c");
+        expect("token-none-yet", std::to_string(backend.submitted.size()) + host.view.preeditText(), "0まいん。c");
+        typeKeys(session, "p");
+        expect("token-asked", asked(backend), "English main.c\uee01p");
+        answer(session, backend, "main.cp", 7, {"main.cp"});
+        expect("token-shown", host.view.preeditText(), "main.cp");
+        typeKeys(session, "p");
+        expect("token-asked-again", asked(backend) + " " + host.view.preeditText(),
+               "English main.cp\uee01p main.cpp");
+        answer(session, backend, "main.cpp", 8, {"main.cpp"});
+        expect("token-shown-all", host.view.preeditText(), "main.cpp");
+        session.processKey(Key::special(S::BackSpace));
+        expect("token-one-key-less", asked(backend), "English main.c\uee01p");
+        answer(session, backend, "main.cp", 7, {"main.cp"});
+        expect("token-one-key-less-shown", host.view.preeditText(), "main.cp");
+        typeKeys(session, "p");
+        // Enter waits for the answer, and commits what is shown. Nothing is learned.
+        session.processKey(Key::special(S::Return));
+        expect("token-waits", host.committed, "");
+        answer(session, backend, "main.cpp", 8, {"main.cpp"});
+        expect("token-committed", host.committed + std::to_string(backend.recorded.size()), "main.cpp0");
+        // Converted: as it is typed, whatever the kana would be.
+        host.committed.clear();
+        typeKeys(session, "main.cppwo");
+        session.processKey(Key::special(S::Space));
+        answer(session, backend, "main.cppを", 10, {"main.cpp"});
+        expect("token-converted", asked(backend), "main.cppを");
+        converted(session, backend, {"main.cppを"});
+        session.processKey(Key::special(S::Return));
+        expect("token-converted-committed", host.committed, "main.cppを");
+    }
+    {
+        // The caret moves into it: it is text from then on.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "main.cp");
+        session.processKey(Key::special(S::Left)); // before the answer
+        expect("token-left-waits", host.view.preeditText(), "まいん。cp");
+        answer(session, backend, "main.cp", 7, {"main.cp"});
+        expect("token-left", host.view.preeditText() + std::to_string(host.view.cursor), "main.cp6");
+        typeKeys(session, "a");
+        expect("token-left-typed", host.view.preeditText(), "main.cap");
+        // Or a capital letter comes after it: helloWorld, docs/README.
+        session.reset();
+        typeKeys(session, "main.cp");
+        answer(session, backend, "main.cp", 7, {"main.cp"});
+        typeKeys(session, "Pa");
+        expect("token-capital", host.view.preeditText(), "main.cpPa");
+        session.reset();
+        typeKeys(session, "main.cpP"); // before the answer
+        answer(session, backend, "main.cp", 7, {"main.cp"});
+        expect("token-capital-waits", host.view.preeditText(), "main.cpP");
+        session.reset();
+        typeKeys(session, "konodocs/README.md");
+        expect("token-directory", host.view.preeditText(), "このdocs/README.md");
+        session.reset();
+        typeKeys(session, "a/README");
+        expect("token-no-directory", host.view.preeditText(), "あ・README");
+        // Or a shortcode: it stays as well.
+        session.reset();
+        typeKeys(session, "main.cpp");
+        answer(session, backend, "main.cpp", 8, {"main.cpp"});
+        typeKeys(session, "wo:");
+        answer(session, backend, "main.cppを", 10, {"main.cpp"});
+        expect("token-shortcode", host.view.preeditText(), "main.cppを:");
+        typeKeys(session, "bu");
+        expect("token-shortcode-typed", host.view.preeditText(), "main.cppを:bu");
+        // A BackSpace that leaves a part of a kana (きゃ) loses no word before it.
+        session.reset();
+        typeKeys(session, "main.cppwokya");
+        answer(session, backend, "main.cppをきゃ", 13, {"main.cpp"});
+        session.processKey(Key::special(S::BackSpace));
+        expect("token-part", asked(backend), "English main.cppwoki\uEE01");
+    }
+    {
+        // An address needs no answer and no conversion.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::SessionConfig live = config;
+        live.enablePrediction = true;
+        for (const bool on : {false, true}) {
+            live.liveConversion = on;
+            backend.submitted.clear();
+            host.committed.clear();
+            aster::Session session(backend, host, live);
+            typeKeys(session, "https://github.com/");
+            const auto predictions = std::count_if(
+                backend.submitted.begin(), backend.submitted.end(), [](const auto &request) {
+                    return request.kind == aster::RequestKind::Prediction &&
+                           request.kana.find(U'/') != std::u32string::npos;
+                });
+            typeKeys(session, "kata/");
+            expect("address-typed", host.view.preeditText(), "https://github.com/kata/");
+            expect("address-predictions", std::to_string(predictions), "0");
+            session.processKey(Key::special(S::Space));
+            if (backend.submitted.back().kind == aster::RequestKind::English) {
+                answer(session, backend, "https://github.com/kata/", 24, {"https://github.com/kata/"});
+            }
+            expect("address-converted", candidateTexts(host.view).substr(0, 25) + host.view.aux.substr(0, 3),
+                   "https://github.com/kata/,htt");
+            session.processKey(Key::special(S::Return));
+            expect("address-committed", host.committed, "https://github.com/kata/");
+        }
+    }
+    {
+        // Live conversion: the word at the end goes on, though its kana become
+        // others (cp: っ), until the new conversion is there.
+        aster::SessionConfig live = config;
+        live.liveConversion = true;
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, live);
+        typeKeys(session, "kyouhamain.cp");
+        answer(session, backend, "きょうはmain.cp", 13, {"main.cp"});
+        converted(session, backend, {"今日はmain.cp"});
+        expect("token-live", host.view.preeditText(), "今日はmain.cp");
+        typeKeys(session, "p");
+        expect("token-live-goes-on", host.view.preeditText() + " " + asked(backend),
+               "今日はmain.cpp English kyouhamain.cp\uee01p");
+        answer(session, backend, "きょうはmain.cpp", 14, {"main.cpp"});
+        expect("token-live-convert", asked(backend) + " " + host.view.preeditText(),
+               "きょうはmain.cpp 今日はmain.cpp");
+        typeKeys(session, "wo"); // before that is there
+        expect("token-live-kana", host.view.preeditText(), "今日はmain.cppを");
+        answer(session, backend, "きょうはmain.cppを", 16, {"main.cpp"});
+        session.processKey(Key::special(S::Return));
+        converted(session, backend, {"今日はmain.cppを"});
+        expect("token-live-committed", host.committed, "今日はmain.cppを");
+        // It goes on as something else.
+        host.committed.clear();
+        typeKeys(session, "kyouhamain.cp");
+        answer(session, backend, "きょうはmain.cp", 13, {"main.cp"});
+        converted(session, backend, {"今日はmain.cp"});
+        typeKeys(session, "p");
+        answer(session, backend, "", 0, {});
+        expect("token-live-otherwise", host.view.preeditText(), "きょうはまいん。cっp");
+        session.reset();
+        expect("token-live-reset", host.committed, "きょうはまいん。cっp");
+        // The focus goes elsewhere before the answer: what is shown is committed.
+        host.committed.clear();
+        typeKeys(session, "kyouhamain.cp");
+        answer(session, backend, "きょうはmain.cp", 13, {"main.cp"});
+        converted(session, backend, {"今日はmain.cp"});
+        typeKeys(session, "p");
+        session.reset();
+        expect("token-live-reset-guess", host.committed, "今日はmain.cpp");
+    }
+    {
+        // Numbers: 3・11 can be chosen for 3/11.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "3/11");
+        expect("number-typed", host.view.preeditText(), "3/11");
+        session.processKey(Key::special(S::Space));
+        converted(session, backend, {"3/11"});
+        const std::string candidates = candidateTexts(host.view);
+        expect("number-candidates", candidates.substr(0, 5) + (candidates.find("3・11,") != std::string::npos ? "y" : "n"),
+               "3/11,y");
+    }
+    {
+        // The settings of widths and symbols are not for tokens.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::SessionConfig wide = config;
+        wide.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+        aster::parsePunctuation("，．", wide);
+        aster::Session session(backend, host, wide);
+        typeKeys(session, "3.14to");
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "main.cppto5.");
+        if (backend.submitted.back().kind == aster::RequestKind::English) {
+            answer(session, backend, "main.cppと5。", 12, {"main.cpp"});
+        }
+        session.processKey(Key::special(S::Return));
+        expect("token-widths", host.committed, "３．１４とmain.cppと５．");
+    }
+    {
+        // Off: as before.
+        aster::SessionConfig off = config;
+        off.keepTyped = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, off);
+        typeKeys(session, "3.14main.c");
+        expect("token-setting-off", host.view.preeditText() + std::to_string(backend.submitted.size()),
+               "3。14まいん。c0");
+    }
+}
+
 // The text right of the caret goes with the requests (typing in the middle of
 // a sentence), unless the context is not to be used.
 void rightContextTests() {
@@ -9825,6 +10183,7 @@ int main() {
     punctuationTests();
     englishTests();
     mixedTests();
+    tokenTests();
     blockTests();
     punctuationCandidateTests();
     modelNameTests();

@@ -1,6 +1,7 @@
 #include "keyshift.h"
 
 #include "composer.h"
+#include "letters.h"
 
 #include <array>
 #include <utility>
@@ -55,17 +56,23 @@ bool isCleanReading(std::u32string_view reading) {
     if (reading.empty() || isSmallKana(reading.front())) {
         return false;
     }
-    for (const char32_t c : reading) {
-        if (c < 0x80 && c != U'-' && !(c >= U'0' && c <= U'9')) {
+    for (size_t i = 0; i < reading.size(); ++i) {
+        const char32_t c = reading[i];
+        const bool ofNumber = (c == U'.' || c == U',' || c == U'/') && i > 0 &&
+                              i + 1 < reading.size() && isAsciiDigit(reading[i - 1]) &&
+                              isAsciiDigit(reading[i + 1]);
+        if (c < 0x80 && c != U'-' && !isAsciiDigit(c) && !ofNumber) {
             return false; // a letter or a symbol left over
         }
     }
     return true;
 }
 
-std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table) {
+std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table,
+                         bool keepTyped) {
     Composer composer;
     composer.setTable(std::move(table));
+    composer.setKeepTyped(keepTyped);
     for (const char c : typed) {
         composer.insert(c);
     }

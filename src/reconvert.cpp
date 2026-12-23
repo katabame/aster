@@ -60,7 +60,7 @@ std::u32string Session::kanaOfLetters(const std::string &text) const {
             }
         }
     } else {
-        kana = readingOf(text, config_.thumbShift ? nullptr : romajiTable());
+        kana = readingOf(text, config_.thumbShift ? nullptr : romajiTable(), config_.keepTyped);
         if (!isNaturalReading(kana)) { // hello: へっぉ
             return {};
         }

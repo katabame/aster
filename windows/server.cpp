@@ -197,7 +197,9 @@ private:
         options.dictionaryPath =
             findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
         options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");
-        if (settings.getBool("CorrectEnglish", true)) {
+        options.findEnglish = settings.getBool("CorrectEnglish", true);
+        options.findTokens = settings.getBool("KeepTyped", true);
+        if (options.findEnglish || options.findTokens) {
             options.englishPath = findDataFile(settings, "", "ASTER_ENGLISH", "english.txt");
             options.englishNamesPath =
                 findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");

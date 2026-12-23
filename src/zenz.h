@@ -24,6 +24,8 @@ struct ZenzOptions {
     std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
     std::string englishPath;    // optional english.txt and english-names.tsv: the
     std::string englishNamesPath; // words that may be among romaji (worker)
+    bool findEnglish = true;    // look for these,
+    bool findTokens = true;     // and for addresses, file names and the like
     int threads = 0;     // 0: half of the CPUs (up to 16), fewer while others use them
     int beamWidth = 6;   // number of hypotheses kept during the search
     int nCtx = 512;

@@ -17,6 +17,13 @@ public:
     void insertKana(char32_t kana);
     // The romaji table (null: the standard one), for what is typed from now.
     void setTable(std::shared_ptr<const RomajiTable> table) { table_ = std::move(table); }
+    // Whether the symbols of a number stay as they are typed (3.14, 12/25, and
+    // not 3。14), and what follows https://, ~/ and the like, too.
+    void setKeepTyped(bool on) { keepTyped_ = on; }
+    // The latter, as far as it is typed (empty: nothing of that kind is).
+    std::u32string token() const {
+        return verbatim_ ? kana_.substr(tokenBegin_, cursor_ - tokenBegin_) : std::u32string();
+    }
     // Inserts text verbatim (no romaji conversion).
     void insertLiteral(std::u32string_view text);
     // Puts text before everything else; the caret stays where it is in the text.
@@ -55,12 +62,32 @@ public:
 
 private:
     const RomajiTable &table() const { return table_ ? *table_ : RomajiTable::standard(); }
+    void type(char c);
+    void put(std::u32string_view text);
+    void resolve(); // the pending romaji
+    // What was typed is not known any more: the caret moved, or other text came.
+    void forgetKeys();
+    // Goes on with an address or the like that is there already, left of the
+    // caret or around it. False: there is none.
+    bool resumeToken();
+    // The number that is left of the caret already, when it was not typed there
+    // just now (`word`: also one that ends a word, as in v0.21).
+    void findNumber(bool word);
+    // Writes the symbols of the number as they are now that a key more, or one
+    // less, is in it.
+    void spellNumber();
 
     std::shared_ptr<const RomajiTable> table_;
     std::u32string kana_;
     size_t cursor_ = 0;
     std::string pending_;
     bool alphaMode_ = false;
+    bool keepTyped_ = false;
+    std::string number_;   // the digits and symbols right before the caret, as typed
+    std::string keys_;     // all keys up to the caret, and where what they make
+    size_t keysBegin_ = 0; // begins
+    bool verbatim_ = false; // they have https:// or the like in them, which begins
+    size_t tokenBegin_ = 0; // here
 };
 
 } // namespace aster

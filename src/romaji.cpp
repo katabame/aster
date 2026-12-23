@@ -283,6 +283,18 @@ std::vector<RomajiRule> RomajiTable::rules() const {
     return rules;
 }
 
+std::string RomajiTable::keysFor(std::u32string_view kana) const {
+    std::string best;
+    for (const auto &[keys, rule] : rules_) {
+        const bool first =
+            best.empty() || std::pair(keys.size(), keys) < std::pair(best.size(), best);
+        if (first && rule.kana == kana && rule.next.empty()) {
+            best = keys;
+        }
+    }
+    return best;
+}
+
 bool RomajiTable::accepts(char c) const {
     if (std::isalpha(static_cast<unsigned char>(c))) {
         return true;

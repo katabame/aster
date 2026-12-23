@@ -193,6 +193,8 @@ bool ConversionWorker::ensureModel() {
     readings_.reset();
     english_.reset();
     englishNames_.reset();
+    findEnglish_ = options.findEnglish;
+    findTokens_ = options.findTokens;
     if (!options.englishPath.empty()) {
         auto words = std::make_unique<WordList>();
         if (words->load(options.englishPath)) {
@@ -381,7 +383,8 @@ void ConversionWorker::run() {
                 }
                 const auto found = findEnglish(toU8(keys),
                                                {data.dictionary, data.connection, data.lattice,
-                                                data.user, english_.get(), englishNames_.get()},
+                                                data.user, english_.get(), englishNames_.get(),
+                                                findEnglish_, findTokens_},
                                                cancelled, complete);
                 if (found) {
                     result.kana = found->reading;

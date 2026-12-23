@@ -157,6 +157,8 @@ private:
     std::unique_ptr<LatticeConverter> lattice_;
     std::unique_ptr<WordList> english_;
     std::unique_ptr<EnglishNames> englishNames_;
+    bool findEnglish_ = true;
+    bool findTokens_ = true;
     LearnedWords learned_;
     std::shared_ptr<const Choices> learnedFrom_;
     uint64_t loadedGeneration_ = ~uint64_t{0};

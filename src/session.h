@@ -57,6 +57,7 @@ struct SessionConfig {
     bool correctKeyShift = true;         // typed one key off: lupijs → きょうは
     bool correctTypos = true;            // a slip of the fingers: arigatuo → ありがとう
     bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
+    bool keepTyped = true;               // addresses, file names and 3.14 as they are typed
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
@@ -349,10 +350,21 @@ private:
     void requestPrediction();
     void submit(ConversionRequest request);
     bool requestLive();
+    void guessLive();
     void convertLive();
     void onLive(ConversionResult &result);
     void cancelLive();
     void clearLive();
+    bool looksWhileTyping() const;
+    bool startsEnglish(const Key &key) const;
+    bool startsShortcode() const;
+    bool isColonOfWord(const Key &key) const;
+    bool waitsForWordsOnly(const Key &key) const;
+    bool waitForWords(const Key &key);
+    const Live *wordsTyped() const;
+    const Live *endsInWord() const;
+    bool eraseKeyOfWord();
+    void settleWords(bool english = false);
     const Live *liveShown() const;
     Live composeLive();
     bool waitForLive(const Key &key);
@@ -384,11 +396,21 @@ private:
     void tryCorrectKeyShift();
     // Converts all that was typed, or what was meant by it.
     void convertTyped();
-    bool mayTypeEnglish() const;
+    // The words that stay as they are typed: English ones, and tokens
+    // (tokens.h).
+    bool mayTypeWords() const;
+    bool mayHaveWords(std::u32string_view kana) const;
     bool requestEnglish();
     void onEnglish(const ConversionResult &result);
+    std::u32string readingWithWords(const ConversionResult &result, std::string_view keys) const;
     std::string withEnglishWritten(const std::string &text) const;
+    std::string withKanaMarks(const std::string &text) const;
+    // Whether what is composed is an address or the like and nothing else.
+    bool isOnlyToken() const;
+    // Undoes in `styled` what a setting changed in the tokens of `text`.
+    void keepTokens(const std::u32string &text, std::u32string &styled) const;
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
+    std::u32string kanaOfKeys(std::string_view keys) const; // as they are typed here
     bool typedMakes(const std::u32string &kana) const;
     bool hasRepeats() const;
     bool closeShortcode(const std::string &code, size_t length);
@@ -501,6 +523,23 @@ private:
     std::string unstyled(const std::string &text) const;
     void commitAll();
 
+    // What was typed, converted while typing.
+    struct Live {
+        std::u32string typed;   // all there was then
+        std::string pending;    // the letters at its end that were no kana yet
+        std::u32string kana;    // the beginning of it the text stands for
+        std::string keys;       // and the keys, while its English words are asked for
+        std::u32string reading; // how that was read: with its English words in it
+        std::vector<std::pair<std::string, std::string>> words; // as englishWords_
+        std::string word;       // it is this English word (`reading` is its kana)
+        bool whole = true;      // of whole kana: what is typed next leaves it as it is
+        bool plain = false;     // not converted: the reading, for the tokens in it
+        std::string found;      // the keys that the words were found in
+        bool guessed = false;   // the last word with what was typed since, not looked at yet
+        std::string text;       // empty: there is none
+        std::vector<std::string> learned; // the texts learned for the reading
+    };
+
     // The state to go back to when a commit is taken back.
     struct Learned {
         std::string reading;
@@ -524,22 +563,11 @@ private:
         std::string keyShift;    // the same, if the reading was corrected
         std::vector<std::pair<std::string, std::string>> english; // englishWords_
         std::string reconverted; // the text that was converted again
+        Live live;               // the words shown as they were typed (Live::plain)
+        bool shortcode = false;  // it ends in a shortcode that was being typed
         Converting state;
     };
     static uint64_t newRequestId();
-
-    // What was typed, converted while typing.
-    struct Live {
-        std::u32string typed;   // all there was then
-        std::u32string kana;    // the beginning of it the text stands for
-        std::string keys;       // and the keys, while its English words are asked for
-        std::u32string reading; // how that was read: with its English words in it
-        std::vector<std::pair<std::string, std::string>> words; // as englishWords_
-        std::string word;       // it is this English word (`reading` is its kana)
-        bool whole = true;      // of whole kana: what is typed next leaves it as it is
-        std::string text;       // empty: there is none
-        std::vector<std::string> learned; // the texts learned for the reading
-    };
 
     // After a commit (aftercommit.cpp).
     void noteCommit(const std::string &shown);
@@ -795,7 +823,9 @@ private:
     uint64_t liveId_ = 0; // running request for it (the English words come first)
     Live liveNext_;       // what that is for
     Live live_;           // the latest
+    Live liveWords_;      // the words of what was typed last (it may not be converted yet)
     Live liveBefore_;     // that of less, for when the end of the latest becomes other kana
+    bool liveEnds_ = false; // Enter was pressed: nothing is typed after it
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request

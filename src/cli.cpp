@@ -244,8 +244,9 @@ void usage() {
                  "      Respell does): text, changed\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
-                 "  -E  find the English words in keys typed as romaji (githubnipushsuru): the\n"
-                 "      reading, the words as they are usually written, its cost and that of a slip\n"
+                 "  -E  find what is no kana in keys typed as romaji (githubnipushsuru): English\n"
+                 "      words and tokens (main.cpp, v1.2); the reading, the words as they are\n"
+                 "      usually written, its cost and that of a slip\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
@@ -639,7 +640,7 @@ int main(int argc, char **argv) {
         }
         names.load(findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv"));
         const aster::MixedData data{&dictionary, &connection, &lattice,
-                                    user.empty() ? nullptr : &user, &words, &names};
+                                    user.empty() ? nullptr : &user, &words, &names, true, true};
         auto show = [&](const std::string &typed) {
             const auto t0 = std::chrono::steady_clock::now();
             const auto best = aster::bestMixed(typed, data);

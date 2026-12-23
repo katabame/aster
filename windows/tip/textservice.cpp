@@ -616,6 +616,7 @@ void TextService::loadConfig() {
     config_.enableTranslations = s.getBool("EnableTranslations", true);
     config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
     config_.correctEnglish = s.getBool("CorrectEnglish", true);
+    config_.keepTyped = s.getBool("KeepTyped", true);
     config_.correctTypos = s.getBool("CorrectTypos", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);

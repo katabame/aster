@@ -1325,6 +1325,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.correctKeyShift = *config_.correctKeyShift;
     sessionConfig_.correctTypos = *config_.correctTypos;
     sessionConfig_.correctEnglish = *config_.correctEnglish;
+    sessionConfig_.keepTyped = *config_.keepTyped;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
     sessionConfig_.kanaInput = *config_.kanaInput;
@@ -1447,7 +1448,9 @@ void AsterEngine::applyConfig() {
     options.dictionaryPath =
         resolveDataFile(*config_.dictionaryPath, "ASTER_DICTIONARY", "dictionary.tsv");
     options.extrasPath = extrasPath;
-    if (*config_.correctEnglish) {
+    options.findEnglish = *config_.correctEnglish;
+    options.findTokens = *config_.keepTyped;
+    if (options.findEnglish || options.findTokens) {
         options.englishPath = englishPath;
         options.englishNamesPath =
             resolveDataFile("", "ASTER_ENGLISH_NAMES", "english-names.tsv");

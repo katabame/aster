@@ -32,7 +32,9 @@ std::optional<std::u32string> correctKeyShift(std::string_view typed);
 bool isNaturalReading(std::u32string_view reading);
 
 // The reading of romaji typed key by key (as the composer makes it).
-// `table`: the romaji table (null: the standard one).
-std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table = nullptr);
+// `table`: the romaji table (null: the standard one). `keepTyped`: the symbols of
+// numbers stay as typed (3.14), and so does what follows https:// and the like.
+std::u32string readingOf(std::string_view typed, std::shared_ptr<const RomajiTable> table = nullptr,
+                         bool keepTyped = false);
 
 } // namespace aster

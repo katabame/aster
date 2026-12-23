@@ -59,6 +59,8 @@ public:
     // All its rules by their keys, with those it follows without a line for
     // them (a doubled consonant is っ).
     std::vector<RomajiRule> rules() const;
+    // The shortest keys that make just this (っ: xtu; empty: none do).
+    std::string keysFor(std::u32string_view kana) const;
     // Whether it has only its own rules.
     bool standsAlone() const { return !implicitRules_; }
 

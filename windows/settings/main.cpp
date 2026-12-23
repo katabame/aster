@@ -87,6 +87,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
     {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
     {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", "true"},
+    {kInput, Kind::Check, "KeepTyped", L"URL・ファイル名・数字の記号を打ったとおりに入れる（https://…、main.cpp、3.14）", "true"},
     {kInput, Kind::Check, "EnableEnglishCompletion", L"英単語を補完する（Shift+英字で始めた語）", "true"},
     {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
 
