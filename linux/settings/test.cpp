@@ -19,6 +19,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include <unistd.h>
+
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -399,6 +401,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     window.show();
     window.chooseTexts = [] { return QStringList(); };
     auto *start = child<QPushButton>(window, "learnFrom");
+    write(""); // (there may be no other aster-cli here, which would be told in a window)
     start->click(); // (nothing chosen: nothing opens)
     expect("texts-none", std::filesystem::exists(data + "/arguments") ? "ran" : "", "");
     window.chooseTexts = [] { return QStringList({"/a b.txt", "/c.txt"}); };
@@ -488,6 +491,8 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
 }
 
 int main(int argc, char **argv) {
+    // (It takes a second. A window that nobody closes is a failure, too.)
+    ::alarm(120);
     QApplication app(argc, argv);
     const std::string pictures = argc > 1 ? argv[1] : "";
     confTests();
