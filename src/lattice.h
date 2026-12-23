@@ -75,10 +75,20 @@ public:
                                      size_t boundary = 0,
                                      const UserDictionary *user = nullptr) const;
 
+    // How much more than the best conversion of `reading` the best one costs that
+    // has a word more in it (less than 0: it is better), for each of `words`:
+    // their places, parts of speech and costs.
+    std::vector<int> behindWith(std::u32string_view reading, const std::vector<LatticeWord> &words,
+                                const UserDictionary *user = nullptr) const;
+
     // The part of speech of a word of the user's.
     int userPosId(const std::string &pos) const;
 
 private:
+    struct Lattice;
+    Lattice latticeOf(std::u32string_view reading, size_t boundary,
+                      const UserDictionary *user) const;
+
     const Dictionary &dictionary_;
     const Connection &connection_;
     bool available_ = false;

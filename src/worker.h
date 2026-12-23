@@ -6,6 +6,7 @@
 #include "lattice.h"
 #include "learnedwords.h"
 #include "mixed.h"
+#include "names.h"
 #include "notation.h"
 #include "request.h"
 #include "userdictionary.h"
@@ -40,6 +41,12 @@ struct Ranking {
     int scoredPaths = 4;
     // For what cannot be read as the reading.
     float misfitPenalty = 4.0f;
+    // Names that the dictionary does not have (names.tsv): the cost of each, as
+    // Mozc's, the most they count for in place of what zenz is sure of, and how
+    // much zenz says about which of those with the same reading it is.
+    float nameCost = 7650.0f;
+    float nameAtMost = -0.3f;
+    float nameWeight = 0.3f;
 };
 
 // What conversion uses besides the model; each may be null.
@@ -52,6 +59,7 @@ struct ConversionData {
     const Notation *notation = nullptr;
     Ranking ranking = {};
     const LearnedWords *learned = nullptr; // of what the user chose before
+    const Dictionary *names = nullptr;     // that the dictionary does not have
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
@@ -102,6 +110,14 @@ public:
     // word and would rank it low.
     static void preferUserWord(std::vector<ZenzCandidate> &ranked,
                                const std::vector<LatticePath> &paths, const std::string &text);
+    // `best`, the best conversion of `reading` so far, as zenz scores it and
+    // (`rank`) as it is ranked, with names that the dictionary does not have, in
+    // the first `within` kana: with each of them, and with those that are likelier
+    // than what it has there. Ranked like it.
+    static std::vector<ZenzCandidate>
+    withNames(Zenz &zenz, const ConversionData &data, const std::u32string &reading,
+              const ZenzCondition &condition, const ZenzCandidate &best, float rank,
+              size_t within, const std::function<bool()> &cancelled = {});
     static std::vector<std::string> predict(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled = {},
                                             const ConversionData &data = {});
@@ -152,6 +168,7 @@ private:
     // Worker thread state.
     std::unique_ptr<Zenz> zenz_;
     std::unique_ptr<Dictionary> dictionary_;
+    std::unique_ptr<Dictionary> names_;
     std::unique_ptr<KanjiReadings> readings_;
     std::unique_ptr<Connection> connection_;
     std::unique_ptr<LatticeConverter> lattice_;

@@ -51,6 +51,7 @@ constexpr int kUnknownKanaCost = 10000;
 constexpr int kPassThroughCost = 1000;
 // Paths the N-best search may look at before it gives up.
 constexpr size_t kMaxPops = 20000;
+constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
 
 } // namespace
 
@@ -198,24 +199,29 @@ int LatticeConverter::userPosId(const std::string &pos) const {
     return nounId_;
 }
 
-std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, size_t maxPaths,
-                                                   size_t boundary,
-                                                   const UserDictionary *user) const {
-    std::vector<LatticePath> out;
+// The words that may be in a conversion, and which of them begin and end at
+// each position.
+struct LatticeConverter::Lattice {
+    std::vector<LatticeWord> words;
+    std::vector<std::vector<size_t>> beginning, ending;
+    std::vector<int> forward; // lowest cost from the start through the end of each word
+};
+
+LatticeConverter::Lattice LatticeConverter::latticeOf(std::u32string_view reading, size_t boundary,
+                                                      const UserDictionary *user) const {
     const size_t n = reading.size();
-    if (!available_ || n == 0 || maxPaths == 0) {
-        return out;
-    }
     if (boundary >= n) {
         boundary = 0;
     }
     auto crosses = [boundary](size_t begin, size_t end) {
         return boundary > 0 && begin < boundary && boundary < end;
     };
-
-    // Words of the lattice, and which of them begin and end at each position.
-    std::vector<LatticeWord> words;
-    std::vector<std::vector<size_t>> beginning(n + 1), ending(n + 1);
+    Lattice lattice;
+    auto &words = lattice.words;
+    auto &beginning = lattice.beginning, &ending = lattice.ending;
+    auto &forward = lattice.forward;
+    beginning.resize(n + 1);
+    ending.resize(n + 1);
     auto addWord = [&](LatticeWord w) {
         beginning[w.begin].push_back(words.size());
         ending[w.end].push_back(words.size());
@@ -280,9 +286,7 @@ std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, 
         }
     }
 
-    // Lowest cost from the start of the reading through the end of each word.
-    constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
-    std::vector<int> forward(words.size(), kInfinity);
+    forward.assign(words.size(), kInfinity);
     for (size_t pos = 0; pos < n; ++pos) {
         for (const size_t w : beginning[pos]) {
             int best = kInfinity;
@@ -301,6 +305,61 @@ std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, 
             }
         }
     }
+    return lattice;
+}
+
+std::vector<int> LatticeConverter::behindWith(std::u32string_view reading,
+                                              const std::vector<LatticeWord> &words,
+                                              const UserDictionary *user) const {
+    const size_t n = reading.size();
+    if (!available_ || n == 0 || words.empty()) {
+        return std::vector<int>(words.size(), kInfinity);
+    }
+    const Lattice lattice = latticeOf(reading, 0, user);
+    // Lowest cost from the end of each word to the end of the reading.
+    std::vector<int> backward(lattice.words.size(), kInfinity);
+    auto after = [&](size_t pos, int rid) {
+        int best = pos == n ? connection_.cost(rid, 0) : kInfinity; // (0: EOS)
+        for (const size_t w : lattice.beginning[pos]) {
+            if (backward[w] < kInfinity) {
+                const LatticeWord &word = lattice.words[w];
+                best = std::min(best, connection_.cost(rid, word.lid) + word.cost + backward[w]);
+            }
+        }
+        return best;
+    };
+    for (size_t pos = n; pos > 0; --pos) {
+        for (const size_t w : lattice.ending[pos]) {
+            backward[w] = after(pos, lattice.words[w].rid);
+        }
+    }
+    const int best = after(0, 0); // (0: BOS)
+    std::vector<int> behind;
+    for (const LatticeWord &word : words) {
+        int left = word.begin == 0 ? connection_.cost(0, word.lid) : kInfinity;
+        for (const size_t w : lattice.ending[word.begin]) {
+            if (lattice.forward[w] < kInfinity) {
+                left = std::min(left, lattice.forward[w] +
+                                          connection_.cost(lattice.words[w].rid, word.lid));
+            }
+        }
+        const int right = after(word.end, word.rid);
+        behind.push_back(left < kInfinity && right < kInfinity && best < kInfinity
+                             ? left + word.cost + right - best
+                             : kInfinity);
+    }
+    return behind;
+}
+
+std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, size_t maxPaths,
+                                                   size_t boundary,
+                                                   const UserDictionary *user) const {
+    std::vector<LatticePath> out;
+    const size_t n = reading.size();
+    if (!available_ || n == 0 || maxPaths == 0) {
+        return out;
+    }
+    const auto [words, beginning, ending, forward] = latticeOf(reading, boundary, user);
 
     // N-best: A* search backwards from the end (EOS), where a partial path's
     // estimate is the exact forward cost of the rest.

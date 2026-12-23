@@ -17,8 +17,12 @@ Writes to <outdir>:
                        sorted like dictionary.tsv; English words (lower case)
                        from EJDict-hand, Japanese words from Japanese WordNet;
                        the same file aster-download-model builds
+  names.tsv            names of people, works, places and so on, from the
+                       titles of the Japanese Wikipedia: reading<TAB>name,
+                       sorted bytewise; the same file aster-download-model
+                       builds
   dictionary-LICENSE.txt, mozc-LICENSE.txt, english-LICENSE.txt,
-  ejdict-LICENSE.txt, wordnet-LICENSE.txt
+  ejdict-LICENSE.txt, wordnet-LICENSE.txt, names-LICENSE.txt
 
 The source files are downloaded from pinned revisions unless --mozc names a
 directory that already holds them.
@@ -26,6 +30,7 @@ directory that already holds them.
 
 import argparse
 import gzip
+import hashlib
 import pathlib
 import re
 import sys
@@ -74,6 +79,11 @@ WORDNET_FILES = {
     "wordnet-license.txt": f"raw/{WORDNET_REV}/docs/license.txt", # (LICENSE is a link to it)
 }
 
+NAMES_REV = "v2026.12.21.215743"
+NAMES_SHA256 = "f1c7c776748d97fdc70a02f643f37cf511c9b8797fb1f5a29e8612726727146c"
+NAMES = "https://github.com/tokuhirom/jawiki-kana-kanji-dict"
+NAMES_FILES = {"names-skk.txt": f"releases/download/{NAMES_REV}/SKK-JISYO.jawiki"}
+
 # Senses kept per word.
 MEANING_SENSES = 2
 
@@ -81,7 +91,7 @@ MEANING_SENSES = 2
 def fetch(src: pathlib.Path) -> None:
     src.mkdir(parents=True, exist_ok=True)
     sources = ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES), (EJDICT, EJDICT_FILES),
-               (WORDNET, WORDNET_FILES))
+               (WORDNET, WORDNET_FILES), (NAMES, NAMES_FILES))
     for base, files in sources:
         for name, path in files.items():
             target = src / name
@@ -223,6 +233,36 @@ def build_meanings(src: pathlib.Path, out: pathlib.Path) -> int:
     return write_sorted(entries, out / "meanings.tsv")
 
 
+def build_names(src: pathlib.Path, out: pathlib.Path) -> int:
+    # A dictionary for SKK: "reading /name/name;note/". Without the readings of
+    # two kana, the names that are the reading itself, the numbers with one kanji
+    # (16日 is a title, too) and those with variation selectors.
+    # (download-model.sh builds the same file with awk: keep them in step.)
+    skk = (src / "names-skk.txt").read_bytes()
+    if hashlib.sha256(skk).hexdigest() != NAMES_SHA256:
+        sys.exit("names-skk.txt is not the file that was expected")
+    lines = set()
+    for line in skk.split(b"\n"):
+        reading, slash, names = line.partition(b" /")
+        if line.startswith(b";") or not slash or len(reading) < 9:
+            continue
+        for name in names.split(b"/"):
+            name = name.partition(b";")[0].rstrip(b" ")
+            counted = name.lstrip(b"0123456789")
+            if (name and name != reading and b"\xf3\xa0\x84" not in name
+                    and (counted == name or len(counted) != 3 or counted.isascii())):
+                lines.add(reading + b"\t" + name + b"\n")
+    (out / "names.tsv").write_bytes(b"".join(sorted(lines)))
+    (out / "names-LICENSE.txt").write_text(
+        "names.tsv: titles of articles of the Japanese Wikipedia (https://ja.wikipedia.org/)\n"
+        "with their readings, from jawiki-kana-kanji-dict by tokuhirom,\n"
+        f"{NAMES} (release {NAMES_REV}).\n\n"
+        "The text of Wikipedia is available under the Creative Commons Attribution-ShareAlike\n"
+        "License 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), and so is this file.\n",
+        encoding="utf-8", newline="\n")
+    return len(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("outdir", type=pathlib.Path)
@@ -235,6 +275,7 @@ def main() -> None:
     words = build_dictionary(src, out)
     english = build_english(src, out)
     meanings = build_meanings(src, out)
+    names = build_names(src, out)
     (out / "ejdict-LICENSE.txt").write_bytes(
         b"meanings.tsv: English words from EJDict-hand by kujirahand,\n"
         + f"https://github.com/kujirahand/EJDict (revision {EJDICT_REV}).\n\n".encode()
@@ -248,7 +289,8 @@ def main() -> None:
     (out / "mozc-LICENSE.txt").write_bytes((src / "LICENSE").read_bytes())
     print(
         f"dictionary.tsv: {words} entries, "
-        f"english.txt: {english} words, meanings.tsv: {meanings} entries",
+        f"english.txt: {english} words, meanings.tsv: {meanings} entries, "
+        f"names.tsv: {names} names",
         file=sys.stderr,
     )
 

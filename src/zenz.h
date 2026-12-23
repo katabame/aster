@@ -22,6 +22,7 @@ struct ZenzOptions {
     std::string modelPath;
     std::string dictionaryPath; // optional word dictionary (used by the worker)
     std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
+    std::string namesPath;      // optional names.tsv: names to be written, too (worker)
     std::string englishPath;    // optional english.txt and english-names.tsv: the
     std::string englishNamesPath; // words that may be among romaji (worker)
     bool findEnglish = true;    // look for these,
@@ -73,10 +74,12 @@ public:
 
     // Log probability of each candidate (followed by the end of output) as the
     // conversion of `reading`. Used to rank dictionary words alongside the
-    // model's own results. Thread-safe.
+    // model's own results. `characters`: where to put that of each character
+    // (UTF-32) of each candidate, too. Thread-safe.
     std::vector<float> score(const std::string &reading, const ZenzCondition &condition,
                              const std::vector<std::string> &candidates,
-                             const std::function<bool()> &cancelled = {});
+                             const std::function<bool()> &cancelled = {},
+                             std::vector<std::vector<float>> *characters = nullptr);
 
     // Log probability of each character of `text` (UTF-32) as the conversion of
     // `reading`, after the ones before it. Empty: it is too long. Thread-safe.

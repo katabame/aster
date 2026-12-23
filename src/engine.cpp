@@ -1438,31 +1438,43 @@ void AsterEngine::notifyUpdate(const update::Release &release) {
     FCITX_INFO() << "aster: new release " << release.version << " (" << url << ")";
 }
 
-void AsterEngine::notifyNoModel() {
-    modelMissing_ = false; // (at most once while this runs)
-    const std::string statePath = statePathOf("model-notified");
-    std::error_code ec;
-    if (statePath.empty() || std::filesystem::exists(statePath, ec)) {
-        return;
-    }
-    auto *addon = notifications();
-    if (!addon) {
-        return;
-    }
+void AsterEngine::notifyMissing() {
     const bool window = inPath("aster-settings");
-    addon->call<fcitx::INotifications::sendNotification>(
-        "Aster", 0, "fcitx-aster", "Aster の変換モデルがありません",
-        window ? "設定画面の「データ」で取得すると、変換の精度が上がります。"
-               : "端末で aster-download-model を実行し、Fcitx5 を再起動してください。",
-        window ? std::vector<std::string>{"open", "設定画面を開く"} : std::vector<std::string>{}, -1,
-        [](const std::string &action) {
-            if (action == "open") {
-                fcitx::startProcess({"aster-settings", "--data"});
-            }
-        },
-        nullptr);
-    std::filesystem::create_directories(std::filesystem::path(statePath).parent_path(), ec);
-    std::ofstream(statePath) << "told\n";
+    struct Missing {
+        bool &is;
+        const char *state; // the file that says that it was told
+        const char *title, *fetch, *command;
+    };
+    for (const auto &missing :
+         {Missing{modelMissing_, "model-notified", "Aster の変換モデルがありません",
+                  "設定画面の「データ」で取得すると、変換の精度が上がります。",
+                  "端末で aster-download-model を実行し、Fcitx5 を再起動してください。"},
+          Missing{namesMissing_, "names-notified", "Aster の固有名詞の辞書がありません",
+                  "設定画面の「データ」で取得すると、名前の変換に使います。",
+                  "端末で aster-download-model --only names を実行し、Fcitx5 を再起動してください。"}}) {
+        const std::string statePath = statePathOf(missing.state);
+        std::error_code ec;
+        if (!std::exchange(missing.is, false) || // (at most once while this runs)
+            statePath.empty() || std::filesystem::exists(statePath, ec)) {
+            continue;
+        }
+        auto *addon = notifications();
+        if (!addon) {
+            return;
+        }
+        addon->call<fcitx::INotifications::sendNotification>(
+            "Aster", 0, "fcitx-aster", missing.title, window ? missing.fetch : missing.command,
+            window ? std::vector<std::string>{"open", "設定画面を開く"} : std::vector<std::string>{},
+            -1,
+            [](const std::string &action) {
+                if (action == "open") {
+                    fcitx::startProcess({"aster-settings", "--data"});
+                }
+            },
+            nullptr);
+        std::filesystem::create_directories(std::filesystem::path(statePath).parent_path(), ec);
+        std::ofstream(statePath) << "told\n";
+    }
 }
 
 AsterEngine::~AsterEngine() {
@@ -1766,11 +1778,19 @@ void AsterEngine::applyConfig() {
         options.englishNamesPath =
             resolveDataFile("", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
+    if (*config_.enableNames) {
+        options.namesPath = resolveDataFile("", "ASTER_NAMES", "names.tsv");
+    } else if (const auto told = statePathOf("names-notified"); !told.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(told, ec); // (to be told again when they are turned on)
+    }
+    namesMissing_ = *config_.enableNames && options.namesPath.empty();
     options.threads = *config_.threads;
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
-                    stampOf(options.englishPath) + stampOf(options.englishNamesPath);
+                    stampOf(options.englishPath) + stampOf(options.englishNamesPath) +
+                    stampOf(options.namesPath);
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
@@ -1839,8 +1859,8 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
         event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
                                                      &learningAction_);
     }
-    if (modelMissing_) {
-        notifyNoModel();
+    if (modelMissing_ || namesMissing_) {
+        notifyMissing();
     }
     loadChords();
     // Load the model in the background so the first conversion is fast.

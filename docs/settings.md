@@ -41,6 +41,7 @@ EnableEmoji=false
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
 | [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
+| [固有名詞の辞書](dictionary.md#固有名詞の辞書): Wikipedia の見出しにある名前も使う | `EnableNames` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
 | [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
 | 日本語と英数字の間に空白を入れる | `SpaceAroundAlnum` |
@@ -177,6 +178,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `EnableLearning` | 有効 | 選んだ候補を[学習する](dictionary.md#学習のしくみ) |
+| `EnableNames` | 無効 | 人名・作品名・地名などの[固有名詞の辞書](dictionary.md#固有名詞の辞書)を使う（Linux では、先にデータを取得する） |
 | `SuggestWords` | 無効 | 何度も続けて確定した名詞の組を、[ユーザー辞書に登録するようすすめる](dictionary.md#登録の提案) |
 | `NoLearningApps` | 空 | 学習しないアプリ（例: `keepassxc, foot`）。学習した候補も表示しない |
 | `AppDictionaries` | 空 | 特定のアプリだけで使う[辞書](dictionary.md#用途別の辞書)（例: `Code.exe = programming; WINWORD.EXE = 医療, 法律`） |
@@ -226,6 +228,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | 単語辞書 | `dictionary.tsv` | `$ASTER_DICTIONARY` |
 | 意味 | `meanings.tsv` | `$ASTER_MEANINGS` |
 | 英単語 | `english.txt` | `$ASTER_ENGLISH` |
+| 固有名詞 | `names.tsv` | `$ASTER_NAMES` |
 
 Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
 
@@ -244,10 +247,11 @@ Linux では、どちらも、Fcitx5 の入力メソッドの一覧で Aster よ
 
 ## モデルと辞書の取得
 
-Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（すべてで約 180 MB）。
+Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 180 MB。固有名詞の辞書は、ほかに約 29 MB）。
 
-- 設定画面の「データ」には、モデル、単語辞書、英単語、意味のそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
-- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
+- 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞のそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
+- [固有名詞の辞書](dictionary.md#固有名詞の辞書)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。「固有名詞」の「取得」か、`aster-download-model --only names` で取得します
+- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
 - モデルがないまま使い始めると、一度だけ通知で知らせます
 
 ## Discord への表示

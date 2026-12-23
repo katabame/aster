@@ -24,6 +24,9 @@ constexpr int kKanjiCost = 14000;
 constexpr int kUnreadCost = 100000; // (no words are passed over for it)
 constexpr int kOtherCost = 1000;
 constexpr int kUserCost = 500;
+// Of a name in names.tsv. (With less, ordinary words are read as titles, too: 審判
+// as アルビテル.)
+constexpr int kNameCost = 7000;
 // A word after another when the parts of speech are not known.
 constexpr int kPlainConnection = 3000;
 
@@ -170,6 +173,14 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
                 }
             }
             add(word, reading, values[1], values[2], values[0]);
+        });
+    }
+    if (data.names) {
+        const int name = data.connection ? data.connection->posId("名詞,固有名詞,一般,*,*,*,*") : -1;
+        data.names->forEach([&](std::string_view reading, std::string_view word, std::string_view) {
+            if (word.size() >= 6 && placeOf(word) < n) {
+                add(word, reading, name, name, kNameCost);
+            }
         });
     }
     const int noun = data.connection ? data.connection->posId("名詞,一般,*,*,*,*,*") : -1;

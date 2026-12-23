@@ -87,6 +87,9 @@ ZenzOptions optionsOf(const Settings &settings) {
         options.englishNamesPath =
             findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
+    if (settings.getBool("EnableNames", false)) {
+        options.namesPath = findDataFile(settings, "", "ASTER_NAMES", "names.tsv");
+    }
     options.threads = settings.getInt("Threads", 0, 0, 64);
     options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
     return options;
@@ -129,8 +132,10 @@ int learnFromTexts(const std::vector<std::string> &files) {
         !options.modelPath.empty() && !zenz.load(options, &error)) { // (then the lattice converts)
         log(kLogName, error);
     }
-    const ConversionData data{&dictionary, &readings,   lattice.available() ? &lattice : nullptr,
-                              &user,       &connection, &notation};
+    ConversionData data{&dictionary, &readings,   lattice.available() ? &lattice : nullptr,
+                        &user,       &connection, &notation};
+    Dictionary names;
+    data.names = !options.namesPath.empty() && names.load(options.namesPath) ? &names : nullptr;
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     const bool finished = reportTextWords(
         files, zenz.loaded() ? &zenz : nullptr, data, chosen, [out](const std::string &line) {

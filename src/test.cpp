@@ -8060,6 +8060,21 @@ void textWordTests() {
                    std::to_string(sum("あ", "").first) +
                        std::to_string(zenz.scoreCharacters(std::string(3000, 'a'), {}, "あ").size()),
                    "00");
+            // (The same when several are scored at once.)
+            std::vector<std::vector<float>> each;
+            const std::vector<std::string> texts = {"𠮷野家", "", "吉野屋"};
+            const auto totals = zenz.score("よしのや", {}, texts, {}, &each);
+            std::string together = std::to_string(each.size());
+            for (const size_t i : {0, 2}) {
+                const auto alone = zenz.scoreCharacters("よしのや", {}, texts[i]);
+                bool same = i < each.size() && each[i].size() == alone.size() &&
+                            std::accumulate(each[i].begin(), each[i].end(), 0.0f) >= totals[i];
+                for (size_t c = 0; same && c < alone.size(); ++c) {
+                    same = std::abs(each[i][c] - alone[c]) < 0.2f;
+                }
+                together += same ? "y" : "n";
+            }
+            expect("score-characters-together", together, "3yy");
             const std::string found = foundIn({U"齋藤さんの資料", U"資料は公園に"}, &zenz);
             expect("texts-words-model",
                    found.starts_with("2 さいとう/齋藤/") && found.ends_with("/1/1/齋藤さんの資料") ? "y" : found,
@@ -8526,6 +8541,306 @@ void learnedWordTests() {
             }
             expect("learned-backend-predict", told, "yynn");
         }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// Names that the dictionary does not have.
+void nameTests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-names";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                            "2 助詞,格助詞,一般,*,*,*,*\n3 名詞,固有名詞,一般,*,*,*,*\n"
+                            "4 名詞,固有名詞,人名,姓,*,*,*\n5 名詞,固有名詞,人名,名,*,*,*\n"
+                            "6 動詞,自立,*,*,一段,連用形,*\n7 記号,一般,*,*,*,*,*\n";
+    std::string costs = "8\n";
+    for (int right = 0; right < 8; ++right) {
+        for (int left = 0; left < 8; ++left) {
+            costs += std::to_string(100 + (right * 5 + left * 3) % 8 * 60) + "\n";
+        }
+    }
+    std::vector<std::string> rows = {
+        "あいす\tアイス\t4000\t1\t1", "あいす\t愛す\t5500\t6\t6", "いながき\t稲垣\t4500\t4\t4",
+        "いな\t稲\t6500\t1\t1", "がき\t柿\t6000\t1\t1", "くるみ\tくるみ\t5500\t5\t5",
+        "くるみ\t胡桃\t5600\t1\t1", "と\tと\t300\t2\t2", "を\tを\t300\t2\t2",
+        "が\tが\t300\t2\t2", "たべ\t食べ\t3000\t6\t6", "きた\t来た\t3500\t6\t6",
+        "こうえん\t公園\t3500\t1\t1", "で\tで\t300\t2\t2", "みた\t見た\t3500\t6\t6",
+        "はんき\t半期\t5500\t1\t1", "れお\tレオ\t6000\t5\t5", "かんしゅう\t監修\t4500\t1\t1",
+        "じ\t寺\t4500\t1\t1", "かんしゅうじ\t勧修寺\t7000\t3\t3", "びゅー\tビュー\t5000\t1\t1"};
+    std::sort(rows.begin(), rows.end(), [](const std::string &a, const std::string &b) {
+        const auto reading = [](const std::string &row) { return row.substr(0, row.find('\t')); };
+        const auto cost = [](const std::string &row) {
+            return std::stoi(row.substr(row.find('\t', row.find('\t') + 1) + 1));
+        };
+        return std::pair(reading(a), cost(a)) < std::pair(reading(b), cost(b));
+    });
+    std::string dictionaryText;
+    for (const auto &row : rows) dictionaryText += row + "\n";
+    std::ofstream(dir / "dictionary.tsv", std::ios::binary) << dictionaryText;
+    std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+    std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+    std::ofstream(dir / "none.tsv", std::ios::binary) << "んんん\tン・ンン\n";
+    // (くる: too short. いながきくるみ is written as the dictionary has it, too.)
+    std::ofstream(dir / "names.tsv", std::ios::binary)
+        << "あいす\tアイス\nあいす\t愛洲\nいながきくるみ\t稲垣来泉\nかんしゅうじれお\t勧修寺玲旺\n"
+           "かんしゅうてら\t監修寺\nくいべ\t食べ\nくる\t来\nくるみ\t来泉\nこうえんで\t公演出\nびゅー\tVIEW\n";
+    {
+        aster::Dictionary dictionary, names, none;
+        aster::Connection connection;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        names.load(aster::toU8Path(dir / "names.tsv"));
+        none.load(aster::toU8Path(dir / "none.tsv"));
+        connection.assign(costs, pos);
+        const aster::LatticeConverter lattice(dictionary, connection);
+        aster::UserDictionary user;
+        user.assign("いながきくるみ\t稲垣くるみ\t人名\n");
+
+        // What a conversion costs with one word more in it: as when the dictionary
+        // has the word.
+        {
+            std::string wrong;
+            const std::u32string reading = U"いながきくるみとあいすをたべ";
+            const auto best = lattice.convert(reading, 1);
+            int tried = 0;
+            for (const auto &[begin, end, id, cost] :
+                 {std::tuple(0, 7, 3, 9000), std::tuple(0, 7, 3, 12000), std::tuple(4, 7, 5, 5000),
+                  std::tuple(2, 9, 1, 300), std::tuple(8, 11, 3, 4100), std::tuple(8, 14, 6, 7000),
+                  std::tuple(0, 14, 3, 20000), std::tuple(7, 8, 2, 250)}) {
+                const std::string kana = aster::toU8(reading.substr(begin, end - begin));
+                std::vector<std::string> with = rows;
+                with.push_back(kana + "\t■\t" + std::to_string(cost) + "\t" + std::to_string(id) +
+                               "\t" + std::to_string(id));
+                std::sort(with.begin(), with.end(), [](const auto &a, const auto &b) {
+                    return a.substr(0, a.find('\t')) < b.substr(0, b.find('\t'));
+                });
+                {
+                    std::ofstream out(dir / "with.tsv", std::ios::binary);
+                    for (const auto &row : with) out << row << "\n";
+                }
+                aster::Dictionary more;
+                more.load(aster::toU8Path(dir / "with.tsv"));
+                int through = -1;
+                for (const auto &path : aster::LatticeConverter(more, connection).convert(reading, 400)) {
+                    if (path.text().find("■") != std::string::npos) {
+                        through = path.cost;
+                        break;
+                    }
+                }
+                const auto behind = lattice.behindWith(
+                    reading, {{"", static_cast<size_t>(begin), static_cast<size_t>(end), id, id, cost}});
+                ++tried;
+                if (through < 0 || behind.size() != 1 || behind[0] != through - best[0].cost) {
+                    wrong += kana + " " + std::to_string(behind.empty() ? 0 : behind[0]) + " not " +
+                             std::to_string(through - best[0].cost) + " ";
+                }
+            }
+            expect("lattice-behind", wrong + std::to_string(tried), "8");
+            expect("lattice-behind-none",
+                   std::to_string(lattice.behindWith(reading, {}).size()) + " " +
+                       (lattice.behindWith(U"", {{"", 0, 0, 1, 1, 1}}).front() > 1000000 ? "y" : "n"),
+                   "0 y");
+        }
+
+        const aster::NameData where{&names, &dictionary, &connection, &lattice, nullptr};
+        auto places = [&](std::u32string_view reading, float least = -100.0f, int cost = 7650,
+                          const aster::UserDictionary *own = nullptr) {
+            std::string out;
+            aster::NameData data = where;
+            data.user = own;
+            for (const auto &place : aster::findNames(reading, data, cost, least)) {
+                out += std::to_string(place.begin) + "-" + std::to_string(place.end);
+                for (const auto &name : place.names) out += " " + name;
+                out += place.lead > 0 ? "+ " : "- ";
+            }
+            return out;
+        };
+        expect("names-places", places(U"きのういながきくるみと"), "3-10 稲垣来泉+ 7-10 来泉- ");
+        expect("names-known", places(U"あいすを"), "0-3 愛洲- "); // (アイス is in the dictionary)
+        expect("names-katakana", places(U"イナガキクルミ"), "0-7 稲垣来泉+ 4-7 来泉- ");
+        expect("names-none", places(U"こうえん") + places(U"くると") + places(U""), "");
+        expect("names-least", places(U"いながきくるみ", -1.0f) + places(U"あいすを", -1.0f) +
+                                  places(U"あいす", -1.0f),
+               "0-7 稲垣来泉+ 0-3 愛洲- "); // (of the whole reading always)
+        expect("names-cost", places(U"いながきくるみ", -100.0f, 20000), "0-7 稲垣来泉- 4-7 来泉- ");
+        expect("names-user", places(U"いながきくるみ", -100.0f, 7650, &user),
+               "0-7 稲垣来泉- 4-7 来泉- "); // (the user's word is likelier)
+        // And how they are read: as names rather than as two words, but not than as
+        // one in common use.
+        std::string readings;
+        for (const auto *use : {static_cast<const aster::Dictionary *>(nullptr),
+                                static_cast<const aster::Dictionary *>(&names)}) {
+            for (const auto text : {U"稲垣来泉が来た", U"アイスを食べ", U"来と", U"監修寺"}) {
+                const auto found =
+                    aster::findReading(text, {&dictionary, &connection, nullptr, nullptr, use});
+                readings += (found ? aster::toU8(*found) : "-") + " ";
+            }
+        }
+        expect("names-reading", readings, "- あいすをたべ - かんしゅうじ "
+                                          "いながきくるみがきた あいすをたべ - かんしゅうてら ");
+        aster::NameData without = where;
+        without.lattice = nullptr;
+        expect("names-no-lattice", std::to_string(aster::findNames(U"あいす", without, 1, 0).size()),
+               "0");
+
+        // Without the model.
+        aster::ConversionData data{&dictionary, nullptr, &lattice, nullptr, &connection};
+        auto convert = [&](aster::Zenz *zenz, const std::u32string &reading, size_t length = 0) {
+            aster::ConversionRequest request;
+            request.kana = reading;
+            request.length = length ? length : reading.size();
+            request.numCandidates = 6;
+            return aster::ConversionWorker::convert(zenz, data, request);
+        };
+        auto at = [](const std::vector<std::string> &list, const std::string &text) {
+            const auto found = std::find(list.begin(), list.end(), text);
+            return found == list.end() ? std::string("- ")
+                                       : std::to_string(found - list.begin() + 1) + " ";
+        };
+        const std::u32string both = U"いながきくるみとかんしゅうじれおがきた";
+        std::string alone;
+        for (const auto *use : {static_cast<const aster::Dictionary *>(nullptr),
+                                static_cast<const aster::Dictionary *>(&names)}) {
+            data.names = use;
+            alone += at(convert(nullptr, U"いながきくるみがきた"), "稲垣来泉が来た");
+            alone += at(convert(nullptr, U"いながきくるみがきた", 8), "稲垣来泉が");
+            alone += at(convert(nullptr, U"あいすをたべ"), "アイスを食べ");
+            const auto ice = convert(nullptr, U"あいす");
+            alone += at(ice, "アイス") + (at(ice, "愛洲") != "- " ? "y / " : "n / ");
+        }
+        expect("names-lattice", alone, "- - 1 1 n / 1 1 1 1 y / ");
+
+        if (const char *path = std::getenv("ASTER_MODEL"); path && *path) {
+            aster::ZenzOptions options;
+            options.modelPath = path;
+            aster::Zenz zenz;
+            std::string error;
+            expect("names-model", zenz.load(options, &error) ? "ok" : error, "ok");
+            const std::vector<std::u32string> readings = {U"いながきくるみ", U"いながきくるみがきた",
+                                                          U"あいす", U"あいすをたべ", U"びゅー", both};
+            std::vector<std::vector<std::string>> plain;
+            data.names = nullptr;
+            for (const auto &reading : readings) plain.push_back(convert(&zenz, reading));
+            data.names = &none;
+            bool same = true;
+            for (size_t i = 0; i < readings.size(); ++i) {
+                same = same && convert(&zenz, readings[i]) == plain[i];
+            }
+            expect("names-model-none", same ? "y" : "n", "y");
+            data.names = &names;
+            std::vector<std::vector<std::string>> named;
+            for (const auto &reading : readings) named.push_back(convert(&zenz, reading));
+            expect("names-model-first", named[0][0] + " " + named[1][0], "稲垣来泉 稲垣来泉が来た");
+            // Words in common use stay where they were; the names are among the others.
+            expect("names-model-words",
+                   std::string(named[2][0] == plain[2][0] && named[3][0] == plain[3][0] &&
+                                       named[4][0] == plain[4][0]
+                                   ? "y "
+                                   : "n ") +
+                       (at(named[2], "愛洲") != "- " && at(named[4], "VIEW") != "- " ? "y" : "n"),
+                   "y y");
+            expect("names-model-both", named[5][0], "稲垣来泉と勧修寺玲旺が来た");
+            expect("names-model-segment", convert(&zenz, both, 7)[0], "稲垣来泉");
+            // (Names that go on after the segment, or begin there, are not in it.)
+            const auto segment = convert(&zenz, readings[1], 4);
+            data.names = &none;
+            expect("names-model-beyond", segment == convert(&zenz, readings[1], 4) ? "y" : "n", "y");
+            data.names = &names;
+            // One that the costs speak against counts as the texts of the lattice do.
+            aster::ConversionData far = data;
+            far.ranking.nameCost = 30000.0f;
+            std::vector<float> ranks;
+            for (const float weight : {0.0f, 0.5f}) {
+                far.ranking.latticeWeight = weight;
+                const auto with = aster::ConversionWorker::withNames(
+                    zenz, far, U"あいす", {}, {"アイス", -1.0f}, -1.0f, std::u32string::npos);
+                ranks.push_back(with.empty() ? 0.0f : with.front().logProb);
+            }
+            expect("names-model-far",
+                   std::to_string(std::lround((ranks[0] - ranks[1]) * 100.0f)),
+                   std::to_string(std::lround(50.0f * far.ranking.latticeCap)));
+            // One that zenz thinks of itself, but not first, goes up as others do.
+            const auto isKanji = [](char32_t c) { return c >= U'一' && c <= U'鿿'; };
+            const auto last = std::find_if(plain[0].rbegin(), plain[0].rend(), [&](const auto &text) {
+                const std::u32string all = aster::toU32(text);
+                return std::any_of(all.begin(), all.end(), isKanji);
+            });
+            std::ofstream(dir / "known.tsv", std::ios::binary) << "いながきくるみ\t" << *last << "\n";
+            aster::Dictionary known;
+            known.load(aster::toU8Path(dir / "known.tsv"));
+            data.names = &known;
+            expect("names-model-known",
+                   *last == plain[0][0] ? "(it is the first)" : convert(&zenz, readings[0])[0], *last);
+            data.names = &names;
+            data.user = &user;
+            expect("names-model-user", convert(&zenz, readings[0])[0], "稲垣くるみ");
+            data.user = nullptr;
+            aster::ConversionRequest request;
+            request.kind = aster::RequestKind::Prediction;
+            request.kana = U"いながきくるみ";
+            request.length = request.kana.size();
+            request.numCandidates = 4;
+            std::string predicted;
+            for (const auto *use : {&none, &names}) {
+                data.names = use;
+                predicted += at(aster::ConversionWorker::predict(zenz, request, {}, data), "稲垣来泉");
+            }
+            expect("names-model-predict", predicted, "- 1 ");
+        }
+    }
+    {
+        // The file is one of the options.
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::map<uint64_t, aster::ConversionResult> results;
+        std::string errors;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                const uint64_t id = r.id;
+                results[id] = std::move(r);
+                arrived.notify_all();
+            },
+            [&](const std::string &error) {
+                std::lock_guard lock(mutex);
+                errors += error.find("no-such.tsv") != std::string::npos ? "!" : "";
+            });
+        aster::ZenzOptions options;
+        options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+        std::string told;
+        uint64_t id = 0;
+        for (const char *file : {"", "names.tsv", "no-such.tsv", ""}) {
+            options.namesPath = *file ? aster::toU8Path(dir / file) : std::string();
+            backend.setOptions(options);
+            aster::ConversionRequest r;
+            r.id = ++id;
+            r.kana = U"いながきくるみ";
+            r.length = r.kana.size();
+            backend.submit(r);
+            std::unique_lock lock(mutex);
+            if (!arrived.wait_for(lock, std::chrono::seconds(10),
+                                  [&] { return results.count(id) > 0; })) {
+                told += "<timeout> ";
+                continue;
+            }
+            const auto &list = results[id].candidates;
+            told += (list.empty() ? "-" : list[0]) + " ";
+            r.id = ++id;
+            r.kind = aster::RequestKind::Reading;
+            r.kana = U"稲垣来泉";
+            r.length = r.kana.size();
+            backend.submit(r);
+            if (!arrived.wait_for(lock, std::chrono::seconds(10),
+                                  [&] { return results.count(id) > 0; })) {
+                told += "<timeout> ";
+                continue;
+            }
+            told += results[id].candidates.empty() ? "- " : results[id].candidates[0] + " ";
+        }
+        expect("names-option", told + errors,
+               "稲垣くるみ - 稲垣来泉 いながきくるみ 稲垣くるみ - 稲垣くるみ - !");
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
@@ -12148,6 +12463,7 @@ int main() {
     userDictionaryTests();
     learningTests();
     learnedWordTests();
+    nameTests();
     textWordTests();
     computedTests();
     undoTests();

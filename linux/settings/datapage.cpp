@@ -22,6 +22,7 @@ constexpr int kStopMs = 3000;
 struct About {
     const char *name;
     QString title, text;
+    bool optional = false; // (used only with a setting)
 };
 
 std::vector<About> abouts() {
@@ -30,7 +31,11 @@ std::vector<About> abouts() {
             {"dictionary", QStringLiteral("単語辞書"),
              QStringLiteral("変換の候補を増やします。文節の区切りと再変換にも使います。")},
             {"english", QStringLiteral("英単語"), QStringLiteral("英単語の補完に使います。")},
-            {"meanings", QStringLiteral("意味"), QStringLiteral("選んだ候補の意味の表示に使います。")}};
+            {"meanings", QStringLiteral("意味"), QStringLiteral("選んだ候補の意味の表示に使います。")},
+            {"names", QStringLiteral("固有名詞"),
+             QStringLiteral("人名、作品名、地名などの候補を増やします。Fcitx5 の設定で"
+                            "「固有名詞の辞書を使う」を有効にしたときだけ使います。"),
+             true}};
 }
 
 // The versions noted by aster-download-model, by the names of the parts.
@@ -56,7 +61,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
       message_(new QLabel) {
     auto *layout = new QVBoxLayout(this);
     auto *intro = new QLabel(QStringLiteral(
-        "変換に使うデータです。パッケージには入っていないので、ここで取得します（すべてで約 180 MB）。"));
+        "変換に使うデータです。パッケージには入っていないので、ここで取得します（すべてで約 210 MB）。"));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *grid = new QGridLayout;
@@ -67,6 +72,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
         Part part;
         part.name = QString::fromLatin1(about.name);
         part.title = about.title;
+        part.optional = about.optional;
         auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(about.title));
         auto *text = new QLabel(about.text);
         text->setWordWrap(true);
@@ -160,7 +166,7 @@ void DataPage::load() {
     bool any = false;
     for (auto &part : parts_) {
         QString status = QStringLiteral("なし"), action = QStringLiteral("取得");
-        part.wanted = true;
+        part.wanted = !part.optional;
         QFileInfo file(directory_ + QLatin1Char('/') + part.file);
         bool own = !part.file.isEmpty() && file.exists();
         for (const char *shared : {"/usr/local/share/aster/", "/usr/share/aster/"}) {

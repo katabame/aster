@@ -790,12 +790,36 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
     return toU8(katakanaToHiragana(predicted));
 }
 
+namespace {
+
+// Adds the log probability of a token, which stands for `piece`, to those of the
+// characters of a text. (A rare kanji is made of several tokens, others may hold
+// several.)
+void addToken(std::vector<float> &characters, const std::string &piece, float score) {
+    const auto starts = std::count_if(piece.begin(), piece.end(), [](char c) {
+        return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    });
+    if (starts == 0 && !characters.empty()) {
+        characters.back() += score;
+        return;
+    }
+    characters.push_back(score);
+    characters.insert(characters.end(), static_cast<size_t>(std::max<std::ptrdiff_t>(starts, 1) - 1),
+                      0.0f);
+}
+
+} // namespace
+
 std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &condition,
                                const std::vector<std::string> &candidates,
-                               const std::function<bool()> &cancelled) {
+                               const std::function<bool()> &cancelled,
+                               std::vector<std::vector<float>> *characters) {
     std::lock_guard lock(mutex_);
     const float none = -std::numeric_limits<float>::infinity();
     std::vector<float> scores(candidates.size(), none);
+    if (characters) {
+        characters->assign(candidates.size(), {});
+    }
     if (!ctx_ || candidates.empty()) {
         return scores;
     }
@@ -904,10 +928,16 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                     continue;
                 }
                 // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(end | prompt t0..tn)
-                float lp = logSoftmax(promptLogits.data(), nVocab, ct[0]);
-                for (size_t i = 1; i < ct.size(); ++i) {
-                    lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1),
-                                     nVocab, ct[i]);
+                float lp = 0.0f;
+                for (size_t i = 0; i < ct.size(); ++i) {
+                    const float *logits =
+                        i == 0 ? promptLogits.data()
+                               : llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1);
+                    const float token = logSoftmax(logits, nVocab, ct[i]);
+                    lp += token;
+                    if (characters) {
+                        addToken((*characters)[c], detokenize({ct[i]}), token);
+                    }
                 }
                 lp += logEnd(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1));
                 scores[c] = lp;
@@ -947,19 +977,9 @@ std::vector<float> Zenz::scoreCharacters(const std::string &reading, const ZenzC
     if (decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 0), wantLogits)) {
         const int nVocab = llama_vocab_n_tokens(vocab_);
         for (size_t i = begin; i < tokens.size(); ++i) {
-            const float score =
-                logSoftmax(llama_get_logits_ith(ctx_, static_cast<int>(i) - 1), nVocab, tokens[i]);
-            // (A rare kanji is made of several tokens, others may hold several.)
-            size_t starts = 0;
-            for (const char c : detokenize({tokens[i]})) {
-                starts += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
-            }
-            if (starts == 0 && !scores.empty()) {
-                scores.back() += score;
-            } else {
-                scores.push_back(score);
-                scores.insert(scores.end(), starts > 0 ? starts - 1 : 0, 0.0f);
-            }
+            addToken(scores, detokenize({tokens[i]}),
+                     logSoftmax(llama_get_logits_ith(ctx_, static_cast<int>(i) - 1), nVocab,
+                                tokens[i]));
         }
     }
     llama_memory_clear(mem, true);

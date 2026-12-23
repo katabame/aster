@@ -164,6 +164,9 @@ FCITX_CONFIGURATION(
         ""};
     fcitx::Option<bool> useContext{this, "UseContext",
                                    "カーソルの前の文章を変換に使う", true};
+    fcitx::Option<bool> enableNames{
+        this, "EnableNames",
+        "固有名詞の辞書を使う（人名、作品名、地名など。先に「Aster の設定」の「データ」で取得します）", false};
     fcitx::Option<int, fcitx::IntConstrain> numCandidates{
         this, "NumCandidates", "モデルが出す候補の数", 6, fcitx::IntConstrain(1, 16)};
     fcitx::Option<int, fcitx::IntConstrain> beamWidth{
@@ -565,8 +568,9 @@ private:
 
     void updateLoop();
     void notifyUpdate(const update::Release &release);
-    // Tells once that there is no model, and where to get it.
-    void notifyNoModel();
+    // Tells once that there is no model, or no file of the names that are to be
+    // used, and where to get it.
+    void notifyMissing();
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
@@ -594,6 +598,7 @@ private:
     std::string shortcodesPath_;
     std::string chordsPath_; // with when it was changed
     bool modelMissing_ = false;
+    bool namesMissing_ = false;
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
     fcitx::ScopedConnection modifiersWatch_;

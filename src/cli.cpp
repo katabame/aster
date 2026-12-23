@@ -350,6 +350,7 @@ void usage() {
                  "  --chords  -T and -E of chords: the keys pressed together, in the order they went\n"
                  "      down, with a space after each chord (\"g i t h u b on ihsa ta\")\n"
                  "  --chord-table FILE  the same with a table of chords (see data/chords-standard.tsv)\n"
+                 "  --names  use names.tsv, too (as EnableNames does)\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
@@ -389,6 +390,9 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
     else if (name == "latticePaths") ranking.latticePaths = static_cast<int>(value);
     else if (name == "misfitPenalty") ranking.misfitPenalty = value;
     else if (name == "scoredPaths") ranking.scoredPaths = static_cast<int>(value);
+    else if (name == "nameCost") ranking.nameCost = value;
+    else if (name == "nameAtMost") ranking.nameAtMost = value;
+    else if (name == "nameWeight") ranking.nameWeight = value;
     else return false;
     return true;
 }
@@ -530,6 +534,7 @@ int main(int argc, char **argv) {
     int n = 0;
     std::string evalPath;
     aster::Ranking ranking;
+    aster::Dictionary names;
     std::string dictionaryPath = defaultDictionaryPath();
     std::string extrasPath = defaultExtrasPath();
     std::string userPath = defaultUserDictionaryPath();
@@ -630,6 +635,11 @@ int main(int argc, char **argv) {
             }
         }
         else if (a == "--segments") segmentsPath = next();
+        else if (a == "--names") {
+            if (!names.load(findDataFile("ASTER_NAMES", "names.tsv"))) {
+                std::cerr << "no names.tsv: run aster-download-model --only names\n";
+            }
+        }
         else if (a == "--notation") preferred = next();
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--gpu-state") options.gpuState = next(); // (for tests)
@@ -698,7 +708,8 @@ int main(int argc, char **argv) {
             kanji.load(extrasPath);
         }
         const aster::ReadingData data{&dictionary, &connection, &kanji,
-                                      user.empty() ? nullptr : &user};
+                                      user.empty() ? nullptr : &user,
+                                      showWords && names.loaded() ? &names : nullptr};
         auto show = [&](const std::string &input) {
             if (showWords) {
                 const auto words = aster::findWords(aster::toU32(input), data);
@@ -737,7 +748,9 @@ int main(int argc, char **argv) {
         auto show = [&](const std::string &input) {
             const auto t0 = std::chrono::steady_clock::now();
             const auto reading = aster::findReading(
-                aster::toU32(input), {&dictionary, &connection, &kanji, user.empty() ? nullptr : &user});
+                aster::toU32(input), {&dictionary, &connection, &kanji,
+                                      user.empty() ? nullptr : &user,
+                                      names.loaded() ? &names : nullptr});
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count();
             std::cout << input << "\t" << (reading ? aster::toU8(*reading) : "?") << "\t" << ms
@@ -893,6 +906,7 @@ int main(int argc, char **argv) {
                                readings.empty() ? nullptr : &readings,
                                lattice.available() && !noLattice ? &lattice : nullptr,
                                user.empty() ? nullptr : &user, &connection, &notation, ranking};
+    data.names = names.loaded() ? &names : nullptr;
     if (learning) {
         return learnFromTexts(inputs, zenz.loaded() ? &zenz : nullptr, data, learnFrom);
     }

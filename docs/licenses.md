@@ -17,6 +17,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | 意味（`meanings.tsv`）: 英単語 | [EJDict-hand](https://github.com/kujirahand/EJDict) | パブリックドメイン（`ejdict-LICENSE.txt`） |
 | 意味: 日本語 | 下の `wiktionary-meanings.tsv` | CC BY-SA 4.0 |
 | 意味: ウィクショナリーにない語 | [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT） | `wordnet-LICENSE.txt` |
+| 固有名詞（`names.tsv`。`--only names` のときだけ取得します） | [Wikipedia 日本語版](https://ja.wikipedia.org/)の見出しと読み。[jawiki-kana-kanji-dict](https://github.com/tokuhirom/jawiki-kana-kanji-dict)（2026 年 12 月 21 日版）の SKK 辞書から | CC BY-SA 4.0（`names-LICENSE.txt`） |
 
 日本語 WordNet の説明は、英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。
 

@@ -111,7 +111,7 @@ void dataTests() {
     std::ofstream(program) << R"(#!/bin/sh
 if [ "$1" = --versions ]; then
     printf '%s\t%s\t%s\n' model 2 zenz-test.gguf dictionary 5 test-dictionary.tsv \
-        english 1 test-english.txt meanings 1 test-meanings.tsv
+        english 1 test-english.txt meanings 1 test-meanings.tsv names 3 test-names.tsv
     exit 0
 fi
 cd "$(dirname "$0")/../aster"
@@ -188,6 +188,26 @@ esac
     expect("data-all", read(data + "/asked"), "model\ndictionary\n");
     page.reset();
     expect("data-closed", read(data + "/test-dictionary.tsv"), "old");
+
+    // The names are fetched only when they are asked for, but kept up to date.
+    std::string optional;
+    for (const char *version : {"", "2", "3"}) {
+        std::ofstream versions(data + "/data-version.txt");
+        versions << "model\t2\ndictionary\t5\nenglish\t1\nmeanings\t1\n";
+        for (const char *file : {"zenz-test.gguf", "test-english.txt"}) {
+            std::ofstream(data + "/" + file) << "new";
+        }
+        if (*version) {
+            versions << "names\t" << version << "\n";
+            std::ofstream(data + "/test-names.tsv") << "new";
+        }
+        versions.close();
+        page = std::make_unique<aster::DataPage>(QString::fromStdString(data), [] {});
+        optional += status("namesStatus") +
+                    (child<QPushButton>(*page, "fetchAll")->isEnabled() ? "+ " : "- ");
+    }
+    expect("data-optional", optional,
+           "なし/取得- あり（3 bytes）。新しいものがあります/更新+ あり（3 bytes）。最新です/取得し直す- ");
 
     qputenv("PATH", QByteArray::fromStdString(dir));
     page = std::make_unique<aster::DataPage>(QString::fromStdString(data), [] {});
@@ -368,7 +388,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     paths.settings = data + "/aster.conf";
     paths.userDictionary = data + "/user-dictionary.tsv";
     paths.history = data + "/history.tsv";
-    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nNotation=\"ください, できる\"\n";
+    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nEnableNames=True\nNotation=\"ください, できる\"\n";
     qputenv("PATH", (dir + "/bin:" + before).c_str());
     auto write = [&](const std::string &script) {
         std::ofstream(program, std::ios::trunc)
@@ -420,7 +440,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     });
     start->click();
     expect("texts-arguments", read(data + "/arguments"),
-           "-t\n4\n--notation\nください, できる\n--gpu\n--text-words\n/a b.txt\n/c.txt\n");
+           "-t\n4\n--notation\nください, できる\n--gpu\n--names\n--text-words\n/a b.txt\n/c.txt\n");
     const auto left = aster::HistoryChanges::find(paths.history);
     expect("texts-learned",
            left.learned.size() == 1 ? left.learned[0].reading + left.learned[0].text : "", "さいとう齋藤");

@@ -255,7 +255,7 @@ TextWords findTextWords(const std::vector<std::u32string> &texts, Zenz *zenz,
         return found;
     }
     const SegmentData segmentData{data.dictionary, data.connection, data.lattice, data.user};
-    read(clauses, {data.dictionary, data.connection, data.readings, data.user});
+    read(clauses, {data.dictionary, data.connection, data.readings, data.user, data.names});
     LearnedOf learnedOf(segmentData, data.readings);
     for (auto &clause : clauses) {
         splitTitles(clause, learnedOf);

@@ -484,8 +484,10 @@ void SettingsWindow::learnFromTexts() {
             arguments << QString::fromLatin1(option) << qs(value);
         }
     }
-    if (confValue(settings, "UseGpu") == "True") {
-        arguments << QStringLiteral("--gpu");
+    for (const auto &[key, option] : {std::pair("UseGpu", "--gpu"), std::pair("EnableNames", "--names")}) {
+        if (confValue(settings, key) == "True") {
+            arguments << QString::fromLatin1(option);
+        }
     }
     TextWordsDialog dialog(program, arguments << QStringLiteral("--text-words") << files, this);
     if (dialog.exec() != QDialog::Accepted) {

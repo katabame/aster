@@ -11,11 +11,15 @@
 #   meanings.tsv          meanings in Japanese, from EJDict-hand (English) and
 #                         Japanese WordNet (see ejdict-LICENSE.txt and
 #                         wordnet-LICENSE.txt)
+#   names.tsv             names of people, works, places and so on, from the
+#                         titles of the Japanese Wikipedia (see
+#                         names-LICENSE.txt); only with --only names, and used
+#                         only with the setting EnableNames
 #
 # What was fetched is written to data-version.txt there.
 #
 # Usage: aster-download-model [--only PART[,PART...]] [--versions]
-#   --only PART...   only these: model, dictionary, english, meanings
+#   --only PART...   only these: model, dictionary, english, meanings, names
 #   --no-dictionary  the same as --only model
 #   --versions       only prints what there is to fetch: the name of each part,
 #                    its version and its file, with tabs between them
@@ -28,13 +32,16 @@ mozc_rev=777d74052f210f307ebab08d7ae052cdba36da19
 wordfreq_rev=798ea9062d6e5aed1fa87deeeda1cd99d5b37903
 ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
 wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
+names_rev=v2026.12.21.215743
+names_sha256=f1c7c776748d97fdc70a02f643f37cf511c9b8797fb1f5a29e8612726727146c
 
 versions() {
     printf '%s\t%s\t%s\n' \
         model "$model_rev" zenz-v3.2-small.gguf \
         dictionary "$mozc_rev-1" dictionary.tsv \
         english "$wordfreq_rev-1" english.txt \
-        meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv
+        meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv \
+        names "$names_rev-1" names.tsv
 }
 
 parts=model,dictionary,english,meanings
@@ -47,14 +54,14 @@ while [ $# -gt 0 ]; do
         shift
         ;;
     --versions) versions; exit 0 ;;
-    -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 for part in $(echo "$parts" | tr , ' '); do
     case $part in
-    model | dictionary | english | meanings) ;;
+    model | dictionary | english | meanings | names) ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
     esac
 done
@@ -238,4 +245,50 @@ mv "$work/meanings.tsv" "$dest/meanings.tsv"
 } > "$dest/wordnet-LICENSE.txt"
 fetched meanings
 echo "saved: $dest/meanings.tsv ($(wc -l < "$dest/meanings.tsv") entries)"
+fi
+
+# Names, for conversion: reading<TAB>name, sorted bytewise, from a dictionary for
+# SKK ("reading /name/name;note/") made of the titles of the Japanese Wikipedia.
+# Without the readings of two kana, the names that are the reading itself, the
+# numbers with one kanji (16日 is a title, too) and those with variation
+# selectors. packaging/windows/build-data.py builds the same file.
+if wants names; then
+names="https://github.com/tokuhirom/jawiki-kana-kanji-dict"
+echo "Downloading the names..."
+curl -fL --progress-bar -o "$work/names-skk.txt" "$names/releases/download/$names_rev/SKK-JISYO.jawiki"
+if command -v sha256sum > /dev/null; then
+    echo "$names_sha256  $work/names-skk.txt" | sha256sum -c > /dev/null
+fi
+LC_ALL=C awk -v selector="$(printf '\363\240\204')" '
+    /^;/ { next }
+    {
+        at = index($0, " /")
+        if (at < 10) next # (three kana have nine bytes)
+        reading = substr($0, 1, at - 1)
+        n = split(substr($0, at + 2), names, "/")
+        for (i = 1; i <= n; i++) {
+            name = names[i]
+            sub(/;.*/, "", name)
+            sub(/ +$/, "", name)
+            if (name == "" || name == reading || index(name, selector)) continue
+            counted = name
+            sub(/^[0-9]+/, "", counted)
+            if (counted != name && length(counted) == 3 && counted !~ /^[ -~]/) continue
+            print reading "\t" name
+        }
+    }
+' "$work/names-skk.txt" > "$work/entries"
+LC_ALL=C sort -u -o "$work/names.tsv" "$work/entries"
+mv "$work/names.tsv" "$dest/names.tsv"
+{
+    echo "names.tsv: titles of articles of the Japanese Wikipedia (https://ja.wikipedia.org/)"
+    echo "with their readings, from jawiki-kana-kanji-dict by tokuhirom,"
+    echo "$names (release $names_rev)."
+    echo
+    echo "The text of Wikipedia is available under the Creative Commons Attribution-ShareAlike"
+    echo "License 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), and so is this file."
+} > "$dest/names-LICENSE.txt"
+fetched names
+echo "saved: $dest/names.tsv ($(wc -l < "$dest/names.tsv") names)"
+echo "used only with EnableNames=True (Fcitx5: the settings of Aster)"
 fi

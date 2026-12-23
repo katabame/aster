@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <numeric>
 #include <unordered_map>
 
 namespace aster {
@@ -23,6 +24,71 @@ namespace {
 constexpr size_t kMaxDictionaryWords = 16;
 // Conversions offered when the lattice converts alone.
 constexpr size_t kLatticeOnlyPaths = 6;
+
+// Names that the dictionary does not have, for one reading: how unlikely they may
+// be (see NamePlace::lead), at how many places, and how many at each.
+constexpr float kNamesLeast = -6.0f;
+constexpr size_t kNamePlaces = 3, kNamesAtPlace = 5;
+
+NameData nameDataOf(const ConversionData &data) {
+    return {data.names, data.dictionary, data.connection, data.lattice, data.user};
+}
+
+// Where in a conversion the reading from `begin` to `end` is written (characters).
+// nullopt: there is no such place, as a word goes on there.
+std::optional<std::pair<size_t, size_t>> placeIn(const std::vector<AlignedWord> &words,
+                                                 size_t begin, size_t end) {
+    std::optional<size_t> from, to;
+    for (const auto &word : words) {
+        if (word.begin == begin) {
+            from = word.textBegin;
+        }
+        if (word.end == end) {
+            to = word.textEnd;
+        }
+    }
+    return from && to ? std::optional(std::pair(*from, *to)) : std::nullopt;
+}
+
+// `reading` with a name in it that the dictionary does not have, by the costs of
+// the lattice alone: with those that are likelier than its words, and the others.
+struct NamesAlone {
+    std::vector<std::string> likelier, others;
+};
+
+NamesAlone namesAlone(const ConversionData &data, const std::u32string &reading) {
+    NamesAlone out;
+    const auto places = findNames(reading, nameDataOf(data),
+                                  static_cast<int>(data.ranking.nameCost), kNamesLeast);
+    auto text = [&](size_t begin, size_t end) {
+        const auto paths = data.lattice->convert(
+            std::u32string_view(reading).substr(begin, end - begin), 1, 0, data.user);
+        return paths.empty() ? std::string() : paths.front().text();
+    };
+    for (size_t p = 0; p < std::min(places.size(), kNamePlaces); ++p) {
+        const NamePlace &place = places[p];
+        const std::string before = text(0, place.begin), after = text(place.end, reading.size());
+        for (size_t i = 0; i < std::min(place.names.size(), kNamesAtPlace); ++i) {
+            (place.lead > 0.0f ? out.likelier : out.others).push_back(before + place.names[i] + after);
+        }
+    }
+    return out;
+}
+
+bool likelier(const ZenzCandidate &a, const ZenzCandidate &b) { return a.logProb > b.logProb; }
+
+// Adds those of `more` to `ranked`, each once.
+void addCandidates(std::vector<ZenzCandidate> &ranked, std::vector<ZenzCandidate> more) {
+    for (auto &c : more) {
+        const auto known = std::find_if(ranked.begin(), ranked.end(),
+                                        [&c](const auto &other) { return other.text == c.text; });
+        if (known == ranked.end()) {
+            ranked.push_back(std::move(c));
+        } else {
+            known->logProb = std::max(known->logProb, c.logProb);
+        }
+    }
+}
 
 // The lattice's conversions within reach of its best, and how far (in nats)
 // each is behind it: zenz decides, but the lattice tips close calls.
@@ -190,6 +256,7 @@ bool ConversionWorker::ensureModel() {
     lattice_.reset();
     connection_.reset();
     dictionary_.reset();
+    names_.reset();
     readings_.reset();
     english_.reset();
     englishNames_.reset();
@@ -225,6 +292,14 @@ bool ConversionWorker::ensureModel() {
             dictionary_ = std::move(dictionary);
         } else {
             onError_("failed to open dictionary: " + options.dictionaryPath);
+        }
+    }
+    if (!options.namesPath.empty()) {
+        auto names = std::make_unique<Dictionary>();
+        if (names->load(options.namesPath)) {
+            names_ = std::move(names);
+        } else {
+            onError_("failed to open " + options.namesPath);
         }
     }
     if (dictionary_) {
@@ -315,6 +390,7 @@ void ConversionWorker::run() {
         result.modelAvailable = ensureModel();
         ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
                             user.get(), connection_.get(), notation.get()};
+        data.names = names_.get();
         const MixedData mixed{data.dictionary, data.connection, data.lattice,
                               data.user,       english_.get(),  englishNames_.get(),
                               findEnglish_,    findTokens_};
@@ -396,9 +472,9 @@ void ConversionWorker::run() {
                     }
                 }
             } else if (request->kind == RequestKind::Reading) {
-                if (const auto reading = findReading(
-                        request->kana,
-                        {data.dictionary, data.connection, data.readings, data.user})) {
+                if (const auto reading =
+                        findReading(request->kana, {data.dictionary, data.connection, data.readings,
+                                                    data.user, data.names})) {
                     result.candidates.push_back(toU8(*reading));
                 }
             } else if (request->kind == RequestKind::Segments) {
@@ -501,6 +577,116 @@ void ConversionWorker::preferUserWord(std::vector<ZenzCandidate> &ranked, const 
     }
 }
 
+std::vector<ZenzCandidate>
+ConversionWorker::withNames(Zenz &zenz, const ConversionData &data, const std::u32string &reading,
+                            const ZenzCondition &condition, const ZenzCandidate &best, float rank,
+                            size_t within, const std::function<bool()> &cancelled) {
+    if (!data.lattice || (cancelled && cancelled())) {
+        return {};
+    }
+    const Ranking &ranking = data.ranking;
+    auto places = findNames(reading, nameDataOf(data), static_cast<int>(ranking.nameCost),
+                            kNamesLeast);
+    std::erase_if(places, [within](const NamePlace &place) { return place.end > within; });
+    if (places.empty()) {
+        return {};
+    }
+    places.resize(std::min(places.size(), kNamePlaces));
+    const std::u32string text = toU32(best.text);
+    const auto aligned =
+        alignWords(text, reading, {data.dictionary, data.connection, data.lattice, data.user});
+    auto latticeText = [&](std::u32string_view kana) {
+        const auto paths = data.lattice->convert(kana, 1, 0, data.user);
+        return paths.empty() ? std::u32string() : toU32(paths.front().text());
+    };
+    struct Written {
+        size_t place;                          // of `places`
+        std::u32string before, name, after;
+        bool fits; // the rest is that of the best conversion
+    };
+    std::vector<Written> written;
+    std::vector<std::string> texts;
+    for (size_t p = 0; p < places.size(); ++p) {
+        const NamePlace &place = places[p];
+        const auto at = placeIn(aligned, place.begin, place.end);
+        if (!at && within < reading.size()) {
+            continue; // (where the segment ends in it is not known)
+        }
+        const std::u32string_view kana = reading;
+        const std::u32string before =
+            at ? text.substr(0, at->first) : latticeText(kana.substr(0, place.begin));
+        const std::u32string after = at ? text.substr(at->second) : latticeText(kana.substr(place.end));
+        for (const auto &name : place.names) {
+            written.push_back({p, before, toU32(name), after, at.has_value()});
+            texts.push_back(toU8(before) + name + toU8(after));
+        }
+    }
+    std::vector<std::vector<float>> characters;
+    const auto scores = zenz.score(toU8(reading), condition, texts, cancelled, &characters);
+
+    struct Named {
+        size_t text;
+        float rank;
+    };
+    std::vector<ZenzCandidate> out;
+    std::vector<Named> better; // than the best conversion, one at a place
+    for (size_t p = 0; p < places.size(); ++p) {
+        // How likely zenz finds the names themselves, and all of them together.
+        std::vector<std::pair<size_t, float>> own;
+        double sum = 0.0;
+        for (size_t i = 0; i < written.size(); ++i) {
+            if (written[i].place != p || !std::isfinite(scores[i])) {
+                continue;
+            }
+            const auto from = characters[i].begin() + static_cast<std::ptrdiff_t>(std::min(
+                                                          written[i].before.size(), characters[i].size()));
+            const auto length = std::min(static_cast<std::ptrdiff_t>(written[i].name.size()),
+                                         characters[i].end() - from);
+            own.emplace_back(i, std::accumulate(from, from + length, 0.0f));
+            sum += std::exp(static_cast<double>(ranking.nameWeight * own.back().second));
+        }
+        std::vector<Named> named;
+        for (const auto &[i, inside] : own) {
+            // zenz does not know most names. One is as likely as Mozc's costs say,
+            // and those with one reading share that.
+            const float lead = places[p].lead;
+            const float asName = std::min(lead, ranking.nameAtMost) + ranking.nameWeight * inside -
+                                 static_cast<float>(std::log(sum));
+            const float asText =
+                inside - ranking.latticeWeight * std::clamp(-lead, 0.0f, ranking.latticeCap);
+            named.push_back({i, (written[i].fits ? rank - best.logProb : 0.0f) + scores[i] - inside +
+                                    std::max(asName, asText)});
+        }
+        std::stable_sort(named.begin(), named.end(),
+                         [](const Named &a, const Named &b) { return a.rank > b.rank; });
+        named.resize(std::min(named.size(), kNamesAtPlace));
+        for (const auto &name : named) {
+            out.push_back({texts[name.text], name.rank});
+        }
+        const bool apart = std::none_of(better.begin(), better.end(), [&](const Named &other) {
+            const NamePlace &a = places[written[other.text].place], &b = places[p];
+            return a.begin < b.end && b.begin < a.end;
+        });
+        if (!named.empty() && named.front().rank > rank && written[named.front().text].fits && apart) {
+            better.push_back(named.front());
+        }
+    }
+    if (better.size() > 1) {
+        std::sort(better.begin(), better.end(), [&](const Named &a, const Named &b) {
+            return written[a.text].before.size() > written[b.text].before.size(); // the last first
+        });
+        std::u32string all = text;
+        float together = rank;
+        for (const auto &name : better) {
+            const Written &w = written[name.text];
+            all.replace(w.before.size(), text.size() - w.before.size() - w.after.size(), w.name);
+            together += name.rank - rank;
+        }
+        out.push_back({toU8(all), together});
+    }
+    return out;
+}
+
 std::vector<std::string> ConversionWorker::convertWithDictionary(
     Zenz &zenz, const ConversionData &data, const std::string &reading,
     const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
@@ -552,9 +738,10 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
                 ranked.push_back({words[i], scores[i]});
             }
         }
-        for (auto &c : ranked) {
-            c.logProb -= prior.penalty(c.text);
-        }
+    }
+    const std::vector<ZenzCandidate> asZenz = ranked;
+    for (auto &c : ranked) {
+        c.logProb -= prior.penalty(c.text);
     }
     const auto &paths = prior.paths();
     if (readings && !readings->empty()) {
@@ -572,13 +759,14 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
             }
         }
     }
-    preferUserWord(ranked, paths, paths.empty() ? std::string() : paths.front().text());
-    {
-        std::stable_sort(ranked.begin(), ranked.end(),
-                         [](const ZenzCandidate &a, const ZenzCandidate &b) {
-                             return a.logProb > b.logProb;
-                         });
+    if (data.names && !ranked.empty()) {
+        const auto best = std::min_element(ranked.begin(), ranked.end(), likelier);
+        addCandidates(ranked, withNames(zenz, data, toU32(reading), condition,
+                                        asZenz[static_cast<size_t>(best - ranked.begin())],
+                                        best->logProb, std::u32string::npos, cancelled));
     }
+    preferUserWord(ranked, paths, paths.empty() ? std::string() : paths.front().text());
+    std::stable_sort(ranked.begin(), ranked.end(), likelier);
     std::vector<std::string> out;
     for (auto &c : ranked) {
         out.push_back(std::move(c.text));
@@ -607,6 +795,10 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
             ConversionData few = data;
             few.ranking.latticePaths = kLatticeOnlyPaths;
             const LatticePrior prior(few, request.kana, boundary);
+            const NamesAlone names = namesAlone(data, reading);
+            for (const auto &text : names.likelier) {
+                add(text);
+            }
             for (const auto &path : prior.paths()) {
                 std::string head;
                 for (const auto &word : path.words) {
@@ -615,6 +807,9 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                     }
                 }
                 add(head);
+            }
+            for (const auto &text : names.others) {
+                add(text);
             }
             if (boundary == 0 && data.learned) {
                 const LatticePrior costs(data, reading);
@@ -639,9 +834,23 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
         // there by construction, compete by their zenz probability.
         const std::u32string rest = request.kana.substr(length);
         std::vector<ZenzCandidate> heads;
+        LatticePrior prior;
+        // All of the best of them, as zenz scores it and as it is ranked, and how
+        // many of its characters are not of the segment.
+        std::optional<ZenzCandidate> best;
+        float bestRank = 0.0f;
+        size_t bestRest = 0;
+        auto addHead = [&](std::string head, const ZenzCandidate &all, size_t restSize) {
+            const float rank = all.logProb - prior.penalty(all.text);
+            if (!best || rank > bestRank) {
+                best = all;
+                bestRank = rank;
+                bestRest = restSize;
+            }
+            heads.push_back({std::move(head), rank});
+        };
         const auto whole = zenz->convert(toU8(request.kana), request.condition,
                                          request.numCandidates, cancelled);
-        LatticePrior prior;
         if (data.lattice) {
             prior = LatticePrior(data, request.kana, length);
         }
@@ -658,12 +867,13 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                     (!readings || readings->empty() ||
                      (readings->explains(head, reading, dictionary) &&
                       readings->explains(tail, rest, dictionary)))) {
-                    heads.push_back({toU8(head), cand.logProb - prior.penalty(cand.text)});
+                    addHead(toU8(head), cand, tail.size());
                 }
             }
         }
         if (!paths.empty() && !(cancelled && cancelled())) {
             std::vector<std::string> texts, latticeHeads;
+            std::vector<size_t> restSizes;
             const size_t scored =
                 std::min(paths.size(), static_cast<size_t>(data.ranking.scoredPaths));
             for (size_t i = 0; i < scored; ++i) {
@@ -679,6 +889,7 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                         head += word.text;
                     }
                 }
+                restSizes.push_back(toU32(text.substr(head.size())).size());
                 texts.push_back(std::move(text));
                 latticeHeads.push_back(std::move(head));
             }
@@ -686,9 +897,18 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 zenz->score(toU8(request.kana), request.condition, texts, cancelled);
             for (size_t i = 0; i < texts.size(); ++i) {
                 if (std::isfinite(scores[i])) {
-                    heads.push_back({latticeHeads[i], scores[i] - prior.penalty(texts[i])});
+                    addHead(latticeHeads[i], {texts[i], scores[i]}, restSizes[i]);
                 }
             }
+        }
+        if (data.names && best) {
+            std::vector<ZenzCandidate> named;
+            for (const auto &c : withNames(*zenz, data, request.kana, request.condition, *best,
+                                           bestRank, length, cancelled)) {
+                const std::u32string text = toU32(c.text);
+                named.push_back({toU8(text.substr(0, text.size() - bestRest)), c.logProb});
+            }
+            addCandidates(heads, std::move(named));
         }
         if (!paths.empty()) {
             std::string head;
@@ -703,10 +923,7 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 preferUserWord(heads, paths, head);
             }
         }
-        std::stable_sort(heads.begin(), heads.end(),
-                         [](const ZenzCandidate &a, const ZenzCandidate &b) {
-                             return a.logProb > b.logProb;
-                         });
+        std::stable_sort(heads.begin(), heads.end(), likelier);
         for (const auto &h : heads) {
             add(h.text);
         }
@@ -747,10 +964,17 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
         if (cancelled && cancelled()) {
             return texts;
         }
-        for (auto &candidate : zenz.convert(of, request.condition, count, cancelled)) {
+        const std::u32string kana = toU32(of);
+        auto found = zenz.convert(of, request.condition, count, cancelled);
+        if (data.names && !found.empty()) {
+            const ZenzCandidate best = found.front();
+            addCandidates(found, withNames(zenz, data, kana, request.condition, best, best.logProb,
+                                           std::u32string::npos, cancelled));
+            std::stable_sort(found.begin(), found.end(), likelier);
+        }
+        for (auto &candidate : found) {
             texts.push_back(std::move(candidate.text));
         }
-        const std::u32string kana = toU32(of);
         preferLearned(texts, kana, data, [&](const std::vector<std::string> &all) {
             return zenz.score(of, request.condition, all, cancelled);
         });

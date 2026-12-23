@@ -169,6 +169,7 @@ add_library(aster-input STATIC
   src/furigana.cpp
   src/homophones.cpp
   src/learnedwords.cpp
+  src/names.cpp
   src/textwords.cpp
   src/wordsuggest.cpp
   src/sync.cpp

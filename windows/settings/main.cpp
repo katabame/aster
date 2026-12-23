@@ -97,6 +97,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
 
     {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
+    {kConversion, Kind::Check, "EnableNames", L"固有名詞の辞書を使う（人名、作品名、地名など）", "false"},
     {kConversion, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
     {kConversion, Kind::Check, "CommitOnPeriod", L"ライブ変換中に 。！？ を打つと確定する", "false"},
     {kConversion, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},

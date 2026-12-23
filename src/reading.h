@@ -18,6 +18,9 @@ struct ReadingData {
     const Connection *connection = nullptr;
     const KanjiReadings *readings = nullptr;
     const UserDictionary *user = nullptr;
+    // Names that the dictionary does not have (names.tsv). Some are titles that look
+    // like the end of a sentence (好きだった): not for telling words apart.
+    const Dictionary *names = nullptr;
 };
 
 // How `text` (kanji and kana) is read, in hiragana, to convert it again: the

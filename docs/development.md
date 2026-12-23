@@ -68,6 +68,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 ./build/aster-cli -T arigatuo        # 打ち間違いの補正（1 か所だけ直した読みとコスト）
 ./build/aster-cli -E kyouhagithubni  # ローマ字の中の英単語と、打ったとおりに入れる文字列
 ./build/aster-cli -E --chords "kyo u ha g i t h ub ni" # 同じことを同時押しで（1 組ごとに空白で区切る）
+./build/aster-cli --names いながきくるみ # 固有名詞の辞書も使う
 ./build/aster-cli --stats            # 学習の件数と、よく選ぶ候補（~/.local/share/aster のファイルから）
 ./build/aster-cli --learn-from メモ.txt # 書いた文章から、違う語に変換される語を探して覚える（どれを覚えるか尋ねる）
 ```
@@ -80,6 +81,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 - **文脈**: 左文脈（アプリの surrounding text、なければ直前の確定履歴）とプロファイルを、モデルに渡します。文の途中に書き足すときは、カーソルの右の文章も使います（zenz-v3.2 の右文脈）。Wikipedia の文の途中の語 1,250 件で、正解が 1,032 件から 1,051 件に増えました。
 - **辞書の語**: Mozc のオープンソース辞書の語も候補に加え、zenz で文脈上の確率を評価して並べます。モデルが知らない語を補います（おうと → 嘔吐）。
 - **Mozc 方式との組み合わせ**: Mozc と同じく、辞書の語で読みを覆うラティスを作り、単語と品詞の接続のコストが最小の経路を取ります。このコストで zenz の候補の順位を調整し（しゅくだいをわすれた → 宿代を… より 宿題を…）、zenz が Mozc の最良の結果を出さなかったときは、それを候補に加えます。モデルがないときは、Mozc 方式だけで変換します。
+- **固有名詞の辞書**（`EnableNames`）: 単語辞書にない名前が読みの中にありそうな場所を、Mozc のコストで探します。上位 3 か所で、ここまでの 1 位の文のその部分を名前に替えた文を作り、zenz で採点します。zenz はほとんどの名前を知らず、確率をとても低く付けるので、名前の部分だけは Mozc のコストの差で評価し、読みが同じ名前どうしの順番に zenz の確率を使います。
 - **部分変換**: 変換範囲を縮めたときも、後続の読みを含めて変換してから区切るので、文脈を考慮した結果になります。区切りをまたぐ語のない Mozc の経路も候補にします。
 - **予測**: zenz-v3 の入力予測で読みの続きを推測し、それを変換します。[学習した語](dictionary.md#ほかの文での学習)も使います。
 - **絵文字**: Mozc の絵文字データ（`mozc-extras.tsv`）を読みで引きます。Linux では、その後ろに、変換候補をキーに Fcitx5 の emoji アドオン（Unicode CLDR）で見つかるものも足します。

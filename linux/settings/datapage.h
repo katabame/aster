@@ -30,7 +30,8 @@ private:
         QString version; // what would be fetched ("": not known)
         QString file;
         QString title;
-        bool wanted = false; // it is missing, or there is a newer one
+        bool optional = false;
+        bool wanted = false; // it is missing (and not optional), or there is a newer one
         QLabel *status = nullptr;
         QPushButton *fetch = nullptr;
     };

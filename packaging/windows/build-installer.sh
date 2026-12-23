@@ -67,7 +67,7 @@ for name in emoji-shortcodes kanji-parts mozc-extras postal-codes romaji-azik sy
     cp "$src/data/$name-LICENSE.txt" "$stage/licenses/"
 done
 cp "$src"/data/{notation,english-names,chords-standard}.tsv "$stage/data/" # (made for Aster)
-for license in english ejdict wordnet; do
+for license in english ejdict wordnet names; do
     mv "$stage/data/$license-LICENSE.txt" "$stage/licenses/$license-LICENSE.txt"
 done
 cp "$model" "$stage/data/zenz-v3.2-small.gguf"
