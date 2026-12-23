@@ -305,16 +305,16 @@ public:
         }
         return found;
     }
-    std::vector<std::string> lookupSynonyms(const std::string &word) override {
+    std::vector<Synonym> lookupSynonyms(const std::string &word) override {
         if (!service_->synonymsLoaded_) {
             service_->synonymsLoaded_ = true;
             if (!service_->synonyms_.load(service_->synonymsPath_)) {
                 log(L"tip", "no synonyms: " + service_->synonymsPath_);
             }
         }
-        std::vector<std::string> found;
+        std::vector<Synonym> found;
         for (auto &entry : service_->synonyms_.lookup(word, 20)) {
-            found.push_back(std::move(entry.word));
+            found.push_back({std::move(entry.word), std::move(entry.extra)});
         }
         return found;
     }

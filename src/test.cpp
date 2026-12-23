@@ -3,6 +3,7 @@
 #include "assistanttext.h"
 #include "gpustate.h"
 #include "composer.h"
+#include "conjugation.h"
 #include "cpushare.h"
 #include "dictionary.h"
 #include "evaluation.h"
@@ -248,10 +249,21 @@ struct FakeHost : aster::SessionHost {
         auto it = translations.find(word);
         return it == translations.end() ? std::vector<std::pair<std::string, int>>{} : it->second;
     }
-    std::map<std::string, std::vector<std::string>> synonyms;
-    std::vector<std::string> lookupSynonyms(const std::string &word) override {
-        auto it = synonyms.find(word);
-        return it == synonyms.end() ? std::vector<std::string>{} : it->second;
+    std::map<std::string, std::vector<std::string>> synonyms; // (用いる, or 用いる w1)
+    std::vector<aster::Synonym> lookupSynonyms(const std::string &word) override {
+        return synonymsIn(synonyms, word);
+    }
+    static std::vector<aster::Synonym>
+    synonymsIn(const std::map<std::string, std::vector<std::string>> &synonyms, const std::string &word) {
+        std::vector<aster::Synonym> found;
+        if (auto it = synonyms.find(word); it != synonyms.end()) {
+            for (const std::string &other : it->second) {
+                const size_t space = other.find(' ');
+                found.push_back({other.substr(0, space),
+                                 space == std::string::npos ? "" : other.substr(space + 1)});
+            }
+        }
+        return found;
     }
     std::tm now() override { // Wednesday
         std::tm t{};
@@ -2367,10 +2379,7 @@ void rephraseTests() {
         std::string out;
         for (const auto &found : aster::rephrase(aster::toU32(text), aster::toU32(after),
                                                  [&](const std::string &word) {
-                                                     auto it = words.find(word);
-                                                     return it == words.end()
-                                                                ? std::vector<std::string>{}
-                                                                : it->second;
+                                                     return FakeHost::synonymsIn(words, word);
                                                  })) {
             out += (out.empty() ? "" : " ") + found.text +
                    (found.word == found.text ? "" : "=" + found.word);
@@ -2532,6 +2541,21 @@ void rephraseTests() {
         c.host.isSensitive = true;
         expect("rephrase-sensitive", c.session.wantsKey(rephrase) ? "y" : "n", "n");
     }
+    {
+        // A verb in the form it is in, whatever stands behind the selection.
+        Case c(config, "使っ", words);
+        c.host.synonyms = {{"使う", {"用いる w1", "使用する wS", "働かせる w1"}}};
+        c.host.after = "ている";
+        c.session.processKey(edit);
+        c.digit(c.host.view.candidates.size());
+        expect("rephrase-verb-form", c.menu(), "用い 使用し 働かせ");
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-verb-meaning", c.host.view.description, "つかうこと");
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-verb-done", c.state(), "前。使用し|");
+        c.session.processKey(undo);
+        expect("rephrase-verb-undone", c.state(), "前。使っ|");
+    }
     aster::Dictionary data;
     expect("rephrase-data", data.load(std::string(ASTER_SOURCE_DIR) + "/data/synonyms.tsv") ? "y" : "n",
            "y");
@@ -2554,6 +2578,277 @@ void rephraseTests() {
         many = std::max(many, of);
     });
     expect("rephrase-data-many", std::to_string(many), "10"); // (as many as there are digits)
+    // The letters of verbs are those that src/conjugation.h has, and of how they end.
+    auto fits = [](std::string_view verb, char type) {
+        const auto ending = aster::verbEnding(type, aster::VerbForm::Base);
+        return type == '-' || (ending && aster::toU32(verb).ends_with(*ending));
+    };
+    size_t verbs = 0;
+    std::string wrong;
+    data.forEach([&](std::string_view word, std::string_view other, std::string_view rest) {
+        const size_t tab = rest.find('\t');
+        if (tab == std::string_view::npos) {
+            return;
+        }
+        ++verbs;
+        const std::string_view letters = rest.substr(tab + 1);
+        if (letters.size() != 2 || !fits(word, letters[0]) || !fits(other, letters[1])) {
+            wrong += std::string(word) + " " + std::string(other) + " " + std::string(letters) + "\n";
+        }
+    });
+    expect("rephrase-data-verbs", std::string(verbs > 60000 ? "many" : "few") + wrong, "many");
+    const aster::SynonymsOf inData = [&](const std::string &word) {
+        std::vector<aster::Synonym> found;
+        for (const auto &entry : data.lookup(word, 20)) {
+            found.push_back({entry.word, entry.extra});
+        }
+        return found;
+    };
+    for (const auto &[text, after, want] :
+         std::vector<std::tuple<const char *, const char *, const char *>>{
+             {"考えた", "", "考慮した"},
+             {"使って", "", "用いて"},
+             {"使えない", "", "利用できない"},
+             {"行われた", "", "実施された"},
+             {"買い", "に行く", "購入し"},
+             {"読んだ", "", "読み上げた"},
+             {"見せ", "た", "示し"},
+             {"調べている", "", "調査している"}}) {
+        const auto found = aster::rephrase(aster::toU32(text), aster::toU32(after), inData);
+        expect("rephrase-data-form " + std::string(text),
+               std::any_of(found.begin(), found.end(),
+                           [&](const auto &other) { return other.text == want; })
+                   ? "y"
+                   : found.empty() ? "nothing" : found.front().text + " ...",
+               "y");
+    }
+}
+
+// How verbs are conjugated.
+void conjugationTests() {
+    using aster::VerbForm;
+    // In the order of VerbForm; what is also written behind a "/".
+    auto forms = [](const char *stem, char type) {
+        std::string out;
+        for (size_t i = 0; i < aster::kVerbForms; ++i) {
+            const auto form = static_cast<VerbForm>(i);
+            const auto ending = aster::verbEnding(type, form);
+            out += (i ? " " : "") + (ending ? stem + aster::toU8(*ending) : std::string("-"));
+            for (const auto other : aster::otherVerbEndings(type, form)) {
+                out += "/" + std::string(stem) + aster::toU8(other);
+            }
+        }
+        return out + (aster::isVoiced(type) ? " (だ)" : "");
+    };
+    const std::vector<std::tuple<const char *, char, const char *>> verbs = {
+        {"見", '1', "見る 見 見 見 見 見られ 見させ 見られ 見れ 見よう 見る"},
+        {"書", 'k', "書く 書き 書い 書か 書か 書かれ 書かせ 書け 書け 書こう 書く"},
+        {"行", 'q', "行く 行き 行っ 行か 行か 行かれ 行かせ 行け 行け 行こう 行く"},
+        {"泳", 'g', "泳ぐ 泳ぎ 泳い 泳が 泳が 泳がれ 泳がせ 泳げ 泳げ 泳ごう 泳ぐ (だ)"},
+        {"話", 's', "話す 話し 話し 話さ 話さ 話され 話させ 話せ 話せ 話そう 話す"},
+        {"打", 't', "打つ 打ち 打っ 打た 打た 打たれ 打たせ 打て 打て 打とう 打つ"},
+        {"死", 'n', "死ぬ 死に 死ん 死な 死な 死なれ 死なせ 死ね 死ね 死のう 死ぬ (だ)"},
+        {"飛", 'b', "飛ぶ 飛び 飛ん 飛ば 飛ば 飛ばれ 飛ばせ 飛べ 飛べ 飛ぼう 飛ぶ (だ)"},
+        {"読", 'm', "読む 読み 読ん 読ま 読ま 読まれ 読ませ 読め 読め 読もう 読む (だ)"},
+        {"取", 'r', "取る 取り 取っ 取ら 取ら 取られ 取らせ 取れ 取れ 取ろう 取る"},
+        {"いらっしゃ", 'l',
+         "いらっしゃる いらっしゃい/いらっしゃり いらっしゃっ いらっしゃら いらっしゃら - - - いらっしゃれ "
+         "- いらっしゃる"},
+        {"買", 'w', "買う 買い 買っ 買わ 買わ 買われ 買わせ 買え 買え 買おう 買う"},
+        {"問", 'u', "問う 問い 問う 問わ 問わ 問われ 問わせ 問え 問え 問おう 問う"},
+        {"", 'C', "くる き き こ こ こられ こさせ こられ くれ こよう くる"},
+        {"検討", 'S',
+         "検討する 検討し 検討し 検討し 検討せ 検討され 検討させ 検討でき/検討出来 検討すれ 検討しよう "
+         "検討す/検討する"},
+        {"愛", 'a',
+         "愛する 愛し 愛し 愛さ/愛し 愛さ/愛せ 愛され/愛せられ 愛させ 愛せ 愛すれ/愛せ 愛そう 愛す/愛する"},
+        {"達", 'd',
+         "達する 達し 達し 達し/達さ 達せ/達さ 達せられ/達され 達させ - 達すれ 達しよう 達す/達する"},
+        {"反", 'e',
+         "反する 反し 反し 反し/反さ 反せ/反さ 反され/反せられ 反させ - 反すれ 反しよう 反す/反する"},
+        {"信", 'Z',
+         "信ずる 信じ 信じ 信じ 信じ/信ぜ 信じられ/信ぜられ 信じさせ 信じられ 信じれ/信ずれ 信じよう "
+         "信ず/信ずる"},
+        // 叶える is another verb.
+        {"叶", 'W', "叶う 叶い 叶っ 叶わ 叶わ 叶われ 叶わせ - 叶え 叶おう 叶う"},
+        {"進", 'M', "進む 進み 進ん 進ま 進ま 進まれ 進ませ - 進め 進もう 進む (だ)"},
+        {"?", '?', "- - - - - - - - - - -"},
+    };
+    for (const auto &[stem, type, want] : verbs) {
+        expect(std::string("conjugate ") + type, forms(stem, type), want);
+    }
+    for (const char type : aster::kVerbTypes) {
+        expect(std::string("conjugate-known ") + type,
+               aster::verbEnding(type, VerbForm::Base) ? "y" : "n", "y");
+    }
+}
+
+// Verbs in the form that is there, said in other words.
+void rephraseVerbTests() {
+    const std::map<std::string, std::vector<std::string>> words = {
+        {"考える", {"思う 1w", "考慮する 1S", "見る 11"}},
+        {"考え", {"意見", "案"}},
+        {"使う", {"用いる w1", "使用する wS"}},
+        {"読む", {"目を通す ms", "学ぶ mb"}},
+        {"飛ぶ", {"舞う bw", "泳ぐ bg"}},
+        {"行く", {"向かう qw", "赴く qk"}},
+        {"行う", {"実施する wS", "やる wr"}},
+        {"検討する", {"考える S1", "吟味する SS", "練る Sr"}},
+        {"検討", {"考慮", "吟味"}},
+        {"買う", {"購入する wS", "求める w1"}},
+        {"言う", {"おっしゃる wl", "述べる w1", "話す ws"}},
+        {"ある", {"存在する rS", "いる r1", "御座る rl"}},
+        {"いる", {"ある 1r"}},
+        {"到達する", {"届く SK", "着く Sk", "達する Sd"}},
+        {"叶う", {"実現する WS"}},
+        {"生む", {"産む mm"}},
+        {"生まれる", {"誕生する 1S"}},
+        {"愛する", {"好む am", "慕う aw"}},
+        {"応じる", {"応ずる 1Z", "答える 11"}},
+        {"改める", {"変える 11", "直す 1s"}},
+        {"改めて", {"新たに", "また"}},
+        {"よく", {"十分に"}},
+        {"いたる", {"着く rk"}},
+        {"いたって", {"とても"}},
+        {"見る", {"眺める 11", "目にする 1S"}},
+        {"見直し", {"再検討", "再考"}},
+        {"好く", {"愛する ka"}},
+        {"好き", {"好み"}},
+        {"好きな", {"お気に入りな"}},
+        {"引越する", {"移る Sr"}},
+        {"引越し", {"転居"}},
+        {"よむ", {"読書する -S"}},
+        {"なる", {"変わる rr"}},
+        {"立てる", {"打ち立てる 11"}},
+        {"わかる", {"理解する rS"}},
+        {"理解する", {"わかる Sr"}},
+        {"掛け合う", {"交渉する wS"}},
+        {"求める", {"欲する 1d"}},
+    };
+    auto said = [&](const std::string &text, const std::string &after) {
+        std::string out;
+        for (const auto &found : aster::rephrase(aster::toU32(text), aster::toU32(after),
+                                                 [&](const std::string &word) {
+                                                     return FakeHost::synonymsIn(words, word);
+                                                 })) {
+            out += (out.empty() ? "" : " ") + found.text;
+        }
+        return out;
+    };
+    const std::vector<std::tuple<const char *, const char *, const char *>> cases = {
+        // With all that goes with it, with some, and with none of it.
+        {"考えた", "。", "思った 考慮した 見た"},
+        {"考え", "た。", "思っ 考慮し 見"},
+        {"考えていました", "。", "思っていました 考慮していました 見ていました"},
+        {"考えて", "いました。", "思って 考慮して 見て"},
+        {"考えたので", "", "思ったので 考慮したので 見たので"},
+        {"考えて下さい", "", "思って下さい 考慮して下さい 見て下さい"},
+        {"考えちゃった", "", "思っちゃった 考慮しちゃった 見ちゃった"},
+        {"考えとく", "", "思っとく 考慮しとく 見とく"},
+        // Every form.
+        {"考えます", "", "思います 考慮します 見ます"},
+        {"考えたい", "", "思いたい 考慮したい 見たい"},
+        {"考えながら", "", "思いながら 考慮しながら 見ながら"},
+        {"考え直す", "", "思い直す 考慮し直す 見直す"},
+        {"考えやすい", "", "思いやすい 考慮しやすい 見やすい"},
+        {"考えない", "", "思わない 考慮しない 見ない"},
+        {"考えずに", "", "思わずに 考慮せずに 見ずに"},
+        {"考えぬまま", "", "思わぬまま 考慮せぬまま 見ぬまま"},
+        {"考えられた", "", "思われた 考慮された 見られた"},
+        {"考えられない", "", "思えない 考慮できない 見られない"},
+        {"考えさせられた", "", "思わせられた 考慮させられた 見させられた"},
+        {"考えさせる", "", "思わせる 考慮させる 見させる"},
+        {"考えれば", "", "思えば 考慮すれば 見れば"},
+        {"考えよう", "", "思おう 考慮しよう 見よう"},
+        {"考えるべき", "", "思うべき 考慮すべき 見るべき"},
+        {"使って", "", "用いて 使用して"},
+        {"使われて", "", "用いられて 使用されて"},
+        {"使えない", "", "用いられない 使用できない"},
+        {"使えば", "", "用いれば 使用すれば"},
+        {"使おうと", "する", "用いようと 使用しようと"},
+        {"使わ", "ない", "用い 使用し"},
+        {"検討した", "", "考えた 吟味した 練った"},
+        {"検討したほうが", "いい", "考えたほうが 吟味したほうが 練ったほうが"},
+        {"検討できる", "", "考えられる 吟味できる 練れる"},
+        {"検討出来る", "", "考えられる 吟味できる 練れる"},
+        {"検討すべき", "", "考えるべき 吟味すべき 練るべき"},
+        {"検討するべき", "", "考えるべき 吟味すべき 練るべき"},
+        {"検討せず", "", "考えず 吟味せず 練らず"},
+        // Of what is not selected nothing changes.
+        {"検討し", "た", "考え 吟味し 練っ"},
+        {"検討", "した", "吟味"},
+        {"読んだ", "", "目を通した 学んだ"},
+        {"読ん", "だ", "学ん"},
+        {"飛んで", "いく", "舞って 泳いで"},
+        // Two verbs that are written so.
+        {"行った", "", "向かった 実施した 赴いた やった"},
+        {"行かない", "", "向かわない 赴かない"},
+        {"行わない", "", "実施しない やらない"},
+        // As other verbs are not: いらっしゃいます, 有さない, 応ぜず.
+        {"言います", "", "おっしゃいます 述べます 話します"},
+        {"言いたい", "", "おっしゃりたい 述べたい 話したい"},
+        {"言われた", "", "述べられた 話された"},
+        {"愛さない", "", "好まない 慕わない"},
+        {"愛しない", "", "好まない 慕わない"},
+        {"応じず", "", "答えず"}, // (応じず itself)
+        {"応じた", "", "答えた"},
+        // 届けない, 着けない: only what is said.
+        {"到達した", "", "届いた 着いた 達した"},
+        {"到達できない", "", "着けない"},
+        {"叶った", "", "実現した"},
+        {"叶えた", "", ""},
+        {"掛け合わせた", "", ""},
+        {"あった", "", "存在した いた"},
+        {"あります", "", "存在します います 御座います"},
+        {"あって", "", "存在して いて"},
+        {"あり", "、", "存在し"},
+        {"いた", "", "あった"},
+        {"いない", "", ""},
+        {"いている", "", ""},
+        {"理解できない", "", ""},
+        {"わからない", "", "理解しない"},
+        // The longest verb, and one of its own.
+        {"生まれた", "", "誕生した"},
+        {"生んだ", "", "産んだ"},
+        // Before a comma it may be a noun, too, and then only that.
+        {"考え", "、", "思い 考慮し 見 意見 案"},
+        {"考え", "が", "意見 案"},
+        {"考え", "に行く", "思い 考慮し 見 意見 案"},
+        {"検討し", "、", "考え 吟味し 練り"},
+        {"検討し", "決める", "考え 吟味し 練り"},
+        {"使わせ", "、", "用いさせ 使用させ"},
+        {"使われ", "、", "用いられ 使用され"},
+        {"使え", "、", ""},
+        // (考え and よう, みたい of a noun)
+        {"考えよう", "がない", ""},
+        {"考えたそうだ", "", ""},
+        {"使ったそうだ", "", "用いたそうだ 使用したそうだ"},
+        // Words of their own.
+        {"改めて", "考える", "新たに また 変えて 直して"},
+        {"改めた", "", "変えた 直した"},
+        {"いたって", "元気", "とても"},
+        {"見直し", "が要る", "再検討 再考"},
+        {"見直した", "", "眺め直した 目にし直した"},
+        {"好き", "、", "好み 愛し"},
+        {"好いた", "", "愛した"},
+        {"引越し", "。", "転居 移り"},
+        {"立て続けに", "", ""},
+        {"なるほど", "、", ""},
+        {"なるべく", "早く", ""},
+        {"なる", "ほど", "変わる"},
+        // In kana it may be another verb: only as it is in a dictionary.
+        {"よむ", "", "読書する"},
+        {"よんだ", "", ""},
+        // No verb: other words behind it.
+        {"考えたつ", "", ""},
+        {"使い道", "", ""},
+        {"買いた", "たく", ""},
+        {"求め", "", ""},
+        {"求めた", "", "欲した"},
+    };
+    for (const auto &[text, after, want] : cases) {
+        expect("rephrase-form " + std::string(text) + "|" + after, said(text, after), want);
+    }
 }
 
 // Having a language model on this computer write a text in another way: what is
@@ -13529,7 +13824,9 @@ int main() {
     sentencePhraseTests();
     restyleTests();
     userSpaceTests();
+    conjugationTests();
     rephraseTests();
+    rephraseVerbTests();
     proofreadTests();
     assistantTests();
     assistTests();

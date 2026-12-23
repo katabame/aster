@@ -1129,10 +1129,10 @@ FcitxHost::lookupTranslations(const std::string &word) {
     return found;
 }
 
-std::vector<std::string> FcitxHost::lookupSynonyms(const std::string &word) {
-    std::vector<std::string> found;
+std::vector<Synonym> FcitxHost::lookupSynonyms(const std::string &word) {
+    std::vector<Synonym> found;
     for (auto &entry : engine_->synonyms().lookup(word, 20)) {
-        found.push_back(std::move(entry.word));
+        found.push_back({std::move(entry.word), std::move(entry.extra)});
     }
     return found;
 }

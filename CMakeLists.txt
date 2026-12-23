@@ -120,6 +120,7 @@ add_library(aster-input STATIC
   src/kanalayout.cpp
   src/kana.cpp
   src/composer.cpp
+  src/conjugation.cpp
   src/history.cpp
   src/session.cpp
   src/aftercommit.cpp

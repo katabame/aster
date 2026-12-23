@@ -408,7 +408,7 @@ public:
     lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
-    std::vector<std::string> lookupSynonyms(const std::string &word) override;
+    std::vector<Synonym> lookupSynonyms(const std::string &word) override;
     std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;

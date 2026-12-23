@@ -249,7 +249,7 @@ public:
     }
     // What else can be said for a Japanese word, the closest first
     // (synonyms.tsv).
-    virtual std::vector<std::string> lookupSynonyms(const std::string & /*word*/) { return {}; }
+    virtual std::vector<Synonym> lookupSynonyms(const std::string & /*word*/) { return {}; }
     // The local time.
     virtual std::tm now() { return localTime(); }
     // The meaning of a word in Japanese, in one line (empty: unknown).

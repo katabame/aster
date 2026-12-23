@@ -18,15 +18,23 @@ struct Rephrasing {
     bool operator==(const Rephrasing &) const = default;
 };
 
-// What can be said for each word, the closest first (data/synonyms.tsv: verbs
-// and adjectives as in a dictionary, and those of nouns with する and な as
-// words of their own).
-using SynonymsOf = std::function<std::vector<std::string>(const std::string &word)>;
+// A word that can be said for another (data/synonyms.tsv).
+struct Synonym {
+    std::string word;
+    // Of a verb for a verb, how the one it stands for and it are conjugated:
+    // kVerbTypes, or "-" if only its dictionary form is known.
+    std::string verbs;
+};
 
-// What may be said for `text`, a word or one with a particle or the like behind
-// it (重要なのは), which stays. `after` is what follows it: 重要 is another
-// kind of word before な than before が. Verbs are only found as in a
-// dictionary (使う), those with する and adjectives in every form.
+// What can be said for each word, the closest first: verbs and adjectives as in
+// a dictionary, and those of nouns with する and な as words of their own.
+using SynonymsOf = std::function<std::vector<Synonym>(const std::string &word)>;
+
+// What may be said for `text`, a word or one with what goes with it behind (重要
+// なのは, 考えている), which stays. `after` is what follows it: 重要 is another kind
+// of word before な than before が, and 考え before た than before を. Verbs and
+// adjectives are found, and said, in the form they are in. Those of both verbs
+// are there if the text may be either (行った: 行く, 行う).
 std::vector<Rephrasing> rephrase(std::u32string_view text, std::u32string_view after,
                                  const SynonymsOf &synonyms);
 
