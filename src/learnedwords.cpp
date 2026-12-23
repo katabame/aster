@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <span>
 #include <utility>
 
 namespace aster {
@@ -21,10 +22,14 @@ constexpr int kCommonCost = 7000;        // at most, for a word that is in use
 
 // Allowances (see LearnedWords::Word), measured with aster-cli --eval --learn
 // and sentences with names: a word of the latest choices is likely what this
-// text is about, too, and a name is hardly ever meant to be another one.
-constexpr size_t kRecent = 200; // choices
+// text is about, too, and a name is hardly ever meant to be another one. How
+// other words were written long ago says little, but a name stays the same.
+constexpr size_t kRecent = 200, kOlder = 2000; // choices
 constexpr float kRecentWord = 2.0f, kOlderWord = 1.0f;
 constexpr float kName = 7.0f, kNameLikeWord = 5.0f; // (志道, as 指導)
+// A single kanji is one of many ways to write something short (競, 系 and 渓 for
+// けい): it says little about other texts, unless it was chosen lately.
+bool isOneOfMany(std::u32string_view word) { return word.size() == 1; }
 constexpr size_t kMaxSingle = 3; // variants with one word
 
 bool isHiragana(char32_t c) { return c >= U'ぁ' && c <= U'ゖ'; }
@@ -97,7 +102,10 @@ std::optional<LearnedWords::Word> LearnedWords::wordIn(const Choice &choice,
             }
         }
         if (known) {
-            Word found{kana, word, !name ? kRecentWord : common ? kNameLikeWord : kName};
+            Word found{kana, word,
+                       !name || (common && isOneOfMany(word)) ? kRecentWord
+                       : common                               ? kNameLikeWord
+                                                              : kName};
             if (!endsWithTitle(word)) {
                 return found;
             }
@@ -112,70 +120,186 @@ std::optional<LearnedWords::Word> LearnedWords::wordIn(const Choice &choice,
             if (!readings || !readings->explains(word, kana, data.dictionary)) {
                 break;
             }
-            return Word{kana, word, !common ? kName : names ? kNameLikeWord : kRecentWord};
+            return Word{kana, word,
+                        !common                      ? kName
+                        : names && !isOneOfMany(word) ? kNameLikeWord
+                                                      : kRecentWord};
         }
     }
     return titled;
 }
 
 void LearnedWords::clear() {
-    words_.clear();
+    chosen_.reset();
+    recent_.clear();
+    older_.clear();
+    oldest_.clear();
     longest_ = 0;
     taken_.clear();
 }
 
-void LearnedWords::assign(const std::vector<Choice> &chosen, const SegmentData &data,
-                          const KanjiReadings *readings) {
-    auto before = std::exchange(taken_, {});
-    words_.clear();
-    longest_ = 0;
-    if (!data.dictionary || !data.connection || !data.connection->loaded()) {
+size_t LearnedWords::size() const {
+    size_t size = recent_.size();
+    for (const auto &[reading, words] : older_) {
+        size += recent_.count(reading) == 0;
+    }
+    for (const auto &[reading, words] : oldest_) {
+        size += recent_.count(reading) == 0 && older_.count(reading) == 0;
+    }
+    return size;
+}
+
+void LearnedWords::change(Counts &counts, const Choice &choice, bool added) {
+    auto word = wordIn(choice, data_, readings_);
+    if (!word) {
         return;
     }
-    auto add = [this](const Word &word, bool recent) {
-        const auto [at, added] = words_.emplace(word.reading, Learned{word, recent, false});
-        Learned &learned = at->second;
-        if (added) {
-            longest_ = std::max(longest_, word.reading.size());
-            if (!recent && word.allowance == kRecentWord) {
-                learned.word.allowance = kOlderWord;
-            }
-        } else if (learned.word.text != word.text && learned.recent == recent) {
-            learned.several = true;
+    if (word->allowance == kRecentWord) {
+        if (&counts == &oldest_ || isOneOfMany(word->text)) {
+            return;
         }
+        word->allowance = kOlderWord;
+    }
+    const auto at = counts.try_emplace(word->reading).first;
+    auto &words = at->second;
+    auto known = std::find_if(words.begin(), words.end(), [&](const Counted &counted) {
+        return counted.word.text == word->text;
+    });
+    if (added) {
+        longest_ = std::max(longest_, word->reading.size());
+        if (known == words.end()) {
+            known = words.insert(words.end(), {std::move(*word), 0});
+        }
+        ++known->choices;
+    } else if (known != words.end() && --known->choices == 0) {
+        words.erase(known);
+    }
+    if (words.empty()) {
+        counts.erase(at);
+    }
+}
+
+void LearnedWords::change(Counts &counts, std::span<const Choice> before,
+                          std::span<const Choice> now) {
+    // One is chosen at a time, or a few: those that are the same follow after
+    // a few that are not.
+    constexpr size_t kAhead = 32;
+    std::vector<const Choice *> gone, come;
+    size_t i = 0, k = 0;
+    while (i < before.size() && k < now.size()) {
+        size_t ahead = 0, more = 0; // that went, and that came
+        for (; ahead <= kAhead; ++ahead) {
+            if (k + ahead < now.size() && before[i] == now[k + ahead]) {
+                more = std::exchange(ahead, 0);
+                break;
+            }
+            if (i + ahead < before.size() && before[i + ahead] == now[k]) {
+                break;
+            }
+        }
+        if (ahead > kAhead) {
+            break;
+        }
+        for (; ahead > 0; --ahead) {
+            gone.push_back(&before[i++]);
+        }
+        for (; more > 0; --more) {
+            come.push_back(&now[k++]);
+        }
+        ++i;
+        ++k;
+    }
+    if (k < now.size() && i < before.size()) {
+        counts.clear(); // too much changed
+        gone.clear();
+        come.clear();
+        k = 0;
+    } else {
+        for (; i < before.size(); ++i) {
+            gone.push_back(&before[i]);
+        }
+    }
+    for (; k < now.size(); ++k) {
+        come.push_back(&now[k]);
+    }
+    for (const Choice *choice : gone) {
+        change(counts, *choice, false);
+    }
+    for (const Choice *choice : come) {
+        change(counts, *choice, true);
+    }
+}
+
+void LearnedWords::assign(std::shared_ptr<const Choices> chosen, const SegmentData &data,
+                          const KanjiReadings *readings) {
+    if (!chosen || !data.dictionary || !data.connection || !data.connection->loaded()) {
+        clear();
+        return;
+    }
+    if (data != data_ || readings != readings_) {
+        clear();
+        data_ = data;
+        readings_ = readings;
+    }
+    auto from = [](const Choices *all, size_t begin, size_t end) {
+        const size_t size = all ? all->size() : 0;
+        begin = std::min(begin, size);
+        return size == 0 ? std::span<const Choice>()
+                         : std::span(*all).subspan(begin, std::min(end, size) - begin);
     };
-    for (size_t i = 0; i < chosen.size(); ++i) {
-        const Choice &choice = chosen[i];
+    const auto before = std::exchange(chosen_, std::move(chosen));
+    change(older_, from(before.get(), kRecent, kOlder), from(chosen_.get(), kRecent, kOlder));
+    change(oldest_, from(before.get(), kOlder, before ? before->size() : 0),
+           from(chosen_.get(), kOlder, chosen_->size()));
+
+    auto known = std::exchange(taken_, {});
+    recent_.clear();
+    auto add = [this](const Word &word) {
+        const auto [at, added] = recent_.emplace(word.reading, Recent{word, false});
+        longest_ = std::max(longest_, word.reading.size());
+        at->second.several |= !added && at->second.word.text != word.text;
+    };
+    for (const Choice &choice : from(chosen_.get(), 0, kRecent)) {
         std::string key = choice.reading + '\t' + choice.text;
-        const auto known = before.find(key);
-        Taken taken =
-            known != before.end() ? std::move(known->second) : Taken{wordIn(choice, data, readings), {}};
-        const bool recent = i < kRecent;
-        if (recent && !taken.word && !taken.parts) {
-            taken.parts.emplace();
-            for (const auto &part : findSegments(toU32(choice.text), toU32(choice.reading), data)) {
-                if (auto word = wordIn({toU8(part.reading), toU8(part.text)}, data, readings)) {
-                    taken.parts->push_back(std::move(*word));
+        if (taken_.count(key) > 0) {
+            continue;
+        }
+        Taken taken;
+        if (const auto at = known.find(key); at != known.end()) {
+            taken = std::move(at->second);
+        } else {
+            taken.word = wordIn(choice, data, readings);
+            if (!taken.word) {
+                for (const auto &part :
+                     findSegments(toU32(choice.text), toU32(choice.reading), data)) {
+                    if (auto word = wordIn({toU8(part.reading), toU8(part.text)}, data, readings)) {
+                        taken.parts.push_back(std::move(*word));
+                    }
                 }
             }
         }
         if (taken.word) {
-            add(*taken.word, recent);
-        } else if (recent) {
-            for (const auto &word : *taken.parts) {
-                add(word, recent);
-            }
+            add(*taken.word);
+        }
+        for (const auto &word : taken.parts) {
+            add(word);
         }
         taken_.emplace(std::move(key), std::move(taken));
     }
 }
 
 const LearnedWords::Word *LearnedWords::find(std::u32string_view reading) const {
-    const auto at = words_.find(std::u32string(reading));
+    const std::u32string key(reading);
+    const Word *word = nullptr;
+    if (const auto recent = recent_.find(key); recent != recent_.end()) {
+        word = recent->second.several ? nullptr : &recent->second.word;
+    } else if (const auto older = older_.find(key); older != older_.end()) {
+        word = older->second.size() > 1 ? nullptr : &older->second.front().word;
+    } else if (const auto oldest = oldest_.find(key); oldest != oldest_.end()) {
+        word = oldest->second.size() > 1 ? nullptr : &oldest->second.front().word;
+    }
     // (To write a word in kana is a matter of the sentence, too: すでに, 既に.)
-    return at == words_.end() || at->second.several || at->second.word.text == reading
-               ? nullptr
-               : &at->second.word;
+    return word && word->text != reading ? word : nullptr;
 }
 
 std::vector<LearnedWords::Variant> LearnedWords::variantsOf(std::u32string_view text,

@@ -47,6 +47,7 @@
 #include "zenz.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -6262,6 +6263,191 @@ static void segmentTests() {
     }
 }
 
+// What is kept when there is too much, and the file it is in.
+static void longHistoryTests() {
+    namespace fs = std::filesystem;
+    using aster::UserHistory;
+    constexpr int64_t kDay = 24 * 60 * 60;
+    {
+        // Of what was chosen long ago, a sentence goes before a name, and that
+        // before what was chosen again and again; the latest 1000 all stay.
+        std::vector<UserHistory::Entry> entries;
+        const int64_t now = 1000 * kDay;
+        for (int i = 0; i < 1000; ++i) {
+            entries.push_back({"よみがながとてもながいぶんしょう" + std::to_string(i), "文" + std::to_string(i),
+                               now - i, 1, {}});
+        }
+        entries.push_back({"いちどだけえらんだぶんしょう", "一度だけ選んだ文章", now - 100 * kDay, 1, {}});
+        entries.push_back({"さいとう", "齋藤", now - 300 * kDay, 1, {}});
+        entries.push_back({"しどう", "志道", now - 500 * kDay, 2, {}});
+        entries.push_back({"むかし", "昔", 0, 1, {}}); // (before 0.12.0)
+        std::string told;
+        for (size_t capacity = 1004; capacity >= 1000; --capacity) {
+            UserHistory history(capacity);
+            history.assign(entries);
+            told += std::to_string(history.size()) + ":";
+            for (const char *reading : {"いちどだけえらんだぶんしょう", "さいとう", "しどう", "むかし"}) {
+                for (const auto &text : history.lookup(reading)) told += text.substr(0, 3);
+            }
+            told += " ";
+        }
+        expect("history-what-stays", told, "1004:一齋志昔 1003:一齋志 1002:齋志 1001:志 1000: ");
+        // One at a time it is the same.
+        UserHistory history(1002);
+        for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+            for (int i = 0; i < it->count; ++i) history.record(it->reading, it->text, "", it->time);
+        }
+        expect("history-what-stays-one-by-one",
+               std::to_string(history.size()) + (history.lookup("さいとう").empty() ? "" : "齋") +
+                   (history.lookup("しどう").empty() ? "" : "志") +
+                   (history.lookup("いちどだけえらんだぶんしょう").empty() ? "" : "一"),
+               "1002齋志");
+        // After a long break: the latest 1000 stay, however long ago they were
+        // chosen, and of those without a time the ones that were chosen first go.
+        entries.clear();
+        entries.push_back({"きょう", "今日", now, 1, {}});
+        for (int i = 1; i < 1000; ++i) {
+            entries.push_back({"よみがながとてもながいぶんしょう" + std::to_string(i), "文" + std::to_string(i),
+                               now - 700 * kDay, 1, {}});
+        }
+        entries.push_back({"さいとう", "齋藤", now - 701 * kDay, 1, {}});
+        for (const char *text : {"甲", "乙", "丙"}) entries.push_back({"おなじ", text, 0, 1, {}});
+        told.clear();
+        for (size_t capacity : {1003, 1001, 1000}) {
+            UserHistory after(capacity);
+            after.assign(entries);
+            for (const char *reading : {"さいとう", "おなじ"}) {
+                for (const auto &text : after.lookup(reading)) told += text.substr(0, 3);
+            }
+            told += after.lookup("よみがながとてもながいぶんしょう999").empty() ? "- " : "文 ";
+        }
+        expect("history-after-a-break", told, "齋甲乙文 齋文 文 ");
+    }
+    const fs::path dir = fs::temp_directory_path() / "aster-test-long-history";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string path = aster::toU8Path(dir / "history.tsv");
+    auto contents = [&] { return aster::fileContents(dir / "history.tsv").value_or("none"); };
+    auto same = [&](const UserHistory &history) {
+        UserHistory loaded;
+        return loaded.load(path) && loaded.entries() == history.entries();
+    };
+    {
+        // Only what was chosen is added to the file.
+        UserHistory history;
+        history.record("はし", "橋", "川の", 100);
+        history.saveLatest(path);
+        const std::string first = contents();
+        history.record("いぬ", "犬", "", 101);
+        history.saveLatest(path);
+        history.record("はし", "橋", "長い", 102);
+        history.saveLatest(path);
+        expect("history-added", contents(),
+               first + "# later\nいぬ\t犬\t101\t1\nはし\t橋\t102\t2\t長い\t川の\n");
+        expect("history-added-loaded", same(history) ? "y" : "n", "y");
+        // A line that was cut off (the power failed) is not there at all, and
+        // nothing is written behind it.
+        std::ofstream(dir / "history.tsv", std::ios::app | std::ios::binary) << "ねこ\t猫";
+        UserHistory after;
+        after.load(path);
+        expect("history-cut-off", std::to_string(after.size()) + after.entries().front().text, "2橋");
+        after.record("うし", "牛", "", 103);
+        after.saveLatest(path);
+        expect("history-cut-off-written", contents(),
+               "うし\t牛\t103\t1\nはし\t橋\t102\t2\t長い\t川の\nいぬ\t犬\t101\t1\n");
+        // Emptied by hand while it runs: as if nothing had happened.
+        std::ofstream(dir / "history.tsv", std::ios::trunc).close();
+        after.record("うま", "馬", "", 104);
+        after.saveLatest(path);
+        expect("history-emptied", (same(after) ? "y" : "n") + std::to_string(after.size()), "y4");
+        // The same before anything was written or read here.
+        std::ofstream(dir / "history.tsv", std::ios::trunc).close();
+        UserHistory unsaved;
+        unsaved.record("うま", "馬", "", 104);
+        unsaved.record("とり", "鳥", "", 105);
+        unsaved.saveLatest(path);
+        expect("history-emptied-before", same(unsaved) ? "y" : "n", "y");
+        after.save(path);
+        // After 500 of them, everything is written anew.
+        std::string sizes;
+        uintmax_t last = 0;
+        for (int i = 0; i < 1200; ++i) {
+            after.record("うま", "馬", "", 104);
+            after.saveLatest(path);
+            const auto size = fs::file_size(dir / "history.tsv");
+            if (size < last) sizes += std::to_string(i) + " ";
+            last = size;
+        }
+        expect("history-all-anew", sizes + (same(after) ? "y" : "n"), "500 1001 y");
+    }
+    {
+        // Two input methods with one file: neither loses what it learned.
+        UserHistory one, other;
+        one.load(path);
+        other.load(path);
+        one.record("とり", "鳥", "", 105);
+        one.saveLatest(path);
+        other.record("さる", "猿", "", 106);
+        other.saveLatest(path);
+        one.record("しか", "鹿", "", 107);
+        one.saveLatest(path);
+        UserHistory loaded;
+        loaded.load(path);
+        std::string told;
+        for (const auto &entry : loaded.entries()) told += entry.text;
+        expect("history-two-programs", told, "鹿猿鳥馬牛橋犬");
+    }
+    {
+        // As an older version writes a file it does not know the last part of.
+        std::ofstream(dir / "history.tsv", std::ios::trunc | std::ios::binary)
+            << "はし\t橋\t100\t1\nいぬ\t犬\t90\t1\nはし\t箸\t110\t1\nはし\t橋\t120\t2\n";
+        UserHistory loaded;
+        loaded.load(path);
+        std::string told;
+        for (const auto &e : loaded.entries()) told += e.text + std::to_string(e.count);
+        expect("history-older-version", told, "橋2箸1犬1");
+    }
+    {
+        // Whatever is done, the file says the same as what is in memory.
+        std::mt19937 random(11);
+        UserHistory history(1100);
+        history.save(path);
+        std::string wrong;
+        size_t whole = 0, last = 0;
+        for (int i = 0; i < 2600 && wrong.empty(); ++i) {
+            const std::string reading = "よみ" + std::to_string(random() % 1500);
+            if (random() % 40 == 0) {
+                history.forget(reading, "語");
+                history.save(path);
+            } else {
+                history.record(reading, "語", random() % 2 ? "前の文" + std::to_string(random() % 9) : "",
+                               1000 + i);
+                history.saveLatest(path);
+            }
+            const size_t size = fs::file_size(dir / "history.tsv");
+            whole += size < last;
+            last = size;
+            if (i % 50 == 0 || i > 2550) {
+                // (What was dropped is still in the file until all is written.)
+                UserHistory loaded(1100);
+                loaded.load(path);
+                if (history.size() < 1100 && !(loaded.entries() == history.entries())) {
+                    wrong = std::to_string(i);
+                }
+                if (loaded.size() != history.size() ||
+                    !std::equal(loaded.entries().begin(), std::next(loaded.entries().begin(), 1000 < loaded.size() ? 1000 : 0),
+                                history.entries().begin())) {
+                    wrong = std::to_string(i) + " latest";
+                }
+            }
+        }
+        expect("history-file", wrong, "");
+        expect("history-file-whole", whole > 3 && whole < 120 ? "now and then" : std::to_string(whole),
+               "now and then");
+    }
+    fs::remove_all(dir);
+}
+
 static void historyChangesTests() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "aster-test-changes";
@@ -6301,7 +6487,8 @@ static void historyChangesTests() {
         out << "きょう\t今日\t100\t3\nきょ\t今日\t90\t1\nはし\t橋\t80\t2\t川の\n";
     }
     aster::HistoryChanges changes;
-    changes.forgotten = {{"きょ", "今日", 200}, {"はし", "橋", 70}}; // (learned again after that)
+    changes.forgotten = {{"きょ", "今日", 200}, {"きょ", "今日", 10}, // (twice: the later one counts)
+                         {"はし", "橋", 70}};                         // (learned again after that)
     changes.learned = {{"はし", "橋", 300, 1, {"長い"}}, {"ねこ", "猫", 50, 4, {}}};
     expect("changes-leave", changes.leave(path) ? "y" : "n", "y");
     {
@@ -6370,6 +6557,29 @@ static void historyChangesTests() {
         back.leave(path);
         backend.preload();
         expect("changes-sync-back", wait("10"), "10");
+    }
+    {
+        // What was chosen just before the program ends is shared, too, without
+        // waiting for more.
+        const auto shared = [&] {
+            const auto all = aster::SyncFolder().read(dir / "last");
+            return all ? std::to_string(all->learned.size()) : std::string();
+        };
+        fs::create_directories(dir / "last");
+        const auto begin = std::chrono::steady_clock::now();
+        {
+            aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+            backend.setHistoryPath(aster::toU8Path(dir / "last.tsv"));
+            backend.record("うし", "牛");
+            backend.setSyncFolder(aster::toU8Path(dir / "last"), std::chrono::seconds(60));
+            for (int i = 0; i < 200 && shared() != "1"; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            backend.record("うま", "馬");
+        }
+        const auto took = std::chrono::steady_clock::now() - begin;
+        expect("sync-at-the-end", shared() + (took < std::chrono::seconds(2) ? " at once" : " late"),
+               "2 at once");
     }
     fs::remove_all(dir);
 }
@@ -6755,7 +6965,7 @@ static void syncTests() {
         }
         bool run(int64_t now) {
             const bool changed = sync.update(history, words(), *folder.read(shared), now);
-            return sync.save() && aster::SyncFolder::write(shared / sync.fileName(), sync.contents()) &&
+            return sync.save() && aster::SyncFolder::write(shared / sync.fileName(), sync.contents(history)) &&
                    changed;
         }
         std::string learned() const {
@@ -6780,7 +6990,7 @@ static void syncTests() {
         a.learn("はし", "橋", 100, "川の");
         a.learn("はし", "橋", 101, "長い");
         b.learn("はし", "箸", 200);
-        b.learn("はし", "橋", 90, "石の");
+        for (const int64_t time : {80, 85, 90}) b.learn("はし", "橋", time, "石の");
         aster::addUserWords(a.words(), word("あすた", "Aster", "ime"));
         aster::addUserWords(b.words(), word("べえ", "B"));
         a.run(300);
@@ -6789,10 +6999,53 @@ static void syncTests() {
         expect("sync-learned", a.learned() + " " + b.learned(), "箸;橋; 箸;橋;");
         expect("sync-merged", std::to_string(a.history.entries().back().count) + "," +
                                   std::to_string(a.history.entries().back().contexts.size()),
-               "2,3");
+               "3,3");
         expect("sync-words", a.dictionary() + " " + b.dictionary(), "Aster/ime;B/; Aster/ime;B/;");
         expect("sync-settled", a.run(303) || b.run(304) || a.run(305) ? "changed" : "same", "same");
-        expect("sync-same-file", a.sync.contents() == b.sync.contents() ? "y" : "n", "y");
+        expect("sync-same-file", a.sync.contents(a.history) == b.sync.contents(b.history) ? "y" : "n", "y");
+        {
+            // Deleted and chosen again here, and there later still: what is
+            // known of the deletion goes. (Texts too long for a string to keep
+            // in itself.)
+            fs::create_directories(dir / "long" / "shared");
+            Device c(dir / "long", "c"), d(dir / "long", "d");
+            const std::string reading = "しんぶんきしゃのさいとうさん", text = "新聞記者の齋藤さん";
+            c.learn(reading, text, 100);
+            c.run(100);
+            d.run(101);
+            d.learn(reading, text, 200);
+            d.run(200);
+            c.forget(reading, text, 150);
+            c.learn(reading, text, 160);
+            c.run(210);
+            d.run(211);
+            const std::string file = c.sync.contents(c.history);
+            expect("sync-long-learned-again",
+                   std::to_string(c.history.entries().front().time) +
+                       (file.find(reading) == file.rfind(reading) ? " once" : " twice") +
+                       (file == d.sync.contents(d.history) ? " same" : " other"),
+                   "200 once same");
+            // A device that joins adds what it has, though it was deleted on
+            // the others.
+            c.forget(reading, text, 300);
+            c.run(300);
+            d.run(301);
+            Device e(dir / "long", "e");
+            e.learn(reading, text, 100);
+            expect("sync-joined-before", c.learned() + d.learned(), "");
+            e.run(302);
+            c.run(303);
+            expect("sync-joined", c.learned() + e.learned(), text + ";" + text + ";");
+            // After more than a year nobody has to know of a deletion.
+            c.forget(reading, text, 400);
+            for (Device *device : {&c, &d, &e}) device->run(401);
+            std::string known;
+            for (const int64_t now : {int64_t{402}, int64_t{402} + 401 * 24 * 60 * 60}) {
+                c.run(now);
+                known += c.sync.contents(c.history).find(reading) != std::string::npos ? "y" : "n";
+            }
+            expect("sync-deletion-forgotten", known + e.learned(), "yn");
+        }
 
         // Deletions stay, and what is learned again comes back.
         a.forget("はし", "箸", 400);
@@ -6846,7 +7099,7 @@ static void syncTests() {
         b.run(610);
         expect("sync-after-clear", b.learned(), "位;亜;");
         expect("sync-cleared-text",
-               a.sync.contents().find("箸") == std::string::npos ? "y" : "n", "y");
+               a.sync.contents(a.history).find("箸") == std::string::npos ? "y" : "n", "y");
     }
     {
         // The state is kept; emptying the file clears, its absence does not.
@@ -6893,7 +7146,7 @@ static void syncTests() {
         aster::addUserWords(d.words(), word("い", "B"));
         expect("sync-dictionary-changed", d.sync.dictionaryChanged(d.words()) ? "y" : "n", "y");
         d.sync.update(d.history, d.words(), SyncData(), 2, false);
-        expect("sync-words-kept", d.sync.contents().find("word\tあ\tA") != std::string::npos ? "y" : "n",
+        expect("sync-words-kept", d.sync.contents(d.history).find("word\tあ\tA") != std::string::npos ? "y" : "n",
                "y");
     }
     {
@@ -6923,7 +7176,7 @@ static void syncTests() {
         a.run(102);
         expect("sync-blocked", shown(a) + " " + shown(b), "/💩;はし/🥢; /💩;はし/🥢;");
         expect("sync-blocked-settled",
-               (a.run(103), b.run(104), a.sync.contents() == b.sync.contents()) ? "y" : "n", "y");
+               (a.run(103), b.run(104), a.sync.contents(a.history) == b.sync.contents(b.history)) ? "y" : "n", "y");
         // Shown again on one, then blocked again on the other.
         list(b).remove("はし", "🥢");
         expect("sync-blocked-changed", b.sync.blockedChanged() ? "y" : "n", "y");
@@ -7630,7 +7883,8 @@ void learnedWordTests() {
         "すべて\tすべて\t3100\t1\t1", "しりょう\t資料\t3000\t1\t1", "さん\tさん\t500\t5\t5",
         "れんらく\t連絡\t3000\t4\t4", "する\tする\t500\t6\t6", "に\tに\t100\t2\t2",
         "の\tの\t100\t2\t2", "は\tは\t100\t2\t2", "きょ\t居\t6000\t1\t1",
-        "けっか\t結果\t3000\t1\t1", "ひょう\t表\t3000\t1\t1", "ひょう\t票\t3200\t1\t1"};
+        "けっか\t結果\t3000\t1\t1", "ひょう\t表\t3000\t1\t1", "ひょう\t票\t3200\t1\t1",
+        "けい\t計\t3000\t1\t1", "けい\t渓\t5000\t3\t3"};
     std::sort(rows.begin(), rows.end(), [](const std::string &a, const std::string &b) {
         const auto reading = [](const std::string &row) { return row.substr(0, row.find('\t')); };
         const auto cost = [](const std::string &row) {
@@ -7664,6 +7918,7 @@ void learnedWordTests() {
                  std::tuple("さいとうさんに", "齋藤さんに", "さいとう 齋藤 7"),
                  std::tuple("さいとう", "齋藤", "さいとう 齋藤 7"),
                  std::tuple("しどうの", "志道の", "しどう 志道 5"), // (指導 is in use, too)
+                 std::tuple("けい", "渓", "けい 渓 2"),             // (a name, but one of many)
                  std::tuple("こうえんしています", "講演しています", "こうえん 講演 2"),
                  std::tuple("すべての", "すべての", "すべて すべて 2"),
                  // Not in the dictionary, but it reads as that.
@@ -7686,10 +7941,13 @@ void learnedWordTests() {
             return word ? aster::toU8(word->text) + std::to_string(static_cast<int>(word->allowance))
                         : std::string("-");
         };
-        std::vector<LearnedWords::Choice> chosen = {
+        LearnedWords::Choices chosen = {
             {"さいとうさんに", "齋藤さんに"}, {"こうえんの", "講演の"}, {"はしを", "橋を"},
             {"はし", "箸"},                 {"すべて", "すべて"},      {"こうえん", "講演"}};
-        learned.assign(chosen, data, &readings);
+        auto assign = [&] {
+            learned.assign(std::make_shared<const LearnedWords::Choices>(chosen), data, &readings);
+        };
+        assign();
         expect("learned-find", found(U"さいとう") + found(U"こうえん") + found(U"はし") +
                                    found(U"すべて") + found(U"しりょう"),
                "齋藤7講演2---");
@@ -7699,29 +7957,107 @@ void learnedWordTests() {
         for (int i = 0; i < 200; ++i) chosen.push_back({"に", "に"});
         chosen.push_back({"こうえん", "講演"});
         chosen.push_back({"さいとう", "齋藤"});
-        chosen.push_back({"はし", "橋"});
-        learned.assign(chosen, data, &readings);
+        chosen.push_back({"はし", "橋"}); // (one of many: not if it was long ago)
+        assign();
         std::string told = found(U"こうえん") + found(U"さいとう") + found(U"はし");
         chosen.front() = {"はし", "箸"};
-        learned.assign(chosen, data, &readings);
-        told += found(U"はし");
-        expect("learned-older", told, "講演1齋藤7橋1箸2");
+        chosen[1] = {"こうえん", "公園"};
+        assign();
+        told += found(U"はし") + found(U"こうえん");
+        chosen[1] = {"に", "に"};
+        chosen.push_back({"こうえん", "公園"}); // (now it is not known which one is meant)
+        assign();
+        told += found(U"こうえん");
+        expect("learned-older", told, "講演1齋藤7-箸2公園2-");
+        // Of what was chosen very long ago only the names count, but not one of
+        // the many ways to write something as short as けい.
+        chosen.assign(2000, {"に", "に"});
+        chosen.insert(chosen.end(), {{"さいとうさんに", "齋藤さんに"}, {"こうえん", "講演"},
+                                     {"しどう", "志道"}, {"けい", "渓"}});
+        assign();
+        told = found(U"こうえん") + found(U"さいとう") + found(U"しどう") + found(U"けい");
+        // Another one since then, or both long ago.
+        chosen[1000] = {"さいとう", "斎藤"};
+        assign();
+        told += " " + found(U"さいとう") + std::to_string(learned.size());
+        chosen[1000] = {"に", "に"};
+        chosen.push_back({"さいとう", "斎藤"});
+        assign();
+        told += " " + found(U"さいとう") + " " + std::to_string(learned.size());
+        expect("learned-oldest", told, "-齋藤7志道5- 斎藤72 - 2");
         // The words of the latest sentences count, too: 公園 there is a reason
         // not to write 講演.
         chosen = {{"こうえんのしりょう", "公園の資料"}, {"さいとうにれんらくする", "齋藤に連絡する"}};
-        learned.assign(chosen, data, &readings);
+        assign();
         told = found(U"こうえん") + found(U"さいとう") + found(U"れんらく") + " ";
         chosen.push_back({"こうえん", "講演"});
-        learned.assign(chosen, data, &readings);
+        assign();
         told += found(U"こうえん") + found(U"しりょう") + " ";
         // (Older ones are not taken apart.)
         chosen.insert(chosen.begin(), 200, {"に", "に"});
-        learned.assign(chosen, data, &readings);
+        assign();
         told += found(U"こうえん") + found(U"さいとう");
         expect("learned-sentence", told, "公園2齋藤7連絡2 -資料2 講演1-");
 
+        // Only what changed is looked at: the same as looking at everything.
+        {
+            const LearnedWords::Choices words = {
+                {"こうえん", "講演"}, {"こうえん", "公園"},       {"こうえんの", "講演の"},
+                {"はし", "橋"},       {"はし", "箸"},             {"はしを", "橋を"},
+                {"しりょう", "資料"}, {"さいとうさんに", "齋藤さんに"}, {"さいとう", "斉藤"},
+                {"すべて", "すべて"}, {"れんらく", "連絡"},       {"に", "に"},
+                {"しどう", "指導"},   {"しどうの", "志道の"},     {"けい", "渓"}};
+            std::mt19937 random(7);
+            std::string wrong;
+            size_t behind = 200; // how many others are later (with nothing to learn in them)
+            chosen.clear();
+            for (int round = 0; round < 1200 && wrong.empty(); ++round) {
+                const size_t kind = random() % 10;
+                if (random() % 40 == 0) {
+                    behind = std::array{size_t{0}, size_t{200}, size_t{1980}}[random() % 3];
+                }
+                if (kind == 0) { // many at once
+                    for (size_t n = random() % 90; n > 0; --n) {
+                        chosen.insert(chosen.begin() + static_cast<std::ptrdiff_t>(
+                                                           random() % (chosen.size() + 1)),
+                                      words[random() % words.size()]);
+                    }
+                } else if (kind < 4 && !chosen.empty()) { // forgotten
+                    chosen.erase(chosen.begin() +
+                                 static_cast<std::ptrdiff_t>(random() % chosen.size()));
+                } else { // chosen, perhaps again
+                    const auto &word = words[random() % words.size()];
+                    if (const auto at = std::find(chosen.begin(), chosen.end(), word);
+                        at != chosen.end() && kind < 8) {
+                        chosen.erase(at);
+                    }
+                    chosen.insert(chosen.begin(), word);
+                }
+                if (chosen.size() > (behind > 0 ? 60 : 400)) {
+                    chosen.resize(behind > 0 ? 5 : 230);
+                }
+                LearnedWords::Choices all(behind, {"に", "に"});
+                all.insert(all.end(), chosen.begin(), chosen.end());
+                learned.assign(std::make_shared<const LearnedWords::Choices>(all), data, &readings);
+                LearnedWords fresh;
+                fresh.assign(std::make_shared<const LearnedWords::Choices>(all), data, &readings);
+                for (const auto reading :
+                     {U"こうえん", U"はし", U"しりょう", U"さいとう", U"すべて", U"れんらく", U"に",
+                      U"しどう", U"けい"}) {
+                    const auto *one = learned.find(reading), *other = fresh.find(reading);
+                    if ((one == nullptr) != (other == nullptr) || (one && !(*one == *other))) {
+                        wrong = std::to_string(round) + aster::toU8(reading);
+                    }
+                }
+                if (learned.size() != fresh.size()) {
+                    wrong += " size";
+                }
+            }
+            expect("learned-changes", wrong, "");
+        }
+
         chosen = {{"さいとうさんに", "齋藤さんに"}, {"こうえんの", "講演の"}};
-        learned.assign(chosen, data, &readings);
+        assign();
         auto variants = [&](const char *text, const char *reading, const aster::SegmentData &with) {
             std::string out;
             for (const auto &v : learned.variantsOf(aster::toU32(text), aster::toU32(reading), with)) {
@@ -11666,6 +12002,7 @@ int main() {
     notationDataTests();
     respellTests();
     segmentTests();
+    longHistoryTests();
     historyChangesTests();
     inflectionTests();
     alphaTests();

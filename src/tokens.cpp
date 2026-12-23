@@ -539,7 +539,7 @@ bool TokenFinder::endsBeforeParticle(size_t begin, size_t end) const {
             if (from + word.length > end) {
                 over = from;
             } else if (from + word.length == end && word.common && !isKana(from, end) &&
-                       word.length > (from == begin ? 2 : 3)) {
+                       word.length > (from == begin ? size_t{2} : size_t{3})) {
                 first = from;
             }
         }

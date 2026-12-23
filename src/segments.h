@@ -19,6 +19,7 @@ struct SegmentData {
     const Connection *connection = nullptr;
     const LatticeConverter *lattice = nullptr;
     const UserDictionary *user = nullptr;
+    bool operator==(const SegmentData &) const = default;
 };
 
 // A word of a conversion: text[textBegin, textEnd) is what reading[begin, end)

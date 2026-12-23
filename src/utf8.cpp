@@ -1,6 +1,8 @@
 #include "utf8.h"
 
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <thread>
 
 namespace aster {
@@ -155,6 +157,14 @@ bool incompleteTailRange(std::string_view s, char32_t *low, char32_t *high) {
     *low = lo;
     *high = hi;
     return true;
+}
+
+std::optional<std::string> fileContents(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &target) {

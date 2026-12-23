@@ -3,14 +3,17 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <map>
-#include <random>
 #include <iterator>
+#include <map>
+#include <optional>
+#include <random>
 #include <string_view>
+#include <unordered_map>
 
 namespace aster {
 
@@ -23,6 +26,84 @@ bool storable(const std::string &s) {
 constexpr size_t kContextLength = 10; // characters kept of a context
 constexpr size_t kContexts = 3;       // contexts kept of an entry
 constexpr size_t kSameContext = 2;    // characters that make two contexts alike
+
+constexpr size_t kLatest = 1000;                 // entries that are never dropped
+constexpr size_t kMostAdded = 500;               // entries behind the others in the file
+constexpr std::string_view kLater = "# later"; // before them (older versions pass over it)
+
+size_t characters(std::string_view text) {
+    return static_cast<size_t>(std::count_if(text.begin(), text.end(), [](char c) {
+        return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    }));
+}
+
+// How many times as long as a sentence chosen once an entry is kept.
+int64_t lasting(const UserHistory::Entry &entry) {
+    const size_t length = characters(entry.reading);
+    const int64_t kind = length <= 8 ? 4 : length <= 12 ? 2 : 1; // (a word, a few, a sentence)
+    return kind * std::bit_width(static_cast<unsigned>(std::max(entry.count, 1)));
+}
+
+void drop(std::list<UserHistory::Entry> &entries, const std::vector<bool> &those) {
+    auto it = entries.begin();
+    for (const bool gone : those) {
+        it = gone ? entries.erase(it) : std::next(it);
+    }
+}
+
+void drop(std::vector<UserHistory::Entry> &entries, const std::vector<bool> &those) {
+    size_t kept = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!those[i]) {
+            if (kept != i) {
+                entries[kept] = std::move(entries[i]);
+            }
+            ++kept;
+        }
+    }
+    entries.resize(kept);
+}
+
+// Drops entries (most recent first) until `capacity` are left. This depends on
+// the entries alone, so that devices that share theirs drop the same ones.
+template <typename Entries>
+void cut(Entries &entries, size_t capacity) {
+    if (entries.size() <= capacity) {
+        return;
+    }
+    struct Old {
+        int64_t age; // as if it were a sentence chosen once
+        size_t place;
+    };
+    std::vector<Old> old;
+    const int64_t newest = entries.front().time;
+    size_t place = 0;
+    for (const auto &entry : entries) {
+        if (place >= std::min(kLatest, capacity)) {
+            old.push_back({std::max<int64_t>(newest - entry.time, 0) / lasting(entry), place});
+        }
+        ++place;
+    }
+    const auto surplus = static_cast<std::ptrdiff_t>(entries.size() - capacity);
+    std::nth_element(old.begin(), old.begin() + surplus - 1, old.end(),
+                     [](const Old &a, const Old &b) {
+                         return a.age != b.age ? a.age > b.age : a.place > b.place;
+                     });
+    std::vector<bool> those(entries.size());
+    for (auto it = old.begin(); it != old.begin() + surplus; ++it) {
+        those[it->place] = true;
+    }
+    drop(entries, those);
+}
+
+std::string lineOf(const UserHistory::Entry &entry) {
+    std::string line = entry.reading + '\t' + entry.text + '\t' + std::to_string(entry.time) +
+                       '\t' + std::to_string(entry.count);
+    for (const auto &context : entry.contexts) {
+        line += '\t' + context;
+    }
+    return line + '\n';
+}
 
 // How many characters two texts have in common at their ends.
 size_t commonEnd(const std::u32string &a, const std::u32string &b) {
@@ -104,9 +185,7 @@ void UserHistory::record(const std::string &reading, const std::string &text,
         }
     }
     entries_.push_front(std::move(entry));
-    while (entries_.size() > capacity_) {
-        entries_.pop_back();
-    }
+    cut(entries_, capacity_);
     ++revision_;
 }
 
@@ -118,9 +197,7 @@ bool UserHistory::forget(const std::string &reading, const std::string &text) {
 }
 
 bool UserHistory::assign(std::vector<Entry> entries) {
-    if (entries.size() > capacity_) {
-        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(capacity_), entries.end());
-    }
+    cut(entries, capacity_);
     if (std::equal(entries.begin(), entries.end(), entries_.begin(), entries_.end())) {
         return false;
     }
@@ -135,6 +212,11 @@ bool UserHistory::erase(const std::string &reading, const std::string &text) {
     return entries_.remove_if([&](const Entry &e) {
         return e.reading == reading && e.text == text;
     }) > 0;
+}
+
+void UserHistory::erase(const std::unordered_set<const Entry *> &those) {
+    ++revision_;
+    entries_.remove_if([&](const Entry &e) { return those.count(&e) > 0; });
 }
 
 bool UserHistory::merge(const std::vector<Entry> &entries) {
@@ -293,28 +375,48 @@ void UserHistory::rerank(const std::string &reading, std::vector<std::string> &c
 }
 
 bool UserHistory::load(const std::string &path) {
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
+    fileSize_ = 0;
+    added_ = 0;
+    const auto text = fileContents(pathFromUtf8(path));
+    if (!text) {
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto entries = parse(text);
-    if (entries.size() > capacity_) {
-        entries.resize(capacity_);
-    }
+    auto entries = parse(*text);
+    cut(entries, capacity_);
     entries_.assign(std::make_move_iterator(entries.begin()), std::make_move_iterator(entries.end()));
     ++revision_;
+    if (text->ends_with('\n')) { // (else nothing can be added behind it)
+        fileSize_ = text->size();
+        const size_t later = text->find('\n' + std::string(kLater) + '\n');
+        added_ = later == std::string::npos
+                     ? 0
+                     : static_cast<size_t>(std::count(text->begin() + static_cast<std::ptrdiff_t>(
+                                                                         later + kLater.size() + 2),
+                                                      text->end(), '\n'));
+    }
     return true;
 }
 
 std::vector<UserHistory::Entry> UserHistory::parse(std::string_view text) {
-    std::vector<Entry> entries;
+    struct Line {
+        std::string_view key; // the reading and the text
+        Entry entry;
+    };
+    std::vector<Line> lines;
+    std::optional<size_t> later; // where those begin that were added
     while (!text.empty()) {
         const size_t end = text.find('\n');
+        if (end == std::string_view::npos && later) {
+            break; // cut off while it was written
+        }
         std::string_view line = text.substr(0, end);
         text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
         if (!line.empty() && line.back() == '\r') {
             line.remove_suffix(1);
+        }
+        if (line == kLater && !later) {
+            later = lines.size();
+            continue;
         }
         const auto fields = split(line);
         if (fields.size() < 2) {
@@ -331,39 +433,99 @@ std::vector<UserHistory::Entry> UserHistory::parse(std::string_view text) {
             }
         }
         if (storable(entry.reading) && storable(entry.text)) {
-            entries.push_back(std::move(entry));
+            lines.push_back({line.substr(0, fields[0].size() + 1 + fields[1].size()),
+                             std::move(entry)});
         }
+    }
+    if (later) {
+        const auto added = lines.begin() + static_cast<std::ptrdiff_t>(*later);
+        std::reverse(added, lines.end());
+        std::rotate(lines.begin(), added, lines.end());
+    }
+    std::vector<Entry> entries;
+    entries.reserve(lines.size());
+    std::unordered_map<std::string_view, size_t> places;
+    places.reserve(lines.size());
+    bool sorted = true;
+    for (auto &[key, entry] : lines) {
+        const auto [at, isNew] = places.emplace(key, entries.size());
+        if (isNew) {
+            entries.push_back(std::move(entry));
+        } else if (entry.time > entries[at->second].time) {
+            // (Aster before 0.23.0 wrote the file with those that were added.)
+            entries[at->second] = std::move(entry);
+            sorted = false;
+        }
+    }
+    if (!sorted) {
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const Entry &a, const Entry &b) { return a.time > b.time; });
     }
     return entries;
 }
 
 std::string UserHistory::text() const {
     std::string text;
-    for (const auto &e : entries_) {
-        text += e.reading + '\t' + e.text + '\t' + std::to_string(e.time) + '\t' +
-                std::to_string(e.count);
-        for (const auto &context : e.contexts) {
-            text += '\t' + context;
-        }
-        text += '\n';
+    for (const auto &entry : entries_) {
+        text += lineOf(entry);
     }
     return text;
 }
 
-bool UserHistory::save(const std::string &path) const {
+bool UserHistory::save(const std::string &path) {
     namespace fs = std::filesystem;
+    fileSize_ = 0;
+    added_ = 0;
     std::error_code ec;
     const fs::path target = linkTarget(pathFromUtf8(path));
     fs::create_directories(target.parent_path(), ec);
     fs::path tmp = target;
     tmp += ".tmp";
+    const std::string all = text();
     {
         std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
-        if (!out || !(out << text()) || !out.flush()) {
+        if (!out || !(out << all) || !out.flush()) {
             return false;
         }
     }
-    return replaceFile(tmp, target);
+    if (!replaceFile(tmp, target)) {
+        return false;
+    }
+    fileSize_ = all.size();
+    return true;
+}
+
+bool UserHistory::saveLatest(const std::string &path) {
+    namespace fs = std::filesystem;
+    const fs::path target = linkTarget(pathFromUtf8(path));
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(target, ec);
+    if (ec || size == 0 || entries_.empty()) {
+        return save(path); // (emptied by hand: as if nothing had happened)
+    }
+    if (size != fileSize_) {
+        if (const auto text = fileSize_ > 0 ? fileContents(target) : std::nullopt) {
+            merge(parse(*text));
+        }
+        return save(path);
+    }
+    if (added_ >= kMostAdded) {
+        return save(path);
+    }
+    std::string line = lineOf(entries_.front());
+    if (added_ == 0) {
+        line = std::string(kLater) + '\n' + line;
+    }
+    {
+        std::ofstream out(target, std::ios::app | std::ios::binary);
+        if (!out || !(out << line) || !out.flush()) {
+            out.close();
+            return save(path);
+        }
+    }
+    fileSize_ += line.size();
+    ++added_;
+    return true;
 }
 
 UserHistory::Stats UserHistory::stats(size_t top, int64_t now) const {
@@ -478,14 +640,33 @@ HistoryChanges HistoryChanges::find(const std::string &historyPath,
     return changes;
 }
 
-void HistoryChanges::apply(UserHistory &history) const {
+std::vector<std::pair<const UserHistory::Entry *, int64_t>>
+HistoryChanges::forgets(const UserHistory &history) const {
+    std::vector<std::pair<const UserHistory::Entry *, int64_t>> found;
+    if (forgotten.empty()) {
+        return found;
+    }
+    std::map<std::pair<std::string_view, std::string_view>, int64_t> times; // the last of each
     for (const auto &f : forgotten) {
-        const auto &entries = history.entries();
-        if (std::any_of(entries.begin(), entries.end(), [&f](const UserHistory::Entry &e) {
-                return e.reading == f.reading && e.text == f.text && e.time <= f.time;
-            })) {
-            history.erase(f.reading, f.text);
+        auto &time = times[{f.reading, f.text}];
+        time = std::max(time, f.time);
+    }
+    for (const auto &entry : history.entries()) {
+        if (const auto at = times.find({entry.reading, entry.text});
+            at != times.end() && entry.time <= at->second) {
+            found.emplace_back(&entry, at->second);
         }
+    }
+    return found;
+}
+
+void HistoryChanges::apply(UserHistory &history) const {
+    std::unordered_set<const UserHistory::Entry *> those;
+    for (const auto &[entry, time] : forgets(history)) {
+        those.insert(entry);
+    }
+    if (!those.empty()) {
+        history.erase(those);
     }
     if (!learned.empty()) {
         history.merge(learned);

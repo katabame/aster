@@ -1,7 +1,11 @@
 #pragma once
 
+#include "segments.h"
+
 #include <cstddef>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -10,7 +14,6 @@
 namespace aster {
 
 class KanjiReadings;
-struct SegmentData;
 
 // The words in what the user chose, for the other sentences they are in: 齋藤
 // from 齋藤さんに, for さいとうさんにれんらくする.
@@ -21,6 +24,7 @@ public:
         std::string text;
         bool operator==(const Choice &) const = default;
     };
+    using Choices = std::vector<Choice>; // the latest first
     struct Word {
         std::u32string reading;
         std::u32string text;
@@ -40,12 +44,15 @@ public:
     static std::optional<Word> wordIn(const Choice &choice, const SegmentData &data,
                                       const KanjiReadings *readings);
 
-    // Takes the words from what was chosen, the latest first: of the latest ones
-    // those of whole sentences, too.
-    void assign(const std::vector<Choice> &chosen, const SegmentData &data,
+    // Takes the words from what was chosen: of the latest ones those of whole
+    // sentences, too, and of what was chosen long ago only names. There may be
+    // very many, but only what is not as it was the last time is looked at
+    // (nullptr: nothing was chosen).
+    void assign(std::shared_ptr<const Choices> chosen, const SegmentData &data,
                 const KanjiReadings *readings);
     void clear();
-    size_t size() const { return words_.size(); }
+    // How many readings there are words for.
+    size_t size() const;
     // The word for this reading (hiragana). nullptr: none was learned, or
     // several (橋 and 箸): then the sentence tells better which one is meant.
     const Word *find(std::u32string_view reading) const;
@@ -56,17 +63,33 @@ public:
                                     const SegmentData &data) const;
 
 private:
-    struct Learned {
+    // The words of some of the choices, by reading, with the number of choices
+    // each of them is in.
+    struct Counted {
         Word word;
-        bool recent = false;
+        size_t choices = 0;
+    };
+    using Counts = std::unordered_map<std::u32string, std::vector<Counted>>;
+
+    void change(Counts &counts, const Choice &choice, bool added);
+    void change(Counts &counts, std::span<const Choice> before, std::span<const Choice> now);
+
+    std::shared_ptr<const Choices> chosen_; // that the rest is of
+    SegmentData data_;
+    const KanjiReadings *readings_ = nullptr;
+    // Of the latest choices (made anew each time), which count more,
+    struct Recent {
+        Word word;
         bool several = false;
     };
-    std::unordered_map<std::u32string, Learned> words_;
+    std::unordered_map<std::u32string, Recent> recent_;
+    Counts older_;  // of those before them,
+    Counts oldest_; // and the names of all the others.
     size_t longest_ = 0; // reading, in characters
-    // What was found in the choices: they change one at a time.
+    // What was found in the latest choices.
     struct Taken {
         std::optional<Word> word;
-        std::optional<std::vector<Word>> parts; // of a sentence, if it was taken apart
+        std::vector<Word> parts; // of a sentence
     };
     std::unordered_map<std::string, Taken> taken_;
 };

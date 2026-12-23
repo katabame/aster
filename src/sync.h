@@ -35,12 +35,17 @@ struct SyncData {
     std::map<Key, int64_t> blocked;
     std::map<Key, int64_t> unblocked;
 
-    void merge(const SyncData &other, bool withWords = true);
+    void merge(const SyncData &other);
+    void mergeLearned(const SyncData &other); // only what was learned and forgotten
+    void mergeWords(const SyncData &other);   // only the words
+    void mergeBlocked(const SyncData &other); // only the candidates not to show
     bool isForgotten(const Key &key, int64_t time) const;
 
     // A tab-separated file. nullopt: it is not one, or not UTF-8.
     static std::optional<SyncData> parse(std::string_view text);
     std::string format() const;
+    // The same with these in place of `learned`.
+    std::string format(std::vector<const UserHistory::Entry *> entries) const;
 };
 
 // The sync of this device. It keeps what cannot be told from the history and
@@ -69,18 +74,19 @@ public:
     // Brings the history and the dictionary file in line with what the other
     // devices know. Returns whether the history changed.
     // Unless `words`, the dictionary and the words of the others are the same as
-    // last time, and left out (there may be very many).
+    // last time, and left out (there may be very many). Typing waits for this.
     bool update(UserHistory &history, const std::string &dictionaryPath, const SyncData &others,
                 int64_t now, bool words = true);
     // Whether the dictionary is not as the last update() found it.
     bool dictionaryChanged(const std::string &path) const;
     // The same for the candidates not to show.
     bool blockedChanged() const;
-    // What to write to this device's file, after update().
-    std::string contents() const { return data_.format(); }
+    // What to write to this device's file, after update() of the history.
+    std::string contents(const UserHistory &history) const;
     bool save(); // the state, if it changed
 
 private:
+    bool updateLearned(UserHistory &history, const SyncData &others, int64_t now);
     void updateWords(const std::string &path, const SyncData &others, int64_t now);
     void readWords(const UserDictionary &file, const SyncData &others, int64_t now);
     bool writeWords(const std::string &path, const std::map<SyncData::Key, SyncData::Word> &before);
@@ -91,7 +97,7 @@ private:
     std::string saved_;       // the state file as it is
     bool joined_ = false;     // synced before
     bool hadHistory_ = false; // something was learned at the last sync
-    SyncData data_;
+    SyncData data_; // (but `learned` is the history)
     using Stamp = std::pair<std::filesystem::file_time_type, uintmax_t>;
     static Stamp stampOf(const std::string &path);
     std::optional<Stamp> dictionary_; // as it was before the last update()

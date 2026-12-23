@@ -107,8 +107,11 @@ void LocalBackend::syncLoop() {
     SyncFolder files;
     std::string complained; // the folder an error was told about
     bool again = true; // something went wrong, or nothing was done yet
+    size_t written = 0; // bytes, the last time
     std::unique_lock lock(mutex_);
-    while (!stopping_) {
+    // (At the end, what changed since the last time is written, too.)
+    while (!stopping_ || (syncDue_ && !again)) {
+        const bool last = stopping_;
         const bool due = std::exchange(syncDue_, false) || again;
         const std::string folder = syncFolder_;
         std::string error;
@@ -117,8 +120,9 @@ void LocalBackend::syncLoop() {
             lock.unlock();
             const auto others = files.read(pathFromUtf8(folder));
             lock.lock();
-            if (stopping_) {
-                break;
+            if (stopping_ && !last) {
+                syncDue_ = due;
+                continue;
             }
             Sync *sync = this->sync();
             if (!sync || folder != syncFolder_) {
@@ -138,7 +142,8 @@ void LocalBackend::syncLoop() {
                 if (!sync->save()) {
                     error = "failed to save the state of the sync";
                 }
-                const std::string contents = sync->contents();
+                const std::string contents = sync->contents(history_);
+                written = contents.size();
                 const auto path = pathFromUtf8(folder) / sync->fileName();
                 lock.unlock();
                 if (!files.writeOwn(path, contents)) {
@@ -150,16 +155,17 @@ void LocalBackend::syncLoop() {
         again = !error.empty();
         if (error.empty()) {
             complained.clear();
-        } else if (complained != folder) {
+        } else if (complained != folder && !stopping_) {
             complained = folder;
             lock.unlock();
             onError_(error);
             lock.lock();
         }
         syncWake_.wait_for(lock, syncInterval_, [this] { return stopping_ || syncDue_; });
-        // Changes come in groups (a sentence at a time).
-        syncWake_.wait_for(lock, std::min(syncInterval_, std::chrono::milliseconds(2000)),
-                           [this] { return stopping_; });
+        // Changes come in groups (a sentence at a time), and the other program
+        // has to send a large file again for each: 1.5 MB once a minute.
+        const std::chrono::milliseconds group(std::max<size_t>(2000, written / 25));
+        syncWake_.wait_for(lock, std::min(2 * syncInterval_, group), [this] { return stopping_; });
     }
 }
 
@@ -299,12 +305,8 @@ void LocalBackend::takeHistoryChanges() {
         return;
     }
     if (Sync *sync = this->sync()) {
-        for (const auto &f : changes.forgotten) {
-            for (const auto &entry : history_.entries()) {
-                if (entry.reading == f.reading && entry.text == f.text && entry.time <= f.time) {
-                    sync->forgot(entry, f.time);
-                }
-            }
+        for (const auto &[entry, when] : changes.forgets(history_)) {
+            sync->forgot(*entry, when);
         }
         for (auto &entry : changes.learned) { // (later than when it was deleted)
             entry.time = sync->timeFor(entry.reading, entry.text, entry.time);
@@ -471,8 +473,11 @@ void LocalBackend::record(const std::string &reading, const std::string &text,
             syncSoon();
         }
         history_.record(reading, text, keepContexts_ ? leftContext : std::string(), time);
-        if (!historyPath_.empty() && !saveHistory()) {
-            error = "failed to save " + historyPath_;
+        if (!historyPath_.empty()) {
+            historyUnsaved_ = !history_.saveLatest(historyPath_);
+            if (historyUnsaved_) {
+                error = "failed to save " + historyPath_;
+            }
         }
     }
     if (!error.empty()) {

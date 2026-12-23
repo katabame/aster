@@ -363,13 +363,14 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionDa
     size_t correct = 0, folded = 0, expected = 0, found = 0, errors = 0, length = 0;
     std::vector<double> times;
     aster::LearnedWords learned;
-    std::vector<aster::LearnedWords::Choice> chosen; // in the sentences before
+    aster::LearnedWords::Choices chosen; // in the sentences before
     const aster::SegmentData segmentData{data.dictionary, data.connection, data.lattice, data.user};
     if (learn) {
         data.learned = &learned;
     }
     for (const auto &item : items) {
-        learned.assign(chosen, segmentData, data.readings);
+        learned.assign(std::make_shared<const aster::LearnedWords::Choices>(chosen), segmentData,
+                       data.readings);
         aster::ConversionRequest request;
         request.kana = aster::toU32(item.reading);
         request.length = request.kana.size();
@@ -389,7 +390,7 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionDa
                                                            request.kana, segmentData)) {
                 chosen.insert(chosen.begin(), {aster::toU8(segment.reading), aster::toU8(segment.text)});
             }
-            chosen.resize(std::min(chosen.size(), size_t{2000})); // as many as the history keeps
+            chosen.resize(std::min(chosen.size(), aster::UserHistory::kCapacity));
         }
         const auto outcome = aster::evaluate(item, candidates);
         correct += outcome.correct;
@@ -445,7 +446,7 @@ int main(int argc, char **argv) {
     std::shared_ptr<const aster::ChordTable> chordTable;
     bool noRightContext = false;
     bool learn = false;
-    std::vector<aster::LearnedWords::Choice> chosen;
+    aster::LearnedWords::Choices chosen;
     std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
@@ -785,7 +786,8 @@ int main(int argc, char **argv) {
         return evaluateFile(evalPath, zenz, data, cond, n, noRightContext, learn);
     }
     aster::LearnedWords learned;
-    learned.assign(chosen, {data.dictionary, data.connection, data.lattice, data.user}, data.readings);
+    learned.assign(std::make_shared<const aster::LearnedWords::Choices>(chosen),
+                   {data.dictionary, data.connection, data.lattice, data.user}, data.readings);
     data.learned = &learned;
     // (Words of exactly the reading are put first by LocalBackend.)
     auto run = [&](const std::string &input) {

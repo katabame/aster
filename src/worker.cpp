@@ -447,10 +447,10 @@ void ConversionWorker::run() {
 
 void ConversionWorker::learnFrom(std::shared_ptr<const Choices> choices) {
     if (choices != learnedFrom_) {
-        learned_.assign(choices ? *choices : Choices(),
+        learnedFrom_ = std::move(choices);
+        learned_.assign(learnedFrom_,
                         {dictionary_.get(), connection_.get(), lattice_.get(), nullptr},
                         readings_.get());
-        learnedFrom_ = std::move(choices);
     }
 }
 

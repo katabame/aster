@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -40,6 +41,9 @@ inline std::filesystem::path linkTarget(const std::filesystem::path &path) {
     auto target = std::filesystem::canonical(path, ec);
     return ec ? path : target;
 }
+
+// All that is in a file. nullopt: it cannot be read.
+std::optional<std::string> fileContents(const std::filesystem::path &path);
 
 // Puts `tmp` in the place of `target` as one step. On Windows that fails while
 // another program reads the file: it is tried for a moment.

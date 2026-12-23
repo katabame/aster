@@ -76,7 +76,7 @@ public:
     void setNotation(std::shared_ptr<const Notation> notation);
     // What the user chose before, the latest first, from the next request on:
     // the words in it are used in other sentences (null: nothing).
-    using Choices = std::vector<LearnedWords::Choice>;
+    using Choices = LearnedWords::Choices;
     void setChoices(std::shared_ptr<const Choices> choices);
     // Loads the model in the background if it is not loaded yet.
     void preload();
@@ -162,7 +162,6 @@ private:
     LearnedWords learned_;
     std::shared_ptr<const Choices> learnedFrom_;
     uint64_t loadedGeneration_ = ~uint64_t{0};
-    bool loadFailed_ = false;
 
     std::thread thread_; // last: started after everything above is ready
 };

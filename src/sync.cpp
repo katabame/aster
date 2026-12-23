@@ -8,10 +8,10 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <random>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 namespace aster {
 
@@ -47,14 +47,6 @@ int64_t toNumber(std::string_view text) {
     return result.ec == std::errc() ? std::clamp<int64_t>(value, 0, int64_t{1} << 50) : 0;
 }
 
-std::optional<std::string> readFile(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
 // Whether `a` is the one to keep. (The same on every device, so any order
 // will do when the times are equal.)
 bool isNewer(const UserHistory::Entry &a, const UserHistory::Entry &b) {
@@ -65,6 +57,34 @@ bool isNewer(const SyncData::Word &a, const SyncData::Word &b) {
     return std::tie(a.time, a.word.pos, a.word.comment) >
            std::tie(b.time, b.word.pos, b.word.comment);
 }
+
+// Makes one of two entries for the same text.
+void mergeEntry(UserHistory::Entry &kept, UserHistory::Entry older) {
+    if (isNewer(older, kept)) {
+        std::swap(older, kept);
+    }
+    if (kept.time == older.time) {
+        return;
+    }
+    kept.count = std::max(kept.count, older.count);
+    for (auto &context : older.contexts) {
+        if (kept.contexts.size() < kContexts &&
+            std::find(kept.contexts.begin(), kept.contexts.end(), context) ==
+                kept.contexts.end()) {
+            kept.contexts.push_back(std::move(context));
+        }
+    }
+}
+
+// The reading and the text of an entry, where they are (they have to stay there).
+using KeyView = std::pair<std::string_view, std::string_view>;
+
+struct HashKey {
+    size_t operator()(const KeyView &key) const {
+        const std::hash<std::string_view> hash;
+        return hash(key.first) * 31 + hash(key.second);
+    }
+};
 
 void addTimes(std::map<Key, int64_t> &to, const std::map<Key, int64_t> &from) {
     for (const auto &[key, time] : from) {
@@ -106,34 +126,28 @@ bool SyncData::isForgotten(const Key &key, int64_t time) const {
     return it != forgotten.end() && time <= it->second;
 }
 
-void SyncData::merge(const SyncData &other, bool withWords) {
+void SyncData::merge(const SyncData &other) {
+    mergeLearned(other);
+    mergeBlocked(other);
+    mergeWords(other);
+}
+
+void SyncData::mergeLearned(const SyncData &other) {
     cleared = std::max(cleared, other.cleared);
     addTimes(forgotten, other.forgotten);
     for (const auto &[key, entry] : other.learned) {
         const auto [it, added] = learned.try_emplace(key, entry);
-        if (added) {
-            continue;
-        }
-        UserHistory::Entry older = entry;
-        if (isNewer(older, it->second)) {
-            std::swap(older, it->second);
-        }
-        auto &kept = it->second;
-        if (kept.time != older.time) {
-            kept.count = std::max(kept.count, older.count);
-            for (auto &context : older.contexts) {
-                if (kept.contexts.size() < kContexts &&
-                    std::find(kept.contexts.begin(), kept.contexts.end(), context) ==
-                        kept.contexts.end()) {
-                    kept.contexts.push_back(std::move(context));
-                }
-            }
+        if (!added) {
+            mergeEntry(it->second, entry);
         }
     }
     std::erase_if(learned, [&](const auto &e) { return isForgotten(e.first, e.second.time); });
     std::erase_if(forgotten, [&](const auto &e) {
         return learned.count(e.first) > 0 || e.second <= cleared;
     });
+}
+
+void SyncData::mergeBlocked(const SyncData &other) {
     addTimes(blocked, other.blocked);
     addTimes(unblocked, other.unblocked);
     std::erase_if(blocked, [&](const auto &e) {
@@ -141,9 +155,9 @@ void SyncData::merge(const SyncData &other, bool withWords) {
         return it != unblocked.end() && e.second <= it->second;
     });
     std::erase_if(unblocked, [&](const auto &e) { return blocked.count(e.first) > 0; });
-    if (!withWords) {
-        return;
-    }
+}
+
+void SyncData::mergeWords(const SyncData &other) {
     addTimes(removed, other.removed);
     for (const auto &[key, word] : other.words) {
         const auto [it, added] = words.try_emplace(key, word);
@@ -215,22 +229,42 @@ std::optional<SyncData> SyncData::parse(std::string_view text) {
 }
 
 std::string SyncData::format() const {
+    std::vector<const UserHistory::Entry *> entries;
+    for (const auto &[key, entry] : learned) {
+        entries.push_back(&entry);
+    }
+    return format(std::move(entries));
+}
+
+std::string SyncData::format(std::vector<const UserHistory::Entry *> entries) const {
+    // (In an order that hardly changes: less for the other program to copy.)
+    std::sort(entries.begin(), entries.end(), [](const auto *a, const auto *b) {
+        const int order = a->reading.compare(b->reading);
+        return order != 0 ? order < 0 : a->text < b->text;
+    });
     std::string out(kHeader);
     if (cleared > 0) {
         out += "cleared\t" + std::to_string(cleared) + '\n';
+    }
+    for (const auto *entry : entries) {
+        out += "learned\t";
+        out += entry->reading;
+        out += '\t';
+        out += entry->text;
+        out += '\t';
+        out += std::to_string(entry->time);
+        out += '\t';
+        out += std::to_string(entry->count);
+        for (const auto &context : entry->contexts) {
+            out += '\t';
+            out += context;
+        }
+        out += '\n';
     }
     auto line = [&](const char *kind, const Key &key, int64_t time) {
         out += std::string(kind) + '\t' + key.first + '\t' + key.second + '\t' +
                std::to_string(time);
     };
-    for (const auto &[key, entry] : learned) {
-        line("learned", key, entry.time);
-        out += '\t' + std::to_string(entry.count);
-        for (const auto &context : entry.contexts) {
-            out += '\t' + context;
-        }
-        out += '\n';
-    }
     for (const auto &[key, time] : forgotten) {
         line("forgotten", key, time);
         out += '\n';
@@ -257,7 +291,7 @@ std::string SyncData::format() const {
 Sync::Sync(std::string statePath) : path_(std::move(statePath)) {
     // The state: a line of its own, and then a sync file without what is
     // learned.
-    if (auto text = readFile(pathFromUtf8(path_))) {
+    if (auto text = fileContents(pathFromUtf8(path_))) {
         std::string_view rest = *text;
         if (rest.substr(0, kStateHeader.size()) == kStateHeader) {
             rest.remove_prefix(kStateHeader.size());
@@ -305,7 +339,6 @@ void Sync::clearedAll(const UserHistory &history, int64_t now) {
     for (const auto &[key, time] : data_.forgotten) {
         data_.cleared = std::max(data_.cleared, time);
     }
-    data_.learned.clear();
     data_.forgotten.clear();
     hadHistory_ = false;
 }
@@ -425,11 +458,7 @@ void Sync::updateWords(const std::string &dictionaryPath, const SyncData &others
     }
     const auto words = data_.words;
     const auto removed = data_.removed;
-    const auto blocked = data_.blocked;
-    const auto unblocked = data_.unblocked;
-    data_.merge(others);
-    data_.blocked = blocked; // (by updateBlocked)
-    data_.unblocked = unblocked;
+    data_.mergeWords(others);
     const size_t wanted = data_.words.size();
     if (!useWords) {
         data_.words = words;
@@ -492,7 +521,7 @@ void Sync::updateBlocked(const SyncData &others, int64_t now) {
         }
     }
     SyncData all = own;
-    all.merge(others, false);
+    all.mergeBlocked(others);
     std::set<Key> add, remove;
     for (const auto &[entry, time] : all.blocked) {
         if (file.entries().count(entry) == 0) {
@@ -522,72 +551,101 @@ void Sync::updateBlocked(const SyncData &others, int64_t now) {
     });
 }
 
-bool Sync::update(UserHistory &history, const std::string &dictionaryPath, const SyncData &others,
-                  int64_t now, bool withWords) {
-    data_.learned.clear();
+// What was learned and forgotten, here and by the others. (The same as
+// SyncData::mergeLearned, but there may be tens of thousands, while somebody
+// types: so without a map of them.)
+bool Sync::updateLearned(UserHistory &history, const SyncData &others, int64_t now) {
+    std::vector<UserHistory::Entry> entries;
+    entries.reserve(history.size() + others.learned.size());
+    // Where each is. (The texts are those of `history` and `others`, which stay
+    // as they are: merging two entries takes the texts of either.)
+    std::unordered_map<KeyView, size_t, HashKey> places;
+    places.reserve(history.size() + others.learned.size());
     for (const auto &entry : history.entries()) {
-        const Key key(entry.reading, entry.text);
-        UserHistory::Entry known = entry;
+        if (!places.emplace(KeyView(entry.reading, entry.text), entries.size()).second) {
+            continue;
+        }
+        auto &known = entries.emplace_back(entry);
         if (!joined_) { // the first sync only adds
             if (others.cleared > 0) {
                 known.time = std::max(known.time, others.cleared + 1);
             }
-            if (const auto it = others.forgotten.find(key); it != others.forgotten.end()) {
+            if (const auto it = others.forgotten.find({known.reading, known.text});
+                it != others.forgotten.end()) {
                 known.time = std::max(known.time, it->second + 1);
             }
         }
-        data_.learned.try_emplace(key, std::move(known));
+    }
+    for (const auto &[key, entry] : others.learned) {
+        const auto [at, added] = places.emplace(KeyView(key.first, key.second), entries.size());
+        if (added) {
+            entries.push_back(entry);
+        } else {
+            mergeEntry(entries[at->second], entry);
+        }
     }
 
-    {
-        const auto blocked = data_.blocked;
-        const auto unblocked = data_.unblocked;
-        data_.merge(others, false);
-        data_.blocked = blocked; // (these go with their file)
-        data_.unblocked = unblocked;
+    data_.cleared = std::max(data_.cleared, others.cleared);
+    addTimes(data_.forgotten, others.forgotten);
+    std::vector<bool> gone(entries.size());
+    if (data_.cleared > 0) {
+        for (size_t i = 0; i < entries.size(); ++i) {
+            gone[i] = entries[i].time <= data_.cleared;
+        }
     }
+    std::erase_if(data_.forgotten, [&](const auto &e) {
+        const auto at = places.find(KeyView(e.first.first, e.first.second));
+        if (at != places.end() && entries[at->second].time <= e.second) {
+            gone[at->second] = true;
+        }
+        // (Learned again, or cleared, or known by no file any more.)
+        return (at != places.end() && !gone[at->second]) || e.second <= data_.cleared ||
+               (e.second < now - kRemember && others.learned.count(e.first) == 0);
+    });
+    places.clear();
+    size_t kept = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!gone[i]) {
+            if (kept != i) {
+                entries[kept] = std::move(entries[i]);
+            }
+            ++kept;
+        }
+    }
+    entries.resize(kept);
 
+    // Most recent first; those of the same time as they were here.
+    std::stable_sort(entries.begin(), entries.end(),
+                     [](const auto &a, const auto &b) { return a.time > b.time; });
+    return history.assign(std::move(entries));
+}
+
+bool Sync::update(UserHistory &history, const std::string &dictionaryPath, const SyncData &others,
+                  int64_t now, bool withWords) {
+    const bool changed = updateLearned(history, others, now);
     if (withWords) {
         // (Before it is read: a change after that is seen next time.)
         dictionary_ = stampOf(dictionaryPath);
         updateWords(dictionaryPath, others, now);
     }
     updateBlocked(others, now);
-
-    // Deletions that no file needs any more.
-    std::erase_if(data_.forgotten, [&](const auto &e) {
-        return e.second < now - kRemember && others.learned.count(e.first) == 0;
-    });
-
-    // Most recent first; those of the same time as they were here.
-    std::vector<UserHistory::Entry> entries;
-    auto rest = data_.learned;
-    for (const auto &entry : history.entries()) {
-        if (const auto it = rest.find({entry.reading, entry.text}); it != rest.end()) {
-            entries.push_back(std::move(it->second));
-            rest.erase(it);
-        }
-    }
-    for (auto &[key, entry] : rest) {
-        entries.push_back(std::move(entry));
-    }
-    std::stable_sort(entries.begin(), entries.end(),
-                     [](const auto &a, const auto &b) { return a.time > b.time; });
-    const bool changed = history.assign(std::move(entries));
-    data_.learned.clear();
-    for (const auto &entry : history.entries()) {
-        data_.learned.try_emplace({entry.reading, entry.text}, entry);
-    }
     joined_ = true;
     hadHistory_ = history.size() > 0;
     return changed;
 }
 
+std::string Sync::contents(const UserHistory &history) const {
+    std::vector<const UserHistory::Entry *> entries;
+    entries.reserve(history.size());
+    for (const auto &entry : history.entries()) {
+        entries.push_back(&entry);
+    }
+    return data_.format(std::move(entries));
+}
+
 bool Sync::save() {
-    SyncData state = data_;
-    state.learned.clear();
     std::string text = std::string(kStateHeader) + id_ + '\t' + (joined_ ? '1' : '0') + '\t' +
-                       (hadHistory_ ? '1' : '0') + '\n' + state.format();
+                       (hadHistory_ ? '1' : '0') + '\n' + data_.format();
     if (text == saved_) {
         return true;
     }
@@ -628,7 +686,7 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
             known->second.size == file.size) {
             file.hash = known->second.hash;
             file.data = std::move(known->second.data);
-        } else if (const auto text = readFile(it->path())) {
+        } else if (const auto text = fileContents(it->path())) {
             file.hash = std::hash<std::string>()(*text);
             file.data = SyncData::parse(*text);
             changed_ = changed_ || known == files_.end() || known->second.hash != file.hash;
@@ -659,7 +717,7 @@ bool SyncFolder::writeOwn(const fs::path &path, const std::string &contents) {
 }
 
 bool SyncFolder::write(const fs::path &path, const std::string &contents) {
-    if (const auto now = readFile(path); now && *now == contents) {
+    if (const auto now = fileContents(path); now && *now == contents) {
         return true;
     }
     const fs::path target = linkTarget(path);

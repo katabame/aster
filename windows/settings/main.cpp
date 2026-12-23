@@ -521,6 +521,11 @@ private:
         return rows;
     }
 
+    // (Asked at every change of the selection, which may be of all rows.)
+    static LRESULT selectedCount(HWND list) {
+        return SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0);
+    }
+
     static void selectRow(HWND list, int row) {
         LVITEMW state{};
         state.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
@@ -1695,7 +1700,7 @@ private:
     }
 
     void showBlockedButton() {
-        EnableWindow(item(kIdBlockedRemove), !selectedRows(item(kIdBlockedList)).empty());
+        EnableWindow(item(kIdBlockedRemove), selectedCount(item(kIdBlockedList)) > 0);
     }
 
     void unblock() {
@@ -1713,7 +1718,7 @@ private:
     }
 
     void showWordButtons() {
-        const size_t count = selectedRows(item(kIdWordList)).size();
+        const LRESULT count = selectedCount(item(kIdWordList));
         EnableWindow(item(kIdWordEdit), count == 1);
         EnableWindow(item(kIdWordRemove), count > 0);
     }
@@ -1851,6 +1856,7 @@ private:
         HWND list = item(kIdStatsList);
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        SendMessageW(list, LVM_SETITEMCOUNT, byCount_.size(), 0); // (as many as there may be)
         for (const auto &entry : byCount_) {
             if (entry.text.find(search) == std::string::npos &&
                 entry.reading.find(search) == std::string::npos) {
@@ -1865,7 +1871,7 @@ private:
     }
 
     void showHistoryButton() {
-        EnableWindow(item(kIdHistoryRemove), !selectedRows(item(kIdStatsList)).empty());
+        EnableWindow(item(kIdHistoryRemove), selectedCount(item(kIdStatsList)) > 0);
     }
 
     void forgetSelected() {

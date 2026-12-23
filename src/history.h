@@ -5,6 +5,7 @@
 #include <list>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -30,7 +31,11 @@ public:
         bool fits = true;
     };
 
-    explicit UserHistory(size_t capacity = 2000) : capacity_(capacity) {}
+    // How many entries are kept. What goes first is what will hardly be chosen
+    // again: a whole sentence chosen once, long before a word or a name, and
+    // that before what was chosen often. The latest ones stay in any case.
+    static constexpr size_t kCapacity = 20000;
+    explicit UserHistory(size_t capacity = kCapacity) : capacity_(capacity) {}
 
     // Records that `text` was committed for `reading`.
     void record(const std::string &reading, const std::string &text,
@@ -70,15 +75,23 @@ public:
     bool assign(std::vector<Entry> entries);
     // Forgets only this reading of `text` (forget() takes longer ones too).
     bool erase(const std::string &reading, const std::string &text);
+    // Forgets these (of entries()).
+    void erase(const std::unordered_set<const Entry *> &those);
     // Adds entries from elsewhere; of one that is there the newer time and the
     // higher count stay. False: nothing changed.
     bool merge(const std::vector<Entry> &entries);
 
     // TSV: reading, text, time, count and the contexts of an entry a line,
-    // most recent first (only reading and text before 0.12.0).
+    // most recent first (only reading and text before 0.12.0). After a line
+    // "# later" come those chosen since then, the latest one last: each stands
+    // for what was there of it before.
     bool load(const std::string &path);
-    bool save(const std::string &path) const;
-    // The same as text.
+    bool save(const std::string &path);
+    // After record(): the same, but only adds that entry to the file, unless
+    // much was added already. If another program wrote the file since it was
+    // loaded or saved here (a second input method), what it has is taken, too.
+    bool saveLatest(const std::string &path);
+    // The same as text (all in the first part).
     std::string text() const;
     static std::vector<Entry> parse(std::string_view text);
 
@@ -95,6 +108,10 @@ private:
     size_t capacity_;
     std::list<Entry> entries_;
     uint64_t revision_ = 0;
+    // The file as it was left here (0 bytes: not known), and how many entries
+    // were added to it.
+    uintmax_t fileSize_ = 0;
+    size_t added_ = 0;
 };
 
 // Changes to the history by another program (aster-cli, the settings window).
@@ -115,6 +132,9 @@ struct HistoryChanges {
     // What was left for it, and by which files. Nothing is removed.
     static HistoryChanges find(const std::string &historyPath,
                                std::vector<std::filesystem::path> *files = nullptr);
+    // The entries of `history` that are to be forgotten, and when that was.
+    std::vector<std::pair<const UserHistory::Entry *, int64_t>>
+    forgets(const UserHistory &history) const;
     // Makes them in `history` alone (for showing it).
     void apply(UserHistory &history) const;
 };
