@@ -111,12 +111,17 @@ private:
     void toggleOpen();
     void openChanged(bool open);
     void showMode();
-    // A key goes to the application.
-    void keyPassed(const Key &key);
+    // A key goes to the application (`returning`: see returns).
+    void keyPassed(const Key &key, bool returning);
+    // Turns it off if the key does that in this application (EscapeOffApps).
+    void turnOffWith(const Key &key);
     // Whether it is the key that forwardKey had pressed again. The session is
-    // told once the application has it.
+    // told once the application has it, or the last of several.
     bool returns(const Key &key) const;
+    void wentUp(WPARAM vk);
     void keyReturned();
+    // Goes on with settled_ once Alt is up.
+    void lookWhetherHeld();
     // Registers the keys that would not come here otherwise, as they are now
     // (again when the keyboard layout is another one).
     void preserveKeys();
@@ -229,6 +234,10 @@ private:
     std::vector<Op> ops_;
     std::optional<Key> returning_; // pressed again, for the application
     bool returned_ = false;        // it came down
+    size_t toReturn_ = 0;          // how often it is still to come up
+    bool erasing_ = false;         // they are the BackSpaces of Host::backspace
+    std::function<void(bool)> settled_; // see Host::settle
+    ULONGLONG settleUntil_ = 0;
     SessionView shownView_;
     bool noticeShown_ = false; // shownView_ is a notice, which kNoticeTimer takes away
     bool modeShown_ = false;   // the one of showMode
@@ -239,6 +248,7 @@ private:
     bool sensitive_ = false;
     bool learningDisabled_ = false; // this application is in NoLearningApps
     std::string program_;           // the application this is in
+    bool terminal_ = false;         // which is a terminal
     bool startOff_ = false;         // in OffApps
     bool escapeOff_ = false;        // in EscapeOffApps
     bool showMode_ = true;          // tell when it is turned on or off

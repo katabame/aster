@@ -129,7 +129,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
-| `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す |
+| `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す（続けて押すと、前の確定も戻して 1 つにつなぐ） |
 | `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、文字を選択しているとき: その文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
 | `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を、選択していないとき: カーソルの左を再変換 |
 | `Block` | Control+Shift+Delete | 変換中: 選んでいる候補を、この読みでは今後出さない |

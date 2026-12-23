@@ -123,6 +123,7 @@ add_library(aster-input STATIC
   src/history.cpp
   src/session.cpp
   src/aftercommit.cpp
+  src/undo.cpp
   src/proofread.cpp
   src/selection.cpp
   src/reconvert.cpp

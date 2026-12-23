@@ -333,6 +333,11 @@ jobs:
             $x64 = Test-Typing "$build\aster-tip-test-x64.exe"
             if ($x64) { $code = $x64 }
           }
+          # Under the name of a terminal, where Aster sends keys to take back text.
+          Write-Host "--- as a terminal (exit code so far: $code)"
+          Copy-Item "$build\aster-tip-test.exe" "$build\mintty.exe"
+          $terminal = Test-Typing "$build\mintty.exe"
+          if ($terminal) { $code = $terminal }
           Start-Process regsvr32 -ArgumentList '/u', '/s', "`"$dll`"" -Wait
           exit $code
 

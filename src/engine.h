@@ -304,10 +304,14 @@ public:
     void commit(const std::string &text) override;
     void update(const SessionView &view) override;
     void commitAround(const std::string &left, const std::string &right) override;
+    size_t leftOut() override { return std::exchange(leftOut_, 0); }
     void moveRight() override;
     bool movesCaret() const override { return takesKeys(); }
     void forwardKey(const Key &key) override;
-    bool pressing() const override { return pressing_ || wait_ == Wait::Passing; }
+    bool pressing() const override {
+        return pressing_ || keyWaits_ || wait_ == Wait::Passing ||
+               (!closeLater_.empty() && down_.empty());
+    }
     bool escapeTurnsOff() const override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
@@ -322,6 +326,8 @@ public:
     bool editWord(const std::string &reading, const std::string &stored) override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
+    bool terminal() const override;
+    bool backspace(size_t count) override;
     bool canReplace() override { return surrounding() != nullptr; }
     void settle(std::function<void(bool)> then) override;
     void unsettle() override;
@@ -332,18 +338,31 @@ public:
     void forgetExpected() {
         told_.clear();
         seen_.reset();
+        bare_ = Around();
+        leaveOpen();
     }
     void told();
     // Does what waits for the application to tell what is in it.
     void goOn();
     void noteKey(const fcitx::KeyEvent &event);
+    void noteModifiers(bool held); // whether any is, as the keyboard has it
     void hideAlt();
+    // The key goes to the application, after what was asked for before it.
+    void passOn(const Key &key);
+    bool waiting() const { return !waiting_.empty(); }
     void setInKey(bool inKey) { inKey_ = inKey; } // a key is handled that came just now
     void endSettling(bool safe);
     bool settling() const { return settle_ != Settle::No; }
+    // What was composed is gone since a moment ago, and was not committed.
+    bool dropping() const;
     void forgetKeys() { // another field is chosen
         endSettling(false);
         down_.clear();
+        leaveOpen();
+        if (!toPress_.empty()) {
+            toPress_.clear();
+            keyIn(0);
+        }
     }
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys) override;
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
@@ -378,8 +397,8 @@ private:
                     const std::function<void()> &insert);
     void expect(const Around &before, Around after);
     bool onWayland() const;
-    bool waiting() const { return !waiting_.empty(); }
     void waitFor(uint64_t microseconds);
+    bool waitsToPass(uint64_t since);
     void showPreedit(const std::string &text);
     static std::u32string leftOf(const Around &around);
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
@@ -392,8 +411,14 @@ private:
     static Around moved(Around place);
     static std::string selectedIn(const Around &around);
     void takeOutComposed(const Around &now);
+    bool toldOfProbe() const;
+    bool toldLate(const Around &now) const;
     void askAgain();
+    bool firefox() const;
     void press(const fcitx::Key &key);
+    void keyIn(uint64_t microseconds);
+    void noteReleased();
+    void leaveOpen();
     void send(const fcitx::Key &key);
 
     AsterEngine *engine_;
@@ -401,6 +426,7 @@ private:
     // What the application told before text was committed or deleted, and until a
     // key got to it (pressing), and what it will tell (told_ is empty: it did).
     std::vector<Around> told_;
+    bool dropsComposed();
     bool toldBefore(const Around &around) const {
         return std::find(told_.begin(), told_.end(), around) != told_.end();
     }
@@ -409,7 +435,7 @@ private:
     // around the caret after them.
     std::vector<std::function<void()>> waiting_;
     fcitx::SurroundingText held_;
-    enum class Wait { No, Passing, ToAsk, Asked, Told, Cleared, Inserted };
+    enum class Wait { No, Passing, ToAsk, Asked, Told, Cleared, Inserted, Dropped };
     Wait wait_ = Wait::No;
     bool settled_ = false; // deletes now
     std::string probe_;    // the character put there to make it tell
@@ -439,15 +465,27 @@ private:
     std::array<Composed, 2> composition_;
     std::optional<Seen> composed_;
     Around bare_;
+    // What was left of the caret along with what was composed there, for each commit
+    // since told_ is not empty.
+    std::vector<std::u32string> replaced_;
     bool inKey_ = false;
     bool asked_ = false;   // that changed, and the application told nothing since
     uint64_t changed_ = 0; // when it did
+    uint64_t committed_ = 0; // the last commit
     uint64_t passBy_ = 0;  // what waits (Wait::Passing) is committed by then
     std::set<int> down_;   // the modifier keys that are held
     std::unique_ptr<fcitx::EventSourceTime> settleTimer_;
     bool deleted_ = false; // text, and nothing was committed since (askAgain)
+    bool composing_ = false; // something, which was not committed
+    uint64_t dropped_ = 0;   // when that went without a commit
+    bool tells_ = false;     // it told of a commit before anything else was composed
     std::unique_ptr<fcitx::EventSourceTime> askTimer_;
     bool pressing_ = false; // a key that is on its way to the application
+    bool keyWaits_ = false; // one that goes there after what waits (passOn)
+    std::vector<fcitx::Key> toPress_; // once the modifier keys are up
+    uint64_t pressBy_ = 0;            // or then
+    std::string closeLater_;          // brackets, to be put there once they are
+    size_t leftOut_ = 0;              // such as were not, as something else was typed
     std::optional<SessionView> behind_; // to be shown once it is there
     std::unique_ptr<fcitx::EventSourceTime> keyTimer_;
 };
@@ -546,6 +584,7 @@ private:
     bool modelMissing_ = false;
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
+    fcitx::ScopedConnection modifiersWatch_;
     fcitx::EventDispatcher dispatcher_;
     std::unique_ptr<discord::Presence> presence_;
     std::unique_ptr<LocalBackend> backend_;

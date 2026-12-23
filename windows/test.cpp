@@ -204,11 +204,12 @@ void settingsTests() {
     }
     expect("preserved-up", preservedLParam(VK_UP) == 0x21480001);
     // A key that waited for a conversion, with what was held then.
-    auto again = [](const Key &key, std::vector<int> held) {
+    auto again = [](const Key &key, std::vector<int> held, size_t times = 1) {
         std::string keys;
-        for (const INPUT &input : pressAgain(key, [&held](int vk) {
-                 return std::find(held.begin(), held.end(), vk) != held.end();
-             })) {
+        for (const INPUT &input : pressAgain(
+                 key,
+                 [&held](int vk) { return std::find(held.begin(), held.end(), vk) != held.end(); },
+                 times)) {
             keys += (keys.empty() ? "" : " ") + std::string(input.ki.dwFlags & KEYEVENTF_KEYUP ? "-" : "+") +
                     std::to_string(input.ki.wVk) +
                     (input.ki.dwFlags & KEYEVENTF_EXTENDEDKEY ? "e" : "");
@@ -237,6 +238,12 @@ void settingsTests() {
     waited.nativeState = 0x14b0001;
     waited.alt = true;
     expect("press-again-arrow", again(waited, {}) == "+18 +37e -37e -18");
+    expect("press-again-twice", again(waited, {}, 2) == "+18 +37e -37e +37e -37e -18");
+    // BackSpaces while Control is held, which they are pressed with.
+    Key back;
+    back.native = VK_BACK;
+    expect("press-again-backspaces", again(back, {VK_CONTROL, VK_LCONTROL}, 3) ==
+                                         "-162 +8 -8 +8 -8 +8 -8 +162");
     expect("key-names", symOf(VK_NONCONVERT) == Key::Sym::Muhenkan &&
                             symOf('A') == Key::Sym::Other);
 }

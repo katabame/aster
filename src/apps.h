@@ -23,4 +23,7 @@ std::optional<std::string> profileFor(std::string_view list, std::string_view pr
 // something of its own: Excel selects the visible cells with Alt+;.
 bool leavesKey(KeyAction action, const KeyBinding &key, std::string_view program);
 
+// Whether the program is a terminal, by its name (on Linux many tell it themselves).
+bool isTerminal(std::string_view program);
+
 } // namespace aster

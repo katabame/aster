@@ -365,10 +365,13 @@ bool Session::wantsAfterCommit(const Key &key) const {
         return true;
     }
     return fix_ && action == KeyAction::FixCommit &&
-           host_.textBeforeCaret(toU32(fix_->shown).size()) == fix_->shown;
+           canTakeBack(fix_->shown);
 }
 
 bool Session::keyPassed(const Key &key) {
+    if (!key.modifier) {
+        forgetRow();
+    }
     if (key.sym == Key::Sym::Other || !idle()) {
         return false;
     }
@@ -460,18 +463,16 @@ bool Session::handleNextSelectKey(const Key &key) {
 
 // Puts the other kanji in the place of what was committed.
 bool Session::fixCommit() {
-    if (!fix_) {
+    if (!fix_ || !canTakeBack(fix_->shown)) {
         return false;
     }
-    const Fix fix = std::move(*fix_);
-    const auto before = host_.textBeforeCaret(toU32(fix.shown).size());
-    if (!before || *before != fix.shown) {
-        return false;
-    }
-    host_.deleteBeforeCaret(fix.shown);
-    history_.erase(history_.size() - std::min(history_.size(), toU32(fix.shown).size()));
+    takeBack(fix_->shown, [this, fix = *fix_] { putFixed(fix); });
+    return true;
+}
+
+void Session::putFixed(const Fix &fix) {
     host_.commit(fix.instead);
-    history_ += toU32(fix.instead);
+    noteAdded(toU32(fix.instead));
     // What was learned of the piece that changed was the wrong word (one alone:
     // else it is not known which is which).
     size_t first = 0, last = pieces_.size(), begin = 0, end = fix.text.size();
@@ -494,9 +495,9 @@ bool Session::fixCommit() {
     }
     pieces_.clear();
     undo_.reset();
+    former_.clear();
     dismissAfterCommit();
     updateUI();
-    return true;
 }
 
 std::string Session::hint(KeyAction action, const char *after, const char *before) const {
@@ -535,8 +536,9 @@ void Session::viewAfterCommit(SessionView &view) const {
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }
     if (fix_) {
+        const bool fixes = host_.terminal() ? canTakeBack(fix_->shown) : host_.canReplace();
         view.aux = "もしかして: " + fix_->instead +
-                   (host_.canReplace() ? hint(KeyAction::FixCommit, " で直す）", "（") : "") +
+                   (fixes ? hint(KeyAction::FixCommit, " で直す）", "（") : "") +
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }
 }

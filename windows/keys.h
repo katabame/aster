@@ -33,9 +33,10 @@ bool besideKeypad(unsigned vk);
 // The lParam of the message for a registered key, which TSF does not tell.
 LPARAM preservedLParam(unsigned vk);
 
-// A key as a keyboard would send it once more: down and up, and with it those
-// of its modifiers that are not held any more. Shift and Control that went down
-// since are up for it.
-std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held);
+// A key as a keyboard would send it once more: down and up (`times` times), and
+// with it those of its modifiers that are not held any more. Shift and Control
+// that went down since are up for it.
+std::vector<INPUT> pressAgain(const Key &key, const std::function<bool(int)> &held,
+                              size_t times = 1);
 
 } // namespace aster::win

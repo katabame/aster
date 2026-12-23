@@ -85,4 +85,13 @@ bool leavesKey(KeyAction action, const KeyBinding &key, std::string_view program
            key.ch == ';' && listsApp("excel", program);
 }
 
+bool isTerminal(std::string_view program) {
+    return listsApp("alacritty, blackbox, contour, foot, footclient, ghostty, gnome-terminal, "
+                    "gnome-terminal-server, kgx, kitty, konsole, lxterminal, mate-terminal, ptyxis, "
+                    "ptyxis-agent, qterminal, rio, st, terminator, terminology, tilix, urxvt, "
+                    "wezterm, wezterm-gui, xfce4-terminal, xterm, yakuake, conhost, mintty, "
+                    "openconsole, putty, rlogin, ttermpro, windowsterminal",
+                    program);
+}
+
 } // namespace aster

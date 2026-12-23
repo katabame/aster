@@ -122,14 +122,13 @@ bool Session::reconvertCommit() {
     if (!canUndo() || !undo_->replaced.empty()) { // (a selected text that was changed)
         return false;
     }
-    Undo taken = *undo_;
-    undoCommit();
-    if (mode_ == Mode::Input && pendingId_ == 0) { // committed without converting
-        convertTyped();
-    }
-    reconverted_ = taken.shown;
-    takenBack_ = std::move(taken);
-    return true;
+    return undoCommit([this, taken = *undo_] {
+        if (mode_ == Mode::Input && pendingId_ == 0) { // committed without converting
+            convertTyped();
+        }
+        reconverted_ = taken.shown;
+        takenBack_ = taken;
+    });
 }
 
 // Converts the selected text again. False: there is none, or it is nothing to
@@ -244,16 +243,13 @@ void Session::convertAgain(const std::string &text, const std::u32string &kana, 
     if (!left) {
         whenSettled([this, text, kana] {
             host_.deleteSelection();
+            forgetRow();
             startAgain(text, kana);
         });
         return;
     }
     host_.deleteBeforeCaret(text);
-    const std::u32string chars = toU32(text);
-    if (history_.size() >= chars.size() &&
-        history_.compare(history_.size() - chars.size(), chars.size(), chars) == 0) {
-        history_.erase(history_.size() - chars.size());
-    }
+    noteDeleted(toU32(text));
     startAgain(text, kana);
 }
 
@@ -274,7 +270,7 @@ bool Session::restoreReconverted() {
     std::optional<Undo> taken = std::move(takenBack_);
     clear();
     host_.commit(text);
-    history_ += toU32(text);
+    noteAdded(toU32(text));
     if (taken) { // as if it had stayed
         for (const auto &item : taken->learned) {
             backend_.record(item.reading, item.text);

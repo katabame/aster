@@ -4,6 +4,7 @@
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/standardpaths.h>
+#include <fcitx-utils/stringutils.h>
 #include <fcitx-utils/testing.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonmanager.h>
@@ -18,6 +19,7 @@
 #include <fcitx/action.h>
 
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -66,11 +68,13 @@ std::string noticeOf(const Panel &panel) {
 
 // An application that is connected directly through Wayland, on a compositor made
 // with wlroots: this leaves out what Fcitx sent before it knew of all that the
-// application told. That is whenever the text of what is composed changes.
+// application told. That is whenever the text of what is composed changes, and takes
+// a while. (What is sent at the same time as that goes through.)
 class WaylandContext : public InputContext {
 public:
-    WaylandContext(InputContextManager &manager, EventDispatcher &dispatcher)
-        : InputContext(manager, "wayland-app"), dispatcher_(dispatcher) {
+    WaylandContext(Instance *instance, EventDispatcher &dispatcher)
+        : InputContext(instance->inputContextManager(), "wayland-app"), instance_(instance),
+          dispatcher_(dispatcher), loop_(instance->eventLoop()) {
         created();
         setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::SurroundingText});
         tell();
@@ -84,16 +88,50 @@ public:
             FCITX_ASSERT(keyEvent(event)) << "key not handled: " << name;
         }
     }
-    std::string text, composed;
+    void press(const Key &key, bool release = false) {
+        KeyEvent event(this, key, release);
+        keyEvent(event);
+        if (key.sym() == FcitxKey_Shift_L) {
+            holdShift(!release);
+        }
+    }
+    void holdShift(bool held) { // (alone: Fcitx may keep the key to itself)
+        shift_ = held;
+        instance_->updateXkbStateMask(display(), held ? 1 : 0, 0, 0);
+    }
+    void start(const std::string &with) { // with the caret at the end
+        text = with;
+        behind_ = 0;
+        given.clear();
+    }
+    // It tells nothing from now on.
+    void becomeTerminal() {
+        terminal_ = true;
+        surroundingText().invalidate();
+        setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::Terminal});
+    }
+    std::string text, composed, given; // (the keys that it got)
     int lost = 0;
 
 private:
     void tell() {
-        ++told_;
+        ++busy_;
         dispatcher_.scheduleWithContext(watch(), [this] {
-            known_ = told_;
-            surroundingText().setText(text, utf8::length(text), utf8::length(text));
-            updateSurroundingText();
+            --busy_;
+            ++told_;
+            onTheirWay_.emplace_back(text, caret());
+            timers_.push_back(
+                loop_.addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 8000, 1,
+                                   [this](EventSourceTime *, uint64_t) {
+                                       const auto [all, caret] = onTheirWay_.front();
+                                       onTheirWay_.pop_front();
+                                       ++known_;
+                                       if (!terminal_) {
+                                           surroundingText().setText(all, caret, caret);
+                                           updateSurroundingText();
+                                       }
+                                       return true;
+                                   }));
         });
     }
     void commitStringImpl(const std::string &committed) override {
@@ -101,19 +139,52 @@ private:
             ++lost;
             return;
         }
-        text += committed;
+        text.insert(utf8::ncharByteLength(text.begin(), caret()), committed);
         tell();
     }
-    void deleteSurroundingTextImpl(int, unsigned int) override {}
-    void forwardKeyImpl(const ForwardKeyEvent &) override {}
+    // (Before it is done with what is composed, it would delete something else.)
+    void deleteSurroundingTextImpl(int offset, unsigned int size) override {
+        if (known_ != told_ || busy_ != 0) {
+            ++lost;
+            return;
+        }
+        const auto from = static_cast<int>(caret()) + offset;
+        FCITX_ASSERT(composed.empty() && offset <= 0 && from >= 0 &&
+                     static_cast<int>(size) == -offset)
+            << text << "|" << composed << " " << offset << " " << size;
+        const auto begin = utf8::ncharByteLength(text.begin(), from);
+        text.erase(begin, utf8::ncharByteLength(text.begin(), caret()) - begin);
+        tell();
+    }
+    void forwardKeyImpl(const ForwardKeyEvent &event) override {
+        if (!event.isRelease()) {
+            // (It gets it along with the modifier keys that are held.)
+            given += (shift_ ? "Shift+" : "") + event.rawKey().toString() +
+                     (composed.empty() ? " " : "! ");
+            if (event.rawKey().sym() == FcitxKey_Left && behind_ < utf8::length(text)) {
+                ++behind_;
+                tell();
+            } else if (event.rawKey().sym() == FcitxKey_Right && behind_ > 0) {
+                --behind_;
+                tell();
+            }
+        }
+    }
     void updatePreeditImpl() override {
         if (const auto now = inputPanel().clientPreedit().toString(); now != composed) {
             composed = now;
             tell();
         }
     }
+    size_t caret() const { return utf8::length(text) - behind_; }
+    Instance *instance_;
     EventDispatcher &dispatcher_;
-    int told_ = 0, known_ = 0;
+    EventLoop &loop_;
+    size_t behind_ = 0; // characters right of the caret
+    std::deque<std::pair<std::string, size_t>> onTheirWay_;
+    std::vector<std::unique_ptr<EventSourceTime>> timers_;
+    int busy_ = 0, told_ = 0, known_ = 0;
+    bool terminal_ = false, shift_ = false;
 };
 
 struct TestRunner {
@@ -621,6 +692,79 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Control+BackSpace"), false));
         FCITX_ASSERT(ic->surroundingText().text() == "前後") << ic->surroundingText().text();
     }));
+    // 24a. The key again takes back the commit before it as well, and both are
+    //      converted as one, with what they were as a candidate. An application
+    //      that shows itself what is composed has to know that nothing is before
+    //      its text is deleted. In a terminal, which tells nothing, BackSpaces do
+    //      that.
+    enum class App { Plain, Composing, Terminal };
+    for (const App kind : {App::Plain, App::Composing, App::Terminal}) {
+        const bool terminal = kind == App::Terminal;
+        t.steps.push_back(step([=, &t, ic = t.ic] {
+            t.given.clear();
+            if (kind == App::Composing) {
+                ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Preedit);
+            }
+            ic->surroundingText().setText("前", 1, 1);
+            ic->updateSurroundingText();
+            if (terminal) {
+                ic->surroundingText().invalidate();
+                ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Terminal);
+            }
+            expect("アイウ");
+            typeString(f, u, "aiu");
+            key(f, u, "F7");
+            key(f, u, "Return");
+            expect("えお");
+            typeString(f, u, "eo");
+            key(f, u, "Return");
+            key(f, u, "Control+BackSpace");
+        }));
+        t.steps.push_back(arrive());
+        t.steps.push_back(step([=, &t, ic = t.ic] {
+            const auto &panel = ic->inputPanel();
+            auto composed = [&] {
+                return (kind == App::Composing ? panel.clientPreedit() : panel.preedit())
+                    .toString();
+            };
+            FCITX_ASSERT(composed() == "えお") << composed();
+            FCITX_ASSERT(terminal ? t.given == "BackSpace BackSpace "
+                                  : ic->surroundingText().text() == "前アイウ")
+                << t.given << ic->surroundingText().text();
+            key(f, u, "Control+BackSpace");
+            FCITX_ASSERT(kind != App::Composing ||
+                         (composed().empty() && ic->surroundingText().text() == "前アイウ"))
+                << composed() << "|" << ic->surroundingText().text();
+        }));
+        t.steps.push_back(arrive());
+        t.steps.push_back([=, &t, ic = t.ic, tries = std::make_shared<int>(0)] {
+            const auto list = ic->inputPanel().candidateList();
+            if (!list || ic->inputPanel().auxUp().toString().find("あいうえお") != 0) {
+                FCITX_ASSERT(++*tries < 4000) << "no conversion of both";
+                return false;
+            }
+            FCITX_ASSERT(terminal ? t.given == "BackSpace BackSpace BackSpace BackSpace BackSpace "
+                                  : ic->surroundingText().text() == "前")
+                << t.given << ic->surroundingText().text();
+            FCITX_ASSERT(list->size() > 1);
+            const bool first = list->candidate(0).text().toString() == "アイウえお";
+            FCITX_ASSERT(first ||
+                         list->candidate(1).text().toString().find("アイウえお") == 0)
+                << list->candidate(1).text().toString();
+            expect("アイウえお");
+            key(f, u, first ? "1" : "2");
+            // What went to the application since is right of it.
+            f->call<ITestFrontend::sendKeyEvent>(u, Key("Left"), false);
+            if (terminal) {
+                FCITX_ASSERT(
+                    !f->call<ITestFrontend::sendKeyEvent>(u, Key("Control+BackSpace"), false));
+            }
+            ic->setCapabilityFlags(ic->capabilityFlags()
+                                       .unset(CapabilityFlag::Terminal)
+                                       .unset(CapabilityFlag::Preedit));
+            return true;
+        });
+    }
     // 25. 変換 converts the selected text again.
     t.steps.push_back(step([=, ic = t.ic] {
         ic->surroundingText().setText("前に嘔吐した", 2, 4); // selected from right to left
@@ -1242,10 +1386,13 @@ void setup(TestRunner &t) {
     //     letter: the commit waits for that, and the next keys wait for it.
     auto app = std::make_shared<std::unique_ptr<WaylandContext>>();
     t.steps.push_back(step([=, &t] {
-        *app = std::make_unique<WaylandContext>(instance->inputContextManager(), *t.dispatcher);
+        *app = std::make_unique<WaylandContext>(instance, *t.dispatcher);
         (*app)->focusIn();
         instance->setCurrentInputMethod(app->get(), "aster", false);
-        (*app)->type("n e k o Return a");
+        (*app)->type("n e k o");
+    }));
+    t.steps.push_back(step([=] {
+        (*app)->type("Return a");
         FCITX_ASSERT((*app)->text.empty() && (*app)->lost == 0) << (*app)->text << (*app)->lost;
     }));
     t.steps.push_back([=, tries = std::make_shared<int>(0)] {
@@ -1258,6 +1405,147 @@ void setup(TestRunner &t) {
     t.steps.push_back(step([=, &t] {
         (*app)->type("Return");
         FCITX_ASSERT((*app)->text == "ねこあ" && (*app)->lost == 0) << (*app)->text;
+    }));
+    //     Taking back two commits, one after the other: what is composed goes
+    //     before the text is deleted, and the application is to know that.
+    for (const uint64_t between : {150000, 0}) {
+        t.steps.push_back(arrive(150000));
+        t.steps.push_back(step([=] {
+            (*app)->start("前");
+            (*app)->type("n e k o Return i n u Return");
+        }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == "前ねこいぬ" && (*app)->lost == 0)
+                << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+            (*app)->press(Key("Control+BackSpace"));
+        }));
+        t.steps.push_back(arrive(between));
+        t.steps.push_back(step([=] { (*app)->press(Key("Control+BackSpace")); }));
+        t.steps.push_back(arrive(400000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == "前" && utf8::length((*app)->composed) >= 2 &&
+                         (*app)->lost == 0)
+                << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+        }));
+    }
+    //     A closing bracket that is put behind the caret, and the arrow key for
+    //     that, wait until Shift is up, which ( is typed with: along with it, the
+    //     key would select the bracket. What is typed until then goes there at
+    //     once, and leaves it out.
+    const auto same = [](const std::string &text, const std::string &expected) {
+        return stringutils::replaceAll(stringutils::replaceAll(text, "（", "("), "）", ")") ==
+               expected;
+    };
+    const Key open(FcitxKey_parenleft, KeyState::Shift, 18);
+    const Key close(FcitxKey_parenright, KeyState::Shift, 19);
+    const Key letter(FcitxKey_A, KeyState::Shift, 38);
+    struct Brackets {
+        std::vector<Key> keys;
+        std::string before, after, given, composed;
+    };
+    const Brackets brackets[] = {{{open}, "(", "()", "Left ", "あ"},
+                                 {{open, open}, "((", "(())", "Left Left ", "あ"},
+                                 {{open, close}, "()", "()", "", "あ"},
+                                 {{open, open, close}, "(()", "(())", "Left ", "あ"},
+                                 {{open, letter}, "(", "(", "", "Aa"}};
+    for (size_t i = 0; i < 2 * std::size(brackets); ++i) {
+        const Brackets c = brackets[i / 2];
+        const uint64_t between = i % 2 == 0 ? 0 : 30000;
+        t.steps.push_back(arrive(150000));
+        t.steps.push_back(step([=] {
+            RawConfig config;
+            config.setValueByPath("AutoCloseBrackets", "True");
+            instance->addonManager().addon("aster", true)->setConfig(config);
+            (*app)->start("");
+            (*app)->press(Key(FcitxKey_Shift_L, KeyStates(), 50));
+        }));
+        for (const Key &key : c.keys) {
+            t.steps.push_back(step([=] { (*app)->press(key); }));
+            t.steps.push_back(arrive(between));
+        }
+        t.steps.push_back(arrive(150000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT(same((*app)->text, c.before) && (*app)->given.empty())
+                << (*app)->text << " " << (*app)->given;
+            (*app)->press(Key(FcitxKey_Shift_L, KeyState::Shift, 50), true);
+        }));
+        t.steps.push_back(arrive(25000));
+        t.steps.push_back(step([=] { (*app)->press(Key("a")); }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT(same((*app)->text, c.after) && (*app)->given == c.given &&
+                         (*app)->composed == c.composed && (*app)->lost == 0)
+                << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
+            (*app)->press(Key("Escape"));
+            instance->addonManager().addon("aster", true)->setConfig(RawConfig());
+        }));
+    }
+    //     Two that are gone over, with Shift up for a moment between them. (Fcitx
+    //     does not tell before 5.1.22 that it goes down.)
+    t.steps.push_back(arrive(150000));
+    const auto withShift = [=, &t](const Key &key) {
+        t.steps.push_back(step([=] { (*app)->holdShift(true); }));
+        t.steps.push_back(arrive(30000));
+        t.steps.push_back(step([=] { (*app)->press(key); }));
+        t.steps.push_back(arrive(10000));
+        t.steps.push_back(
+            step([=] { (*app)->press(Key(FcitxKey_Shift_L, KeyState::Shift, 50), true); }));
+    };
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("AutoCloseBrackets", "True");
+        instance->addonManager().addon("aster", true)->setConfig(config);
+        (*app)->start("");
+    }));
+    withShift(open);
+    withShift(open);
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT(same((*app)->text, "(())") && (*app)->given == "Left Left ")
+            << (*app)->text << " " << (*app)->given;
+    }));
+    withShift(close);
+    withShift(close);
+    t.steps.push_back(arrive(250000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT(same((*app)->text, "(())") && (*app)->given == "Left Left Right Right " &&
+                     (*app)->composed.empty() && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
+        instance->addonManager().addon("aster", true)->setConfig(RawConfig());
+    }));
+    //     A terminal gets the BackSpaces that take back a commit once Control is
+    //     up (Fcitx cannot press a key without it before that), and not before
+    //     what they are for.
+    for (const bool ahead : {false, true}) {
+        t.steps.push_back(step([=] {
+            (*app)->becomeTerminal();
+            (*app)->given.clear();
+            (*app)->type("n e k o Return");
+        }));
+        t.steps.push_back(arrive(ahead ? 0 : 150000));
+        t.steps.push_back(step([=] {
+            (*app)->press(Key(FcitxKey_Control_L, KeyStates(), 37));
+            (*app)->press(Key(FcitxKey_BackSpace, KeyState::Ctrl, 22));
+        }));
+        t.steps.push_back(arrive(ahead ? 0 : 100000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->given.empty()) << (*app)->given;
+            (*app)->press(Key(FcitxKey_Control_L, KeyState::Ctrl, 37), true);
+        }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->given == "BackSpace BackSpace " && (*app)->composed == "ねこ" &&
+                         (*app)->lost == 0)
+                << (*app)->given << "|" << (*app)->composed;
+            (*app)->text = "ねこあ"; // (they delete)
+            (*app)->press(Key("Escape"));
+        }));
+    }
+    t.steps.push_back(step([=, &t] {
         app->reset();
         t.ic->focusIn();
     }));

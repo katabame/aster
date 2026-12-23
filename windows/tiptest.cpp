@@ -5,6 +5,7 @@
 // DLL, and the model (data\ next to the server, or $ASTER_MODEL). Runs a
 // private server and history so that it does not touch the user's.
 
+#include "apps.h"
 #include "common.h"
 
 #include <windows.h>
@@ -391,7 +392,48 @@ using InstallLayoutOrTipFn = BOOL(WINAPI *)(LPCWSTR, DWORD);
 
 } // namespace
 
+// The same program under the name of a terminal (see CI): Aster takes back what was
+// committed with BackSpaces, which a text box takes as well.
+void terminalTests(HWND edit) {
+    clear(edit);
+    pressTogether({'A'});
+    pressTogether({'I'});
+    pressTogether({VK_RETURN});
+    check("terminal: commit", edit, L"あい", 5000);
+    pressTogether({VK_CONTROL, VK_BACK});
+    pressTogether({VK_F7}); // of what came back
+    check("terminal: undo", edit, L"アイ", 5000);
+    pressTogether({VK_RETURN});
+    // One more, and both of them, with Control held.
+    pressTogether({'U'});
+    pressTogether({VK_RETURN});
+    check("terminal: two commits", edit, L"アイう", 5000);
+    sendKey(VK_CONTROL, true);
+    for (int i = 0; i < 2; ++i) {
+        sendKey(VK_BACK, true);
+        sendKey(VK_BACK, false);
+        pump(500);
+    }
+    sendKey(VK_CONTROL, false);
+    pressTogether({VK_F7});
+    check("terminal: undo twice", edit, L"アイウ", 10000);
+    pressTogether({VK_RETURN});
+    // At once, typed ahead.
+    clear(edit);
+    pressKeys({{'A'}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {'I'}, {VK_F7}, {VK_RETURN}});
+    check("terminal: undo at once", edit, L"アイ", 10000);
+    // Nothing may be taken once a key went to the application.
+    pressTogether({VK_HOME});
+    pressTogether({VK_CONTROL, VK_BACK});
+    check("terminal: too late", edit, L"アイ", 1000);
+}
+
 int main() {
+    const bool terminal = [] {
+        wchar_t program[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, program, MAX_PATH);
+        return aster::isTerminal(narrow(program));
+    }();
     SetEnvironmentVariableW(L"ASTER_INSTANCE",
                             (L"tiptest" + std::to_wstring(GetCurrentProcessId())).c_str());
     const auto history = std::filesystem::temp_directory_path() / "aster-tip-test-history.tsv";
@@ -576,7 +618,37 @@ int main() {
     if (GetForegroundWindow() != window) { // (since the last look)
         onForeground(nullptr, 0, GetForegroundWindow(), 0, 0, 0, 0);
     }
+    auto finish = [&] {
+        if (foregroundHook) { // closing the window brings another to the front
+            UnhookWinEvent(foregroundHook);
+        }
+        if (failures) {
+            tellFocus("after the failures", threadMgr, keystrokes, window, edit);
+        }
+        keystrokes->Release();
+        threadMgr->Deactivate();
+        threadMgr->Release();
+        profiles->Release();
+        DestroyWindow(window);
+        pump(100);
+        CoUninitialize();
+
+        // Stop the private server.
+        stopServer();
+        std::filesystem::remove(history);
+        std::filesystem::remove(settings);
+        std::filesystem::remove(words);
+
+        if (failures == 0) {
+            std::cout << "all tests passed\n";
+        }
+        return failures ? 1 : 0;
+    };
     Typist typist(keystrokes);
+    if (terminal) {
+        terminalTests(edit);
+        return finish();
+    }
 
     if (typist.key('A')) {
         std::cerr << "FAIL start off: a letter was taken\n";
@@ -661,6 +733,18 @@ int main() {
             std::cerr << "FAIL undo: the key was not taken\n";
             ++failures;
         }
+        // The key again takes back the commit before it as well.
+        clear(edit);
+        for (const char *word : {"a", "iu"}) {
+            typist.type(word);
+            typist.key(VK_RETURN);
+        }
+        check("undo: two commits", edit, L"あいう", 5000);
+        typist.control(VK_BACK);
+        typist.control(VK_BACK);
+        typist.key(VK_F7);
+        typist.key(VK_RETURN);
+        check("undo twice", edit, L"アイウ", 10000);
         // Something else there by now: the key is the application's.
         SetWindowTextW(edit, L"別の文");
         SendMessageW(edit, EM_SETSEL, 3, 3);
@@ -1415,29 +1499,5 @@ int main() {
         }
     }
 
-    if (foregroundHook) { // closing the window brings another to the front
-        UnhookWinEvent(foregroundHook);
-    }
-    if (failures) {
-        tellFocus("after the failures", threadMgr, keystrokes, window, edit);
-    }
-    keystrokes->Release();
-    threadMgr->Deactivate();
-    threadMgr->Release();
-    profiles->Release();
-    DestroyWindow(window);
-    pump(100);
-    CoUninitialize();
-
-    // Stop the private server.
-    stopServer();
-    std::filesystem::remove(history);
-    std::filesystem::remove(settings);
-    std::filesystem::remove(words);
-
-    if (failures == 0) {
-        std::cout << "all tests passed\n";
-        return 0;
-    }
-    return 1;
+    return finish();
 }

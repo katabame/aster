@@ -148,6 +148,7 @@ fcitx::KeySym keypadSym(fcitx::KeySym sym) {
 // For deleting in Chrome, in microseconds.
 constexpr uint64_t kSettleTime = 20000; // nothing more is told by then
 constexpr uint64_t kMaxWait = 200000;
+constexpr uint64_t kDropped = 100000; // what was composed is gone for all by then
 
 // For settle(), in microseconds.
 constexpr uint64_t kMaxHeld = 2000000; // for the modifier keys to go up
@@ -161,7 +162,7 @@ constexpr uint64_t kKeyTime = 30000;
 // For commits after a key (Wait::Passing), in microseconds.
 constexpr uint64_t kRisky = 100000; // so long after what is composed changed
 constexpr uint64_t kAnswer = 50000; // the application told of that by then
-constexpr uint64_t kCalm = 2000;    // nothing to do for so long: all that was told is known
+constexpr uint64_t kCalm = 8000;    // nothing to do for so long: all that was told is known
 
 // Chrome, and what is made of it, tells what is selected on Wayland: but for a
 // text longer than can be told (4,000 bytes; what is composed is left out).
@@ -179,9 +180,11 @@ constexpr size_t kSameText = 8;         // characters that tell where a caret is
 // (Some applications get the code rather than the symbol.)
 static const fcitx::Key kLeftKey(FcitxKey_Left, fcitx::KeyStates(), 113);
 static const fcitx::Key kRightKey(FcitxKey_Right, fcitx::KeyStates(), 114);
+static const fcitx::Key kBackSpaceKey(FcitxKey_BackSpace, fcitx::KeyStates(), 22);
 static const fcitx::Key kControlKey(FcitxKey_Control_L, fcitx::KeyState::Alt, 37);
 
 void FcitxHost::commit(const std::string &text) {
+    leaveOpen();
     insertInto(text, "", [this, text] { ic_->commitString(text); });
 }
 
@@ -194,13 +197,7 @@ void FcitxHost::commit(const std::string &text) {
 void FcitxHost::insertInto(const std::string &left, const std::string &right,
                            const std::function<void()> &insert) {
     const auto *around = surrounding();
-    const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
-    if (inKey_ && !waiting() && now < changed_ + kRisky && ic_->frontendName() == "wayland_v2") {
-        wait_ = Wait::Passing;
-        passBy_ = now + kRisky;
-        waitFor(kCalm);
-    }
-    const bool later = waiting() || wait_ == Wait::Passing;
+    const bool later = waitsToPass(changed_);
     if (!around) {
         if (later) {
             waiting_.push_back([this, left, right, insert] { insertInto(left, right, insert); });
@@ -223,13 +220,36 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
         return;
     }
     insert();
+    committed_ = fcitx::now(CLOCK_MONOTONIC);
+    if (told_.empty()) {
+        replaced_.clear();
+    }
+    for (const Composed &composed : composition_) {
+        if (!composed.text.empty() && composed.text != toU32(left)) {
+            replaced_.push_back(leftOf(before) + composed.text);
+        }
+    }
     expect(before, after);
+    composing_ = false;
+    dropped_ = 0;
     composition_ = {};
     composed_.reset(); // (it is told again as it was, if it was committed so)
     bare_ = std::move(after);
-    if (std::exchange(deleted_, false) && onWayland() && listsApp(kFirefoxes, ic_->program())) {
+    if (std::exchange(deleted_, false)) {
         askAgain();
     }
+}
+
+// Whether what is asked for in a key waits (Wait::Passing) until the application told
+// of what was asked for at that time. (What waits already goes first.)
+bool FcitxHost::waitsToPass(uint64_t since) {
+    const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
+    if (inKey_ && !waiting() && now < since + kRisky && ic_->frontendName() == "wayland_v2") {
+        wait_ = Wait::Passing;
+        passBy_ = now + kRisky;
+        waitFor(kCalm);
+    }
+    return waiting() || wait_ == Wait::Passing;
 }
 
 // Chrome (159) tells what there is when the caret moves, and a commit alone
@@ -261,17 +281,19 @@ void FcitxHost::waitFor(uint64_t microseconds) {
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t due) {
             const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
-            if (wait_ == Wait::Passing && now < passBy_ &&
+            if ((wait_ == Wait::Passing || wait_ == Wait::Dropped) && now < passBy_ &&
                 (now > due + kCalm / 2 || (asked_ && now < changed_ + kAnswer))) {
                 waitFor(kCalm); // (there was something to do, or it has yet to tell)
             } else if (wait_ == Wait::Told) {
                 wait_ = Wait::Cleared;
                 showPreedit("");
                 waitFor(kSettleTime);
-            } else if (wait_ == Wait::Cleared) {
+            } else if (wait_ == Wait::Cleared ||
+                       (wait_ == Wait::Dropped && !probe_.empty())) {
+                const bool tells = wait_ == Wait::Dropped && tells_;
                 wait_ = Wait::Inserted;
                 ic_->commitString(probe_);
-                waitFor(kSettleTime);
+                waitFor(tells ? kMaxWait : kSettleTime);
             } else {
                 const bool passing = wait_ == Wait::Passing;
                 goOn();
@@ -300,21 +322,27 @@ void FcitxHost::goOn() {
     if (wait_ == Wait::Asked || wait_ == Wait::Told) {
         showPreedit("");
     }
+    if (wait_ == Wait::Dropped) { // (Firefox may have told of what was composed)
+        ic_->surroundingText().setText(expected_.text, expected_.cursor, expected_.anchor);
+    }
     // An application that told of the character deletes as much as it is asked.
-    // (夏 alone and the 夏 put behind it end like 夏夏: it did not tell.)
-    const std::u32string left = leftOf(aroundOf(ic_->surroundingText()));
-    const std::u32string probe = toU32(probe_), want = leftOf(expected_);
-    const bool counts =
-        wait_ == Wait::Inserted && left != want && sameEnd(left, want + probe);
+    extra_ = wait_ == Wait::Inserted && toldOfProbe() ? static_cast<int>(toU32(probe_).size()) : 0;
     wait_ = Wait::No;
     told_.clear();
-    extra_ = counts ? static_cast<int>(probe.size()) : 0;
     settled_ = true;
     for (const auto &step : steps) {
         step();
     }
     settled_ = false;
     inKey_ = inKey;
+}
+
+// Whether it told of the character that was put there (Wait::Inserted).
+// (夏 alone and the 夏 put behind it end like 夏夏: it did not.)
+bool FcitxHost::toldOfProbe() const {
+    const std::u32string left = leftOf(aroundOf(ic_->surroundingText()));
+    const std::u32string want = leftOf(expected_);
+    return left != want && sameEnd(left, want + toU32(probe_));
 }
 
 // The application told what is around the caret (or Fcitx repeated it).
@@ -325,11 +353,21 @@ void FcitxHost::told() {
     if (wait_ == Wait::Passing && fcitx::now(CLOCK_MONOTONIC) < passBy_) {
         waitFor(kCalm); // (Firefox tells more than once)
     }
+    if (wait_ == Wait::Inserted && toldOfProbe()) {
+        waitFor(kSettleTime);
+    }
+    if (!told_.empty() && !composing_ && now == expected_ && !toldBefore(now)) {
+        tells_ = true;
+    }
     if (!told_.empty() && !waiting() && !toldBefore(now)) {
-        if (pressing_ && !(now == expected_)) {
-            // It is not there yet. (Firefox even tells of 「」 or にほん|ご then, and
-            // of nothing else until something is composed.)
+        const bool late = toldLate(now);
+        if (late || (pressing_ && !(now == expected_)) || (firefox() && (deleted_ || composing_))) {
+            // It is not there yet. (Firefox even tells of 「」 or にほん|ご then, of
+            // nothing else until something is composed, and then of a wrong place.)
             told_.push_back(now);
+            if (late) {
+                askAgain();
+            }
         } else {
             told_.clear(); // it tells by itself, as most do
         }
@@ -359,11 +397,39 @@ void FcitxHost::told() {
     }
 }
 
+// Firefox tells of what was composed, or some of it, as a part of its text, if that
+// was committed as soon as it was converted or typed, or of the text without it where
+// only the caret has moved; and of nothing else until something is composed.
+bool FcitxHost::toldLate(const Around &now) const {
+    if (now.text == expected_.text) {
+        // (It did not notice that an arrow key moved the caret before it.)
+        return firefox() && !(now == expected_) &&
+               fcitx::now(CLOCK_MONOTONIC) < committed_ + kDropped;
+    }
+    const std::u32string text = toU32(now.text), left = leftOf(now);
+    const bool here = text.starts_with(leftOf(expected_));
+    return std::any_of(told_.begin(), told_.end(),
+                       [&](const Around &before) {
+                           return before.text == now.text || (!here && leftOf(before) == left);
+                       }) ||
+           (!here && std::any_of(replaced_.begin(), replaced_.end(),
+                                 [&](const std::u32string &with) { return text.starts_with(with); }));
+}
+
 // LibreOffice tells what is composed as a part of its text, where it would be the
 // context of its own conversion: the Session gets the text without it. In other
 // applications the text is what it was before, whatever is composed.
 void FcitxHost::takeOutComposed(const Around &now) {
-    if (composition_[0].text.empty()) {
+    std::u32string text = toU32(now.text);
+    const bool composing = !composition_[0].text.empty();
+    if (firefox() && (composing || dropping()) && !(now == bare_) && now.cursor == now.anchor &&
+        now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_) &&
+        toU32(bare_.text).ends_with(text.substr(std::min<size_t>(now.cursor, text.size())))) {
+        // (It leaves out as many characters behind the caret as are composed.)
+        composed_ = Seen{now, bare_, now.cursor};
+        return;
+    }
+    if (!composing) {
         composed_.reset();
         bare_ = now;
         return;
@@ -375,7 +441,6 @@ void FcitxHost::takeOutComposed(const Around &now) {
     if (now == bare_) {
         return;
     }
-    std::u32string text = toU32(now.text);
     // (It may not have the last change yet.)
     for (const auto &[composed, cursor] : composition_) {
         if (!composed.empty() && now.cursor == now.anchor && now.cursor >= cursor &&
@@ -390,17 +455,24 @@ void FcitxHost::takeOutComposed(const Around &now) {
     bare_ = now;
 }
 
-// Firefox (162, on Wayland) composes what follows a deletion as if the caret were
-// still where it was before it. What it tells after the commit is that much too
-// far to the right; or, if that is behind the end of the text, it tells nothing,
-// and nothing more as the caret moves. It tells again what there is, once it
-// knows better, if an empty text is committed (which it leaves alone).
+bool FcitxHost::firefox() const { return listsApp(kFirefoxes, ic_->program()); }
+
+// Firefox (162) composes what follows a deletion as if the caret were still where
+// it was before it. What it tells until the commit, and on Wayland after that, is
+// that much too far to the right; or, if that is behind the end of the text, it
+// tells nothing, and nothing more as the caret moves. It tells again what there is,
+// once it knows better, if an empty text is committed (which it leaves alone).
 void FcitxHost::askAgain() {
+    if (!onWayland() || !firefox()) {
+        return;
+    }
     askTimer_ = engine_->instance()->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kSettleTime, 1,
         [this](fcitx::EventSourceTime *, uint64_t) {
             if (ic_->inputPanel().clientPreedit().toString().empty()) {
                 ic_->commitString("");
+                changed_ = fcitx::now(CLOCK_MONOTONIC);
+                asked_ = true;
             }
             return true;
         });
@@ -420,6 +492,20 @@ void FcitxHost::askAgain() {
 // what it deletes counts from where the caret is (deleteSurrounding).
 void FcitxHost::settle(std::function<void(bool)> then) {
     endSettling(false);
+    if (terminal()) { // (nothing is told, but BackSpaces follow)
+        if (wait_ == Wait::Passing) { // (what they are to delete is not there yet)
+            waiting_.push_back([this, then = std::move(then)] { settle(then); });
+            return;
+        }
+        if (down_.empty() || !onWayland()) {
+            then(true);
+            return;
+        }
+        then_ = std::move(then);
+        settle_ = Settle::Keys;
+        settleIn(kMaxHeld);
+        return;
+    }
     const auto *around = surrounding();
     if (!around || tellsAll(aroundOf(*around))) {
         then(true);
@@ -474,7 +560,9 @@ void FcitxHost::settleIn(uint64_t microseconds) {
     settleTimer_ = engine_->instance()->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t) {
-            if (settle_ == Settle::Keys && down_.empty()) {
+            if (settle_ == Settle::Keys && down_.empty() && terminal()) {
+                endSettling(true);
+            } else if (settle_ == Settle::Keys && down_.empty()) {
                 pressArrow();
             } else if (settle_ == Settle::Told) {
                 seen_ = Seen{aroundOf(ic_->surroundingText()), place_, moved(place_).cursor};
@@ -538,13 +626,57 @@ void FcitxHost::send(const fcitx::Key &key) {
 // composed right after it gets there before it: a line breaks too late or not at
 // all, and あ is typed behind the 「」 that the caret was to be moved into. (Chrome
 // has it in order.)
+//
+// On Wayland they get it along with the modifier keys that are held: Shift, which
+// ( is typed with, would select the ) rather than move the caret, and what is typed
+// next would take its place. It waits until they are up.
 void FcitxHost::press(const fcitx::Key &key) {
-    send(key);
     pressing_ = true;
+    if (onWayland() && (!down_.empty() || !toPress_.empty())) {
+        if (toPress_.empty()) {
+            pressBy_ = fcitx::now(CLOCK_MONOTONIC) + kMaxHeld;
+        }
+        toPress_.push_back(key);
+        keyIn(down_.empty() ? kReleased : kMaxHeld);
+        return;
+    }
+    send(key);
+    keyIn(kKeyTime);
+}
+
+void FcitxHost::keyIn(uint64_t microseconds) {
     keyTimer_ = engine_->instance()->eventLoop().addTimeEvent(
-        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kKeyTime, 1,
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t) {
+            if (const uint64_t now = fcitx::now(CLOCK_MONOTONIC); !down_.empty()) {
+                if (!pressing_) {
+                    return true; // (Shift went down again)
+                }
+                if (!toPress_.empty() && now < pressBy_) {
+                    keyIn(pressBy_ - now);
+                    return true;
+                }
+            }
+            if (!closeLater_.empty()) {
+                commitAround("", std::exchange(closeLater_, {}));
+                if (pressing_) {
+                    return true;
+                }
+            }
+            const auto keys = std::exchange(toPress_, {});
+            for (const auto &key : keys) {
+                if (down_.empty() || (key.sym() != FcitxKey_Left && key.sym() != FcitxKey_Right)) {
+                    send(key);
+                }
+            }
+            if (!keys.empty()) {
+                keyIn(kKeyTime);
+                return true;
+            }
             pressing_ = false;
+            if (!told_.empty()) {
+                askAgain();
+            }
             if (const auto view = std::exchange(behind_, std::nullopt)) {
                 update(*view);
             }
@@ -566,18 +698,39 @@ void FcitxHost::noteKey(const fcitx::KeyEvent &event) {
                                 fcitx::KeyState::Hyper, fcitx::KeyState::Meta};
     if (!key.isModifier()) {
         if (!event.isRelease() && !key.states().testAny(held)) {
-            down_.clear();
+            if (!std::exchange(down_, {}).empty()) { // (that they went up was not told)
+                leaveOpen();
+            }
         } else if (!event.isRelease() && down_.empty()) {
             down_.insert(0); // it went down before this field got the keys
         }
     } else if (event.isRelease()) {
         down_.erase(key.code());
         down_.erase(0);
-        if (down_.empty() && settle_ == Settle::Keys) {
-            settleIn(kReleased);
-        }
+        noteReleased();
     } else {
         down_.insert(key.code());
+    }
+}
+
+void FcitxHost::noteModifiers(bool held) {
+    if (held && down_.empty()) {
+        down_.insert(0);
+    } else if (!held && down_ == std::set<int>{0}) {
+        down_.clear();
+        noteReleased();
+    }
+}
+
+void FcitxHost::noteReleased() {
+    if (!down_.empty()) {
+        return;
+    }
+    if (settle_ == Settle::Keys) {
+        settleIn(kReleased);
+    }
+    if (!toPress_.empty() || !closeLater_.empty()) {
+        keyIn(kReleased);
     }
 }
 
@@ -627,14 +780,25 @@ void FcitxHost::expect(const Around &before, Around after) {
         told_.clear(); // it told already
         return;
     }
-    if (told_.empty()) {
-        told_ = {now};
+    for (const Around &was : {now, before}) { // (it told less than there is, maybe)
+        if (!toldBefore(was)) {
+            told_.push_back(was);
+        }
     }
     cached.setText(after.text, after.cursor, after.anchor);
     expected_ = std::move(after);
 }
 
+//
+// What Shift is still held for (NASA behind a bracket) is typed without waiting for
+// the arrow key: it is there without the other bracket then (press).
 void FcitxHost::commitAround(const std::string &left, const std::string &right) {
+    if (onWayland() && !down_.empty() &&
+        !ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
+        insertInto(left, "", [this, left] { ic_->commitString(left); });
+        closeLater_ = right + closeLater_;
+        return;
+    }
     insertInto(left, right, [this, left, right] {
         if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
             ic_->commitStringWithCursor(left + right, toU32(left).size());
@@ -647,7 +811,16 @@ void FcitxHost::commitAround(const std::string &left, const std::string &right) 
     });
 }
 
+void FcitxHost::leaveOpen() { leftOut_ += toU32(std::exchange(closeLater_, {})).size(); }
+
 void FcitxHost::moveRight() {
+    if (!closeLater_.empty()) { // (it is typed before it was put there)
+        const std::u32string later = toU32(closeLater_);
+        const std::string bracket = toU8(later.substr(0, 1));
+        closeLater_ = toU8(later.substr(1));
+        insertInto(bracket, "", [this, bracket] { ic_->commitString(bracket); });
+        return;
+    }
     goOn();
     const auto *around = surrounding();
     const Around before = around ? aroundOf(*around) : Around();
@@ -661,7 +834,18 @@ void FcitxHost::moveRight() {
 
 void FcitxHost::forwardKey(const Key &key) {
     engine_->state(ic_)->session.keyPassed(key); // (what was committed is still known)
-    goOn();
+    passOn(key);
+}
+
+void FcitxHost::passOn(const Key &key) {
+    if (waiting()) {
+        keyWaits_ = true;
+        waiting_.push_back([this, key] {
+            keyWaits_ = false;
+            passOn(key);
+        });
+        return;
+    }
     forgetExpected();
     // (The letters of a chord come as characters, which are their key symbols.)
     const fcitx::Key fkey(static_cast<fcitx::KeySym>(key.native != 0 ? key.native : key.ch),
@@ -689,13 +873,13 @@ std::optional<std::string> FcitxHost::surroundingText() {
 std::string FcitxHost::textAfterCaret() {
     const auto *around = surrounding();
     if (!around) {
-        return {};
+        return closeLater_;
     }
     const auto &surrounding = *around;
     const auto text = toU32(surrounding.text());
     const size_t end = std::min<size_t>(std::max(surrounding.cursor(), surrounding.anchor()),
                                         text.size());
-    return toU8(text.substr(end, kContextLength));
+    return closeLater_ + toU8(text.substr(end, kContextLength));
 }
 
 bool FcitxHost::sensitive() const {
@@ -745,9 +929,26 @@ void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
     fcitx::SurroundingText left;
     left.setText(before.text, before.cursor, before.anchor);
     left.deleteText(offset, size);
-    if (waiting() ||
-        (onWayland() && !told_.empty() && !settled_ && !listsApp(kFirefoxes, ic_->program()))) {
-        if (!waiting()) {
+    if (!settled_ && !waiting() && dropsComposed()) {
+        expected_ = before;
+        // (Something of it, so that nothing else can stay.)
+        const std::u32string text = toU32(before.text);
+        const int64_t first = static_cast<int64_t>(before.cursor) + offset;
+        probe_ = onWayland() && !firefox() && first >= 0 &&
+                         first < static_cast<int64_t>(text.size())
+                     ? toU8(text.substr(static_cast<size_t>(first), 1))
+                     : std::string();
+        wait_ = Wait::Dropped;
+        passBy_ = dropped_ + kDropped;
+        waitFor(kSettleTime);
+        askTimer_.reset();
+        held_ = left;
+        waiting_.push_back([this, offset, size] { deleteSurrounding(offset, size); });
+        return;
+    }
+    const bool asks = onWayland() && !told_.empty() && !settled_ && !firefox();
+    if (waiting() || asks || waitsToPass(std::max(changed_, committed_))) {
+        if (!waiting() && asks) {
             wait_ = Wait::ToAsk;
             waitFor(kMaxWait); // it may not tell at all
         }
@@ -760,13 +961,46 @@ void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
     }
     ic_->deleteSurroundingText(offset, size);
     deleted_ = true;
+    askTimer_.reset();
     bare_ = aroundOf(left);
     expect(before, bare_);
 }
 
+// Applications delete the wrong text, or none, while something is composed, or was
+// until just now: they count from the end of that (Firefox, Chrome, LibreOffice).
+// Whether it is so; nothing is composed then.
+bool FcitxHost::dropsComposed() {
+    if (composing_) {
+        composing_ = false;
+        dropped_ = changed_ = fcitx::now(CLOCK_MONOTONIC);
+        asked_ = true;
+        composition_ = {};
+        showPreedit("");
+    }
+    return dropping();
+}
+
+bool FcitxHost::dropping() const {
+    return dropped_ != 0 && fcitx::now(CLOCK_MONOTONIC) < dropped_ + kDropped;
+}
+
+// Whether it says so, or is known to be one. (Konsole tells of the line that the caret
+// is in, but not where; and none of them deletes when asked to.)
+bool FcitxHost::terminal() const {
+    return takesKeys() && (ic_->capabilityFlags().test(fcitx::CapabilityFlag::Terminal) ||
+                           isTerminal(ic_->program()));
+}
+
+bool FcitxHost::backspace(size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        press(kBackSpaceKey);
+    }
+    return true;
+}
+
 std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {
     const auto *around = surrounding();
-    if (!around || around->cursor() != around->anchor()) {
+    if (!around || around->cursor() != around->anchor() || terminal()) {
         return std::nullopt;
     }
     const auto text = toU32(around->text());
@@ -946,8 +1180,16 @@ void FcitxHost::update(const SessionView &view) {
     auto &panel = ic_->inputPanel();
     panel.reset();
     if (!view.preedit.empty()) {
+        if (!isBracket(view.preeditText())) { // (it goes in front of them, or over one)
+            leaveOpen();
+        }
         surrounding(); // (what is expected is taken for told until then)
-        forgetExpected(); // it tells now
+        seen_.reset();
+        // (What it tells may be from before the last commit; Qt does not tell of the
+        // last one of several that come at once.)
+        if (!firefox() && fcitx::now(CLOCK_MONOTONIC) >= committed_ + kAnswer) {
+            told_.clear(); // it tells now
+        }
     }
 
     fcitx::Text preedit;
@@ -996,6 +1238,12 @@ void FcitxHost::update(const SessionView &view) {
             changed_ = fcitx::now(CLOCK_MONOTONIC);
             asked_ = true;
         }
+        if (composed.text.empty() && composing_) {
+            dropped_ = fcitx::now(CLOCK_MONOTONIC);
+            deleted_ = false;
+            askAgain(); // (it told of what was composed)
+        }
+        composing_ = !composed.text.empty();
         composition_[0] = std::move(composed);
     } else {
         panel.setPreedit(preedit);
@@ -1008,6 +1256,25 @@ AsterState::AsterState(AsterEngine *engine, fcitx::InputContext *ic)
     : host(engine, ic), session(engine->backend(), host, engine->sessionConfig()) {}
 
 // AsterEngine ----------------------------------------------------------------
+
+namespace {
+
+// Fcitx keeps it to itself that Shift goes down, which is one of its own keys: only what
+// the keyboard has pressed tells. (There is no such signal before Fcitx 5.1.22.)
+template <typename Fcitx, typename Handler>
+fcitx::Connection watchModifiers(Fcitx &instance, Handler handler) {
+    if constexpr (requires { typename Fcitx::XkbStateMaskChanged; }) {
+        return instance.template connect<typename Fcitx::XkbStateMaskChanged>(
+            [handler](const std::string &display, const auto &, const auto &mask) {
+                // Shift, Control, Alt (Mod1) and Super (Mod4)
+                constexpr uint32_t modifiers = 1U << 0 | 1U << 2 | 1U << 3 | 1U << 6;
+                handler(display, mask && (std::get<0>(*mask) & modifiers) != 0);
+            });
+    }
+    return {};
+}
+
+} // namespace
 
 AsterEngine::AsterEngine(fcitx::Instance *instance)
     : instance_(instance),
@@ -1044,6 +1311,13 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             state(ic)->host.told();
             state(ic)->session.checkOffer();
         });
+    modifiersWatch_ = watchModifiers(*instance_, [this](const std::string &display, bool held) {
+        auto *ic = instance_->lastFocusedInputContext();
+        const auto *entry = ic ? instance_->inputMethodEntry(ic) : nullptr;
+        if (entry && entry->addon() == "aster" && ic->display() == display) {
+            state(ic)->host.noteModifiers(held);
+        }
+    });
     reloadConfig();
 
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
@@ -1572,7 +1846,8 @@ void AsterEngine::deactivate(const fcitx::InputMethodEntry &,
 
 void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {
     auto *state = this->state(event.inputContext());
-    if (!state->host.settling() && !state->host.pressing()) { // (GTK 3: a key moved the caret)
+    // (GTK 3: a key moved the caret. Firefox: what was composed is gone.)
+    if (!state->host.settling() && !state->host.pressing() && !state->host.dropping()) {
         state->session.reset();
         state->host.forgetExpected();
     }
@@ -1593,11 +1868,13 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         return;
     }
     if (keyEvent.rawKey().isModifier() &&
-        state(keyEvent.inputContext())->session.busy()) {
+        (state(keyEvent.inputContext())->session.busy() ||
+         state(keyEvent.inputContext())->host.pressing())) {
         keyEvent.filterAndAccept(); // (it types nothing; Alt passed on later opens a menu)
         return;
     }
     Key key = toKey(keyEvent.key());
+    key.modifier = keyEvent.rawKey().isModifier();
     // Which key it is: XKB's key codes are those of Linux and 8.
     const int code = keyEvent.rawKey().code();
     key.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
@@ -1632,6 +1909,9 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         if (key.alt) {
             host.hideAlt();
         }
+    } else if (host.waiting() && !hasModifier(key) && !key.modifier) {
+        keyEvent.filterAndAccept();
+        host.passOn(key); // (in its turn)
     } else if (!keyEvent.key().isModifier()) {
         host.goOn();
         host.forgetExpected(); // it may change the text

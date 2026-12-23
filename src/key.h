@@ -50,6 +50,7 @@ struct Key {
     bool ctrl = false;
     bool alt = false;
     bool super = false; // Super (the Windows key) or Hyper
+    bool modifier = false; // it is one of those itself (`sym` is Other)
 
     // The platform's own key, so that a key can be handed back to the
     // application (SessionHost::forwardKey).

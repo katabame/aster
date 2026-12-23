@@ -21,7 +21,6 @@ namespace aster {
 
 namespace {
 
-constexpr size_t kHistoryLength = 40;
 constexpr size_t kMaxRomaji = 16; // kana: a name or a word, not a sentence
 
 // Request ids are unique within the process: sessions share the backend.
@@ -359,6 +358,9 @@ bool Session::processKey(const Key &key) {
     if (!taken && nothing && key.sym == Key::Sym::Return) {
         endSentence(); // (it went to the application)
     }
+    if (!taken && !key.modifier) {
+        forgetRow();
+    }
     return taken;
 }
 
@@ -401,6 +403,12 @@ bool Session::feedKey(const Key &key) {
             } else {
                 updateUI();
             }
+        } else if (key.sym == Key::Sym::Escape && joined_ && (formerId_ != 0 || settlingId_ != 0)) {
+            // (What was taken back so far goes on being composed.)
+            backend_.cancel();
+            pendingId_ = formerId_ = settlingId_ = 0;
+            queuedKeys_.clear();
+            updateUI();
         } else if (key.sym == Key::Sym::Escape && furiganaId_ != 0) {
             backend_.cancel();
             pendingId_ = 0;
@@ -439,7 +447,7 @@ bool Session::commitQueued() const {
 
 bool Session::passesSegment(const Key &key) const {
     if (segments_.empty() || segments_[active_].fresh || freshId_ != 0 || newWordId_ != 0 ||
-        !queuedKeys_.empty()) {
+        formerId_ != 0 || settlingId_ != 0 || !queuedKeys_.empty()) {
         return false;
     }
     const auto action = config_.keymap.lookup(key, KeyState::Conversion);
@@ -456,6 +464,14 @@ bool Session::dispatchKey(const Key &key) {
         state == KeyState::Idle ? idleAction(key) : config_.keymap.lookup(key, state);
     // (Shift going down, say. A key without a character may type a kana: を.)
     const bool silent = key.sym == Key::Sym::Other && kanaOf(key) == 0;
+    if (state != KeyState::Idle && joined_ &&
+        config_.keymap.lookup(key, KeyState::Idle) == KeyAction::UndoCommit) {
+        undoFormer(); // (again, right after the last commit was taken back)
+        return true;
+    }
+    if (!silent) {
+        joined_.reset();
+    }
     if (nextSelected_ < 0 && !silent) {
         if (const auto doing = menuKey(key); doing && state == KeyState::Idle) {
             handleMenuKey(doing->first, doing->second);
@@ -475,7 +491,7 @@ bool Session::dispatchKey(const Key &key) {
                 return true;
             }
             if (action != KeyAction::FixCommit) {
-                undo_.reset();
+                keepFormer();
                 added_.reset();
                 selectNext(0);
                 return true;
@@ -529,7 +545,7 @@ bool Session::dispatchKey(const Key &key) {
         return true;
     }
     if (!silent) {
-        undo_.reset(); // (Control going down is not yet another key)
+        keepFormer(); // (Control going down is not yet another key)
         added_.reset();
     }
     if ((action == KeyAction::Reconvert && reconvertSelected()) ||
@@ -559,6 +575,14 @@ constexpr std::pair<char32_t, char32_t> kPairs[] = {
     {U'(', U')'}, {U'[', U']'}}; // (as romaji input types them)
 
 } // namespace
+
+bool isBracket(const std::string &text) {
+    const std::u32string chars = toU32(text);
+    return chars.size() == 1 &&
+           std::any_of(std::begin(kPairs), std::end(kPairs), [&chars](const auto &pair) {
+               return chars[0] == pair.first || chars[0] == pair.second;
+           });
+}
 
 // How many closing brackets at the end of a text to be committed are there
 // already, right of the caret (「 went first, then きょう」 was typed).
@@ -595,6 +619,7 @@ size_t Session::closedBrackets(const std::string &text) {
 }
 
 std::u32string Session::rightOfCaret() {
+    closing_.erase(0, host_.leftOut());
     return closing_.empty() ? toU32(host_.textAfterCaret()) : closing_;
 }
 
@@ -602,17 +627,15 @@ std::u32string Session::rightOfCaret() {
 // an opening one with its other half, and the latter over the one that is
 // there already.
 void Session::closeBracket() {
-    const std::u32string typed = toU32(styled(toU8(composer_.kana())));
+    const std::string text = styled(toU8(composer_.kana()));
+    const std::u32string typed = toU32(text);
     // (It is not in the composition any more, to be typed again.)
     auto leave = [this] {
         thumbs_.forgetKey();
         clear();
         updateUI();
     };
-    if (mode_ != Mode::Input || pendingId_ != 0 || typed.size() != 1 ||
-        std::none_of(std::begin(kPairs), std::end(kPairs), [&](const auto &pair) {
-            return typed[0] == pair.first || typed[0] == pair.second;
-        })) {
+    if (mode_ != Mode::Input || pendingId_ != 0 || !isBracket(text)) {
         return;
     }
     const std::u32string after = rightOfCaret();
@@ -625,7 +648,7 @@ void Session::closeBracket() {
             const std::string left = toU8(typed);
             host_.commitAround(left, toU8(std::u32string(1, close)));
             closing_.insert(0, 1, close);
-            history_ += typed;
+            noteAdded(typed);
             return;
         }
         if (typed[0] == close) {
@@ -633,7 +656,7 @@ void Session::closeBracket() {
                 leave();
                 host_.moveRight();
                 closing_.erase(0, 1);
-                history_ += typed;
+                noteAdded(typed);
             }
             return;
         }
@@ -671,9 +694,7 @@ void Session::takeBackBrackets() {
     host_.update(SessionView()); // nothing is composed while the text around it changes
     host_.deleteAround(toU8(left), toU8(right));
     closing_.clear();
-    if (history_.size() >= missing && history_.compare(history_.size() - missing, missing, left) == 0) {
-        history_.erase(history_.size() - missing);
-    }
+    noteDeleted(left);
     composer_.insertFront(typed);
     typed_.insert(0, missing, '(');
     for (auto &chord : chords_) {
@@ -703,6 +724,7 @@ void Session::replayQueuedKeys() {
 // Gives a key that was taken to the application after all.
 void Session::giveBack(const Key &key) {
     closing_.clear();
+    forgetRow();
     if (key.pressed.empty()) {
         host_.forwardKey(key);
     }
@@ -745,6 +767,9 @@ bool Session::keyArrived() {
         return false;
     }
     pendingId_ = 0;
+    if (const auto then = std::exchange(afterKeys_, nullptr)) {
+        then();
+    }
     replayQueuedKeys();
     return true;
 }
@@ -753,9 +778,14 @@ void Session::reset() {
     chord_.clear();
     thumbs_.clear();
     closing_.clear();
+    if (const auto then = std::exchange(afterKeys_, nullptr)) { // (the text is gone already)
+        arrivingId_ = pendingId_ = 0;
+        then();
+    }
     dismissOffer();
     commitAll();
     queuedKeys_.clear();
+    row_.clear(); // (an application that tells no text may have moved the caret)
 }
 
 void Session::abandon() {
@@ -763,6 +793,7 @@ void Session::abandon() {
     thumbs_.clear();
     clear();
     queuedKeys_.clear();
+    forgetRow();
     updateUI();
 }
 
@@ -788,6 +819,8 @@ void Session::cancelPending() {
     rewriting_ = {};
     settlingId_ = 0;
     arrivingId_ = 0;
+    afterKeys_ = nullptr;
+    formerId_ = 0;
     newWordId_ = 0;
     newWord_ = {};
     clearFurigana();
@@ -837,6 +870,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (newWordId_ != 0 && result.id == newWordId_) {
         onWordReading(result);
+        return true;
+    }
+    if (formerId_ != 0 && result.id == formerId_) {
+        onFormerReading(result);
         return true;
     }
     if (correctionId_ != 0 && result.id == correctionId_) {
@@ -1084,6 +1121,9 @@ bool Session::onResult(ConversionResult &result) {
         if (std::find(candidates_.begin(), candidates_.end(), text) == candidates_.end()) {
             candidates_.insert(candidates_.begin(), text);
         }
+    }
+    if (segments_.empty() && result.length == result.kana.size()) {
+        offerCommitted();
     }
     distinguishCandidates();
     selected_ = 0;
@@ -3520,6 +3560,7 @@ void Session::selectAlpha(bool fullWidth) {
 }
 
 void Session::selectCandidate(int index) {
+    joined_.reset();
     thumbs_.forgetKey();
     added_.reset();
     if (menu_) {
@@ -3616,69 +3657,6 @@ void Session::commitSelected(bool continueRest) {
         undo_ = std::move(undo);
     }
     updateUI();
-}
-
-// What takes back the commit of `text`, all that is composed now (with the
-// pieces committed before it).
-std::optional<Session::Undo> Session::undoFor(const std::string &text,
-                                              const std::string &shown) {
-    if (host_.sensitive() || text.empty()) {
-        return std::nullopt; // do not keep a password
-    }
-    Undo undo = committed_;
-    undo.pieces = !committed_.text.empty();
-    undo.text += text;
-    undo.shown += shown;
-    undo.kana += composer_.kana();
-    undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
-    undo.templates = templates_; // (also of a prediction or the live conversion)
-    if (!undo.pieces) {
-        // (Among keys that end in English no more words were looked for.)
-        undo.typed = composer_.alphaMode() ? std::string() : typed_;
-        undo.chords = chords_;
-        undo.typedEdited = typedEdited_;
-        undo.keyShift = keyShiftTyped_;
-        undo.reconverted = reconverted_;
-        undo.shortcode = shortcodeMode_;
-        const size_t length = composer_.displayText().size();
-        undo.right = length - std::min(composer_.displayCursor(), length);
-    }
-    undo.english = englishWords_;
-    if (mode_ == Mode::Conversion && !undo.pieces) {
-        undo.converting = true;
-        undo.predicted = predicted_;
-        undo.computed = computed_.count(text) > 0;
-        undo.state = saveConverting();
-    }
-    return undo;
-}
-
-// Whether what was committed last is still left of the caret.
-bool Session::canUndo() { return toldOfCommit() == Told::All; }
-
-// How much of what was committed last is told left of the caret. Only all of it
-// can be taken back; some applications tell no more than its end (GTK 4 a line,
-// Chrome some 600 characters).
-Session::Told Session::toldOfCommit() {
-    if (!undo_) {
-        return Told::Nothing;
-    }
-    // (RichEdit still tells the sign shown while composing where the commit
-    // put a line break.)
-    auto plain = [](const std::string &text) {
-        std::u32string out = toU32(text);
-        std::replace(out.begin(), out.end(), U'⏎', U'\n');
-        return out;
-    };
-    const std::u32string shown = plain(undo_->shown);
-    const auto before = host_.textBeforeCaret(shown.size());
-    if (!before) {
-        return Told::Nothing;
-    }
-    const std::u32string left = plain(*before);
-    return left == shown                               ? Told::All
-           : !left.empty() && shown.ends_with(left) ? Told::End
-                                                       : Told::Nothing;
 }
 
 // Puts the selected candidate, or else what was just committed as a whole
@@ -3797,63 +3775,6 @@ bool Session::addSelected(const std::string &text) {
     return true;
 }
 
-bool Session::undoCommit() {
-    if (!canUndo()) {
-        return false;
-    }
-    Undo undo = std::move(*undo_);
-    undo_.reset();
-    host_.deleteBeforeCaret(undo.shown);
-    if (!undo.replaced.empty()) { // a selected text that was changed
-        history_.erase(history_.size() - std::min(history_.size(), toU32(undo.shown).size()));
-        clear();
-        host_.commit(undo.replaced);
-        updateUI();
-        return true;
-    }
-    if (!pieces_.empty() && pieces_.back().shown == undo.shown) {
-        pieces_.pop_back(); // those before it are looked at with what follows
-    }
-    const size_t length = toU32(undo.shown).size();
-    history_.erase(history_.size() - std::min(history_.size(), length));
-    for (const auto &item : undo.learned) {
-        backend_.forget(item.reading, item.text);
-    }
-    clear();
-    ownBracket_ = closedLast_; // (the one it went over was taken back with it)
-    composer_.insertLiteral(undo.kana);
-    englishWords_ = std::move(undo.english);
-    if (undo.pieces) {
-        startConversion(undo.kana.size());
-        return true;
-    }
-    typed_ = std::move(undo.typed);
-    chords_ = std::move(undo.chords);
-    typedEdited_ = undo.typedEdited;
-    keyShiftTyped_ = std::move(undo.keyShift);
-    reconverted_ = std::move(undo.reconverted);
-    if (undo.converting) {
-        templates_ = std::move(undo.templates);
-        restoreConverting(std::move(undo.state));
-    } else if (!config_.liveConversion) {
-        // As it was committed: more words are looked for once more is typed.
-        live_ = std::move(undo.live);
-        live_.typed = composer_.displayText(); // (n at its end is ん now)
-        live_.asked = liveKeys().request();
-        live_.kana = live_.typed.substr(0, live_.kana.size());
-    }
-    if (undo.shortcode) {
-        for (; undo.right > 0; --undo.right) {
-            composer_.moveLeft();
-        }
-        shortcodeMode_ = true;
-        alphaBeforeShortcode_ = false;
-        composer_.setAlphaMode(true);
-    }
-    updateUI();
-    return true;
-}
-
 // The selected text, if it is Japanese: what has a reading to be found.
 std::string Session::selectedWord() { return wordIn(host_.selectedText()); }
 
@@ -3884,6 +3805,10 @@ void Session::commitAll() {
     if (pendingId_ != 0 && segmentsId_ == 0 && furiganaId_ == 0 && restoreReconverted()) {
         updateUI();
         return; // no conversion yet: leave the text as it was
+    }
+    if (putBackJoined()) {
+        updateUI();
+        return;
     }
     std::string text;
     std::string display;
@@ -3941,10 +3866,7 @@ void Session::commitText(const std::string &text, bool converted) {
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
     }
-    history_ += toU32(text);
-    if (history_.size() > kHistoryLength) {
-        history_.erase(0, history_.size() - kHistoryLength);
-    }
+    noteAdded(chars);
 }
 
 std::string Session::joined(const std::string &left, const std::string &right) const {
@@ -4158,6 +4080,7 @@ void Session::clear() {
     clearFurigana();
     dismissAfterCommit();
     committed_ = Undo();
+    joined_.reset();
     learning_.clear();
     reconverted_.clear();
     takenBack_.reset();
@@ -4193,7 +4116,8 @@ void Session::clear() {
 }
 
 std::string Session::leftContext() {
-    if (auto text = host_.surroundingText()) {
+    // (A terminal has a text, as Windows sees it, but one that stays empty.)
+    if (auto text = host_.surroundingText(); text && !(text->empty() && host_.terminal())) {
         const auto u32 = toU32(*text);
         return toU8(u32.substr(u32.size() > kHistoryLength ? u32.size() - kHistoryLength : 0));
     }

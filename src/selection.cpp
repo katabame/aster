@@ -529,8 +529,9 @@ void Session::replaceSelection(const std::string &before, const std::string &aft
         clear();
         pieces_.clear();
         host_.deleteSelection();
+        forgetRow();
         host_.commit(after);
-        history_ += toU32(after);
+        noteAdded(toU32(after));
         Undo undo;
         undo.text = undo.shown = after;
         undo.replaced = before;

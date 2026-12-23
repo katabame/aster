@@ -112,7 +112,8 @@ LPARAM preservedLParam(unsigned vk) {
            1 << 29; // (Alt is held)
 }
 
-std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)> &held) {
+std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)> &held,
+                              size_t times) {
     Key key = pressed;
     if (key.native == 0 && key.ch != 0) { // a letter of a chord, as a character
         const SHORT found = VkKeyScanW(static_cast<wchar_t>(key.ch));
@@ -156,10 +157,15 @@ std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)>
     if (key.super && !held(VK_LWIN) && !held(VK_RWIN)) {
         add(VK_LWIN, MapVirtualKeyW(VK_LWIN, MAPVK_VK_TO_VSC), KEYEVENTF_EXTENDEDKEY);
     }
+    const size_t modifiersDown = inputs.size();
     // (Bit 24 of the key's lParam: the arrows, not those of the keypad.)
-    add(static_cast<WORD>(key.native), (key.nativeState >> 16) & 0xff,
-        ((key.nativeState >> 24) & 1) ? KEYEVENTF_EXTENDEDKEY : 0);
-    for (size_t i = inputs.size(); i-- > first;) {
+    const DWORD flags = ((key.nativeState >> 24) & 1) ? KEYEVENTF_EXTENDEDKEY : 0;
+    for (size_t i = 0; i < times; ++i) {
+        for (const DWORD up : {DWORD{0}, DWORD{KEYEVENTF_KEYUP}}) {
+            add(static_cast<WORD>(key.native), (key.nativeState >> 16) & 0xff, flags | up);
+        }
+    }
+    for (size_t i = modifiersDown; i-- > first;) {
         inputs.push_back(inputs[i]);
         inputs.back().ki.dwFlags |= KEYEVENTF_KEYUP;
     }

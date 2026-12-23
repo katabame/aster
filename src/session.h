@@ -127,6 +127,10 @@ struct SessionView {
     bool operator==(const SessionView &) const;
 };
 
+// Whether that is one of the brackets that go into the application at once
+// (AutoCloseBrackets), if nothing else is composed.
+bool isBracket(const std::string &text);
+
 // The most characters of a selected text that anything is done with.
 inline constexpr size_t kMaxSelection = 1000;
 
@@ -140,6 +144,9 @@ public:
     virtual void commitAround(const std::string &left, const std::string &right) {
         commit(left + right);
     }
+    // How many of the brackets that were to be right of the caret (commitAround) were
+    // left out after all, the last ones asked for, since it was asked last.
+    virtual size_t leftOut() { return 0; }
     // Moves the caret over the character right of it.
     virtual void moveRight() {}
     // Whether those two can move it (else brackets are typed as they are).
@@ -186,6 +193,12 @@ public:
     // the application tells and nothing is selected; and deletes it.
     virtual std::optional<std::string> textBeforeCaret(size_t /*length*/) { return std::nullopt; }
     virtual void deleteBeforeCaret(const std::string & /*text*/) {}
+    // Whether it is a terminal, where neither of them works, but what was just
+    // committed goes with as many BackSpaces; and presses so many (see pressing;
+    // false: it cannot). They would be other keys with a modifier key that is
+    // held: settle waits.
+    virtual bool terminal() const { return false; }
+    virtual bool backspace(size_t /*count*/) { return false; }
     // Whether these two work in this field, as far as is known.
     virtual bool canReplace() { return true; }
     // Before a selected text, or what is left of the caret, is replaced: some
@@ -286,6 +299,7 @@ public:
     // back any more, and the thumb keys held may go up unseen.
     void forgetCommit() {
         undo_.reset();
+        forgetRow();
         added_.reset();
         thumbs_.clear();
         afterCommit_ = false;
@@ -575,6 +589,7 @@ private:
         std::vector<TypedChord> chords;
         bool typedEdited = false;
         std::string keyShift;    // the same, if the reading was corrected
+        std::string word;        // the English word that it is (englishTyped_)
         std::vector<std::pair<std::string, std::string>> english; // englishWords_
         std::string reconverted; // the text that was converted again
         Live live;               // the words shown as they were typed (Live::plain)
@@ -602,6 +617,8 @@ private:
     void commitNext(int index);
     bool handleNextSelectKey(const Key &key);
     bool fixCommit();
+    struct Fix;
+    void putFixed(const Fix &fix);
     void viewAfterCommit(SessionView &view) const;
 
     // Looking at a selected text (proofread.cpp).
@@ -643,11 +660,34 @@ private:
     void requestRewriting(RequestKind kind, const std::string &text);
     void onRewritten(const ConversionResult &result);
 
+    // A commit before the last one that goes on with it: to be taken back as well.
+    struct Former {
+        std::string text, shown; // as in Undo
+        std::u32string kana;
+        std::vector<Learned> learned;
+        std::vector<std::pair<std::string, std::string>> english;
+        bool predicted = false; // `kana` is only the beginning of its reading
+        bool computed = false;  // it is not to be learned
+        bool closed = false;    // it went over a closing bracket
+    };
     std::optional<Undo> undoFor(const std::string &text, const std::string &shown);
+    static Former formerOf(const Undo &undo);
+    void keepFormer();
+    void forgetRow();
+    void noteAdded(const std::u32string &text);
+    void noteDeleted(const std::u32string &text);
+    bool canTakeBack(const std::string &shown) const;
+    void takeBack(const std::string &shown, std::function<void()> then);
+    void restoreUndone(Undo undo);
+    bool undoFormer();
+    void onFormerReading(const ConversionResult &result);
+    void joinFormer();
+    void offerCommitted();
+    bool putBackJoined();
     bool canUndo();
     enum class Told { Nothing, End, All };
     Told toldOfCommit();
-    bool undoCommit();
+    bool undoCommit(std::function<void()> then = nullptr);
     bool addWord();
     bool addSelected(const std::string &text);
     void tellAddWord(const std::string &told);
@@ -745,6 +785,13 @@ private:
     bool predicted_ = false;        // the candidates are predictions: the
                                     // reading may be only the start of theirs
     std::optional<Undo> undo_;      // the last commit, until another key
+    std::vector<Former> former_;    // those before it, the last one at the end
+    std::optional<Former> joined_;  // what was just taken back, until another key
+    uint64_t formerId_ = 0;         // asked for the reading of one of them
+    // What was committed up to the caret, as long as nothing else can have changed
+    // the text: no key went to the application meanwhile.
+    std::u32string row_;
+    std::function<void()> afterKeys_; // once the BackSpaces are there (takeBack)
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made
     bool afterCommit_ = false;  // something was committed by this key
@@ -828,6 +875,7 @@ private:
     uint64_t newWordId_ = 0;        // the request
     std::string reconverted_;       // the text being converted again, as it was
     std::optional<Undo> takenBack_; // and the commit of it, if that was the last
+    static constexpr size_t kHistoryLength = 40;
     std::u32string history_; // recently committed text (fallback context)
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it

@@ -176,6 +176,21 @@ struct FakeHost : aster::SessionHost {
     void deleteBeforeCaret(const std::string &text) override {
         committed.resize(committed.size() - text.size());
     }
+    bool isTerminal = false; // each BackSpace takes a character out of `committed`
+    size_t backspaces = 0;
+    bool terminal() const override { return isTerminal; }
+    bool refusesKeys = false;
+    bool backspace(size_t count) override {
+        if (refusesKeys) {
+            return false;
+        }
+        auto text = aster::toU32(committed);
+        text.resize(text.size() - std::min(text.size(), count));
+        committed = aster::toU8(text);
+        backspaces += count;
+        underway = slow;
+        return true;
+    }
     std::string selectedText() override { return tells ? selected : ""; }
     void deleteSelection() override {
         selected.clear();
@@ -7757,6 +7772,327 @@ void computedTests() {
 }
 
 // Taking back what was just committed (Control+BackSpace).
+// Several commits in a row, taken back one after the other and converted as one;
+// and in a terminal, where BackSpaces do that.
+void formerTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        Case() {
+            config.enablePrediction = false;
+            host.tells = true;
+        }
+        void start() {
+            session = std::make_unique<aster::Session>(backend, host, config);
+            host.passed = [this](const Key &key) { session->keyPassed(key); };
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session->onResult(result);
+        }
+        // Types the keys, converts them to the candidates and commits the first.
+        void write(const std::string &keys, std::vector<std::string> candidates) {
+            typeKeys(*session, keys);
+            press(S::Space);
+            answer(std::move(candidates));
+            press(S::Return);
+        }
+        bool press(S sym) { return session->processKey(Key::special(sym)); }
+        bool press(const Key &key) { return session->processKey(key); }
+        std::string state() const { return host.committed + "|" + host.view.preeditText(); }
+        std::string asked() const { return aster::toU8(backend.submitted.back().kana); }
+    };
+    {
+        Case c;
+        c.start();
+        c.host.committed = "前。";
+        c.write("kyouha", {"今日は", "京は"});
+        c.write("iitenki", {"良い天気"});
+        c.write("desu", {"です"});
+        expect("former-written", c.state(), "前。今日は良い天気です|");
+        expect("former-wants", c.session->wantsKey(undo) ? "y" : "n", "y");
+        c.press(undo);
+        expect("former-first", c.state(), "前。今日は良い天気|です");
+        c.press(Key{}); // Control goes up
+        expect("former-takes", c.press(undo) ? "y" : "n", "y");
+        expect("former-second", c.asked() + " " + c.host.committed, "いいてんきです 前。今日は");
+        expect("former-learned", c.backend.forgotten.back().second, "良い天気");
+        c.answer({"いい天気です"});
+        expect("former-second-shown", c.state(), "前。今日は|いい天気です");
+        expect("former-offers", candidateTexts(c.host.view).substr(0, 37), "いい天気です,良い天気です");
+        expect("former-comment", c.host.view.candidates[1].comment, "元のまま");
+        c.press(undo);
+        expect("former-third", c.asked() + " " + c.host.committed, "きょうはいいてんきです 前。");
+        c.answer({"今日は良い天気です"}); // (the same as it was)
+        expect("former-same", candidateTexts(c.host.view).substr(0, 52),
+               "今日は良い天気です,きょうはいいてん");
+        c.press(undo); // (there is nothing before it)
+        expect("former-none", c.state(), "前。|今日は良い天気です");
+        c.press(S::Return);
+        expect("former-again", c.state(), "前。今日は良い天気です|");
+        c.press(undo);
+        expect("former-whole", c.state(), "前。|今日は良い天気です");
+        c.press(S::Return);
+        // It was far down among the candidates: second now.
+        c.write("ka", {"か"});
+        c.press(undo);
+        c.press(undo);
+        c.answer({"今日はいい天気ですか", "京は良い天気ですか", "今日は良い天気ですか"});
+        expect("former-moved-up", candidateTexts(c.host.view).substr(0, 61),
+               "今日はいい天気ですか,今日は良い天気ですか");
+    }
+    {
+        // Something else happened between them, or since: that is as far as it goes.
+        Case c;
+        c.start();
+        for (const char *what : {"left", "space", "moved", "chosen", "escape", "insert"}) {
+            const std::string name = what;
+            c.host.committed.clear();
+            c.session->forgetCommit();
+            c.write("kyouha", {"今日は"});
+            if (name == "left") c.press(S::Left);
+            if (name == "space") c.press(S::Space); // (a wide one)
+            if (name == "insert") c.press(Key{});
+            if (name == "escape") {
+                typeKeys(*c.session, "a");
+                c.press(S::Escape); // (nothing was changed by that)
+            }
+            c.write("iitenki", {"良い天気", "いい天気"});
+            if (name == "moved") c.host.committed = "他の良い天気";
+            c.press(undo);
+            if (name == "chosen") c.press(S::Space);
+            const size_t before = c.backend.submitted.size();
+            c.press(undo);
+            const std::string want = name == "left"     ? "今日は|良い天気"
+                                     : name == "space"  ? "今日は　|良い天気"
+                                     : name == "moved"  ? "他の|良い天気"
+                                     : name == "chosen" ? "今日は|いい天気"
+                                                        : "|きょうはいいてんき";
+            expect("former-" + name, c.state(), want);
+            expect("former-asked-" + name, std::to_string(c.backend.submitted.size() - before),
+                   want[0] == '|' ? "1" : "0");
+            if (want[0] == '|') c.answer({"今日は良い天気"});
+            c.press(S::Return);
+        }
+    }
+    {
+        // At most five of them.
+        Case c;
+        c.start();
+        for (const char *key : {"a", "i", "u", "e", "o", "ka"}) {
+            typeKeys(*c.session, key);
+            c.press(S::Return);
+        }
+        for (int i = 0; i < 8; ++i) {
+            c.press(undo);
+            if (c.session->busy()) c.answer({"x"});
+        }
+        expect("former-five", c.host.committed + "|" + c.asked(), "あ|いうえおか");
+    }
+    {
+        // きょ → 今日 (a prediction): how it reads is asked for first.
+        Case c;
+        c.config.enablePrediction = true;
+        c.start();
+        auto predict = [&](const std::string &keys, const std::string &text) {
+            typeKeys(*c.session, keys);
+            c.answer({text});
+            c.press(S::Tab);
+            c.press(S::Return);
+        };
+        predict("kyo", "今日は");
+        predict("iite", "良い天気");
+        c.press(undo);
+        c.press(undo);
+        expect("former-predicted", c.asked() + std::to_string(static_cast<int>(c.backend.submitted.back().kind)),
+               "良い天気" + std::to_string(static_cast<int>(RequestKind::Reading)));
+        c.answer({"いいてんき"});
+        expect("former-predicted-also", c.asked() + "|" + c.host.committed, "今日は|今日は");
+        c.press(S::Escape); // (not after all)
+        expect("former-predicted-stop", c.state(), "今日は|良い天気");
+        c.press(S::Escape);
+        c.press(S::Escape);
+        predict("iite", "良い天気");
+        c.press(undo);
+        c.press(undo);
+        c.answer({"よいてんき"}); // (it is not what was typed)
+        c.answer({"きょうは"});
+        expect("former-predicted-joined", c.asked() + "|" + c.host.committed, "きょうはいいて|");
+    }
+    {
+        // An English word, as it was typed, and a date, which is not learned.
+        Case c;
+        c.start();
+        typeKeys(*c.session, "Git ");
+        c.press(S::Return);
+        c.write("no", {"の"});
+        c.press(undo);
+        c.press(undo);
+        c.answer({"Gitの"});
+        expect("former-english", c.state(), "|Gitの");
+        c.press(S::Return);
+        c.write("kyou", {"今日"});
+        c.press(undo);
+        c.press(S::Down);
+        c.press(S::Down);
+        c.press(S::Down);
+        expect("former-date-chosen", c.state(), "Gitの|12月16日（水）");
+        c.press(S::Return);
+        c.write("desu", {"です"});
+        c.press(undo);
+        c.press(undo);
+        c.answer({"今日です"});
+        c.press(S::Space);
+        expect("former-date", c.state(), "Gitの|12月16日（水）です");
+        const size_t learned = c.backend.recorded.size();
+        c.press(S::Return);
+        expect("former-date-not-learned", std::to_string(c.backend.recorded.size() - learned), "0");
+    }
+    {
+        // In the forms of the settings, and with what was chosen as it is.
+        Case c;
+        aster::parsePunctuation("，．", c.config);
+        c.config.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+        c.start();
+        c.write("ichi,", {"1、"});
+        c.write("ni.", {"2。"});
+        expect("former-forms", c.state(), "１，２．|");
+        c.press(undo);
+        c.press(undo);
+        c.answer({"一、二。"});
+        c.press(S::Space);
+        expect("former-forms-kept", c.state(), "|１，２．");
+        c.press(S::Return);
+        expect("former-forms-learned", c.backend.recorded.back().second, "1、2。");
+    }
+    {
+        // The field is left before it is converted: it is put back as it was.
+        Case c;
+        c.start();
+        c.write("kyouha", {"今日は"});
+        c.write("iitenki", {"良い天気"});
+        c.press(undo);
+        c.press(undo);
+        const size_t learned = c.backend.recorded.size();
+        c.session->reset();
+        expect("former-left", c.state() + std::to_string(c.backend.recorded.size() - learned),
+               "今日は良い天気|2");
+    }
+    {
+        // Nothing of a password is kept.
+        Case c;
+        c.host.isSensitive = true;
+        c.start();
+        c.write("kisha", {"記者"});
+        c.host.isSensitive = false;
+        c.host.tells = false;
+        typeKeys(*c.session, "aiu");
+        c.press(S::Space);
+        expect("password-context", c.backend.submitted.back().condition.leftContext, "");
+    }
+    // In a terminal.
+    for (const bool slow : {false, true}) {
+        const std::string name = slow ? "-slow" : "";
+        Case c;
+        c.host.tells = false;
+        c.host.isTerminal = true;
+        c.host.slow = slow;
+        c.start();
+        auto arrive = [&] {
+            if (slow) {
+                expect("terminal-waits" + name, c.session->busy() ? "y" : "n", "y");
+                c.host.underway = false;
+                c.session->keyArrived();
+            }
+        };
+        c.host.committed = "$ ";
+        c.write("kyouha", {"今日は", "京は"});
+        c.write("iitenki", {"良い天気"});
+        expect("terminal-wants" + name, c.session->wantsKey(undo) ? "y" : "n", "y");
+        c.press(undo);
+        expect("terminal-erased" + name, c.host.committed + std::to_string(c.host.backspaces), "$ 今日は4");
+        arrive();
+        expect("terminal-undone" + name, c.state(), "$ 今日は|良い天気");
+        c.press(undo);
+        arrive();
+        expect("terminal-second" + name, c.asked() + " " + c.host.committed, "きょうはいいてんき $ ");
+        c.answer({"今日はいい天気"});
+        c.press(S::Return);
+        // Typed ahead: the same.
+        c.write("desu", {"です"});
+        c.host.settlesAtOnce = false; // (Control is held)
+        c.press(undo);
+        c.press(undo);
+        expect("terminal-held" + name, c.state(), "$ 今日はいい天気です|");
+        c.host.settlesAtOnce = true;
+        std::exchange(c.host.settling, nullptr)(true);
+        arrive();
+        arrive();
+        expect("terminal-held-twice" + name, c.asked() + " " + c.host.committed,
+               "きょうはいいてんきです $ ");
+        c.answer({"今日はいい天気です"});
+        c.press(S::Return);
+        // Held for too long, or given up: it stays.
+        for (const bool escape : {false, true}) {
+            c.host.settlesAtOnce = false;
+            c.press(undo);
+            if (escape) {
+                c.press(S::Escape);
+            }
+            std::exchange(c.host.settling, nullptr)(escape);
+            c.host.settlesAtOnce = true;
+            expect("terminal-stays" + name, c.state(), "$ 今日はいい天気です|");
+            expect("terminal-stays-wants" + name, c.session->wantsKey(undo) ? "y" : "n", "y");
+        }
+        c.host.refusesKeys = true;
+        c.press(undo);
+        c.host.refusesKeys = false;
+        expect("terminal-refused" + name, c.state(), "$ 今日はいい天気です|");
+        // The key that converts it again; Escape puts it back.
+        c.press(S::Henkan);
+        arrive();
+        expect("terminal-reconvert" + name, c.state(), "$ |今日はいい天気です");
+        c.press(S::Escape);
+        expect("terminal-reconvert-escape" + name, c.state(), "$ 今日はいい天気です|");
+        // Something went to the terminal since, or it may not be one key each.
+        c.press(S::Left);
+        expect("terminal-late" + name, c.session->wantsKey(undo) ? "y" : "n", "n");
+        c.write("kyouha", {"今日は"});
+        c.press(Key{}); // (Insert)
+        expect("terminal-insert" + name, c.session->wantsKey(undo) ? "y" : "n", "n");
+        c.write("kyouha", {"今日は"});
+        Key shift;
+        shift.shift = shift.modifier = true;
+        c.press(shift);
+        expect("terminal-shift" + name, c.session->wantsKey(undo) ? "y" : "n", "y");
+        c.session->forgetCommit();
+        expect("terminal-focus" + name, c.session->wantsKey(undo) ? "y" : "n", "n");
+        for (const char *text : {"🍣", "❤\uFE0F", "が\u3099", "ｶﾞ", "一\n二"}) {
+            c.write("a", {text});
+            expect(std::string("terminal-emoji ") + text, c.session->wantsKey(undo) ? "y" : "n", "n");
+        }
+        c.write("a", {"𠮷"});
+        expect("terminal-surrogates" + name, c.session->wantsKey(undo) ? "y" : "n", "n");
+        // The focus goes while the BackSpaces are on their way: nothing is lost.
+        if (slow) {
+            c.host.committed = "$ ";
+            c.write("kyouha", {"今日は"});
+            c.press(undo);
+            expect("terminal-gone", c.state(), "$ |");
+            c.session->reset();
+            c.session->forgetCommit();
+            expect("terminal-put-back", c.state(), "$ 今日は|");
+        }
+    }
+}
+
 void undoTests() {
     using aster::Key;
     using S = aster::Key::Sym;
@@ -10492,6 +10828,7 @@ int main() {
     learnedWordTests();
     computedTests();
     undoTests();
+    formerTests();
     punctuationTests();
     englishTests();
     mixedTests();
