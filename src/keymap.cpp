@@ -128,6 +128,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::EditSelection, "EditSelection", "Alt+semicolon",
          "選択した文字列の変え方の一覧。選択がなければ左を再変換",
          false, false, true),
+    info(A::RecentCommits, "RecentCommits", "", "最近の確定の一覧から、もう一度入れる",
+         false, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -142,7 +144,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::EditSelection) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::RecentCommits) + 1 == kKeyActionCount);
     return kActions;
 }
 

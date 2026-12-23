@@ -357,6 +357,10 @@ public:
         service_->forms_.refresh();
         return &service_->forms_;
     }
+    RecentCommits *recentCommits() override {
+        static RecentCommits recent; // (of the application: of all its threads)
+        return &recent;
+    }
     std::optional<size_t> englishRank(const std::string &word) override {
         return englishWords().rank(word);
     }

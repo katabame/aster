@@ -127,7 +127,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節）。← と → を候補の移動などに割り当てていれば、そちらが先に働く |
 | `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
-| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除 |
+| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除、最近の確定の一覧: 選んでいるものを一覧から消す |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す（続けて押すと、前の確定も戻して 1 つにつなぐ） |
 | `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、文字を選択しているとき: その文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
@@ -139,6 +139,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Rephrase` | なし | 語を選択しているとき: 変え方の一覧を出さずに、[言い換え](conversion.md#言い換え)を出す |
 | `Assist` | なし | 文章を選択しているとき: 変え方の一覧を出さずに、[LLM で書き換える](conversion.md#llm-で書き換える)内容を選ぶ |
 | `EditSelection` | Alt+semicolon | 文字を選択しているとき: 変え方の一覧を出す、選択していないとき: カーソルの左を再変換 |
+| `RecentCommits` | なし | 何も入力していないとき: [最近の確定の一覧](conversion.md#最近の確定の一覧)から、もう一度入れる |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |

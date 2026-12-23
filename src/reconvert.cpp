@@ -119,7 +119,7 @@ Session::LeftText Session::leftOfCaret() {
 
 // Takes back the last commit to choose again. Escape puts it back.
 bool Session::reconvertCommit() {
-    if (!canUndo() || !undo_->replaced.empty()) { // (a selected text that was changed)
+    if (!canUndo() || undo_->kana.empty()) { // (a selected text that was changed)
         return false;
     }
     return undoCommit([this, taken = *undo_] {
@@ -275,7 +275,7 @@ bool Session::restoreReconverted() {
         for (const auto &item : taken->learned) {
             backend_.record(item.reading, item.text);
         }
-        undo_ = std::move(taken);
+        keepUndo(std::move(taken));
     }
     return true;
 }

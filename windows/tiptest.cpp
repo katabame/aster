@@ -1157,6 +1157,27 @@ int main() {
         typist.type("kzji");
         typist.key(VK_RETURN);
         check("settings: romaji table", edit, L"かんじ", 5000);
+        // What was committed lately, once there is a key for the list of it.
+        refocus("[Aster]\r\nKeyRecentCommits=Alt+F8\r\n");
+        bool early = typist.send(VK_F8, {VK_MENU, VK_LMENU});
+        for (const char *word : {"aiu", "kaki"}) {
+            typist.type(word);
+            typist.key(VK_F7);
+            typist.key(VK_RETURN);
+        }
+        check("recent commits: typed", edit, L"アイウカキ", 5000);
+        pressTogether({VK_MENU, VK_F8});
+        if (early || !windowShown(true, 2000)) {
+            std::cerr << "FAIL recent commits: the list is not there, taken before " << early << "\n";
+            ++failures;
+        }
+        typist.key('2');
+        check("recent commits: put in again", edit, L"アイウカキアイウ", 5000);
+        if (!typist.control(VK_BACK)) {
+            std::cerr << "FAIL recent commits: it cannot be taken away\n";
+            ++failures;
+        }
+        check("recent commits: taken away", edit, L"アイウカキ", 5000);
         // The user's own table, and the same once only its file was changed.
         const auto table = settings.parent_path() / "aster-tip-test-romaji.tsv";
         SetEnvironmentVariableW(L"ASTER_ROMAJI", table.wstring().c_str());

@@ -1530,6 +1530,46 @@ void setup(TestRunner &t) {
         type(u, "あ、。");
         set("");
     }));
+    //     What was committed lately is put in again, also what was typed in another
+    //     application; but no password.
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
+        config.setValueByPath("Keys/RecentCommits/0", "Alt+r");
+        aster->setConfig(config);
+        auto type = [=](const ICUUID &uuid, const char *keys, const char *committed) {
+            expect(committed);
+            typeString(f, uuid, keys);
+            key(f, uuid, "F7");
+            key(f, uuid, "Return");
+        };
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
+        ic->focusOut();
+        auto *own = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("ownapp"));
+        own->focusIn();
+        instance->setCurrentInputMethod(own, "aster", false);
+        type(own->uuid(), "zunndamoti", "ズンダモチ");
+        own->setCapabilityFlags(CapabilityFlag::Password);
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(own->uuid(), Key("Alt+r"), false));
+        own->focusOut();
+        ic->focusIn();
+        type(u, "aiueo", "アイウエオ");
+        altKey(f, u, "r");
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->size() == 2 &&
+                     list->candidate(0).text().toString() == "アイウエオ" &&
+                     list->candidate(1).text().toString() == "ズンダモチ" &&
+                     list->label(1).toString().find('2') == 0);
+        FCITX_ASSERT(ic->inputPanel().auxUp().toString() == "最近の確定（Ctrl+Delete で一覧から消す）")
+            << ic->inputPanel().auxUp().toString();
+        expect("ズンダモチ");
+        key(f, u, "2");
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        config = RawConfig();
+        config.setValueByPath("Keys/RecentCommits", "");
+        aster->setConfig(config);
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
+    }));
     // 35. Return comes before Fcitx knows what the application told of the last
     //     letter: the commit waits for that, and the next keys wait for it.
     auto app = std::make_shared<std::unique_ptr<WaylandContext>>();

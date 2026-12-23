@@ -106,6 +106,15 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
     return undo;
 }
 
+// What was just committed can be taken back, and is in the list of what to put in
+// again.
+void Session::keepUndo(std::optional<Undo> undo) {
+    undo_ = std::move(undo);
+    if (undo_) {
+        noteRecent(undo_->text, undo_->shown);
+    }
+}
+
 // Whether the text is left of the caret for sure and can be taken back.
 bool Session::canTakeBack(const std::string &shown) const {
     const std::u32string text = toU32(shown);
@@ -202,13 +211,16 @@ bool Session::undoCommit(std::function<void()> then) {
 
 // Composes what was committed as it was before that.
 void Session::restoreUndone(Undo undo) {
-    if (!undo.replaced.empty()) { // a selected text that was changed
+    if (undo.kana.empty()) { // a selected text that was changed, or one put in again
         clear();
-        host_.commit(undo.replaced);
-        noteAdded(toU32(undo.replaced));
+        if (!undo.replaced.empty()) {
+            host_.commit(undo.replaced);
+            noteAdded(toU32(undo.replaced));
+        }
         updateUI();
         return;
     }
+    unnoteRecent(undo.text, undo.shown);
     if (!pieces_.empty() && pieces_.back().shown == undo.shown) {
         pieces_.pop_back(); // those before it are looked at with what follows
     }
@@ -272,7 +284,7 @@ void Session::keepFormer() {
     if (!undo_) {
         return;
     }
-    if (!undo_->replaced.empty()) { // (there is no reading of it)
+    if (undo_->kana.empty()) { // (there is no reading of it)
         former_.clear();
     } else {
         former_.push_back(formerOf(*undo_));
@@ -350,6 +362,7 @@ void Session::joinFormer() {
     for (const auto &item : whole.learned) {
         backend_.forget(item.reading, item.text);
     }
+    unnoteRecent(whole.text, whole.shown);
     Former &last = *joined_;
     whole.text += last.text;
     whole.shown += last.shown;
@@ -399,6 +412,7 @@ bool Session::putBackJoined() {
     clear();
     host_.commit(whole.shown);
     noteAdded(toU32(whole.shown));
+    noteRecent(whole.text, whole.shown);
     for (const auto &item : whole.learned) {
         backend_.record(item.reading, item.text);
     }

@@ -26,6 +26,8 @@ namespace {
 constexpr size_t kMaxText = 400; // characters selected (with kanji: selectedWord's)
 constexpr size_t kShown = 12;    // characters of a text in the list
 constexpr size_t kMenuPage = 10; // of the list (each with a digit; Fcitx shows no more)
+constexpr size_t kRecentShown = 30;      // characters of a recent commit in the list
+constexpr size_t kRecentDescribed = 100; // the same, of the one that is chosen
 
 bool changesSelection(KeyAction action) {
     using A = KeyAction;
@@ -36,6 +38,17 @@ bool changesSelection(KeyAction action) {
 bool isKanaAction(KeyAction action) {
     return action == KeyAction::Hiragana || action == KeyAction::Katakana ||
            action == KeyAction::HalfKatakana;
+}
+
+// The beginning of a text, on one line.
+std::string inALine(const std::string &text, size_t length) {
+    std::u32string line = toU32(text);
+    const bool cut = line.size() > length;
+    line.resize(std::min(line.size(), length));
+    for (char32_t &c : line) {
+        c = c == U'\n' || c == U'\r' ? U'⏎' : c == U'\t' ? U' ' : c;
+    }
+    return toU8(line) + (cut ? "…" : "");
 }
 
 // What the action makes of a text (of its reading, for kana).
@@ -382,7 +395,8 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
             return std::pair(MenuKey::Choose, index);
         }
     }
-    if (config_.keymap.lookup(key, KeyState::Idle) == KeyAction::EditSelection) {
+    if (config_.keymap.lookup(key, KeyState::Idle) ==
+        (menu_->recent.empty() ? KeyAction::EditSelection : KeyAction::RecentCommits)) {
         return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
     }
     const KeyAction action =
@@ -397,6 +411,11 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
         }
         return std::pair(action == KeyAction::NextPage ? MenuKey::NextPage : MenuKey::PrevPage,
                          size_t{0});
+    case KeyAction::Forget:
+        if (menu_->recent.empty()) {
+            break;
+        }
+        return std::pair(MenuKey::Forget, menu_->selected);
     case KeyAction::Commit: return std::pair(MenuKey::Choose, menu_->selected);
     case KeyAction::Backspace:
     case KeyAction::Cancel: return std::pair(MenuKey::Back, size_t{0});
@@ -419,6 +438,7 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
     case MenuKey::PrevPage:
         menu_->selected = (std::max(menu_->selected / kMenuPage, size_t{1}) - 1) * kMenuPage;
         break;
+    case MenuKey::Forget: forgetRecent(index); break;
     case MenuKey::Back:
         if (menu_->further() && !menu_->actions.empty()) { // to what may be done
             const KeyAction from = menu_->words.empty() ? KeyAction::Assist : KeyAction::Rephrase;
@@ -438,6 +458,10 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
 }
 
 void Session::chooseFromMenu(size_t index) {
+    if (!menu_->recent.empty()) {
+        commitRecent(menu_->recent[index]);
+        return;
+    }
     if (const KeyAction action = menu_->further() ? KeyAction::Convert : menu_->actions[index];
         action == KeyAction::Rephrase || action == KeyAction::Assist) {
         // (The list stays, with words or commands in it.)
@@ -487,6 +511,21 @@ void Session::viewMenu(SessionView &view) const {
     view.conversion = true;
     view.pageSize = static_cast<int>(kMenuPage);
     view.selected = static_cast<int>(menu_->selected);
+    if (!menu_->recent.empty()) {
+        for (const auto &recent : menu_->recent) {
+            view.candidates.push_back({inALine(recent, kRecentShown), ""});
+        }
+        const std::string &chosen = menu_->recent[menu_->selected];
+        if (toU32(chosen).size() > kRecentShown) {
+            view.description = inALine(chosen, kRecentDescribed);
+        }
+        const size_t pages = (menu_->size() + kMenuPage - 1) / kMenuPage;
+        view.aux = "最近の確定" + hint(KeyAction::Forget, " で一覧から消す）", "（") +
+                   (pages > 1 ? "  [" + std::to_string(menu_->selected / kMenuPage + 1) + "/" +
+                                    std::to_string(pages) + "]"
+                              : "");
+        return;
+    }
     if (!menu_->words.empty()) {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, ""});

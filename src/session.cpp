@@ -143,7 +143,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
         (reconvertsLeft(key, action) &&
-         ((self.canUndo() && undo_->replaced.empty()) || !self.leftOfCaret().text.empty()))) {
+         ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty())) ||
+        (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
     }
     if (hasModifier(key)) {
@@ -574,7 +575,8 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::Respell && respellSelection()) ||
         (action == KeyAction::Rephrase && openRephrasings()) ||
         (action == KeyAction::Assist && openAssistant()) ||
-        (action == KeyAction::EditSelection && openSelectionMenu()) || (left && reconvertLeft())) {
+        (action == KeyAction::EditSelection && openSelectionMenu()) ||
+        (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft())) {
         return true;
     }
     // (『 is typed z[: there may be a letter already. A bracket that comes back
@@ -3392,7 +3394,7 @@ void Session::commitSegments() {
     }
     clear();
     commitText(display, true);
-    undo_ = std::move(undo);
+    keepUndo(std::move(undo));
     updateUI();
 }
 
@@ -3684,7 +3686,7 @@ void Session::selectCandidate(int index) {
         }
         clear();
         commitText(display, true);
-        undo_ = std::move(undo);
+        keepUndo(std::move(undo));
         updateUI();
         return;
     }
@@ -3743,7 +3745,7 @@ void Session::commitSelected(bool continueRest) {
     }
     if (composer_.empty()) {
         clear();
-        undo_ = std::move(undo);
+        keepUndo(std::move(undo));
     }
     updateUI();
 }
@@ -3755,8 +3757,9 @@ bool Session::addWord() {
     if ((!converting && !undo_) || host_.sensitive()) {
         return converting;
     }
-    if (!converting && !undo_->replaced.empty()) {
-        tellAddWord("置き換えた文字列は登録できません");
+    if (!converting && undo_->kana.empty()) {
+        tellAddWord(undo_->replaced.empty() ? "一覧から入れた文字列は登録できません"
+                                            : "置き換えた文字列は登録できません");
         return true;
     }
     const std::string text = converting ? candidates_[selected_] : undo_->text;
@@ -3934,7 +3937,7 @@ void Session::commitAll() {
     clear();
     if (!text.empty()) {
         commitText(display, converted);
-        undo_ = std::move(undo);
+        keepUndo(std::move(undo));
     }
     updateUI();
 }

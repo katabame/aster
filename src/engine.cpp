@@ -1174,6 +1174,8 @@ Forms *FcitxHost::forms() {
     return &forms;
 }
 
+RecentCommits *FcitxHost::recentCommits() { return &engine_->recentCommits(); }
+
 bool FcitxHost::isSymbol(const std::string &text) { return engine_->extras().isSymbol(text); }
 
 std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
@@ -1642,6 +1644,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Rephrase, &keys.rephrase},
         {KeyAction::Assist, &keys.assist},
         {KeyAction::EditSelection, &keys.editSelection},
+        {KeyAction::RecentCommits, &keys.recentCommits},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

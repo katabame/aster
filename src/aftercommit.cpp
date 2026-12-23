@@ -92,7 +92,7 @@ void Session::keepPiece() {
     }
     std::optional<Piece> piece;
     if (undo_ && undo_->shown == shownCommit_ && !undo_->pieces && !undo_->computed &&
-        !undo_->predicted && undo_->templates.empty() && undo_->replaced.empty()) {
+        !undo_->predicted && undo_->templates.empty() && !undo_->kana.empty()) {
         piece = Piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, undo_->known,
                       undo_->learned};
         if (undo_->converting) {
@@ -430,7 +430,7 @@ void Session::commitNext(int index) {
     }
     clear();
     commitText(display, true);
-    undo_ = std::move(undo);
+    keepUndo(std::move(undo));
     updateUI();
 }
 
@@ -492,13 +492,20 @@ void Session::putFixed(const Fix &fix) {
                             pieces_[last - 1].text) == 0) {
         end -= pieces_[--last].text.size();
     }
+    std::u32string reading;
     for (size_t i = first; i < last; ++i) {
         for (const auto &item : pieces_[i].learned) {
             backend_.forget(item.reading, item.text);
         }
+        unnoteRecent(pieces_[i].text, pieces_[i].shown);
+        reading += pieces_[i].reading;
     }
-    if (last == first + 1 && end > begin && canLearn()) {
-        backend_.record(toU8(pieces_[first].reading), fix.text.substr(begin, end - begin));
+    if (last > first && end > begin) {
+        const std::string text = fix.text.substr(begin, end - begin);
+        if (last == first + 1 && canLearn()) {
+            backend_.record(toU8(reading), text);
+        }
+        noteRecent(text, shown(text, reading));
     }
     pieces_.clear();
     undo_.reset();

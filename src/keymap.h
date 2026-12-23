@@ -52,6 +52,7 @@ enum class KeyAction {
     Assist,        // text selected: choose what a language model is to make of it
     EditSelection, // text selected: choose what to make of it (kana, width, furigana, style);
                    // nothing selected: Reconvert
+    RecentCommits, // nothing composed: choose one of the last commits, to put it in again
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -66,7 +67,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 36;
+constexpr size_t kKeyActionCount = 37;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

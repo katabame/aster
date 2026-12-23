@@ -11,6 +11,7 @@
 #include "key.h"
 #include "kanjiparts.h"
 #include "keymap.h"
+#include "recentcommits.h"
 #include "thumbshift.h"
 #include "rephrase.h"
 #include "request.h"
@@ -269,6 +270,8 @@ public:
     virtual BlockList *blockList() { return nullptr; }
     // How dates and numbers were written before (as it is now).
     virtual Forms *forms() { return nullptr; }
+    // What was committed lately, here or in other applications (null: it is not kept).
+    virtual RecentCommits *recentCommits() { return nullptr; }
     // How frequent an English word is (0: the most), if it is one.
     virtual std::optional<size_t> englishRank(const std::string & /*word*/) { return std::nullopt; }
     // Whether the text is one of the symbols and emoticons lookupExtras gives
@@ -606,7 +609,8 @@ private:
         bool predicted = false;  // a prediction (also one that was clicked)
         bool computed = false;   // it is, or has, a date or a result
         bool known = false;      // a live conversion that was learned before
-        std::string replaced;    // the selected text it took the place of
+        std::string replaced;    // the selected text it took the place of (then, and if it
+                                 // was put in again, `kana` is empty)
         std::string typed;       // the keys (not if committed piece by piece)
         std::vector<TypedChord> chords;
         bool typedEdited = false;
@@ -620,6 +624,9 @@ private:
         Converting state;
     };
     static uint64_t newRequestId();
+    void keepUndo(std::optional<Undo> undo);
+    void noteRecent(const std::string &text, const std::string &shown);
+    void unnoteRecent(const std::string &text, const std::string &shown);
 
     // After a commit (aftercommit.cpp).
     void noteCommit(const std::string &shown);
@@ -667,9 +674,13 @@ private:
                           const std::string &told = {});
     std::vector<KeyAction> selectionActions();
     bool openSelectionMenu();
+    std::vector<std::string> recentTexts();
+    bool openRecentCommits();
+    void forgetRecent(size_t index);
+    void commitRecent(const std::string &text);
     std::vector<Rephrasing> rephrasings(const std::string &text);
     bool openRephrasings();
-    enum class MenuKey { Choose, Next, Prev, NextPage, PrevPage, Back, Stop, Nothing };
+    enum class MenuKey { Choose, Next, Prev, NextPage, PrevPage, Forget, Back, Stop, Nothing };
     std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
     void handleMenuKey(MenuKey key, size_t index);
     void chooseFromMenu(size_t index);
@@ -878,11 +889,14 @@ private:
         std::string said;                // the first of the words for it
         std::vector<Rephrasing> words;   // to choose one, once Rephrase is chosen
         std::vector<AssistantCommand> commands; // the same, for Assist
+        std::vector<std::string> recent; // or a list of its own: the last commits
         size_t selected = 0;
         bool further() const { return !words.empty() || !commands.empty(); }
-        size_t size() const { return further() ? words.size() + commands.size() : actions.size(); }
+        size_t size() const {
+            return further() ? words.size() + commands.size() : actions.size() + recent.size();
+        }
     };
-    std::optional<Menu> menu_; // what to do with a selected text, being chosen
+    std::optional<Menu> menu_; // what to do with a selected text (or what to put in), being chosen
     struct Assist {
         std::string text;    // selected
         std::string name;    // of what is made of it

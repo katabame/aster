@@ -280,6 +280,9 @@ struct FakeHost : aster::SessionHost {
         written.refresh();
         return &written;
     }
+    aster::RecentCommits recent;
+    bool keepsRecent = true;
+    aster::RecentCommits *recentCommits() override { return keepsRecent ? &recent : nullptr; }
 };
 
 void typeKeys(aster::Session &session, const std::string &text) {
@@ -13132,6 +13135,390 @@ static void kanaInputTests() {
     expect("kana-layout", std::to_string(all.size()), "48");
 }
 
+// The list of what was committed lately (KeyAction::RecentCommits).
+void recentTests() {
+    using aster::Key;
+    using aster::KeyAction;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    auto listed = [](const aster::RecentCommits &recent) {
+        std::string out;
+        for (const auto &text : recent.texts()) out += text + ",";
+        return out;
+    };
+    {
+        aster::RecentCommits recent;
+        for (const char *text : {"", "は", "ア", "a", "1", " ", "　", "。", "、", "「", "！", "Ａ", "ー", "?",
+                                 "\n", "  "}) {
+            recent.add(text);
+        }
+        expect("recent-too-short", listed(recent), "");
+        for (const char *text : {"はい", "齋", "🍣", "OK", "←", "はい"}) {
+            recent.add(text);
+        }
+        expect("recent-order", listed(recent), "はい,←,OK,🍣,齋,");
+        recent.remove("OK");
+        recent.remove("ない");
+        expect("recent-removed", listed(recent), "はい,←,🍣,齋,");
+        std::string longest;
+        for (size_t i = 0; i < 1000; ++i) longest += "字";
+        recent.add(longest + "字");
+        expect("recent-too-long", listed(recent), "はい,←,🍣,齋,");
+        recent.add(longest);
+        expect("recent-long", recent.texts().front() == longest ? "y" : "n", "y");
+        for (int i = 0; i < 30; ++i) {
+            recent.add("文" + std::to_string(i));
+        }
+        const auto texts = recent.texts();
+        expect("recent-most", std::to_string(texts.size()) + texts.front() + texts.back(), "20文29文10");
+        recent.clear();
+        expect("recent-cleared", listed(recent), "");
+    }
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.keymap.set(KeyAction::RecentCommits, aster::parseKeyBindings("Alt+r"));
+    Key open = Key::character('r');
+    open.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    Key forget = Key::special(S::Delete);
+    forget.ctrl = true;
+    Key again = Key::special(S::Henkan);
+    struct Host : FakeHost {
+        std::optional<std::string> surroundingText() override { return committed; }
+    };
+    struct Case {
+        FakeBackend backend;
+        Host host;
+        aster::Session session;
+        explicit Case(const aster::SessionConfig &config) : session(backend, host, config) {
+            host.tells = true;
+        }
+        // Whether the input method took it.
+        bool key(const Key &key) {
+            if (session.wantsKey(key)) {
+                return session.processKey(key);
+            }
+            session.keyPassed(key);
+            return false;
+        }
+        void convert(const std::string &keys, std::vector<std::string> candidates) {
+            typeKeys(session, keys);
+            key(Key::special(S::Space));
+            answer(backend.submitted.back(), std::move(candidates));
+        }
+        void answer(const aster::ConversionRequest &request, std::vector<std::string> candidates) {
+            auto result = resultFor(request, std::move(candidates));
+            session.onResult(result);
+        }
+        void commit(const std::string &keys, const std::string &text) {
+            convert(keys, {text});
+            key(Key::special(S::Return));
+        }
+        std::string lines() const {
+            std::string all;
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                all += (i == 0 ? "" : "/") +
+                       std::string(static_cast<int>(i) == host.view.selected ? "*" : "") +
+                       host.view.candidates[i].text;
+            }
+            return all;
+        }
+    };
+    {
+        Case c(config);
+        expect("recent-empty", c.session.wantsKey(open) ? "y" : "n", "n");
+        c.commit("kaigi", "会議");
+        typeKeys(c.session, "desu");
+        c.key(Key::special(S::Return));
+        c.commit("ashita", "明日");
+        c.commit("ha", "は");
+        expect("recent-kept", listed(c.host.recent), "明日,です,会議,");
+        expect("recent-opens", c.key(open) ? "y" : "n", "y");
+        expect("recent-view", c.lines() + "|" + c.host.view.aux + "|" + c.host.view.description + "|" +
+                                  std::to_string(c.host.view.pageSize) + "|" + c.host.view.preeditText(),
+               "*明日/です/会議|最近の確定（Ctrl+Delete で一覧から消す）||10|");
+        // The keys of the list; letters are for nothing.
+        c.key(Key::special(S::Down));
+        c.key(Key::character('a'));
+        c.key(Key::special(S::Down));
+        expect("recent-down", c.lines(), "明日/です/*会議");
+        c.key(Key::special(S::Up));
+        expect("recent-up", c.lines() + "|" + c.host.committed, "明日/*です/会議|会議です明日は");
+        c.key(Key::special(S::Return));
+        expect("recent-put", c.host.committed + "|" + c.lines() + "|" + listed(c.host.recent),
+               "会議です明日はです||です,明日,会議,");
+        // By its number, and by the one after it.
+        c.key(open);
+        c.key(Key::character('3'));
+        expect("recent-digit", c.host.committed + "|" + listed(c.host.recent),
+               "会議です明日はです会議|会議,です,明日,");
+        c.key(open);
+        c.key(Key::character('4'));
+        expect("recent-no-digit", c.host.committed + "|" + c.lines(),
+               "会議です明日はです会議|*会議/です/明日");
+        // It is taken away again, with nothing composed; it stays in the list.
+        c.key(Key::character('2'));
+        expect("recent-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.key(undo);
+        expect("recent-undo", c.host.committed + "|" + c.host.view.preeditText() + c.lines() + "|" +
+                                  listed(c.host.recent),
+               "会議です明日はです会議||です,会議,明日,");
+        expect("recent-undo-once", c.session.wantsKey(undo) ? "y" : "n", "n");
+        // Neither registered as a word nor converted again.
+        c.key(open);
+        c.key(Key::character('2'));
+        c.key(forget); // (nothing: the list is closed)
+        expect("recent-closed-forget", listed(c.host.recent), "会議,です,明日,");
+    }
+    {
+        Case c(config);
+        c.commit("kaigi", "会議");
+        c.commit("ashita", "明日");
+        // Closed: by Escape, BackSpace and the key itself. Other keys go on to the
+        // application.
+        for (const Key &key : {Key::special(S::Escape), Key::special(S::BackSpace), open}) {
+            c.key(open);
+            const std::string shown = c.lines();
+            const bool taken = c.key(key);
+            expect("recent-stops", shown + "|" + (taken ? "y" : "n") + "|" + c.lines() + "|" +
+                                       c.host.committed,
+                   "*明日/会議|y||会議明日");
+        }
+        c.key(open);
+        const bool taken = c.key(Key::special(S::Home));
+        expect("recent-other-key", std::string(taken ? "y" : "n") + "|" + c.lines(), "n|");
+        // Not wanted there any more.
+        c.key(open);
+        c.key(forget);
+        expect("recent-forgets", c.lines() + "|" + listed(c.host.recent), "*会議|会議,");
+        c.key(forget);
+        expect("recent-forgets-last", c.lines() + "|" + listed(c.host.recent) + "|" + c.host.committed,
+               "||会議明日");
+        expect("recent-forgets-learned", std::to_string(c.backend.forgotten.size()), "0");
+    }
+    {
+        // What was taken back is not in the list, but once it is committed again.
+        Case c(config);
+        c.commit("kaigi", "会議");
+        c.commit("ashita", "明日");
+        c.key(undo);
+        expect("recent-taken-back", listed(c.host.recent), "会議,");
+        c.key(undo);
+        c.answer(c.backend.submitted.back(), {"会議あした"});
+        expect("recent-taken-back-both", listed(c.host.recent) + "|" + c.host.committed, "|");
+        c.key(Key::special(S::Return));
+        expect("recent-as-one", listed(c.host.recent), "会議あした,");
+        // Converted again, and left as it was.
+        c.key(again);
+        const std::string meanwhile = listed(c.host.recent);
+        c.key(Key::special(S::Escape));
+        expect("recent-put-back", meanwhile + "|" + listed(c.host.recent) + "|" + c.host.committed,
+               "|会議あした,|会議あした");
+        // With the first part of it being committed alone, all of it is one.
+        c.convert("kyouhaame", {"今日は雨", "今日は"});
+        c.key(Key::special(S::Return));
+        expect("recent-whole", listed(c.host.recent), "今日は雨,会議あした,");
+    }
+    {
+        // Given up on while it is converted again as one: it is put back.
+        Case c(config);
+        c.commit("kaigi", "会議");
+        c.commit("ashita", "明日");
+        c.key(undo);
+        c.key(undo);
+        c.session.reset();
+        expect("recent-joined-back", listed(c.host.recent) + "|" + c.host.committed, "会議明日,|会議明日");
+    }
+    {
+        // Nowhere kept: without a key for it, passwords, while learning is stopped, and in
+        // applications where nothing is learned.
+        Case c(config);
+        c.host.isSensitive = true;
+        c.commit("himitu", "秘密");
+        c.host.isSensitive = false;
+        c.host.paused = true;
+        c.commit("himitu", "秘密");
+        c.host.paused = false;
+        c.host.noLearning = true;
+        c.commit("himitu", "秘密");
+        c.host.noLearning = false;
+        expect("recent-not-kept", listed(c.host.recent), "");
+        auto without = config;
+        without.keymap.set(KeyAction::RecentCommits, {});
+        aster::Session other(c.backend, c.host, without);
+        typeKeys(other, "himitu");
+        other.processKey(Key::special(S::Return));
+        expect("recent-no-key", listed(c.host.recent), "");
+        // It can be used where nothing is learned, but not for passwords.
+        c.commit("kaigi", "会議");
+        c.host.paused = true;
+        expect("recent-paused", c.session.wantsKey(open) ? "y" : "n", "y");
+        c.key(open);
+        c.key(Key::special(S::Return));
+        expect("recent-paused-put", c.host.committed.ends_with("会議会議") ? "y" : "n", "y");
+        c.host.isSensitive = true;
+        expect("recent-password", c.session.wantsKey(open) ? "y" : "n", "n");
+        c.host.isSensitive = false;
+        c.host.keepsRecent = false;
+        expect("recent-no-list", c.session.wantsKey(open) ? "y" : "n", "n");
+        c.commit("asa", "朝");
+    }
+    {
+        // Not while something is composed.
+        Case c(config);
+        c.commit("kaigi", "会議");
+        typeKeys(c.session, "asa");
+        c.key(open);
+        expect("recent-composing", c.lines() + "|" + c.host.view.preeditText(), "|あさ");
+    }
+    for (const bool chords : {false, true}) {
+        // Typed ahead of a conversion, the next letter with it.
+        auto typing = config;
+        typing.chordInput = chords;
+        Case c(typing);
+        auto type = [&](char ch) {
+            c.key(Key::character(ch));
+            if (c.session.wantsRelease(Key::character(ch))) c.session.releaseKey(Key::character(ch));
+        };
+        for (const char ch : {'a', 's', 'a'}) type(ch);
+        c.key(Key::special(S::Space));
+        const auto asked = c.backend.submitted.back();
+        c.key(Key::special(S::Return));
+        c.key(open);
+        c.key(Key::character('k')); // (of a chord: still down)
+        c.answer(asked, {"朝"});
+        expect("recent-typed-ahead", c.lines() + "|" + c.host.committed + "|" +
+                                         std::to_string(c.host.forwarded.size()),
+               "*朝|朝|0");
+        if (c.session.wantsRelease(Key::character('k'))) c.session.releaseKey(Key::character('k'));
+        c.key(Key::special(S::Return));
+        expect("recent-typed-ahead-put", c.host.committed + "|" + c.host.view.preeditText(), "朝朝|");
+    }
+    {
+        // On lines of their own; the rest of a long one below.
+        Case c(config);
+        c.host.recent.add("一行目\n二行目\tと");
+        c.host.recent.add("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十終");
+        c.key(open);
+        expect("recent-lines", c.lines() + "|" + c.host.view.description,
+               "*一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十…/一行目⏎二行目 と|"
+               "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十終");
+        c.key(Key::character('2'));
+        expect("recent-line-break", c.host.committed, "一行目\n二行目\tと");
+    }
+    {
+        // In pages of ten.
+        Case c(config);
+        for (int i = 0; i < 12; ++i) {
+            c.host.recent.add("文" + std::to_string(i));
+        }
+        c.key(open);
+        expect("recent-page", c.host.view.aux.substr(c.host.view.aux.find('[')) + c.host.view.candidates[0].text,
+               "[1/2]文11");
+        c.key(Key::special(S::PageDown));
+        expect("recent-next-page", c.host.view.aux.substr(c.host.view.aux.find('[')) +
+                                       std::to_string(c.host.view.selected),
+               "[2/2]10");
+        c.key(Key::character('2'));
+        expect("recent-page-digit", c.host.committed, "文0");
+        c.key(open);
+        c.key(Key::character('0'));
+        expect("recent-tenth", c.host.committed, "文0文3");
+    }
+    {
+        // With the space next to letters where it goes, not in the list.
+        auto spaced = config;
+        spaced.spaceAroundAlnum = true;
+        Case c(spaced);
+        c.host.committed = "これ";
+        c.key(Key::character('O')); // (a capital: letters as typed)
+        c.key(Key::character('K'));
+        c.key(Key::special(S::Return));
+        expect("recent-spaced", c.host.committed + "|" + listed(c.host.recent), "これ OK|OK,");
+        c.commit("desu", "です");
+        expect("recent-spaced-next", c.host.committed + "|" + listed(c.host.recent), "これ OK です|です,OK,");
+        c.key(open);
+        c.key(Key::character('2'));
+        expect("recent-spaced-put", c.host.committed + "|" + listed(c.host.recent),
+               "これ OK です OK|OK,です,");
+        c.key(undo);
+        expect("recent-spaced-undo", c.host.committed, "これ OK です");
+        c.key(undo);
+        c.host.committed = "";
+        c.key(open);
+        c.key(Key::special(S::Return));
+        expect("recent-spaced-first", c.host.committed, "OK");
+    }
+    {
+        // Where something is selected it takes its place, as what is typed does; another
+        // selection closes the list.
+        Case c(config);
+        c.host.recent.add("会議");
+        c.host.selected = "予定";
+        c.key(open);
+        expect("recent-selected", c.lines(), "*会議");
+        c.host.selected = "";
+        c.session.checkOffer();
+        expect("recent-elsewhere", c.lines(), "");
+    }
+    {
+        // In a terminal, too: BackSpaces take it away.
+        Case c(config);
+        c.host.isTerminal = true;
+        c.commit("kaigi", "会議");
+        c.key(open);
+        c.key(Key::special(S::Return));
+        const std::string put = c.host.committed;
+        c.key(undo);
+        expect("recent-terminal", put + "|" + c.host.committed + "|" + std::to_string(c.host.backspaces),
+               "会議会議|会議|2");
+    }
+    {
+        // Not a word to register.
+        Case c(config);
+        c.host.recent.add("会議室");
+        c.key(open);
+        c.key(Key::special(S::Return));
+        Key add = Key::special(S::Other);
+        for (const auto &binding : config.keymap.keys(KeyAction::AddWord)) {
+            add.sym = binding.sym, add.ch = binding.ch;
+            add.ctrl = binding.ctrl, add.shift = binding.shift, add.alt = binding.alt;
+            break;
+        }
+        c.key(add);
+        expect("recent-not-a-word", c.host.telling + std::to_string(c.backend.added.size()),
+               "一覧から入れた文字列は登録できません0");
+        // Nor something to convert again as it was typed.
+        expect("recent-not-reconverted", c.host.committed, "会議室");
+    }
+    {
+        // Put right after another word followed: the right one is in the list.
+        auto checking = config;
+        checking.checkHomophones = true;
+        Case c(checking);
+        c.commit("kisya", "記者");
+        for (size_t i = c.backend.submitted.size(); i-- > 0;) {
+            if (c.backend.submitted[i].kind == RequestKind::Review) {
+                c.answer(c.backend.submitted[i], {});
+                break;
+            }
+        }
+        c.commit("ninoru", "に乗る");
+        expect("recent-asked", c.backend.submitted.back().kind == RequestKind::Review ? "y" : "n", "y");
+        c.answer(c.backend.submitted.back(), {"汽車に乗る"});
+        Key fix = Key::special(S::Other);
+        for (const auto &binding : config.keymap.keys(KeyAction::FixCommit)) {
+            fix.sym = binding.sym, fix.ch = binding.ch;
+            fix.ctrl = binding.ctrl, fix.shift = binding.shift, fix.alt = binding.alt;
+            break;
+        }
+        c.key(fix);
+        expect("recent-put-right", c.host.committed + "|" + listed(c.host.recent), "汽車に乗る|汽車,に乗る,");
+    }
+}
+
 int main() {
     sessionTests();
     translationTests();
@@ -13146,6 +13533,7 @@ int main() {
     proofreadTests();
     assistantTests();
     assistTests();
+    recentTests();
     selectionTests();
     settlingTests();
     kanjiPartsTests();
