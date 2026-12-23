@@ -7938,7 +7938,9 @@ void textWordTests() {
 
         // How sure the readings are.
         std::string sure;
-        for (const auto &word : *aster::findWords(U"市場の講演、ん", {&dictionary, &connection, &readings, nullptr})) {
+        const auto read =
+            aster::findWords(U"市場の講演、ん", {&dictionary, &connection, &readings, nullptr});
+        for (const auto &word : *read) {
             sure += word.otherwise == std::numeric_limits<int>::max() ? "- "
                                                                       : std::to_string(word.otherwise) + " ";
         }

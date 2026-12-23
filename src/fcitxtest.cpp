@@ -1495,9 +1495,11 @@ void setup(TestRunner &t) {
     t.steps.push_back(step([=] {
         set("ChordInput", true);
         (*app)->start("前");
-        for (const char *key : {"n", "e", "k", "o"}) {
-            (*app)->press(Key(key));
-            (*app)->press(Key(key), true);
+        for (const auto &[consonant, vowel] : {std::pair("n", "e"), std::pair("k", "o")}) {
+            (*app)->press(Key(consonant));
+            (*app)->press(Key(vowel));
+            (*app)->press(Key(consonant), true);
+            (*app)->press(Key(vowel), true);
         }
         (*app)->press(Key("space"));
         (*app)->press(Key("space"), true);
@@ -1511,10 +1513,12 @@ void setup(TestRunner &t) {
         (*app)->press(Key("a"), true);
         return true;
     });
-    t.steps.push_back(arrive(200000));
-    t.steps.push_back(step([=] {
-        FCITX_ASSERT((*app)->text != "前" && (*app)->composed == "あ" && (*app)->lost == 0)
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000 && (*app)->lost == 0)
             << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+        return (*app)->text != "前" && (*app)->composed == "あ";
+    });
+    t.steps.push_back(step([=] {
         (*app)->press(Key("Escape"));
         set("ChordInput", false);
     }));

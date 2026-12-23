@@ -9,8 +9,8 @@ out=${2:-build-sanitize}
 cd "$(dirname "$0")/.."
 mkdir -p "$out"
 out=$(realpath "$out")
-sources="$(sed -n '/add_library(aster-input/,/)/p' CMakeLists.txt | grep -o 'src/[a-z0-9]*\.cpp')
-src/worker.cpp src/zenz.cpp src/localbackend.cpp src/evaluation.cpp src/test.cpp"
+sources="$(sed -n '/add_library(aster-input/,/)/p; /add_library(aster-core/,/)/p' CMakeLists.txt |
+    grep -o 'src/[a-z0-9]*\.cpp') src/test.cpp"
 kinds="address,undefined thread"
 flags() { echo "-std=c++20 -g -O1 -fsanitize=$1 -fno-sanitize-recover=undefined"; }
 
