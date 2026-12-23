@@ -7884,7 +7884,8 @@ void learnedWordTests() {
         "れんらく\t連絡\t3000\t4\t4", "する\tする\t500\t6\t6", "に\tに\t100\t2\t2",
         "の\tの\t100\t2\t2", "は\tは\t100\t2\t2", "きょ\t居\t6000\t1\t1",
         "けっか\t結果\t3000\t1\t1", "ひょう\t表\t3000\t1\t1", "ひょう\t票\t3200\t1\t1",
-        "けい\t計\t3000\t1\t1", "けい\t渓\t5000\t3\t3"};
+        "けい\t計\t3000\t1\t1", "けい\t渓\t5000\t3\t3",
+        "さいたま\t埼玉\t3500\t3\t3", "みき\t美樹\t4000\t3\t3", "かわふね\t川舩\t6000\t3\t3", "ください\tください\t2900\t6\t6", "ください\t下さい\t3000\t6\t6"};
     std::sort(rows.begin(), rows.end(), [](const std::string &a, const std::string &b) {
         const auto reading = [](const std::string &row) { return row.substr(0, row.find('\t')); };
         const auto cost = [](const std::string &row) {
@@ -8084,6 +8085,65 @@ void learnedWordTests() {
         expect("learned-variants-user", variants("西藤に連絡する", "さいとうにれんらくする", withUser),
                "");
 
+        // While a learned word is being typed: half of it, or more, at the end.
+        {
+            auto begun = [&](const char *text, const char *reading) {
+                const auto found = learned.begunIn(aster::toU32(text), aster::toU32(reading), data);
+                return found.empty() ? std::string("-") : found;
+            };
+            const auto before = chosen;
+            chosen = {{"しりょう", "資料"}, {"しどうの", "志道の"}, {"さいとうさんに", "齋藤さんに"},
+                      {"さいとうけい", "齋藤渓"}, {"けっかひょうを", "結果票を"}, {"みき", "美樹"}};
+            assign();
+            expect("learned-begun",
+                   begun("公園の再と", "こうえんのさいと") + " " + begun("公園の再", "こうえんのさい") +
+                       " " + begun("さ射", "さい") + " " + begun("公園の知ど", "コウエンノシド") + " " +
+                       begun("公園のしりょ", "こうえんのしりょ") + " " +
+                       begun("公園の斎藤", "こうえんのさいとう") + " " +
+                       begun("斎藤け", "さいとうけ"),
+                   "公園の齋藤 公園の齋藤 齋藤 公園の志道 公園の資料 公園の齋藤渓 齋藤渓");
+            // Too little of it, a word like any other of which there are only two
+            // kana (知り), or all of it.
+            expect("learned-begun-not",
+                   begun("公園の見", "こうえんのみ") + begun("公園のけっ", "こうえんのけっ") +
+                       begun("公園の知り", "こうえんのしり") +
+                       begun("公園の志道", "こうえんのしどう") + begun("さ", "さ") + begun("", ""),
+                   "------");
+            // Of those chosen before the latest 200 only names, and before the
+            // latest 2,000 not for two kana. Always the one chosen last.
+            std::string told;
+            for (const size_t others : {10, 199, 200, 2000}) {
+                chosen.assign(others, {"に", "に"});
+                chosen.insert(chosen.end(), {{"しりょう", "資料"}, {"さいたま", "埼玉"},
+                                             {"さいとう", "齋藤"}});
+                assign();
+                told += begun("しりょ", "しりょ") + begun("再", "さい") + begun("再と", "さいと");
+                std::swap(chosen[others + 1], chosen[others + 2]);
+                assign();
+                told += begun("再", "さい") + " ";
+            }
+            expect("learned-begun-older", told,
+                   "資料埼玉齋藤齋藤 資料埼玉齋藤齋藤 -埼玉齋藤齋藤 --齋藤- ");
+            // The same when they were chosen one after the other.
+            told.clear();
+            chosen.clear();
+            for (const auto &word : LearnedWords::Choices{
+                     {"さいとう", "齋藤"}, {"さいたま", "埼玉"}, {"さいとう", "齋藤"}}) {
+                std::erase(chosen, word);
+                chosen.insert(chosen.begin(), word);
+                assign();
+                told += begun("再", "さい");
+                for (int i = 0; i < 201; ++i) {
+                    chosen.insert(chosen.begin(), {"に", "に"});
+                    assign();
+                }
+                told += begun("再", "さい") + " ";
+            }
+            expect("learned-begun-again", told, "齋藤齋藤 埼玉埼玉 齋藤齋藤 ");
+            chosen = before;
+            assign();
+        }
+
         // Where such a variant goes tells how likely it is.
         aster::ConversionData with{&dictionary, &readings, &lattice, nullptr, &connection};
         with.learned = &learned;
@@ -8123,6 +8183,49 @@ void learnedWordTests() {
             first += candidates.empty() ? "-" : candidates[0] + "/" + candidates[1] + " ";
         }
         expect("learned-lattice", first, "公園の資料/講演の資料 講演の資料/公園の資料 ");
+
+        // With the model (as in CI) the predictions have them, too.
+        if (const char *path = std::getenv("ASTER_MODEL"); path && *path) {
+            aster::ZenzOptions options;
+            options.modelPath = path;
+            aster::Zenz zenz;
+            std::string error;
+            expect("learned-model", zenz.load(options, &error) ? "ok" : error, "ok");
+            chosen = {{"かわふねさんに", "川舩さんに"}, {"ください", "下さい"}};
+            assign();
+            const LearnedWords nothing;
+            std::string predicted, next;
+            std::vector<std::vector<std::string>> lists;
+            for (const auto *words :
+                 {static_cast<const LearnedWords *>(nullptr), &nothing, &std::as_const(learned)}) {
+                with.learned = words;
+                for (const auto kana : {U"しりょうはかわふねさん", U"しりょうはかわ"}) {
+                    request.kind = aster::RequestKind::Prediction;
+                    request.kana = kana;
+                    request.length = request.kana.size();
+                    request.numCandidates = 4;
+                    lists.push_back(aster::ConversionWorker::predict(zenz, request, {}, with));
+                    const auto &list = lists.back();
+                    predicted += list.size() > 4 ? "?"
+                                 : std::any_of(list.begin(), list.end(),
+                                               [](const std::string &text) {
+                                                   return text.starts_with("資料は川舩");
+                                               })
+                                     ? "y"
+                                     : "n";
+                }
+                aster::ConversionRequest after;
+                after.kind = aster::RequestKind::Next;
+                after.condition.leftContext = "何かあればご連絡";
+                after.numCandidates = 3;
+                const auto found = aster::ConversionWorker::next(zenz, after, {}, with);
+                next += (found.empty() ? "-" : found.front().first) + " ";
+            }
+            expect("learned-predict", predicted, "nnnnyy");
+            expect("learned-predict-none", lists[0] == lists[2] && lists[1] == lists[3] ? "y" : "n",
+                   "y");
+            expect("learned-next", next, "ください ください 下さい ");
+        }
     }
     {
         // From choice to conversion, through the backend.
@@ -8170,6 +8273,41 @@ void learnedWordTests() {
         told += first();
         expect("learned-backend", told,
                "公園の資料 講演の資料 公園の資料 公園の資料 講演の資料 公園の資料");
+        if (const char *path = std::getenv("ASTER_MODEL"); path && *path) {
+            options.modelPath = path;
+            backend.setOptions(options);
+            backend.record("かわふねさんに", "川舩さんに", "");
+            backend.record("ください", "下さい", "");
+            auto answered = [&](aster::RequestKind kind, const char32_t *kana, const char *left,
+                                const std::string &want, bool useHistory) {
+                aster::ConversionRequest r;
+                r.id = ++id;
+                r.kind = kind;
+                r.kana = kana;
+                r.length = r.kana.size();
+                r.numCandidates = 4;
+                r.condition.leftContext = left;
+                r.useHistory = useHistory;
+                backend.submit(r);
+                std::unique_lock lock(mutex);
+                if (!arrived.wait_for(lock, std::chrono::seconds(60),
+                                      [&] { return results.count(id) > 0; })) {
+                    return std::string("<timeout>");
+                }
+                const auto &found = results[id].candidates;
+                return std::string(std::find(found.begin(), found.end(), want) != found.end()
+                                       ? "y"
+                                       : "n");
+            };
+            told.clear();
+            for (const bool useHistory : {true, false}) {
+                told += answered(aster::RequestKind::Prediction, U"しりょうはかわ", "", "資料は川舩",
+                                 useHistory);
+                told += answered(aster::RequestKind::Next, U"\uEE01", "何かあればご連絡", "下さい",
+                                 useHistory);
+            }
+            expect("learned-backend-predict", told, "yynn");
+        }
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

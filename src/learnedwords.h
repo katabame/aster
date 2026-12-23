@@ -3,6 +3,8 @@
 #include "segments.h"
 
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -62,14 +64,21 @@ public:
     std::vector<Variant> variantsOf(std::u32string_view text, std::u32string_view reading,
                                     const SegmentData &data) const;
 
+    // `text`, a conversion of `reading`, with the learned word whose reading it
+    // may end in the middle of: 昨日齋藤 for きのうさいと. Of several the one
+    // chosen last. Empty: there is none.
+    std::string begunIn(std::u32string_view text, std::u32string_view reading,
+                        const SegmentData &data) const;
+
 private:
     // The words of some of the choices, by reading, with the number of choices
-    // each of them is in.
+    // each of them is in, and which was the latest (higher: later).
     struct Counted {
         Word word;
         size_t choices = 0;
+        size_t latest = 0;
     };
-    using Counts = std::unordered_map<std::u32string, std::vector<Counted>>;
+    using Counts = std::map<std::u32string, std::vector<Counted>, std::less<>>;
 
     void change(Counts &counts, const Choice &choice, bool added);
     void change(Counts &counts, std::span<const Choice> before, std::span<const Choice> now);
@@ -80,12 +89,14 @@ private:
     // Of the latest choices (made anew each time), which count more,
     struct Recent {
         Word word;
+        size_t place = 0; // (0: the latest)
         bool several = false;
     };
-    std::unordered_map<std::u32string, Recent> recent_;
+    std::map<std::u32string, Recent, std::less<>> recent_;
     Counts older_;  // of those before them,
     Counts oldest_; // and the names of all the others.
     size_t longest_ = 0; // reading, in characters
+    size_t latest_ = 0;  // of Counted
     // What was found in the latest choices.
     struct Taken {
         std::optional<Word> word;

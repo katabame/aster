@@ -31,6 +31,9 @@ constexpr float kName = 7.0f, kNameLikeWord = 5.0f; // (志道, as 指導)
 // けい): it says little about other texts, unless it was chosen lately.
 bool isOneOfMany(std::u32string_view word) { return word.size() == 1; }
 constexpr size_t kMaxSingle = 3; // variants with one word
+// Many words begin with the same two kana. Then only a name is worth offering,
+// if it was not chosen long ago.
+constexpr size_t kFewKana = 2;
 
 bool isHiragana(char32_t c) { return c >= U'ぁ' && c <= U'ゖ'; }
 
@@ -168,9 +171,10 @@ void LearnedWords::change(Counts &counts, const Choice &choice, bool added) {
     if (added) {
         longest_ = std::max(longest_, word->reading.size());
         if (known == words.end()) {
-            known = words.insert(words.end(), {std::move(*word), 0});
+            known = words.insert(words.end(), {std::move(*word), 0, 0});
         }
         ++known->choices;
+        known->latest = ++latest_;
     } else if (known != words.end() && --known->choices == 0) {
         words.erase(known);
     }
@@ -225,8 +229,8 @@ void LearnedWords::change(Counts &counts, std::span<const Choice> before,
     for (const Choice *choice : gone) {
         change(counts, *choice, false);
     }
-    for (const Choice *choice : come) {
-        change(counts, *choice, true);
+    for (auto choice = come.rbegin(); choice != come.rend(); ++choice) { // the latest last
+        change(counts, **choice, true);
     }
 }
 
@@ -254,8 +258,9 @@ void LearnedWords::assign(std::shared_ptr<const Choices> chosen, const SegmentDa
 
     auto known = std::exchange(taken_, {});
     recent_.clear();
-    auto add = [this](const Word &word) {
-        const auto [at, added] = recent_.emplace(word.reading, Recent{word, false});
+    size_t place = 0;
+    auto add = [&](const Word &word) {
+        const auto [at, added] = recent_.emplace(word.reading, Recent{word, place, false});
         longest_ = std::max(longest_, word.reading.size());
         at->second.several |= !added && at->second.word.text != word.text;
     };
@@ -285,17 +290,17 @@ void LearnedWords::assign(std::shared_ptr<const Choices> chosen, const SegmentDa
             add(word);
         }
         taken_.emplace(std::move(key), std::move(taken));
+        ++place;
     }
 }
 
 const LearnedWords::Word *LearnedWords::find(std::u32string_view reading) const {
-    const std::u32string key(reading);
     const Word *word = nullptr;
-    if (const auto recent = recent_.find(key); recent != recent_.end()) {
+    if (const auto recent = recent_.find(reading); recent != recent_.end()) {
         word = recent->second.several ? nullptr : &recent->second.word;
-    } else if (const auto older = older_.find(key); older != older_.end()) {
+    } else if (const auto older = older_.find(reading); older != older_.end()) {
         word = older->second.size() > 1 ? nullptr : &older->second.front().word;
-    } else if (const auto oldest = oldest_.find(key); oldest != oldest_.end()) {
+    } else if (const auto oldest = oldest_.find(reading); oldest != oldest_.end()) {
         word = oldest->second.size() > 1 ? nullptr : &oldest->second.front().word;
     }
     // (To write a word in kana is a matter of the sentence, too: すでに, 既に.)
@@ -382,6 +387,58 @@ std::vector<LearnedWords::Variant> LearnedWords::variantsOf(std::u32string_view 
         add(0, places.size());
     }
     return variants;
+}
+
+std::string LearnedWords::begunIn(std::u32string_view text, std::u32string_view reading,
+                                  const SegmentData &data) const {
+    const std::u32string hiragana = katakanaToHiragana(reading);
+    const std::u32string_view kana = hiragana;
+    // The one chosen last of the words of which `typed` is the first half, or more.
+    auto begun = [this](std::u32string_view typed) -> const Word * {
+        const bool few = typed.size() <= kFewKana;
+        const Word *found = nullptr;
+        size_t best = 0;
+        auto look = [&](const auto &words, bool names, auto when) {
+            if (found) {
+                return; // (what is in the others was chosen before)
+            }
+            for (auto at = words.lower_bound(typed);
+                 at != words.end() && at->first.starts_with(typed); ++at) {
+                if (at->first.size() == typed.size() || at->first.size() > 2 * typed.size()) {
+                    continue;
+                }
+                const Word *word = find(at->first);
+                if (word && (!names || word->allowance >= kNameLikeWord) &&
+                    (!found || when(at->second) > best)) {
+                    found = word;
+                    best = when(at->second);
+                }
+            }
+        };
+        auto latest = [](const std::vector<Counted> &words) { return words.front().latest; };
+        look(recent_, few, [](const Recent &recent) { return kRecent - recent.place; });
+        look(older_, true, latest);
+        if (!few) {
+            look(oldest_, true, latest);
+        }
+        return found;
+    };
+    // (Taking the text apart takes longer than this.)
+    std::vector<const Word *> words(kana.size()); // by where they begin
+    bool any = false;
+    for (size_t typed = kLeast; typed < std::min(longest_, kana.size() + 1); ++typed) {
+        words[kana.size() - typed] = begun(kana.substr(kana.size() - typed));
+        any = any || words[kana.size() - typed];
+    }
+    if (!any) {
+        return {};
+    }
+    for (const auto &place : alignWords(text, reading, data)) {
+        if (const Word *word = words[place.begin]) {
+            return toU8(text.substr(0, place.textBegin)) + toU8(word->text);
+        }
+    }
+    return {};
 }
 
 } // namespace aster

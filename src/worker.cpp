@@ -320,7 +320,9 @@ void ConversionWorker::run() {
                               findEnglish_,    findTokens_};
         // (What was chosen says nothing about whether a text is right: Review.)
         if (request->useHistory && (request->kind == RequestKind::Conversion ||
-                                    request->kind == RequestKind::Correction)) {
+                                    request->kind == RequestKind::Correction ||
+                                    request->kind == RequestKind::Prediction ||
+                                    request->kind == RequestKind::Next)) {
             learnFrom(std::move(choices));
             data.learned = &learned_;
         }
@@ -738,28 +740,44 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
     const std::string reading = toU8(request.kana);
     const std::string extension =
         zenz.predictReading(reading, request.condition, 12, 0.3f, cancelled);
-    std::vector<ZenzCandidate> predicted;
-    if (!extension.empty() && !(cancelled && cancelled())) {
-        predicted = zenz.convert(reading + extension, request.condition, limit, cancelled);
-    }
-    std::vector<ZenzCandidate> exact;
-    if (!(cancelled && cancelled())) {
-        exact = zenz.convert(reading, request.condition, std::min(limit, 3), cancelled);
-    }
-    auto written = [&data](const std::string &text, const std::string &of) {
-        return data.notation && data.notation->active()
-                   ? data.notation->apply(text, toU32(of),
-                                          {data.dictionary, data.connection, data.lattice, data.user})
-                   : text;
+    const SegmentData words{data.dictionary, data.connection, data.lattice, data.user};
+    // As the user writes: with the words chosen before, and in their notation.
+    auto convert = [&](const std::string &of, int count) {
+        std::vector<std::string> texts;
+        if (cancelled && cancelled()) {
+            return texts;
+        }
+        for (auto &candidate : zenz.convert(of, request.condition, count, cancelled)) {
+            texts.push_back(std::move(candidate.text));
+        }
+        const std::u32string kana = toU32(of);
+        preferLearned(texts, kana, data, [&](const std::vector<std::string> &all) {
+            return zenz.score(of, request.condition, all, cancelled);
+        });
+        if (data.notation && data.notation->active()) {
+            for (auto &text : texts) {
+                text = data.notation->apply(text, kana, words);
+            }
+        }
+        return texts;
     };
-    // Interleave: the best prediction, the best conversion as typed, then the rest.
+    std::vector<std::string> predicted;
+    if (!extension.empty()) {
+        predicted = convert(reading + extension, limit);
+    }
+    const std::vector<std::string> exact = convert(reading, std::min(limit, 3));
+    // Interleave: the best prediction, the best conversion as typed (and with the
+    // word being typed as it was chosen before), then the rest.
     const size_t n = std::max(predicted.size(), exact.size());
     for (size_t i = 0; i < n; ++i) {
         if (i < predicted.size()) {
-            add(written(predicted[i].text, reading + extension));
+            add(predicted[i]);
         }
         if (i < exact.size()) {
-            add(written(exact[i].text, reading));
+            add(exact[i]);
+        }
+        if (i == 0 && data.learned && !exact.empty()) {
+            add(data.learned->begunIn(toU32(exact.front()), request.kana, words));
         }
     }
     return candidates;
@@ -791,6 +809,9 @@ ConversionWorker::next(Zenz &zenz, const ConversionRequest &request,
         for (auto &c : zenz.convert(item.reading, request.condition, 1, cancelled)) {
             texts.push_back(std::move(c.text));
         }
+        preferLearned(texts, toU32(item.reading), data, [&](const std::vector<std::string> &all) {
+            return zenz.score(item.reading, request.condition, all, cancelled);
+        });
         applyNotation(texts, toU32(item.reading), data);
         if (!texts.empty() && std::none_of(out.begin(), out.end(), [&](const auto &other) {
                 return other.first == texts[0];
