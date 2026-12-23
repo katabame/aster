@@ -159,9 +159,10 @@ constexpr uint64_t kNextKey = 1000000; // the same, if it tells at the next key 
 // For press(), in microseconds: the application has the key by then (5 ms do).
 constexpr uint64_t kKeyTime = 30000;
 
-// For commits after a key (Wait::Passing), in microseconds.
-constexpr uint64_t kRisky = 100000; // so long after what is composed changed
+// For commits in a key or an answer (Wait::Passing), in microseconds.
+constexpr uint64_t kRisky = 100000; // so long after what is composed changed, or a commit
 constexpr uint64_t kAnswer = 50000; // the application told of that by then
+constexpr uint64_t kFrame = 25000;  // and where the caret is, once it has drawn (GTK 4)
 constexpr uint64_t kCalm = 8000;    // nothing to do for so long: all that was told is known
 
 // Chrome, and what is made of it, tells what is selected on Wayland: but for a
@@ -192,17 +193,23 @@ void FcitxHost::commit(const std::string &text) {
 // compositors made with wlroots (sway) leave it out if they told of something else
 // since, and the text is lost. Applications tell of their text whenever what is
 // composed changes: where Fcitx draws the candidates meanwhile, a key that came
-// just before that is handled first. So its commit waits (Wait::Passing) until
-// that is told and nothing else is left to do.
+// just before that is handled first, and an answer may take less time than they do
+// (RequestKind::Period). So the commit waits (Wait::Passing) until that is told and
+// nothing else is left to do.
 void FcitxHost::insertInto(const std::string &left, const std::string &right,
                            const std::function<void()> &insert) {
     const auto *around = surrounding();
-    const bool later = waitsToPass(changed_);
+    const bool later = waitsToPass();
+    const auto put = [this, &insert] {
+        insert();
+        committed_ = fcitx::now(CLOCK_MONOTONIC);
+        asked_ = true;
+    };
     if (!around) {
         if (later) {
             waiting_.push_back([this, left, right, insert] { insertInto(left, right, insert); });
         } else {
-            insert();
+            put();
         }
         return;
     }
@@ -219,8 +226,7 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
         askToTell(left + right);
         return;
     }
-    insert();
-    committed_ = fcitx::now(CLOCK_MONOTONIC);
+    put();
     if (told_.empty()) {
         replaced_.clear();
     }
@@ -240,11 +246,12 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
     }
 }
 
-// Whether what is asked for in a key waits (Wait::Passing) until the application told
-// of what was asked for at that time. (What waits already goes first.)
-bool FcitxHost::waitsToPass(uint64_t since) {
+// Whether what is asked for in an event waits (Wait::Passing) until the application told
+// of what was asked for just before that. (What waits already goes first.)
+bool FcitxHost::waitsToPass() {
     const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
-    if (inKey_ && !waiting() && now < since + kRisky && ic_->frontendName() == "wayland_v2") {
+    if (inEvent_ && !waiting() && now < std::max(changed_, committed_) + kRisky &&
+        ic_->frontendName() == "wayland_v2") {
         wait_ = Wait::Passing;
         passBy_ = now + kRisky;
         waitFor(kCalm);
@@ -281,8 +288,9 @@ void FcitxHost::waitFor(uint64_t microseconds) {
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t due) {
             const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
+            const uint64_t since = std::max(changed_, committed_);
             if ((wait_ == Wait::Passing || wait_ == Wait::Dropped) && now < passBy_ &&
-                (now > due + kCalm / 2 || (asked_ && now < changed_ + kAnswer))) {
+                (now > due + kCalm / 2 || now < since + (asked_ ? kAnswer : kFrame))) {
                 waitFor(kCalm); // (there was something to do, or it has yet to tell)
             } else if (wait_ == Wait::Told) {
                 wait_ = Wait::Cleared;
@@ -310,13 +318,13 @@ void FcitxHost::goOn() {
     if (steps.empty()) {
         return;
     }
-    const bool inKey = std::exchange(inKey_, false); // (they do not wait again)
+    const bool inEvent = std::exchange(inEvent_, false); // (they do not wait again)
     if (wait_ == Wait::Passing) {
         wait_ = Wait::No;
         for (const auto &step : steps) {
             step();
         }
-        inKey_ = inKey;
+        inEvent_ = inEvent;
         return;
     }
     if (wait_ == Wait::Asked || wait_ == Wait::Told) {
@@ -334,7 +342,7 @@ void FcitxHost::goOn() {
         step();
     }
     settled_ = false;
-    inKey_ = inKey;
+    inEvent_ = inEvent;
 }
 
 // Whether it told of the character that was put there (Wait::Inserted).
@@ -657,11 +665,11 @@ void FcitxHost::keyIn(uint64_t microseconds) {
                     return true;
                 }
             }
-            if (!closeLater_.empty()) {
-                commitAround("", std::exchange(closeLater_, {}));
-                if (pressing_) {
-                    return true;
-                }
+            if (!closeLater_.empty() && inEvent([&] {
+                    commitAround("", std::exchange(closeLater_, {}));
+                    return pressing();
+                })) {
+                return true;
             }
             const auto keys = std::exchange(toPress_, {});
             for (const auto &key : keys) {
@@ -947,7 +955,7 @@ void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
         return;
     }
     const bool asks = onWayland() && !told_.empty() && !settled_ && !firefox();
-    if (waiting() || asks || waitsToPass(std::max(changed_, committed_))) {
+    if (waiting() || asks || waitsToPass()) {
         if (!waiting() && asks) {
             wait_ = Wait::ToAsk;
             waitFor(kMaxWait); // it may not tell at all
@@ -1631,6 +1639,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.keepTyped = *config_.keepTyped;
     sessionConfig_.chordInput = *config_.chordInput;
     sessionConfig_.liveConversion = *config_.liveConversion;
+    sessionConfig_.commitOnPeriod = *config_.commitOnPeriod;
     sessionConfig_.kanaInput = *config_.kanaInput;
     sessionConfig_.thumbShift = *config_.thumbShift;
     sessionConfig_.thumbShiftTime = *config_.thumbShiftTime;
@@ -1859,7 +1868,9 @@ void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEven
 }
 
 void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &keyEvent) {
-    state(keyEvent.inputContext())->host.noteKey(keyEvent);
+    FcitxHost &host = state(keyEvent.inputContext())->host;
+    Session &session = state(keyEvent.inputContext())->session;
+    host.noteKey(keyEvent);
     if (keyEvent.isRelease()) {
         // Chorded input types a chord when one of its keys goes up, and a
         // thumb key pressed alone does what it does otherwise.
@@ -1867,14 +1878,12 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         const int code = keyEvent.rawKey().code();
         released.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
         released.time = static_cast<uint32_t>(keyEvent.time());
-        if (state(keyEvent.inputContext())->session.releaseKey(released)) {
+        if (host.inEvent([&] { return session.releaseKey(released); })) {
             keyEvent.filterAndAccept();
         }
         return;
     }
-    if (keyEvent.rawKey().isModifier() &&
-        (state(keyEvent.inputContext())->session.busy() ||
-         state(keyEvent.inputContext())->host.pressing())) {
+    if (keyEvent.rawKey().isModifier() && (session.busy() || host.pressing())) {
         keyEvent.filterAndAccept(); // (it types nothing; Alt passed on later opens a menu)
         return;
     }
@@ -1897,7 +1906,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
     if (keyEvent.rawKey().check(FcitxKey_KP_Enter)) {
         key = toKey(fcitx::Key(FcitxKey_Return));
     }
-    if (key.sym == Key::Sym::Other && state(keyEvent.inputContext())->session.composing()) {
+    if (key.sym == Key::Sym::Other && session.composing()) {
         // The keypad types into the composition (with nothing composed, its
         // keys are the application's).
         if (const auto sym = keypadSym(keyEvent.key().sym()); sym != FcitxKey_None) {
@@ -1905,11 +1914,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
             key.code = kKeypadCode;
         }
     }
-    auto &host = state(keyEvent.inputContext())->host;
-    host.setInKey(true);
-    const bool taken = state(keyEvent.inputContext())->session.processKey(key);
-    host.setInKey(false);
-    if (taken) {
+    if (host.inEvent([&] { return session.processKey(key); })) {
         keyEvent.filterAndAccept();
         if (key.alt) {
             host.hideAlt();
@@ -1926,7 +1931,8 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
 
 void AsterEngine::onResult(ConversionResult result) {
     instance_->inputContextManager().foreach([this, &result](fcitx::InputContext *ic) {
-        return !state(ic)->session.onResult(result);
+        AsterState &its = *state(ic);
+        return !its.host.inEvent([&] { return its.session.onResult(result); });
     });
 }
 

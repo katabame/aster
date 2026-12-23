@@ -51,6 +51,8 @@ public:
     ThumbFace held() const { return down_; } // Plain: none
     bool aloneSoFar() const { return down_ != ThumbFace::Plain && !used_; }
     bool holdsKey(unsigned code) const { return code != 0 && keyDown_ && key_ == code; }
+    // Whether the key typed last may turn out to belong to a thumb key.
+    bool mayChange(unsigned code) const { return holdsKey(code) && keyPlain_; }
     unsigned lastKey() const { return key_; }
     void clear() { *this = ThumbShift(); }
 

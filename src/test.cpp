@@ -528,6 +528,292 @@ void typedAheadTests() {
     }
 }
 
+// 。, ！ and ？ commit the live conversion (設定 CommitOnPeriod).
+void autoCommitTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.liveConversion = config.commitOnPeriod = true;
+    struct Host : FakeHost {
+        void commitAround(const std::string &left, const std::string &right) override {
+            committed += left;
+            after = right + after;
+        }
+        void moveRight() override {
+            const auto text = aster::toU32(after);
+            committed += aster::toU8(text.substr(0, 1));
+            after = aster::toU8(text.substr(1));
+        }
+    };
+    // Converts to katakana; knows github, main.cpp and example.com/search? as they are
+    // typed. `later`: it answers once everything is typed.
+    struct Case {
+        FakeBackend backend;
+        Host host;
+        aster::Session session;
+        bool later;
+        bool old = false; // a server that knows no RequestKind::Period
+        size_t answered = 0, periods = 0;
+        Case(const aster::SessionConfig &config, bool later)
+            : session(backend, host, config), later(later) {
+            host.tells = true;
+            host.passed = [this](const Key &key) { session.keyPassed(key); };
+        }
+        void answerAll() {
+            while (answered < backend.submitted.size()) {
+                answered = backend.submitted.size();
+                const auto request = backend.submitted.back();
+                auto result = resultFor(request, {});
+                if (request.kind == RequestKind::Period) {
+                    ++periods;
+                    if (old) {
+                        result.kind = RequestKind::Conversion;
+                        result.candidates = {"古い"};
+                    } else if (request.kana.ends_with(U"main.")) {
+                        result.candidates = {"main"};
+                    }
+                } else if (request.kind == RequestKind::English) {
+                    std::string keys;
+                    for (const char32_t c : request.kana) keys += c == 0xEE01 ? "" : std::string(1, static_cast<char>(c));
+                    for (std::string word : {"github", "main.cpp", "example.com/search?"}) {
+                        while (word.size() >= 6 && keys.find(word) == std::string::npos) {
+                            word.pop_back(); // (it is being typed)
+                        }
+                        if (const size_t at = keys.find(word); word.size() >= 6) {
+                            const std::string rest = keys.substr(at + word.size());
+                            result.kana = aster::toU32(romaji(keys.substr(0, at)) + word + romaji(rest));
+                            result.length = keys.size();
+                            result.candidates = result.learned = {word};
+                        }
+                    }
+                } else if (request.kind == RequestKind::Conversion) {
+                    result.candidates = {aster::toU8(aster::hiraganaToKatakana(request.kana))};
+                }
+                session.onResult(result);
+            }
+        }
+        // Letters, _ for Space, / for Return, < for BackSpace, { for Left, ~ for Escape, ^ for
+        // the key that takes a commit back.
+        void press(const std::string &keys) {
+            for (const char c : keys) {
+                Key key = c == '_'   ? Key::special(S::Space)
+                          : c == '/' ? Key::special(S::Return)
+                          : c == '<' ? Key::special(S::BackSpace)
+                          : c == '{' ? Key::special(S::Left)
+                          : c == '~' ? Key::special(S::Escape)
+                          : c == '^' ? Key::special(S::BackSpace)
+                                     : Key::character(c, c >= 'A' && c <= 'Z');
+                key.ctrl = c == '^';
+                type(key);
+            }
+        }
+        void type(const Key &key) {
+            if (!session.processKey(key)) host.forwarded.push_back(key); // (the application's)
+            if (!later) answerAll();
+        }
+        std::string state() {
+            answerAll();
+            return host.committed + "|" + host.view.preeditText() + "|" +
+                   std::to_string(host.forwarded.size());
+        }
+    };
+    for (const bool later : {false, true}) {
+        const std::string at = later ? "auto-later-" : "auto-";
+        auto run = [&](const std::string &keys, const aster::SessionConfig &with) {
+            Case c(with, later);
+            c.press(keys);
+            return c.state();
+        };
+        for (const auto &[keys, want] : {
+                 std::pair("hai.", "ハイ。||0"), std::pair("hai!", "ハイ！||0"),
+                 std::pair("hai?", "ハイ？||0"), std::pair("hai,", "|ハイ、|0"),
+                 std::pair("hai.iie", "ハイ。|イイエ|0"), std::pair("hai.iie?a", "ハイ。イイエ？|あ|0"),
+                 std::pair("n.", "ン。||0"), // (the period makes it ん)
+                 // More of them, and the brackets after them.
+                 std::pair("hai!?", "ハイ！？||0"), std::pair("hai...", "ハイ。。。||0"),
+                 std::pair("hai.]", "ハイ。」||0"), std::pair("hai.)]iie", "ハイ。)」|イイエ|0"),
+                 // A bracket after what ends no sentence; one that opens.
+                 std::pair("hai/]", "ハイ|」|0"), std::pair("hai.[", "ハイ。|「|0"),
+                 std::pair("[hai.]", "「ハイ。」||0"),
+                 // After a commit that was asked for, and one by typing over candidates.
+                 // (. may begin .env after the former.)
+                 std::pair("hai/.", "ハイ|。|0"), std::pair("hai/!", "ハイ！||0"),
+                 std::pair("hai/?!", "ハイ？！||0"), std::pair("hai_.", "ハイ。||0"),
+                 std::pair("hai_]", "ハイ|」|0"), std::pair("hai._", "ハイ。　||0"),
+                 // (Return goes to the application then.)
+                 std::pair("hai./", "ハイ。||1"),
+                 // Nothing but marks; not right after a commit.
+                 std::pair(".", "|。|0"), std::pair("...", "|。。。|0"), std::pair("!?", "|！？|0"),
+                 std::pair("...hai.", "。。。ハイ。||0"), std::pair("a<.", "|。|0"),
+                 // Numbers and letters.
+                 std::pair("3.", "|3。|0"), std::pair("ha3.14", "|ハ3.14|0"), std::pair("ha3!", "ハ3！||0"),
+                 std::pair("haOK.", "|ハOK.|0"), std::pair("haOK_.", "|ハOK。|0"),
+                 std::pair("hagithub.", "|ハgithub。|0"), std::pair("hagithub!", "ハgithub！||0"),
+                 std::pair("hagithubha.", "ハgithubハ。||0"),
+                 // A file whose name reads as kana; and what is in an address.
+                 std::pair("hamain.", "|ハマイン。|0"), std::pair("hamain.cppha.", "ハmain.cppハ。||0"),
+                 std::pair("hamain!", "ハマイン！||0"), std::pair("example.com/search?", "|example.com/search?|0"),
+                 // Not where the caret is inside.
+                 std::pair("hai{.", "|は。い|0"),
+                 // It was taken back, and is edited.
+                 std::pair("hai.^", "|ハイ。|0"), std::pair("hai.^<", "|ハイ|0"),
+                 std::pair("hai.^<!", "ハイ！||0"), std::pair("hai.^.", "ハイ。。||0"),
+                 std::pair("hai.iie.^", "ハイ。|イイエ。|0")}) {
+            Case c(config, later);
+            if (const std::string typed = keys; typed.starts_with("example")) { // (/ is no Return)
+                for (const char key : typed) c.type(Key::character(key));
+            } else {
+                c.press(typed);
+            }
+            expect(at + keys, c.state(), want);
+        }
+        {
+            aster::SessionConfig off = config;
+            off.commitOnPeriod = false;
+            expect(at + "off", run("hai.", off), "|ハイ。|0");
+            off = config;
+            off.liveConversion = false;
+            expect(at + "not-live", run("hai.", off) + run("hai/.", off), "|はい。|0はい|。|0");
+        }
+        {
+            // Without the names of files, there is nothing to ask.
+            aster::SessionConfig other = config;
+            other.keepTyped = false;
+            Case c(other, later);
+            c.press("hamain.");
+            std::string state = c.state();
+            expect(at + "main-not-kept", state + std::to_string(c.periods) + run("hai/.", other),
+                   "ハマイン。||00ハイ。||0");
+            Case d(config, later);
+            d.old = true;
+            d.press("hamain.");
+            state = d.state();
+            expect(at + "old-server", state + std::to_string(d.periods), "ハマイン。||01");
+        }
+        {
+            // As the marks are written.
+            aster::SessionConfig other = config;
+            other.period = U'．';
+            aster::setSymbols("", true, false, other);
+            expect(at + "marks", run("hai.]iie!]", other), "ハイ．」イイエ!」||0");
+        }
+        {
+            // Over the bracket that is there already.
+            aster::SessionConfig other = config;
+            other.autoCloseBrackets = true;
+            Case c(other, later);
+            c.press("[hai.");
+            std::string states = c.state() + c.host.after + " ";
+            c.press("]iie");
+            states += c.state() + c.host.after;
+            expect(at + "brackets", states, "「ハイ。||0」 「ハイ。」|イイエ|0");
+        }
+        {
+            // Kana input.
+            aster::SessionConfig other = config;
+            other.kanaInput = true;
+            Case c(other, later);
+            for (const auto &[code, shift] : {std::pair(33u, false), std::pair(18u, false), std::pair(52u, true)}) {
+                Key key = Key::character('x', shift);
+                key.code = code;
+                c.type(key);
+            }
+            const std::string state = c.state();
+            expect(at + "kana-input", state + std::to_string(c.periods), "ハイ。||00");
+        }
+        {
+            // A password: nothing is known of what was committed.
+            Case c(config, later);
+            c.host.isSensitive = true;
+            c.press("hai.!");
+            expect(at + "password", c.state(), "ハイ。|！|0");
+        }
+    }
+    {
+        // Escape while it is waited for leaves it to be edited.
+        for (const std::string at : {"live", "period"}) {
+            Case c(config, true);
+            c.press("hai.");
+            if (at == "period") {
+                auto result = resultFor(c.backend.submitted.back(), {"灰。"});
+                c.session.onResult(result);
+            }
+            expect("auto-escape-" + at + "-asked",
+                   c.backend.submitted.back().kind == RequestKind::Period ? "period" : "live", at);
+            c.press("i~");
+            const bool busy = c.session.busy();
+            c.answered = c.backend.submitted.size(); // (that is not wanted any more)
+            c.press("i");
+            expect("auto-escape-" + at, (busy ? "busy" : "") + c.state(), "|ハイ。イ|0");
+        }
+    }
+    {
+        // There is no conversion (the model is not there): it stays.
+        Case c(config, true);
+        c.press("hai.");
+        auto none = resultFor(c.backend.submitted.back(), {});
+        c.session.onResult(none);
+        expect("auto-no-model", (c.session.busy() ? "busy" : "") + c.host.committed + c.host.view.preeditText(), "はい。");
+    }
+    {
+        // Escape turns it off here: it goes there after the sentence, as typed.
+        Case c(config, true);
+        c.host.escapes = true;
+        c.press("hai.~");
+        expect("auto-escape-app", c.state(), "ハイ。||1");
+        // What was typed ahead is given back, but not the end of the sentence.
+        Case d(config, true);
+        d.press("hai.x");
+        d.session.giveBackQueued();
+        expect("auto-given-back", std::to_string(d.host.forwarded.size()) + d.host.forwarded.back().ch, "1x");
+    }
+    {
+        // Thumb shift: 。 is ぁ with the left thumb, pressed before the key goes up.
+        aster::SessionConfig other = config;
+        other.thumbShift = true;
+        const std::string letters = "1234567890----qwertyuiop@[--asdfghjkl;----zxcvbnm,./";
+        auto run = [&](const std::string &keys) { // as in thumbShiftTests
+            Case c(other, false);
+            uint32_t now = 1000;
+            for (size_t i = 0; i < keys.size(); ++i) {
+                const char ch = keys[i];
+                if (ch == ' ') {
+                    now += static_cast<uint32_t>(std::stoi(keys.substr(i + 1)));
+                    i = keys.find_first_not_of("0123456789", i + 1) - 1;
+                    continue;
+                }
+                Key key = ch == '<' ? Key::special(S::Muhenkan)
+                          : ch == '>' ? Key::special(S::Henkan)
+                          : ch == '!' ? Key::special(S::Return)
+                                     : Key::character(ch);
+                key.code = ch == '<' ? 94 : ch == '>' ? 92 : ch == '!' ? 28 : static_cast<unsigned>(letters.find(ch) + 2);
+                key.time = now;
+                if (i + 1 < keys.size() && keys[i + 1] == '^') {
+                    ++i;
+                    if (c.session.wantsRelease(key)) c.session.releaseKey(key);
+                } else if (c.session.wantsKey(key)) {
+                    c.session.processKey(key);
+                }
+                c.answerAll();
+            }
+            return c.state();
+        };
+        for (const auto &[keys, want] : {
+                 std::pair("hh^ 200q", "|ハ。|0"), std::pair("hh^ 200q 80q^", "ハ。||0"),
+                 std::pair("hh^ 200q 30< 50q^<^", "|ハァ|0"),
+                 std::pair("hh^ 200q 30> 50q^>^", "ハ。||0"),    // (it has none with the right one)
+                 std::pair("hh^ 200q 30h", "ハ。|は|0"),         // the next key comes before that
+                 std::pair("hh^ 200q 60> 20h 20q^>^h^", "ハ。|み|0"), // the thumb is of the next
+                 std::pair("hh^ 200q 150> 20q^>^", "ハ。||0"),
+                 std::pair("hh^ 200q!", "ハ。||0"), // (Return is after it)
+                 std::pair("hh^ 200!!^ 200q 50q^", "は。||0"), std::pair("qq^", "|。|0")}) {
+            expect(std::string("auto-thumb ") + keys, run(keys), want);
+        }
+    }
+}
+
 // What is told: which key does it (the user may have others), and that it is not
 // taken away at once.
 void noticeTests() {
@@ -9287,6 +9573,22 @@ void tokenTests() {
             data.tokens = false;
             expect("token-off", read("main.cppwosuru"), "-");
             data.tokens = true;
+            // A period that may be in one that goes on, or end a sentence.
+            auto before = [&](const char *keys) {
+                return aster::nameBeforePeriod(std::string(keys), data).value_or("-");
+            };
+            for (const auto &[keys, want] : {
+                     std::pair("main.", "main"), std::pair("githubnomain.", "main"),
+                     std::pair("test.", "test"), // (as one with letters, though these are asked for otherwise)
+                     std::pair("karada.", "-"), std::pair("sugoi.", "-"),
+                     std::pair("kyouhasugoi.", "-"), std::pair("githubwosuru.", "-"),
+                     std::pair("main", "-"), std::pair("main?", "-"), std::pair("", "-"),
+                     std::pair(".", "-")}) {
+                expect(std::string("period-") + keys, before(keys), want);
+            }
+            data.tokens = false;
+            expect("period-off", before("main."), "-");
+            data.tokens = true;
             data.english = false; // the one without the other
             expect("token-without-english", read("main.cppwosuru") + " " + read("githubnisuru"),
                    "main.cppをする/main.cpp -");
@@ -11118,6 +11420,7 @@ int main() {
     kanjiPartsTests();
     escapeTests();
     typedAheadTests();
+    autoCommitTests();
     noticeTests();
     symbolTests();
     alnumTests();

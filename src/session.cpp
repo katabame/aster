@@ -251,8 +251,12 @@ uint32_t timeOf(const Key &key) {
 bool Session::processThumbShift(const Key &key) {
     const auto limit = static_cast<uint32_t>(std::max(config_.thumbShiftTime, 0));
     if (!thumbShiftActive(key)) {
-        if (key.sym != Key::Sym::Other && thumbs_.interrupt()) {
-            pressedAlone(thumbKey_);
+        if (key.sym != Key::Sym::Other) {
+            const bool alone = thumbs_.interrupt().has_value();
+            commitTypedByThumb();
+            if (alone) {
+                pressedAlone(thumbKey_);
+            }
         }
         return feedKey(key);
     }
@@ -270,6 +274,7 @@ bool Session::processThumbShift(const Key &key) {
     if (typed.takeBack) {
         retypeLast(thumbKana(thumbTyped_.code, ThumbFace::Plain));
     }
+    commitTypedByThumb();
     Key meant = key;
     meant.kana = thumbKana(key.code, typed.face);
     const bool choosing = meant.kana == 0 && (mode_ == Mode::Conversion || pendingId_ != 0);
@@ -333,6 +338,9 @@ bool Session::releaseKey(const Key &key) {
     waitForKey();
     if (config_.thumbShift) {
         thumbs_.releaseKey(key.code);
+        if (thumbTyped_.code == key.code) {
+            commitTypedByThumb();
+        }
         if (isHeldThumb(key) && thumbs_.releaseThumb(thumbs_.held())) {
             pressedAlone(thumbKey_);
         }
@@ -441,7 +449,8 @@ bool Session::feedKey(const Key &key) {
 // Whether what is composed is committed as soon as it is converted.
 bool Session::commitQueued() const {
     return std::any_of(queuedKeys_.begin(), queuedKeys_.end(), [this](const Key &key) {
-        return config_.keymap.lookup(key, KeyState::Conversion) == KeyAction::Commit;
+        return key.sym == Key::Sym::Sentence ||
+               config_.keymap.lookup(key, KeyState::Conversion) == KeyAction::Commit;
     });
 }
 
@@ -457,6 +466,10 @@ bool Session::passesSegment(const Key &key) const {
 }
 
 bool Session::dispatchKey(const Key &key) {
+    if (key.sym == Key::Sym::Sentence) {
+        commitSentence(key);
+        return true;
+    }
     const KeyState state = mode_ == Mode::Conversion ? KeyState::Conversion
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
@@ -544,6 +557,7 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::AddWord && (addSelected(chosen) || addWord())) {
         return true;
     }
+    auto after = undo_ ? TypedAfter::Commit : TypedAfter::Nothing;
     if (!silent) {
         keepFormer(); // (Control going down is not yet another key)
         added_.reset();
@@ -558,12 +572,18 @@ bool Session::dispatchKey(const Key &key) {
     }
     // (『 is typed z[: there may be a letter already. A bracket that comes back
     // from being converted was not typed.)
-    const bool first = (printableAscii(key) != 0 || kanaOf(key) != 0) &&
-                       (mode_ == Mode::Conversion || composer_.fixedKana().empty());
+    const bool types = printableAscii(key) != 0 || kanaOf(key) != 0;
+    const bool first = types && (mode_ == Mode::Conversion || composer_.fixedKana().empty());
+    after = mode_ == Mode::Conversion ? TypedAfter::Candidate : after;
     const bool handled =
         mode_ == Mode::Conversion ? handleConversionKey(key) : handleInputKey(key);
     if (config_.autoCloseBrackets && first) {
         closeBracket();
+    }
+    if (types && thumbs_.mayChange(key.code)) {
+        typedAfter_ = after;
+    } else if (types) {
+        commitTyped(after);
     }
     return handled;
 }
@@ -723,6 +743,9 @@ void Session::replayQueuedKeys() {
 
 // Gives a key that was taken to the application after all.
 void Session::giveBack(const Key &key) {
+    if (key.sym == Key::Sym::Sentence) {
+        return;
+    }
     closing_.clear();
     forgetRow();
     if (key.pressed.empty()) {
@@ -820,6 +843,7 @@ void Session::cancelPending() {
     settlingId_ = 0;
     arrivingId_ = 0;
     afterKeys_ = nullptr;
+    sentenceId_ = 0;
     formerId_ = 0;
     newWordId_ = 0;
     newWord_ = {};
@@ -874,6 +898,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (formerId_ != 0 && result.id == formerId_) {
         onFormerReading(result);
+        return true;
+    }
+    if (sentenceId_ != 0 && result.id == sentenceId_) {
+        onPeriod(result);
         return true;
     }
     if (correctionId_ != 0 && result.id == correctionId_) {
@@ -1834,6 +1862,9 @@ void Session::settleWords(bool english) {
             composer_.clear();
             composer_.insertLiteral(text);
             typed_.clear();
+        }
+        if (!live_.words.empty()) {
+            live_.typed.clear(); // (of fewer keys: that text may read otherwise now, too)
         }
         return;
     }

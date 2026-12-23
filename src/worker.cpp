@@ -315,6 +315,9 @@ void ConversionWorker::run() {
         result.modelAvailable = ensureModel();
         ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
                             user.get(), connection_.get(), notation.get()};
+        const MixedData mixed{data.dictionary, data.connection, data.lattice,
+                              data.user,       english_.get(),  englishNames_.get(),
+                              findEnglish_,    findTokens_};
         // (What was chosen says nothing about whether a text is right: Review.)
         if (request->useHistory && (request->kind == RequestKind::Conversion ||
                                     request->kind == RequestKind::Correction)) {
@@ -374,12 +377,14 @@ void ConversionWorker::run() {
                     result.candidates.push_back(toU8(respelled.text));
                     result.learned.push_back(std::to_string(respelled.changed));
                 }
+            } else if (request->kind == RequestKind::Period) {
+                if (const auto name = nameBeforePeriod(TypedKeys::ofRequest(request->kana),
+                                                       mixed, cancelled)) {
+                    result.candidates.push_back(*name);
+                }
             } else if (request->kind == RequestKind::English) {
-                const auto found = findEnglish(TypedKeys::ofRequest(request->kana),
-                                               {data.dictionary, data.connection, data.lattice,
-                                                data.user, english_.get(), englishNames_.get(),
-                                                findEnglish_, findTokens_},
-                                               cancelled);
+                const auto found =
+                    findEnglish(TypedKeys::ofRequest(request->kana), mixed, cancelled);
                 if (found) {
                     result.kana = found->reading;
                     result.length = found->length;

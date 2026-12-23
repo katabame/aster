@@ -71,6 +71,7 @@ struct SessionConfig {
     KeyBinding thumbRight{Key::Sym::Henkan};
     int thumbShiftTime = 100;            // ms within which two keys go together
     bool liveConversion = false;         // show the conversion while typing
+    bool commitOnPeriod = false;         // and 。, ！ or ？ commits it
     bool fullWidthSpace = true;
     // How 、 and 。 are shown and committed (、。, ，．, ，。 or 、．): the reading
     // and what is learned keep 、。.
@@ -389,6 +390,13 @@ private:
     Live composeLive();
     bool waitForLive(const Key &key);
     void keepForLive(const Key &key);
+    // The end of a sentence commits it (autocommit.cpp).
+    enum class TypedAfter { Nothing, Commit, Candidate }; // (right after it)
+    void commitTyped(TypedAfter after);
+    void commitTypedByThumb();
+    void commitSentence(const Key &end);
+    void onPeriod(const ConversionResult &result);
+    bool endedSentence() const;
     void clearPrediction();
     void selectSuggestions();
     void updateCompletions();
@@ -891,6 +899,7 @@ private:
     Key thumbKey_;               // the thumb key pressed last
     Key thumbTyped_;             // the key typed last, and
     Composer beforeThumbTyped_;  // the composition before it
+    std::optional<TypedAfter> typedAfter_; // it may become another kana (commitTyped)
     Chord chord_;                // keys held down in chorded input
 
     // Live conversion: the composition converted while typing.
@@ -900,6 +909,7 @@ private:
     Live liveWords_;      // the words of what was typed last (it may not be converted yet)
     Live liveBefore_;     // that of less, for when the end of the latest becomes other kana
     bool liveEnds_ = false; // Enter was pressed: nothing is typed after it
+    uint64_t sentenceId_ = 0; // request whether its period ends a sentence
     // Predictions shown while typing.
     uint64_t predictionId_ = 0;    // running prediction request
     std::u32string requestedKana_; // reading of the latest prediction request

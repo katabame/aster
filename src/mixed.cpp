@@ -685,4 +685,41 @@ std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData 
     return found;
 }
 
+std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &data,
+                                            const std::function<bool()> &cancelled) {
+    if (!data.tokens || !data.lattice || !typed.keys.ends_with('.')) {
+        return std::nullopt;
+    }
+    typed.complete.reset();
+    // The sentence that it would be the end of.
+    int sentence = kInfinity;
+    const std::u32string kana = readingOf(typed.keys, nullptr, true);
+    if (std::none_of(kana.begin(), kana.end(), isAsciiLetter)) {
+        if (const auto paths = data.lattice->convert(kana, 1, 0, data.user); !paths.empty()) {
+            sentence = paths.front().cost;
+        }
+    }
+    if (const auto found = bestMixed(typed, data, cancelled);
+        found && found->reading.ends_with(U'。')) {
+        sentence = std::min(sentence, found->cost);
+    }
+    // The shortest name that it would be the beginning of.
+    static constexpr std::string_view kMore = "c";
+    typed.keys += kMore;
+    const auto found = bestMixed(typed, data, cancelled);
+    if (!found || !found->words.back().typed.ends_with("." + std::string(kMore))) {
+        return std::nullopt;
+    }
+    const std::string &token = found->words.back().typed;
+    const std::string name = token.substr(0, token.size() - 1 - kMore.size());
+    // How much likelier than the sentence it has to be. By itself a common word is
+    // rather a name than a sentence (node.js, ので。). Rare ones hardly anybody writes
+    // (sore, nani), nor what is no word at all.
+    constexpr size_t kKnown = 20000, kCommon = 10000;
+    const size_t rank = rankOf(name, data).value_or(kKnown);
+    const bool alone = token.size() == PressedKeys(typed.keys, typed.chords).keys().size();
+    const int margin = alone && rank < kCommon ? -500 : rank < kKnown ? 1500 : 5000;
+    return found->cost + margin < sentence ? std::optional(name) : std::nullopt;
+}
+
 } // namespace aster

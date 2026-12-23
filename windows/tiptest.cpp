@@ -1331,6 +1331,14 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: chords", edit, L"こです", 5000);
 
+        // A sentence goes in at its end, once it is converted; what is typed until
+        // then is the next one.
+        refocus("[Aster]\r\nLiveConversion=true\r\nCommitOnPeriod=true\r\n");
+        typist.type("kyouhaiitenkidesune.a");
+        check("settings: commit at the end of a sentence", edit, L"今日はいい天気ですね。あ", 60000);
+        typist.key(VK_ESCAPE);
+        check("settings: the next sentence", edit, L"今日はいい天気ですね。", 5000);
+
         // The caret is put between the brackets, and after them.
         refocus("[Aster]\r\nAutoCloseBrackets=true\r\n");
         typist.type("[");

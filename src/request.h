@@ -68,6 +68,10 @@ enum class RequestKind {
                 // text with its words as the setting Notation has them, and
                 // `learned` says how many were changed (servers before 0.21.0
                 // answer with a conversion)
+    Period,     // `kana` has the keys typed, as for English, and a period at their
+                // end (main.): the only candidate is the word before it, if that
+                // may be the name of a file or a site that goes on (none: it is the
+                // end of a sentence; servers before 0.22.0 answer with a conversion)
 };
 
 struct ConversionRequest {

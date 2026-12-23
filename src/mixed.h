@@ -82,4 +82,9 @@ std::optional<MixedReading> bestMixed(const TypedKeys &typed, const MixedData &d
 std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
                                         const std::function<bool()> &cancelled = {});
 
+// The word before the period at the end of the keys, if it may as well be the name of a
+// file or a site that goes on (main. of main.cpp) as the end of a sentence.
+std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &data,
+                                            const std::function<bool()> &cancelled = {});
+
 } // namespace aster

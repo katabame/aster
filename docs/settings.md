@@ -37,6 +37,7 @@ EnableEmoji=false
 | 機能 | 設定 |
 |---|---|
 | [ライブ変換](input.md#ライブ変換): 入力しながら変換する | `LiveConversion` |
+| [句点で確定する](input.md#句点で確定する): ライブ変換中に 。！？ を打つと確定する | `CommitOnPeriod` |
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
 | [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
@@ -61,6 +62,7 @@ EnableEmoji=false
 | `Profile` | 空 | 変換の参考にするプロフィール（例: `山田/エンジニア`） |
 | `AppProfiles` | 空 | アプリごとのプロフィール（例: `Code.exe, foot = 山田/エンジニア; thunderbird = 山田/営業`）。書いていないアプリでは `Profile` を使う |
 | `LiveConversion` | 無効 | [ライブ変換](input.md#ライブ変換)を使う |
+| `CommitOnPeriod` | 無効 | ライブ変換中に 。！？ を打つと、[その文を確定する](input.md#句点で確定する) |
 | `EnablePrediction` | 有効 | 入力中に予測候補を出す |
 | `NumPredictions` | 4 | 予測候補の数 |
 | `PredictNext` | 無効 | 確定した後に、[続きの言葉](conversion.md#続きの予測)を出す |

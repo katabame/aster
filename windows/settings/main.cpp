@@ -96,6 +96,7 @@ constexpr Field kFields[] = {
 
     {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
     {kConversion, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
+    {kConversion, Kind::Check, "CommitOnPeriod", L"ライブ変換中に 。！？ を打つと確定する", "false"},
     {kConversion, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
     {kConversion, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
     {kConversion, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},

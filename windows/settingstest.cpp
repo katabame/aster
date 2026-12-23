@@ -342,7 +342,7 @@ int wmain(int argc, wchar_t **argv) {
                    (IsWindowVisible(GetDlgItem(run.window, kIdFound)) ? "" : " hidden");
         };
         setText(run.window, kIdSearch, L"らいぶ");
-        expect("search", rows(), "1");
+        expect("search", rows(), "2");
         setText(run.window, kIdSearch, L"liveconversion");
         expect("search-name", rows(), "1");
         setText(run.window, kIdSearch, L"そんな設定はない");

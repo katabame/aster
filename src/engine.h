@@ -224,6 +224,8 @@ FCITX_CONFIGURATION(
         "URL・ファイル名・数字の記号を打ったとおりに入れる（https://…、main.cpp、3.14）", true};
     fcitx::Option<bool> liveConversion{
         this, "LiveConversion", "ライブ変換（入力しながら変換する）", false};
+    fcitx::Option<bool> commitOnPeriod{
+        this, "CommitOnPeriod", "ライブ変換中に 。！？ を打つと確定する", false};
     fcitx::Option<bool> chordInput{
         this, "ChordInput", "ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）",
         false};
@@ -350,7 +352,14 @@ public:
     // The key goes to the application, after what was asked for before it.
     void passOn(const Key &key);
     bool waiting() const { return !waiting_.empty(); }
-    void setInKey(bool inKey) { inKey_ = inKey; } // a key is handled that came just now
+    // Handles a key or an answer that came just now; what it returns.
+    template <typename Handle>
+    bool inEvent(Handle handle) {
+        inEvent_ = true;
+        const bool result = handle();
+        inEvent_ = false;
+        return result;
+    }
     void endSettling(bool safe);
     bool settling() const { return settle_ != Settle::No; }
     // What was composed is gone since a moment ago, and was not committed.
@@ -399,7 +408,7 @@ private:
     void expect(const Around &before, Around after);
     bool onWayland() const;
     void waitFor(uint64_t microseconds);
-    bool waitsToPass(uint64_t since);
+    bool waitsToPass();
     void showPreedit(const std::string &text);
     static std::u32string leftOf(const Around &around);
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
@@ -469,8 +478,8 @@ private:
     // What was left of the caret along with what was composed there, for each commit
     // since told_ is not empty.
     std::vector<std::u32string> replaced_;
-    bool inKey_ = false;
-    bool asked_ = false;   // that changed, and the application told nothing since
+    bool inEvent_ = false;
+    bool asked_ = false;   // that or its text changed, and it told nothing since
     uint64_t changed_ = 0; // when it did
     uint64_t committed_ = 0; // the last commit
     uint64_t passBy_ = 0;  // what waits (Wait::Passing) is committed by then

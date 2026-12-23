@@ -31,6 +31,7 @@ struct Key {
         F8,
         F9,
         F10,
+        Sentence, // no key: 。 or the like ended a sentence (Session::commitTyped)
     };
 
     Sym sym = Sym::Other;

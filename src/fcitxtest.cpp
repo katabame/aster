@@ -114,25 +114,34 @@ public:
     int lost = 0;
 
 private:
+    // As GTK 4 does: at once, and again when it has drawn it.
     void tell() {
         ++busy_;
         dispatcher_.scheduleWithContext(watch(), [this] {
             --busy_;
-            ++told_;
-            onTheirWay_.emplace_back(text, caret());
-            timers_.push_back(
-                loop_.addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 8000, 1,
-                                   [this](EventSourceTime *, uint64_t) {
-                                       const auto [all, caret] = onTheirWay_.front();
-                                       onTheirWay_.pop_front();
-                                       ++known_;
-                                       if (!terminal_) {
-                                           surroundingText().setText(all, caret, caret);
-                                           updateSurroundingText();
-                                       }
-                                       return true;
-                                   }));
+            told_ += 2;
+            send();
+            after(9000, [this] { send(); });
         });
+    }
+    void send() {
+        onTheirWay_.emplace_back(text, caret());
+        after(8000, [this] {
+            const auto [all, caret] = onTheirWay_.front();
+            onTheirWay_.pop_front();
+            ++known_;
+            if (!terminal_) {
+                surroundingText().setText(all, caret, caret);
+                updateSurroundingText();
+            }
+        });
+    }
+    void after(uint64_t time, std::function<void()> what) {
+        timers_.push_back(loop_.addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + time, 1,
+                                             [what](EventSourceTime *, uint64_t) {
+                                                 what();
+                                                 return true;
+                                             }));
     }
     void commitStringImpl(const std::string &committed) override {
         if (known_ != told_) {
@@ -234,7 +243,7 @@ struct TestRunner {
     // Runs the next step once the engine is idle (no background conversion).
     void poll() {
         timer = instance->eventLoop().addTimeEvent(
-            CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 5000, 0,
+            CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 5000, 1,
             [this](EventSourceTime *, uint64_t) {
                 if (busy()) {
                     poll();
@@ -309,11 +318,11 @@ void setup(TestRunner &t) {
             return time >= *until;
         };
     };
-    // Waits until the application has the text.
-    auto has = [ic = t.ic](const char *text) -> std::function<bool()> {
-        return [ic, text, tries = std::make_shared<int>(0)] {
+    // Waits until the application has the text, and such a key.
+    auto has = [arrive, ic = t.ic](const char *text) -> std::function<bool()> {
+        return [ic, text, arrived = arrive(), tries = std::make_shared<int>(0)] {
             FCITX_ASSERT(++*tries < 4000) << ic->surroundingText().text() << " is not " << text;
-            return ic->surroundingText().text() == text;
+            return arrived() && ic->surroundingText().text() == text;
         };
     };
 
@@ -593,8 +602,22 @@ void setup(TestRunner &t) {
         typeString(f, u, "nihongonyuuryoku");
         key(f, u, "Return");
     }));
+    //     So does 。, if that is switched on, and more of these after it; but not
+    //     that of 3.14. (Typed ahead, too.)
     t.steps.push_back(step([=] {
         RawConfig config;
+        config.setValueByPath("CommitOnPeriod", "True");
+        aster->setConfig(config);
+        expect("日本語入力です。");
+        expect("！");
+        expect("3.14です。");
+        expect("英語");
+        typeString(f, u, "nihongonyuuryokudesu.!3.14desu.eigo");
+        key(f, u, "Return");
+    }));
+    t.steps.push_back(step([=] {
+        RawConfig config;
+        config.setValueByPath("CommitOnPeriod", "False");
         config.setValueByPath("LiveConversion", "False");
         aster->setConfig(config);
     }));
@@ -893,6 +916,7 @@ void setup(TestRunner &t) {
         ic->surroundingText().setText(composed, caret, caret);
         ic->updateSurroundingText();
     };
+    t.steps.push_back(arrive());
     t.steps.push_back(step([=, ic = t.ic] {
         ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Preedit);
         tell();
@@ -1354,7 +1378,7 @@ void setup(TestRunner &t) {
         for (int i = 0; list && i < list->size(); ++i) {
             found = found || list->candidate(i).text().toString() == "よろしくオネガイシマス。";
         }
-        if (!found && ++*tries < 400) {
+        if (!found && ++*tries < 4000) {
             return false; // (the predictions come a while after)
         }
         FCITX_ASSERT(found) << "the sentence is not predicted";
@@ -1385,7 +1409,7 @@ void setup(TestRunner &t) {
         for (int i = 0; list && i < list->size(); ++i) {
             found = found || list->candidate(i).text().toString() == "よろしく日本語入力方式";
         }
-        if (!found && ++*tries < 400) {
+        if (!found && ++*tries < 4000) {
             return false;
         }
         FCITX_ASSERT(found) << "the line is not predicted";
@@ -1424,7 +1448,7 @@ void setup(TestRunner &t) {
         FCITX_ASSERT((*app)->text.empty() && (*app)->lost == 0) << (*app)->text << (*app)->lost;
     }));
     t.steps.push_back([=, tries = std::make_shared<int>(0)] {
-        FCITX_ASSERT(++*tries < 400 && (*app)->lost == 0)
+        FCITX_ASSERT(++*tries < 4000 && (*app)->lost == 0)
             << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
         return (*app)->text == "ねこ" && (*app)->composed == "あ";
     });
@@ -1460,6 +1484,59 @@ void setup(TestRunner &t) {
             (*app)->press(Key("Escape"));
         }));
     }
+    //     A chord is typed when a key of it goes up, and commits what was converted
+    //     until just now.
+    t.steps.push_back(arrive(150000));
+    const auto set = [aster](const std::string &name, bool on) {
+        RawConfig config;
+        config.setValueByPath(name, on ? "True" : "False");
+        aster->setConfig(config);
+    };
+    t.steps.push_back(step([=] {
+        set("ChordInput", true);
+        (*app)->start("前");
+        for (const char *key : {"n", "e", "k", "o"}) {
+            (*app)->press(Key(key));
+            (*app)->press(Key(key), true);
+        }
+        (*app)->press(Key("space"));
+        (*app)->press(Key("space"), true);
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000) << (*app)->composed;
+        if ((*app)->composed.empty() || (*app)->composed == "ねこ") {
+            return false;
+        }
+        (*app)->press(Key("a"));
+        (*app)->press(Key("a"), true);
+        return true;
+    });
+    t.steps.push_back(arrive(200000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->text != "前" && (*app)->composed == "あ" && (*app)->lost == 0)
+            << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+        (*app)->press(Key("Escape"));
+        set("ChordInput", false);
+    }));
+    //     The end of a sentence commits it some milliseconds after it was shown
+    //     converted, when the server has told that it is no name (main.cpp).
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] {
+        set("LiveConversion", true);
+        set("CommitOnPeriod", true);
+        (*app)->start("前");
+        (*app)->type("n i h o n g o d e s u . n e k o");
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000 && (*app)->lost == 0)
+            << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+        return (*app)->text == "前日本語です。" && !(*app)->composed.empty();
+    });
+    t.steps.push_back(step([=] {
+        (*app)->press(Key("Escape"));
+        set("CommitOnPeriod", false);
+        set("LiveConversion", false);
+    }));
     //     A closing bracket that is put behind the caret, and the arrow key for
     //     that, wait until Shift is up, which ( is typed with: along with it, the
     //     key would select the bracket. What is typed until then goes there at
@@ -1485,9 +1562,7 @@ void setup(TestRunner &t) {
         const uint64_t between = i % 2 == 0 ? 0 : 30000;
         t.steps.push_back(arrive(150000));
         t.steps.push_back(step([=] {
-            RawConfig config;
-            config.setValueByPath("AutoCloseBrackets", "True");
-            instance->addonManager().addon("aster", true)->setConfig(config);
+            set("AutoCloseBrackets", true);
             (*app)->start("");
             (*app)->press(Key(FcitxKey_Shift_L, KeyStates(), 50));
         }));
@@ -1509,7 +1584,7 @@ void setup(TestRunner &t) {
                          (*app)->composed == c.composed && (*app)->lost == 0)
                 << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
             (*app)->press(Key("Escape"));
-            instance->addonManager().addon("aster", true)->setConfig(RawConfig());
+            set("AutoCloseBrackets", false);
         }));
     }
     //     Two that are gone over, with Shift up for a moment between them. (Fcitx
@@ -1524,9 +1599,7 @@ void setup(TestRunner &t) {
             step([=] { (*app)->press(Key(FcitxKey_Shift_L, KeyState::Shift, 50), true); }));
     };
     t.steps.push_back(step([=] {
-        RawConfig config;
-        config.setValueByPath("AutoCloseBrackets", "True");
-        instance->addonManager().addon("aster", true)->setConfig(config);
+        set("AutoCloseBrackets", true);
         (*app)->start("");
     }));
     withShift(open);
@@ -1543,7 +1616,7 @@ void setup(TestRunner &t) {
         FCITX_ASSERT(same((*app)->text, "(())") && (*app)->given == "Left Left Right Right " &&
                      (*app)->composed.empty() && (*app)->lost == 0)
             << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
-        instance->addonManager().addon("aster", true)->setConfig(RawConfig());
+        set("AutoCloseBrackets", false);
     }));
     //     A terminal gets the BackSpaces that take back a commit once Control is
     //     up (Fcitx cannot press a key without it before that), and not before

@@ -668,6 +668,7 @@ void TextService::loadConfig() {
     config_.correctTypos = s.getBool("CorrectTypos", true);
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
+    config_.commitOnPeriod = s.getBool("CommitOnPeriod", false);
     config_.kanaInput = s.getBool("KanaInput", false);
     config_.thumbShift = s.getBool("ThumbShift", false);
     config_.thumbShiftTime = s.getInt("ThumbShiftTime", 100, 20, 500);
