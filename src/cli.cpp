@@ -7,6 +7,7 @@
 #include "history.h"
 #include "dictionary.h"
 #include "evaluation.h"
+#include "learntext.h"
 #include "worker.h"
 #include "kanjireadings.h"
 #include "keyshift.h"
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <algorithm>
 #include <iostream>
+#include <set>
 #include <sstream>
 
 namespace {
@@ -170,6 +172,100 @@ int forgetText(const std::string &reading, const std::string &text) {
     return 0;
 }
 
+// The numbers in "1 3-5", of `count` ("": all). nullopt: something else.
+std::optional<std::set<size_t>> chosenNumbers(std::string text, size_t count) {
+    std::replace(text.begin(), text.end(), ',', ' ');
+    std::set<size_t> chosen;
+    std::istringstream parts(text);
+    for (std::string part; parts >> part;) {
+        size_t first = 0, last = 0;
+        const char *end = part.data() + part.size();
+        auto read = std::from_chars(part.data(), end, first);
+        last = first;
+        if (read.ec == std::errc() && read.ptr != end && *read.ptr == '-') {
+            read = std::from_chars(read.ptr + 1, end, last);
+        }
+        if (read.ec != std::errc() || read.ptr != end || first == 0 || last < first || last > count) {
+            return std::nullopt;
+        }
+        for (size_t i = first; i <= last; ++i) {
+            chosen.insert(i - 1);
+        }
+    }
+    for (size_t i = 0; chosen.empty() && i < count; ++i) {
+        chosen.insert(chosen.end(), i);
+    }
+    return chosen;
+}
+
+// Looks for words to learn in the user's texts. `ask`: shows them and asks which
+// to learn; otherwise they are written for a program (TextWordsReport).
+int learnFromTexts(const std::vector<std::string> &files, aster::Zenz *zenz,
+                   const aster::ConversionData &data, bool ask) {
+    const std::string dir = userDataDirectory();
+    if (dir.empty()) {
+        std::cerr << "no data directory (HOME is not set)\n";
+        return 1;
+    }
+    const std::string path = dir + "history.tsv";
+    const auto learned = learnedHistory(path);
+    aster::LearnedWords::Choices chosen;
+    for (const auto &entry : learned.entries()) { // (the latest first)
+        chosen.push_back({entry.reading, entry.text});
+    }
+    aster::TextWordsReport report;
+    const bool finished =
+        aster::reportTextWords(files, zenz, data, chosen, [&](const std::string &line) {
+            if (!ask) {
+                std::cout << line << std::flush;
+                return std::cout.good();
+            }
+            const int before = report.progress;
+            report.read(line);
+            if (report.progress / 10 != before / 10) {
+                std::cerr << "\r" << report.progress / 10 << "%" << std::flush;
+            }
+            return true;
+        });
+    if (!ask) {
+        return finished ? 0 : 1;
+    }
+    std::cerr << "\r    \r";
+    for (const auto &file : report.unreadable) {
+        std::cerr << "cannot read " << file << " (it must be text in UTF-8 or UTF-16)\n";
+    }
+    if (report.words.empty()) {
+        std::cout << "no words to learn\n";
+        return report.unreadable.empty() ? 0 : 1;
+    }
+    for (size_t i = 0; i < report.words.size(); ++i) {
+        const auto &word = report.words[i];
+        std::cout << i + 1 << ".\t" << word.text << "\t" << word.reading << "\t(now "
+                  << word.instead << ")\t" << word.count << "x\t" << word.example << "\n";
+    }
+    std::optional<std::set<size_t>> numbers;
+    do {
+        std::cout << "Learn which? (Enter: all; 1 3-5: these; n: none) " << std::flush;
+        std::string answer;
+        if (!std::getline(std::cin, answer) || answer == "n") {
+            std::cout << "nothing learned\n";
+            return 0;
+        }
+        numbers = chosenNumbers(answer, report.words.size());
+    } while (!numbers);
+    aster::HistoryChanges changes;
+    for (const size_t i : *numbers) {
+        changes.learned.push_back(
+            {report.words[i].reading, report.words[i].text, nowSeconds(), 1, {}});
+    }
+    if (!changes.leave(path)) {
+        std::cerr << "cannot write to " << dir << "\n";
+        return 1;
+    }
+    std::cout << "learned: " << changes.learned.size() << "\n";
+    return 0;
+}
+
 // Saves the user's settings and data to a file, or puts them back.
 int backUp(const std::string &file, bool restore) {
 #ifdef _WIN32
@@ -258,6 +354,9 @@ void usage() {
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
                  "  --forget READING TEXT  forget a learned text (also while Fcitx5 runs)\n"
+                 "  --learn-from FILE...  find words to learn in texts you wrote (UTF-8): those\n"
+                 "      that are converted to something else now; asks which to learn\n"
+                 "  --text-words FILE...  the same for the settings window: only finds them\n"
                  "  -C  right context: the text right of the caret (zenz-v3.2)\n"
                  "  --no-right-context  --eval without the right contexts of the file\n"
                  "  --eval FILE  measure the accuracy on FILE (see scripts/build-eval.py); prints\n"
@@ -446,6 +545,7 @@ int main(int argc, char **argv) {
     std::shared_ptr<const aster::ChordTable> chordTable;
     bool noRightContext = false;
     bool learn = false;
+    bool learnFrom = false, showTextWords = false;
     aster::LearnedWords::Choices chosen;
     std::string segmentsPath, preferred;
     std::vector<std::string> inputs;
@@ -541,6 +641,8 @@ int main(int argc, char **argv) {
             const std::string reading = next();
             return forgetText(reading, next());
         }
+        else if (a == "--learn-from") learnFrom = true;
+        else if (a == "--text-words") showTextWords = true;
         else if (a == "--backup") return backUp(next(), false);
         else if (a == "--restore") return backUp(next(), true);
         else if (a == "-h" || a == "--help") { usage(); return 0; }
@@ -763,13 +865,22 @@ int main(int argc, char **argv) {
         for (const auto &input : inputs) show(input);
         return 0;
     }
-    if (options.modelPath.empty()) {
+    const bool learning = learnFrom || showTextWords; // (without the model the lattice converts)
+    if (learning && inputs.empty()) {
+        std::cerr << "no files given\n";
+        return 2;
+    }
+    if (learning && !lattice.available()) {
+        std::cerr << "no lattice: run aster-download-model\n";
+        return 1;
+    }
+    if (options.modelPath.empty() && !learning) {
         std::cerr << "model not found; pass -m or set ASTER_MODEL\n";
         return 1;
     }
     aster::Zenz zenz;
     std::string error;
-    if (!zenz.load(options, &error)) {
+    if (!options.modelPath.empty() && !zenz.load(options, &error)) {
         std::cerr << error << "\n";
         return 1;
     }
@@ -782,6 +893,9 @@ int main(int argc, char **argv) {
                                readings.empty() ? nullptr : &readings,
                                lattice.available() && !noLattice ? &lattice : nullptr,
                                user.empty() ? nullptr : &user, &connection, &notation, ranking};
+    if (learning) {
+        return learnFromTexts(inputs, zenz.loaded() ? &zenz : nullptr, data, learnFrom);
+    }
     if (!evalPath.empty()) {
         return evaluateFile(evalPath, zenz, data, cond, n, noRightContext, learn);
     }

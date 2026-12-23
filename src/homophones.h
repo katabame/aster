@@ -8,6 +8,10 @@
 
 namespace aster {
 
+// Whether one has all the kanji of the other: 結び付く and 結びつく are the same
+// word, written in two ways.
+bool sameWord(std::u32string_view a, std::u32string_view b);
+
 // `text`, a conversion of `reading`, with the words that `other`, another
 // conversion of it, has in other kanji as they are there (以外と簡単, 意外と簡単:
 // 意外と簡単). Only words of the dictionary that both write in kanji: what is in

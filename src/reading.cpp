@@ -245,8 +245,20 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
         return std::nullopt;
     }
     std::vector<ReadWord> words;
-    for (const Node *node = best; node; node = node->previous) {
-        words.push_back({node->begin, node->end, node->reading, node->lid, node->rid, node->known});
+    const Node *after = nullptr;
+    for (const Node *node = best; node; after = std::exchange(node, node->previous)) {
+        auto costHere = [&](const Node &word) {
+            return connect(node->previous ? node->previous->rid : 0, word.lid) + word.cost +
+                   (after ? connect(word.rid, after->lid) : connect(word.rid, 0) / 2);
+        };
+        int otherwise = node->known ? std::numeric_limits<int>::max() : 0;
+        for (const Node &other : from[node->begin]) {
+            if (node->known && other.end == node->end && other.reading != node->reading) {
+                otherwise = std::min(otherwise, costHere(other) - costHere(*node));
+            }
+        }
+        words.push_back({node->begin, node->end, node->reading, node->lid, node->rid, node->known,
+                         otherwise});
     }
     std::reverse(words.begin(), words.end());
     return words;

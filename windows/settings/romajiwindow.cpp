@@ -2,11 +2,11 @@
 
 #include "common.h"
 #include "ids.h"
+#include "modal.h"
 #include "utf8.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
-#include <imm.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -18,15 +18,6 @@
 namespace aster::win {
 
 namespace {
-
-constexpr const wchar_t *kTitle = L"Aster の設定";
-
-std::wstring textOf(HWND hwnd) {
-    std::wstring text(static_cast<size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
-    text.resize(static_cast<size_t>(
-        GetWindowTextW(hwnd, text.data(), static_cast<int>(text.size()))));
-    return text;
-}
 
 std::string trimmed(const std::wstring &text) {
     const auto begin = text.find_first_not_of(L" \t\r\n　");
@@ -40,117 +31,6 @@ std::string lower(std::string keys) {
                    [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
     return keys;
 }
-
-// A window over its owner, which waits until it is closed.
-class Modal {
-public:
-    virtual ~Modal() = default;
-
-protected:
-    Modal(HFONT font, int dpi) : font_(font), dpi_(dpi) {}
-
-    int px(int n) const { return MulDiv(n, dpi_, 96); }
-    HWND item(int id) const { return GetDlgItem(hwnd_, id); }
-
-    HWND control(const wchar_t *type, const std::wstring &text, DWORD style, int x, int y, int w,
-                 int h, int id) {
-        const bool sunken = lstrcmpW(type, L"EDIT") == 0 || lstrcmpW(type, WC_LISTVIEWW) == 0;
-        HWND hwnd = CreateWindowExW(sunken ? WS_EX_CLIENTEDGE : 0, type, text.c_str(),
-                                    WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h),
-                                    hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                                    GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-        return hwnd;
-    }
-
-    // A field for what is typed with the keys: without an input method, which
-    // would make kana of it.
-    HWND keysField(const std::string &text, int x, int y, int w, int id) {
-        HWND hwnd = control(L"EDIT", widen(text), WS_TABSTOP | ES_AUTOHSCROLL, x, y, w, 24, id);
-        ImmAssociateContext(hwnd, nullptr);
-        return hwnd;
-    }
-
-    void run(HWND owner, const wchar_t *name, const wchar_t *title, int width, int height) {
-        WNDCLASSEXW wc{sizeof(wc)};
-        wc.lpfnWndProc = proc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-        wc.lpszClassName = name;
-        RegisterClassExW(&wc);
-        RECT rc{0, 0, px(width), px(height)};
-        constexpr DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-        AdjustWindowRectEx(&rc, style, FALSE, WS_EX_DLGMODALFRAME);
-        const int w = rc.right - rc.left, h = rc.bottom - rc.top;
-        // In the middle of the owner, but on the screen.
-        RECT over{};
-        GetWindowRect(owner, &over);
-        MONITORINFO monitor{sizeof(monitor)};
-        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor);
-        const RECT &work = monitor.rcWork;
-        const LONG x = std::max(work.left, std::min<LONG>((over.left + over.right - w) / 2, work.right - w));
-        const LONG y = std::max(work.top, std::min<LONG>((over.top + over.bottom - h) / 2, work.bottom - h));
-        hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, name, title, style, x, y, w, h, owner, nullptr,
-                                wc.hInstance, this);
-        if (!hwnd_) {
-            return;
-        }
-        HWND first = create();
-        EnableWindow(owner, FALSE);
-        ShowWindow(hwnd_, SW_SHOW);
-        SetForegroundWindow(hwnd_);
-        SetFocus(first);
-        MSG msg;
-        while (!done_) {
-            const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
-            if (got <= 0) {
-                PostQuitMessage(static_cast<int>(msg.wParam));
-                break;
-            }
-            if (!IsDialogMessageW(hwnd_, &msg)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        EnableWindow(owner, TRUE);
-        DestroyWindow(hwnd_);
-        SetForegroundWindow(owner);
-    }
-
-    virtual HWND create() = 0; // the controls; returns the one to start in
-    virtual void command(int id, int code) = 0; // (IDCANCEL: it is to be closed)
-    virtual void notify(const NMHDR &) {}
-
-    HWND hwnd_ = nullptr;
-    HFONT font_;
-    bool done_ = false;
-
-private:
-    static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-        if (message == WM_NCCREATE) {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(
-                                  reinterpret_cast<CREATESTRUCTW *>(lParam)->lpCreateParams));
-        }
-        auto *self = reinterpret_cast<Modal *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        if (self && self->hwnd_ && message == WM_COMMAND) {
-            self->command(LOWORD(wParam), HIWORD(wParam));
-            return 0;
-        }
-        if (self && self->hwnd_ && message == WM_NOTIFY) {
-            self->notify(*reinterpret_cast<const NMHDR *>(lParam));
-            return 0;
-        }
-        if (self && message == WM_CLOSE) {
-            self->command(IDCANCEL, 0);
-            return 0;
-        }
-        return DefWindowProcW(hwnd, message, wParam, lParam);
-    }
-
-    int dpi_;
-};
 
 // Asks for one rule.
 class RuleWindow : public Modal {
@@ -208,7 +88,7 @@ private:
 class RomajiWindow : public Modal {
 public:
     RomajiWindow(HFONT font, int dpi, RomajiEditor &editor, const std::function<bool(HWND)> &save)
-        : Modal(font, dpi), dpi_(dpi), editor_(editor), before_(editor.text()), save_(save) {}
+        : Modal(font, dpi), editor_(editor), before_(editor.text()), save_(save) {}
 
     void show(HWND owner) { run(owner, kRomajiClass, L"ローマ字表の編集", kWidth, kHeight); }
 
@@ -475,7 +355,6 @@ private:
         }
     }
 
-    int dpi_;
     RomajiEditor &editor_;
     const std::string before_;
     const std::function<bool(HWND)> &save_;

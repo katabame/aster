@@ -44,6 +44,9 @@ inline std::filesystem::path linkTarget(const std::filesystem::path &path) {
 
 // All that is in a file. nullopt: it cannot be read.
 std::optional<std::string> fileContents(const std::filesystem::path &path);
+// The text in `bytes`, of a file in UTF-8 or UTF-16 (with a byte order mark).
+// nullopt: it is in another encoding, or no text.
+std::optional<std::string> decodeText(std::string_view bytes);
 
 // Puts `tmp` in the place of `target` as one step. On Windows that fails while
 // another program reads the file: it is tried for a moment.

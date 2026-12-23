@@ -6,7 +6,9 @@
 // not the user's.
 
 #include "common.h"
+#include "history.h"
 #include "settings/ids.h"
+#include "textwords.h"
 #include "userdictionary.h"
 
 #include <windows.h>
@@ -169,9 +171,35 @@ struct Run {
     }
 };
 
+// As aster-server, which the settings window has look for words in texts.
+int findWordsIn(const std::wstring &file) {
+    auto tell = [](const std::string &lines) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), lines.data(), static_cast<DWORD>(lines.size()),
+                  &written, nullptr);
+    };
+    tell(TextWordsReport::progressLine(300));
+    if (file.ends_with(L"slow.txt")) {
+        Sleep(60000);
+    } else if (file.ends_with(L"no data.txt")) {
+        return 1;
+    } else if (file.ends_with(L"words.txt")) {
+        tell(TextWordsReport::wordLine({"さいとう", "齋藤", "斎藤", "齋藤さんに連絡する", 12, 5}));
+        tell(TextWordsReport::wordLine({"きてい", "既定", "規定", "既定で無効", 8, 4}));
+        tell(TextWordsReport::wordLine({"かわふね", "川舩", "川船", "川舩です", 1, 1}));
+    } else if (file.ends_with(L"bad.txt")) {
+        tell(TextWordsReport::unreadableLine(narrow(file)));
+    }
+    tell(TextWordsReport::endLine(file.ends_with(L"bad.txt") ? 0 : 40));
+    return 0;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 3 && std::wstring(argv[1]) == L"--learn-from") {
+        return findWordsIn(argv[2]);
+    }
     if (GetEnvironmentVariableW(L"ASTER_EDITOR", nullptr, 0) > 0 && argc == 2) {
         // As the text editor that the settings window opens: the file is read.
         const std::filesystem::path path(argv[1]);
@@ -601,6 +629,101 @@ int wmain(int argc, wchar_t **argv) {
         press(run.window, IDOK);
         expect("chords-closes", run.ended() ? "y" : "n", "y");
         expect("chords-off", contents(config).find("ChordTable") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // Words to learn in the user's texts, which this program finds here.
+        SetEnvironmentVariableW(L"ASTER_SERVER", self);
+        auto learnFrom = [&](const wchar_t *file, const std::function<void(Run &, HWND)> &work) {
+            SetEnvironmentVariableW(L"ASTER_TEXTS", file);
+            Run run(program);
+            showPage(run.window, L"学習");
+            press(run.window, kIdLearnFrom);
+            HWND found = run.dialog(kTextWordsClass);
+            expect("texts-window", found ? "y" : "n", "y");
+            work(run, found);
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+            press(run.window, IDCANCEL);
+            expect("texts-closes", run.ended() ? "y" : "n", "y");
+        };
+        auto status = [](HWND window) {
+            wchar_t text[400] = {};
+            SendMessageW(GetDlgItem(window, kIdTextStatus), WM_GETTEXT, 400,
+                         reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        auto until = [](HWND window, const std::function<bool()> &done) {
+            return waitFor([&] { return done() ? window : nullptr; }) ? "y" : "n";
+        };
+        const std::string before = contents(history);
+        learnFrom(L"C:\\my texts\\words.txt", [&](Run &run, HWND window) {
+            HWND list = GetDlgItem(window, kIdTextList), learn = GetDlgItem(window, IDOK);
+            expect("texts-found",
+                   until(window, [&] { return SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) == 3; }), "y");
+            expect("texts-status", status(window),
+                   "書いてあるとおりに出ない語が 3 個ありました。読みが違うものと、覚えないものを"
+                   "外してください。");
+            if (argc > 1) {
+                capture(window, std::filesystem::path(argv[1]) / "settings-texts.bmp");
+            }
+            auto checked = [&] {
+                std::string rows;
+                for (WPARAM row = 0; row < 3; ++row) {
+                    rows += SendMessageW(list, LVM_GETITEMSTATE, row, LVIS_STATEIMAGEMASK) ==
+                                    INDEXTOSTATEIMAGEMASK(2)
+                                ? "1"
+                                : "0";
+                }
+                return rows + (IsWindowEnabled(learn) ? " learn" : " -") +
+                       (SendMessageW(GetDlgItem(window, kIdTextAll), BM_GETCHECK, 0, 0) ? " all" : "");
+            };
+            std::string states = checked();
+            SendMessageW(GetDlgItem(window, kIdTextAll), BM_CLICK, 0, 0);
+            states += ", " + checked();
+            SendMessageW(GetDlgItem(window, kIdTextAll), BM_CLICK, 0, 0);
+            LVITEMW state{};
+            state.stateMask = LVIS_STATEIMAGEMASK;
+            state.state = INDEXTOSTATEIMAGEMASK(1);
+            void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(state), MEM_COMMIT,
+                                          PAGE_READWRITE);
+            WriteProcessMemory(run.process.hProcess, remote, &state, sizeof(state), nullptr);
+            SendMessageW(list, LVM_SETITEMSTATE, 1, reinterpret_cast<LPARAM>(remote));
+            states += ", " + checked();
+            expect("texts-chosen", states, "111 learn all, 000 -, 101 learn");
+            press(window, IDOK);
+            waitFor([&] { return IsWindow(window) ? nullptr : run.window; });
+        });
+        std::string learned;
+        for (const auto &entry : HistoryChanges::find(narrow(history.wstring())).learned) {
+            learned += entry.reading + entry.text + (entry.time > 0 ? " " : "? ");
+        }
+        expect("texts-learned", learned, "さいとう齋藤 かわふね川舩 ");
+        expect("texts-history", contents(history) == before ? "y" : "n", "y"); // (the server writes it)
+        for (const auto &[file, want] :
+             {std::pair(L"nothing.txt", "覚える語はありませんでした。どの語も、今の変換で"
+                                        "書いてあるとおりに出ます。"),
+              std::pair(L"no data.txt", "調べられませんでした。"),
+              std::pair(L"bad.txt", "日本語の文章がありません。")}) {
+            learnFrom(file, [&](Run &run, HWND window) {
+                expect("texts-end", until(window, [&] { return status(window) == want; }), "y");
+                expect("texts-nothing", IsWindowEnabled(GetDlgItem(window, IDOK)) ? "y" : "n", "n");
+                if (std::wstring(file) == L"bad.txt") { // (told which)
+                    HWND box = run.dialog();
+                    expect("texts-unreadable", box ? "told" : "", "told");
+                    press(box, IDOK);
+                    waitFor([&] { return IsWindowEnabled(window) ? window : nullptr; });
+                }
+                press(window, IDCANCEL);
+            });
+        }
+        // Stopped: it does not wait for the program.
+        learnFrom(L"slow.txt", [&](Run &, HWND window) {
+            HWND progress = GetDlgItem(window, kIdTextProgress);
+            expect("texts-progress",
+                   until(window, [&] { return SendMessageW(progress, PBM_GETPOS, 0, 0) == 300; }), "y");
+            press(window, IDCANCEL);
+        });
+        SetEnvironmentVariableW(L"ASTER_SERVER", nullptr);
+        SetEnvironmentVariableW(L"ASTER_TEXTS", nullptr);
     }
     {
         // Only the window of a word that was just added.

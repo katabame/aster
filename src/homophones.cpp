@@ -10,29 +10,6 @@ namespace aster {
 
 namespace {
 
-// Whether one has all the kanji of the other: 結び付く and 結びつく are the same
-// word, written in two ways.
-bool sameWord(std::u32string_view a, std::u32string_view b) {
-    auto kanjiOf = [](std::u32string_view text) {
-        std::u32string out;
-        for (const char32_t c : text) {
-            if (hasKanji({&c, 1})) {
-                out += c;
-            }
-        }
-        return out;
-    };
-    const std::u32string x = kanjiOf(a), y = kanjiOf(b);
-    auto within = [](const std::u32string &few, const std::u32string &many) {
-        size_t at = 0;
-        for (const char32_t c : many) {
-            at += at < few.size() && few[at] == c ? 1 : 0;
-        }
-        return at == few.size();
-    };
-    return within(x, y) || within(y, x);
-}
-
 // A part of two conversions of a reading, between places where words of both
 // begin and end.
 struct Part {
@@ -85,6 +62,27 @@ std::vector<Part> partsOf(std::u32string_view text, std::u32string_view other,
 }
 
 } // namespace
+
+bool sameWord(std::u32string_view a, std::u32string_view b) {
+    auto kanjiOf = [](std::u32string_view text) {
+        std::u32string out;
+        for (const char32_t c : text) {
+            if (hasKanji({&c, 1})) {
+                out += c;
+            }
+        }
+        return out;
+    };
+    const std::u32string x = kanjiOf(a), y = kanjiOf(b);
+    auto within = [](const std::u32string &few, const std::u32string &many) {
+        size_t at = 0;
+        for (const char32_t c : many) {
+            at += at < few.size() && few[at] == c ? 1 : 0;
+        }
+        return at == few.size();
+    };
+    return within(x, y) || within(y, x);
+}
 
 std::string withHomophonesOf(std::u32string_view text, std::u32string_view other,
                              std::u32string_view reading, const SegmentData &data,

@@ -4,15 +4,23 @@
 
 #include "conf.h"
 #include "datapage.h"
+#include "history.h"
+#include "textwordsdialog.h"
 #include "window.h"
 
 #include <QApplication>
 #include <QDir>
+#include <QCheckBox>
 #include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 
+#include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -350,6 +358,115 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
 
 } // namespace
 
+// With a program in the place of aster-cli: it writes what `script` says.
+void textWordTests(const std::string &dir, const std::string &pictures) {
+    aster::backup::Paths paths;
+    const std::string data = dir + "/texts", program = dir + "/bin/aster-cli",
+                      before = qEnvironmentVariable("PATH").toStdString();
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(dir + "/bin");
+    paths.settings = data + "/aster.conf";
+    paths.userDictionary = data + "/user-dictionary.tsv";
+    paths.history = data + "/history.tsv";
+    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nNotation=\"ください, できる\"\n";
+    qputenv("PATH", (dir + "/bin:" + before).c_str());
+    auto write = [&](const std::string &script) {
+        std::ofstream(program, std::ios::trunc)
+            << "#!/bin/sh\nprintf '%s\\n' \"$@\" > " << data << "/arguments\n" << script;
+        std::filesystem::permissions(program, std::filesystem::perms::owner_all);
+    };
+    aster::SettingsWindow window(paths, {});
+    window.show();
+    window.chooseTexts = [] { return QStringList(); };
+    auto *start = child<QPushButton>(window, "learnFrom");
+    start->click(); // (nothing chosen: nothing opens)
+    expect("texts-none", std::filesystem::exists(data + "/arguments") ? "ran" : "", "");
+    window.chooseTexts = [] { return QStringList({"/a b.txt", "/c.txt"}); };
+    auto waitFor = [](const std::function<bool()> &done) {
+        for (int i = 0; i < 500 && !done(); ++i) {
+            QApplication::processEvents(QEventLoop::AllEvents, 10);
+            QThread::msleep(1);
+        }
+        return done();
+    };
+    auto message = [](QDialog *dialog) {
+        return child<QLabel>(*dialog, "textMessage")->text().toStdString();
+    };
+
+    write("printf 'progress\\t500\\nword\\tさいとう\\t齋藤\\t斎藤\\t12\\t4\\t齋藤さんに\\nwo'\n"
+          "printf 'rd\\tきてい\\t既定\\t規定\\t3\\t2\\t既定の値\\nunreadable\\t/c.txt\\nend\\t40\\n'\n");
+    withDialog([&](QDialog *dialog) {
+        auto *table = child<QTableWidget>(*dialog, "textWords");
+        expect("texts-found", waitFor([&] { return table->rowCount() == 2; }) ? "y" : "n", "y");
+        expect("texts-message", message(dialog),
+               "書いてあるとおりに出ない語が 2 個ありました。読みが違うものと、覚えないものを"
+               "外してください。\n読めなかったファイル（UTF-8 か UTF-16 のテキストだけを読めます）:"
+               "\n　/c.txt");
+        if (!pictures.empty()) {
+            QApplication::processEvents();
+            dialog->grab().save(QString::fromStdString(pictures + "/texts.png"));
+        }
+        auto *all = child<QCheckBox>(*dialog, "textAll");
+        auto *learn = child<QPushButton>(*dialog, "textLearn");
+        std::string states = all->isChecked() && learn->isEnabled() ? "y" : "n";
+        all->click(); // none
+        states += !learn->isEnabled() && table->item(1, 0)->checkState() == Qt::Unchecked ? "y" : "n";
+        all->click();
+        table->sortItems(3); // (the least often first)
+        table->item(0, 0)->setCheckState(Qt::Unchecked);
+        states += !all->isChecked() && learn->isEnabled() ? "y" : "n";
+        expect("texts-chosen", states, "yyy");
+        learn->click();
+    });
+    start->click();
+    expect("texts-arguments", read(data + "/arguments"),
+           "-t\n4\n--notation\nください, できる\n--gpu\n--text-words\n/a b.txt\n/c.txt\n");
+    const auto left = aster::HistoryChanges::find(paths.history);
+    expect("texts-learned",
+           left.learned.size() == 1 ? left.learned[0].reading + left.learned[0].text : "", "さいとう齋藤");
+    expect("texts-shown", child<QLabel>(window, "learnedStatus")->text().startsWith(
+                              QStringLiteral("学習した候補: 1 件")) ? "y" : "n", "y");
+
+    // What else can come of it. Nothing is learned then.
+    for (const auto &[script, want] :
+         {std::pair("printf 'end\\t12\\n'\n", "覚える語はありませんでした。どの語も、今の変換で"
+                                                "書いてあるとおりに出ます。"),
+          std::pair("printf 'end\\t0\\n'\n", "日本語の文章がありません。"),
+          std::pair("echo first >&2\necho no lattice >&2\nexit 1\n",
+                    "調べられませんでした。\nno lattice"),
+          std::pair("exit 0\n", "調べられませんでした。\n")}) { // (it did not come to the end)
+        write(script);
+        withDialog([&](QDialog *dialog) {
+            waitFor([&] { return message(dialog) == want; });
+            expect("texts-end", message(dialog), want);
+            expect("texts-nothing", child<QPushButton>(*dialog, "textLearn")->isEnabled() ? "y" : "n",
+                   "n");
+            child<QPushButton>(*dialog, "textClose")->click();
+        });
+        start->click();
+    }
+    // Stopped: the program ends, too.
+    write("echo $$ > " + data + "/pid\nprintf 'progress\\t300\\n'\nexec sleep 60\n");
+    withDialog([&](QDialog *dialog) {
+        auto *progress = child<QProgressBar>(*dialog, "textProgress");
+        expect("texts-progress", waitFor([&] { return progress->value() == 300; }) ? "y" : "n", "y");
+        if (!pictures.empty()) {
+            dialog->grab().save(QString::fromStdString(pictures + "/texts-running.png"));
+        }
+        child<QPushButton>(*dialog, "textClose")->click();
+    });
+    start->click();
+    const pid_t pid = std::atoi(read(data + "/pid").c_str());
+    expect("texts-stopped", pid > 0 && ::kill(pid, 0) != 0 ? "y" : "n", "y");
+    expect("texts-one", std::to_string(aster::HistoryChanges::find(paths.history).learned.size()), "1");
+
+    std::filesystem::remove(program);
+    qputenv("PATH", (dir + "/bin").c_str());
+    withDialog(answerOk); // (that there is no such program)
+    start->click();
+    qputenv("PATH", before.c_str());
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const std::string pictures = argc > 1 ? argv[1] : "";
@@ -358,6 +475,10 @@ int main(int argc, char **argv) {
 
     QTemporaryDir home;
     const std::string dir = home.path().toStdString();
+    if (!pictures.empty()) {
+        std::filesystem::create_directories(pictures);
+    }
+    textWordTests(dir, pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt"};
@@ -446,7 +567,6 @@ int main(int argc, char **argv) {
            child<QPushButton>(window, "wordAdd")->isEnabled() ? "enabled" : "disabled", "disabled");
 
     if (!pictures.empty()) {
-        std::filesystem::create_directories(pictures);
         auto *pages = child<QTabWidget>(window, "pages");
         std::ofstream(paths.userDictionary) << "あすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
         QApplication::sendEvent(&window, &activated);

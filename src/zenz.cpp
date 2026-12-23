@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <unordered_set>
 
 #ifdef _WIN32
@@ -57,6 +58,19 @@ std::u32string preprocess(std::u32string_view s) {
         }
     }
     return out;
+}
+
+// log P(the next token is `token`)
+float logSoftmax(const float *logits, int nVocab, int token) {
+    float maxLogit = logits[0];
+    for (int t = 1; t < nVocab; ++t) {
+        maxLogit = std::max(maxLogit, logits[t]);
+    }
+    double sum = 0.0;
+    for (int t = 0; t < nVocab; ++t) {
+        sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+    }
+    return logits[token] - maxLogit - static_cast<float>(std::log(sum));
 }
 
 void silentLog(ggml_log_level level, const char *text, void *) {
@@ -816,17 +830,6 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
             return scores;
         }
     }
-    auto logSoftmax = [nVocab](const float *logits, int token) {
-        float maxLogit = logits[0];
-        for (int t = 1; t < nVocab; ++t) {
-            maxLogit = std::max(maxLogit, logits[t]);
-        }
-        double sum = 0.0;
-        for (int t = 0; t < nVocab; ++t) {
-            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
-        }
-        return logits[token] - maxLogit - static_cast<float>(std::log(sum));
-    };
     // log P(the output ends here)
     auto logEnd = [nVocab, &ends](const float *logits) {
         float maxLogit = logits[0];
@@ -901,10 +904,10 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                     continue;
                 }
                 // P(t0 | prompt) * P(t1 | prompt t0) * ... * P(end | prompt t0..tn)
-                float lp = logSoftmax(promptLogits.data(), ct[0]);
+                float lp = logSoftmax(promptLogits.data(), nVocab, ct[0]);
                 for (size_t i = 1; i < ct.size(); ++i) {
                     lp += logSoftmax(llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1),
-                                     ct[i]);
+                                     nVocab, ct[i]);
                 }
                 lp += logEnd(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1));
                 scores[c] = lp;
@@ -914,6 +917,50 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
             llama_memory_seq_rm(mem, 1 + static_cast<int>(c - start), -1, -1);
         }
         start = end;
+    }
+    llama_memory_clear(mem, true);
+    return scores;
+}
+
+std::vector<float> Zenz::scoreCharacters(const std::string &reading, const ZenzCondition &condition,
+                                         const std::string &text) {
+    std::lock_guard lock(mutex_);
+    if (!ctx_ || text.empty()) {
+        return {};
+    }
+    std::vector<int> tokens = tokenize(promptFor(reading, condition), true);
+    const size_t begin = tokens.size();
+    for (const int token : tokenize(text, false)) {
+        tokens.push_back(token);
+    }
+    if (begin == 0 || static_cast<int>(tokens.size()) >= options_.nCtx) {
+        return {};
+    }
+    std::vector<int> positions(tokens.size());
+    std::iota(positions.begin(), positions.end(), 0);
+    std::vector<bool> wantLogits(tokens.size(), false);
+    std::fill(wantLogits.begin() + static_cast<std::ptrdiff_t>(begin) - 1, wantLogits.end() - 1,
+              true);
+    llama_memory_t mem = llama_get_memory(ctx_);
+    llama_memory_clear(mem, true);
+    std::vector<float> scores;
+    if (decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 0), wantLogits)) {
+        const int nVocab = llama_vocab_n_tokens(vocab_);
+        for (size_t i = begin; i < tokens.size(); ++i) {
+            const float score =
+                logSoftmax(llama_get_logits_ith(ctx_, static_cast<int>(i) - 1), nVocab, tokens[i]);
+            // (A rare kanji is made of several tokens, others may hold several.)
+            size_t starts = 0;
+            for (const char c : detokenize({tokens[i]})) {
+                starts += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+            }
+            if (starts == 0 && !scores.empty()) {
+                scores.back() += score;
+            } else {
+                scores.push_back(score);
+                scores.insert(scores.end(), starts > 0 ? starts - 1 : 0, 0.0f);
+            }
+        }
     }
     llama_memory_clear(mem, true);
     return scores;

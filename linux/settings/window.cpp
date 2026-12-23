@@ -5,6 +5,7 @@
 #include "conf.h"
 #include "datapage.h"
 #include "romajidialog.h"
+#include "textwordsdialog.h"
 #include "utf8.h"
 
 #include <QAbstractItemView>
@@ -185,6 +186,12 @@ void Table::select(size_t row) {
 SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     : openText([](const std::string &path) {
           return QDesktopServices::openUrl(QUrl::fromLocalFile(qs(path)));
+      }),
+      chooseTexts([this] {
+          return QFileDialog::getOpenFileNames(
+              this, QStringLiteral("自分で書いた文章を選ぶ"), QDir::homePath(),
+              QStringLiteral("テキスト (*.txt *.md *.org *.tex *.csv *.tsv *.html);;"
+                             "すべてのファイル (*)"));
       }),
       paths_(std::move(paths)), notationFile_(files.notation), azikFile_(files.azik),
       chordsFile_(files.chords), pages_(new QTabWidget) {
@@ -408,7 +415,12 @@ QWidget *SettingsWindow::learnedPage() {
     forget_ = button("forget", QStringLiteral("選んだものを忘れる(&F)"));
     connect(forget_, &QPushButton::clicked, this, [this] { forget(); });
     onSelection(learnedTable_, [this] { forget_->setEnabled(!learnedTable_->selected().empty()); });
-    return tablePage(learnedTable_, learnedStatus_, {forget_});
+    learnFrom_ = button("learnFrom", QStringLiteral("文章から学ぶ(&T)…"));
+    learnFrom_->setToolTip(QStringLiteral(
+        "自分で書いた文章（テキストファイル）から、今は違う語に変換される語を探して、"
+        "選んだものを覚えます。文章は、このパソコンの外には送りません。"));
+    connect(learnFrom_, &QPushButton::clicked, this, [this] { learnFromTexts(); });
+    return tablePage(learnedTable_, learnedStatus_, {forget_, learnFrom_});
 }
 
 void SettingsWindow::loadLearned(bool force) {
@@ -443,6 +455,46 @@ void SettingsWindow::forget() {
     }
     if (changes.forgotten.empty()) {
         return;
+    }
+    if (!changes.leave(paths_.history)) {
+        cannotSave(paths_.history);
+    }
+    loadLearned();
+}
+
+void SettingsWindow::learnFromTexts() {
+    const QString program = QStandardPaths::findExecutable(QStringLiteral("aster-cli"));
+    if (program.isEmpty()) {
+        QMessageBox::warning(this, kTitle,
+                             QStringLiteral("aster-cli が見つかりません。fcitx5-aster の"
+                                            "パッケージを確かめてください。"));
+        return;
+    }
+    const QStringList files = chooseTexts();
+    if (files.isEmpty()) {
+        return;
+    }
+    // (As the input method converts.)
+    QStringList arguments;
+    const std::string settings = readFile(paths_.settings).value_or("");
+    for (const auto &[key, option] :
+         {std::pair("ModelPath", "-m"), std::pair("DictionaryPath", "-d"), std::pair("Threads", "-t"),
+          std::pair("BeamWidth", "-b"), std::pair("Notation", "--notation")}) {
+        if (const std::string value = confValue(settings, key); !value.empty()) {
+            arguments << QString::fromLatin1(option) << qs(value);
+        }
+    }
+    if (confValue(settings, "UseGpu") == "True") {
+        arguments << QStringLiteral("--gpu");
+    }
+    TextWordsDialog dialog(program, arguments << QStringLiteral("--text-words") << files, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    HistoryChanges changes;
+    for (const auto &word : dialog.chosen()) {
+        changes.learned.push_back(
+            {word.reading, word.text, static_cast<int64_t>(std::time(nullptr)), 1, {}});
     }
     if (!changes.leave(paths_.history)) {
         cannotSave(paths_.history);

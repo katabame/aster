@@ -78,6 +78,11 @@ public:
                              const std::vector<std::string> &candidates,
                              const std::function<bool()> &cancelled = {});
 
+    // Log probability of each character of `text` (UTF-32) as the conversion of
+    // `reading`, after the ones before it. Empty: it is too long. Thread-safe.
+    std::vector<float> scoreCharacters(const std::string &reading, const ZenzCondition &condition,
+                                       const std::string &text);
+
     // Predicts how the reading continues (zenz-v3 input prediction). Returns
     // the predicted additional reading in hiragana (possibly empty). The
     // prediction stops at punctuation, at a non-kana character, or as soon as

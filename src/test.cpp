@@ -10,6 +10,7 @@
 #include "holidays.h"
 #include "inflection.h"
 #include "extras.h"
+#include "textwords.h"
 #include "tokens.h"
 #include "typo.h"
 #include "kana.h"
@@ -21,6 +22,7 @@
 #include "latin.h"
 #include "lattice.h"
 #include "learnedwords.h"
+#include "learntext.h"
 #include "wordsuggest.h"
 #include "worker.h"
 #include "meanings.h"
@@ -61,6 +63,7 @@
 #include <filesystem>
 #include <map>
 #include <random>
+#include <set>
 #include <tuple>
 #include <fstream>
 #include <iostream>
@@ -7859,6 +7862,219 @@ void learningTests() {
     }
 }
 
+// Words to learn in texts of the user's.
+void textWordTests() {
+    namespace fs = std::filesystem;
+    // What one program tells the other.
+    {
+        const aster::TextWord word{"さいとう", "齋藤", "斎藤", "齋藤さんに", 12, 5};
+        const std::string all = aster::TextWordsReport::progressLine(120) +
+                                aster::TextWordsReport::wordLine(word) + "word\tあ\tい\n\nnew\tkind\n" +
+                                aster::TextWordsReport::unreadableLine("/a\tb\nc.txt") +
+                                aster::TextWordsReport::endLine(34);
+        for (const size_t step : {size_t{1}, size_t{7}, all.size()}) {
+            aster::TextWordsReport report;
+            for (size_t at = 0; at < all.size(); at += step) {
+                report.read(std::string_view(all).substr(at, step));
+                if (at + step < all.size() && report.clauses) {
+                    report.clauses = 0; // (too early)
+                }
+            }
+            expect("text-report", report.words == std::vector{word} && report.progress == 120 &&
+                                          report.unreadable == std::vector<std::string>{"/a b c.txt"} &&
+                                          report.clauses == 34u
+                                      ? "y"
+                                      : "n",
+                   "y");
+        }
+    }
+    {
+        auto decoded = [](const std::string &bytes) { return aster::decodeText(bytes).value_or("-"); };
+        expect("decode-utf8", decoded("\xEF\xBB\xBF" "日本") + decoded("") + decoded("a"), "日本a");
+        expect("decode-sjis", decoded("\x93\xFA\x96\x7B"), "-");
+        expect("decode-utf16", decoded(std::string("\xFF\xFE\xE5\x65\x42\xD8\xB7\xDF\x0A\x00", 10)) +
+                                   decoded(std::string("\xFE\xFF\x65\xE5", 4)),
+               "日𠮷\n日");
+    }
+
+    const fs::path dir = fs::temp_directory_path() / "aster-test-texts";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n2 助詞,格助詞,一般,*,*,*,*\n"
+                            "3 名詞,固有名詞,人名,姓,*,*,*\n4 名詞,サ変接続,*,*,*,*,*\n"
+                            "5 名詞,接尾,人名,*,*,*,*\n6 動詞,自立,*,*,五段・ラ行,基本形,*\n"
+                            "7 動詞,自立,*,*,五段・ラ行,連用タ接続,*\n8 助動詞,*,*,*,特殊・タ,基本形,た\n"
+                            "9 記号,一般,*,*,*,*,*\n";
+    std::string costs = "10\n";
+    for (int i = 0; i < 100; ++i) costs += "100\n";
+    std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+    std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+    std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+        << "いちば\t一場\t2900\t1\t1\nいちば\t市場\t3000\t1\t1\nかわふね\t川舩\t6000\t3\t3\n"
+           "くち\t口\t3000\t1\t1\nこうえん\t公園\t3000\t1\t1\nこうえん\t講演\t3400\t4\t4\n"
+           "さいとう\t斎藤\t3300\t3\t3\nさいとう\t齋藤\t3600\t3\t3\n"
+           "さいとうさん\t斉藤さん\t3000\t3\t5\nさいとうさん\t齋藤さん\t3600\t3\t5\nさん\tさん\t500\t5\t5\n"
+           "しじょう\t市場\t3100\t1\t1\nしりょう\t資料\t3000\t1\t1\n"
+           "すべて\t全て\t3000\t1\t1\nすべて\tすべて\t3100\t1\t1\nた\tた\t100\t8\t8\n"
+           "と\tと\t100\t2\t2\nに\tに\t100\t2\t2\nの\tの\t100\t2\t2\nは\tは\t100\t2\t2\n"
+           "はし\t箸\t3000\t1\t1\nはし\t橋\t3400\t1\t1\n"
+           "はなす\t話す\t3000\t6\t6\nはなす\t離す\t3400\t6\t6\n"
+           "むすびつく\t結び付く\t3000\t6\t6\nむすびつく\t結びつく\t3200\t6\t6\n"
+           "わかっ\tわかっ\t3000\t7\t7\nわかっ\t分かっ\t3200\t7\t7\nわかる\tわかる\t3000\t6\t6\n"
+           "わかる\t分かる\t3200\t6\t6\n";
+    { // (the files are in use until it ends)
+        aster::Dictionary dictionary;
+        aster::Connection connection;
+        aster::KanjiReadings readings;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        connection.assign(costs, pos);
+        readings.assign("いま\t今\t1\tkanji\t\nひ\t日\t1\tkanji\t\n");
+        const aster::LatticeConverter lattice(dictionary, connection);
+        aster::ConversionData data;
+        data.dictionary = &dictionary;
+        data.readings = &readings;
+        data.lattice = &lattice;
+        data.connection = &connection;
+
+        // How sure the readings are.
+        std::string sure;
+        for (const auto &word : *aster::findWords(U"市場の講演、ん", {&dictionary, &connection, &readings, nullptr})) {
+            sure += word.otherwise == std::numeric_limits<int>::max() ? "- "
+                                                                      : std::to_string(word.otherwise) + " ";
+        }
+        expect("reading-otherwise", sure, "100 - - 0 0 ");
+
+        aster::LearnedWords::Choices chosen;
+        auto foundIn = [&](const std::vector<std::u32string> &texts, aster::Zenz *zenz = nullptr) {
+            const auto found = aster::findTextWords(texts, zenz, data, chosen);
+            std::string out = std::to_string(found.clauses);
+            for (const auto &word : found.words) {
+                out += " " + word.reading + "/" + word.text + "/" + word.instead + "/" +
+                       std::to_string(word.count) + "/" + std::to_string(word.mended) + "/" + word.example;
+            }
+            return out;
+        };
+        for (const auto &[text, want] : {
+                 // A name, once, without its title.
+                 std::pair(U"齋藤さんの資料", "1 さいとう/齋藤/斉藤/1/1/齋藤さんの資料"),
+                 std::pair(U"齋藤と斎藤", "1"),       // (written in two ways)
+                 std::pair(U"川舩の資料", "1"),       // (comes out right)
+                 // Another word: only if it is there twice.
+                 std::pair(U"講演の資料", "1"),
+                 std::pair(U"講演の資料、\nABC講演は1、2", "2 こうえん/講演/公園/2/2/講演の資料"),
+                 std::pair(U"講演と講演に", "1 こうえん/講演/公園/2/1/講演と講演に"),
+                 std::pair(U"講演と講演と公園と", "1"),
+                 std::pair(U"すべてはすべての", "1"), // (in kana)
+                 std::pair(U"市場の資料、市場に", "2"), // (しじょう?)
+                 std::pair(U"齋藤口に", "1"), std::pair(U"口齋藤に", "1"), // (a longer name, perhaps)
+                 std::pair(U"橋は、橋に", "2"),       // (one kanji)
+                 std::pair(U"分かる、分かるとは", "2 わかる/分かる/わかる/2/1/分かる"),
+                 std::pair(U"結びつくと、結びつくのは", "2 むすびつく/結びつく/結び付く/2/1/結びつくと"),
+                 std::pair(U"分かった、分かったとは", "2"), // (a part of a verb)
+                 std::pair(U"離す、離すと", "2"),     // (another verb)
+                 std::pair(U"ABC, 123", "0"), std::pair(U"", "0")}) {
+            expect("texts-words " + aster::toU8(text), foundIn({text}), want);
+        }
+        expect("texts-order", foundIn({U"齋藤の資料", U"講演は。講演に", U"講演の"}),
+               "4 こうえん/講演/公園/3/2/講演は さいとう/齋藤/斎藤/1/1/齋藤の資料");
+        chosen = {{"さいとうさん", "齋藤さん"}};
+        expect("texts-known", foundIn({U"齋藤の資料"}), "1");
+        chosen.clear();
+        // Written as the user prefers to anyway, or not written as they say.
+        aster::Notation notation;
+        notation.load(ASTER_SOURCE_DIR "/data/notation.tsv");
+        data.notation = &notation;
+        std::string preferred;
+        for (const char *form : {"分かる", "わかる", ""}) {
+            notation.prefer(form);
+            preferred += foundIn({U"分かる、分かるとは"}) == "2" ? "-" : "y";
+        }
+        expect("texts-notation", preferred, "--y");
+        data.notation = nullptr;
+        // It can be stopped, and works with nothing to look words up in.
+        for (const int most : {0, 1, 2}) {
+            int told = 0;
+            const auto found = aster::findTextWords({U"講演は、講演に"}, nullptr, data, {},
+                                                    [&](double) { return told++ < most; });
+            expect("texts-stopped", (found.stopped ? "y" : "n") + std::to_string(found.words.size()), "y0");
+        }
+        expect("texts-no-data", std::to_string(aster::findTextWords({U"講演は、講演に"}, nullptr, {}, {}).clauses),
+               "2");
+
+        // The files.
+        std::ofstream(dir / "a.txt", std::ios::binary) << "\xEF\xBB\xBF講演は、講演に";
+        std::ofstream(dir / "b.txt", std::ios::binary) << "\x93\xFA\x96\x7B";
+        std::vector<std::string> files;
+        for (const char *name : {"a.txt", "b.txt", "none.txt"}) {
+            files.push_back(aster::toU8Path(dir / name));
+        }
+        aster::TextWordsReport report;
+        int lines = 0;
+        std::set<std::string> different;
+        const bool finished =
+            aster::reportTextWords(files, nullptr, data, {}, [&](const std::string &line) {
+                report.read(line);
+                different.insert(line);
+                return ++lines > 0;
+            });
+        expect("texts-files-lines", std::to_string(lines - static_cast<int>(different.size())), "0");
+        expect("texts-files", std::to_string(finished) + std::to_string(report.words.size()) +
+                                  std::to_string(report.unreadable.size()) +
+                                  std::to_string(report.clauses.value_or(0)),
+               "1122");
+        expect("texts-files-named", report.unreadable == std::vector(files.begin() + 1, files.end()) ? "y" : "n",
+               "y");
+        std::string stopped;
+        for (int most = 0; most < lines; ++most) { // (nobody reads them any more)
+            int written = 0;
+            stopped += aster::reportTextWords(files, nullptr, data, {},
+                                              [&](const std::string &) { return written++ < most; })
+                           ? "?"
+                           : written == most + 1 ? "" : "!";
+        }
+        expect("texts-files-stopped", stopped, "");
+
+        if (const char *path = std::getenv("ASTER_MODEL"); path && *path) {
+            aster::ZenzOptions options;
+            options.modelPath = path;
+            aster::Zenz zenz;
+            expect("texts-model", zenz.load(options) ? "y" : "n", "y");
+            auto sum = [&](const char *reading, const char *text) {
+                const auto scores = zenz.scoreCharacters(reading, {}, text);
+                return std::pair(scores.size(), std::accumulate(scores.begin(), scores.end(), 0.0f));
+            };
+            const auto [size, right] = sum("にほんご", "日本語");
+            const auto [otherSize, wrong] = sum("にほんご", "二本後");
+            expect("score-characters", size == 3 && otherSize == 3 && right > -1.0f && wrong < right - 5.0f
+                                           ? "y"
+                                           : "n",
+                   "y");
+            // (A character of several tokens, and the probability of the whole.)
+            const auto [rareSize, rare] = sum("よしのや", "𠮷野家");
+            const float whole = zenz.score("よしのや", {}, {"𠮷野家"}).front();
+            expect("score-characters-rare",
+                   std::to_string(rareSize) + (std::abs(rare - whole) < 1.0f ? "y" : "n"), "3y");
+            expect("score-characters-none",
+                   std::to_string(sum("あ", "").first) +
+                       std::to_string(zenz.scoreCharacters(std::string(3000, 'a'), {}, "あ").size()),
+                   "00");
+            const std::string found = foundIn({U"齋藤さんの資料", U"資料は公園に"}, &zenz);
+            expect("texts-words-model",
+                   found.starts_with("2 さいとう/齋藤/") && found.ends_with("/1/1/齋藤さんの資料") ? "y" : found,
+                   "y");
+            // After it in the same line, the model takes the word from there: only
+            // the first one of a line tells what comes out.
+            expect("texts-words-lines", foundIn({U"齋藤の資料。齋藤さんに。齋藤は\n齋藤と"}, &zenz),
+                   "4 さいとう/齋藤/斎藤/4/2/齋藤の資料");
+            // (No word of the dictionary: only the model can tell that it fits.)
+            const std::string unknown = foundIn({U"フィグマの、フィグマに"}, &zenz);
+            expect("texts-words-katakana", unknown.starts_with("2 ふぃぐま/フィグマ/") ? "y" : unknown, "y");
+        }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 // The words in what was chosen, in other sentences.
 void learnedWordTests() {
     namespace fs = std::filesystem;
@@ -11930,6 +12146,7 @@ int main() {
     userDictionaryTests();
     learningTests();
     learnedWordTests();
+    textWordTests();
     computedTests();
     undoTests();
     formerTests();

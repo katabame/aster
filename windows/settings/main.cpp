@@ -20,6 +20,7 @@
 #include "romajiwindow.h"
 #include "search.h"
 #include "resource.h"
+#include "textwordswindow.h"
 #include "update.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -36,6 +37,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -772,6 +774,8 @@ private:
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 14, kInner, 20, kIdHistoryStatus);
         add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
             28, kIdClearHistory);
+        add(kLearning, L"BUTTON", L"文章から学ぶ(&T)...", WS_TABSTOP, kLeft + 190,
+            y[kLearning] + 40, 200, 28, kIdLearnFrom);
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 84, kInner, 40, kIdStatsSummary);
         add(kLearning, L"STATIC", L"探す(&S)", SS_CENTERIMAGE, kLeft, y[kLearning] + 130, 60, 24,
             -1);
@@ -932,6 +936,7 @@ private:
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
               {L"候補に出さない語をまた出すようにする", kBlocked, kIdBlockedList},
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
+              {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
               {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
               {L"バックアップをファイルに保存する", kOther, kIdBackup},
@@ -1409,6 +1414,44 @@ private:
             ShellExecuteW(hwnd_, L"open", set ? editor : path.c_str(), set ? quoted.c_str() : nullptr,
                           nullptr, SW_SHOWNORMAL);
         return reinterpret_cast<INT_PTR>(result) > 32;
+    }
+
+    // The user's own texts. (Tests name them in $ASTER_TEXTS, with | between.)
+    std::vector<std::wstring> chooseTexts() {
+        std::vector<std::wstring> files;
+        std::wstring names(32768, L'\0');
+        if (const DWORD n = GetEnvironmentVariableW(L"ASTER_TEXTS", names.data(),
+                                                    static_cast<DWORD>(names.size()));
+            n > 0 && n < names.size()) {
+            std::wistringstream parts(names.substr(0, n));
+            for (std::wstring file; std::getline(parts, file, L'|');) {
+                files.push_back(file);
+            }
+            return files;
+        }
+        OPENFILENAMEW open{};
+        open.lStructSize = sizeof(open);
+        open.hwndOwner = hwnd_;
+        open.lpstrFilter = L"テキスト (*.txt;*.md;*.csv;*.html)\0*.txt;*.md;*.csv;*.html\0"
+                           L"すべてのファイル\0*.*\0";
+        open.lpstrFile = names.data();
+        open.nMaxFile = static_cast<DWORD>(names.size());
+        open.lpstrTitle = L"自分で書いた文章を選ぶ（いくつでも）";
+        open.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_EXPLORER |
+                     OFN_ALLOWMULTISELECT;
+        if (!GetOpenFileNameW(&open)) {
+            return files;
+        }
+        // One path, or a folder and the names in it, each with a zero after it.
+        const std::wstring first = names.c_str();
+        for (size_t at = first.size() + 1; at < names.size() && names[at] != L'\0';
+             at += files.back().size() - first.size()) {
+            files.push_back(first + L'\\' + (names.c_str() + at));
+        }
+        if (files.empty()) {
+            files.push_back(first);
+        }
+        return files;
     }
 
     std::wstring chooseFile(const wchar_t *title) {
@@ -1892,6 +1935,38 @@ private:
         showHistory();
     }
 
+    // Looks for words to learn in texts that the user wrote. (This window has no
+    // model: the program of the server does it, or the one in $ASTER_SERVER.)
+    void learnFromTexts() {
+        const auto files = chooseTexts();
+        if (files.empty()) {
+            return;
+        }
+        wchar_t server[MAX_PATH] = {};
+        const DWORD length = GetEnvironmentVariableW(L"ASTER_SERVER", server, MAX_PATH);
+        const auto words = chooseTextWords(
+            hwnd_, font_, dpi_,
+            length > 0 && length < MAX_PATH
+                ? std::wstring(server)
+                : installDirectory(reinterpret_cast<const void *>(&chooseTextWords)) +
+                      L"\\aster-server.exe",
+            files);
+        if (words.empty()) {
+            return;
+        }
+        HistoryChanges changes;
+        for (const auto &word : words) {
+            changes.learned.push_back(
+                {word.reading, word.text, static_cast<int64_t>(std::time(nullptr)), 1, {}});
+        }
+        if (!changes.leave(narrow(historyPath()))) {
+            MessageBoxW(hwnd_, (L"保存できません。\n" + historyPath()).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+        }
+        tellServer(protocol::Type::Preload); // (takes them)
+        showHistory();
+    }
+
     // Backup ----------------------------------------------------------------------
 
     static backup::Paths backupPaths() {
@@ -2083,6 +2158,7 @@ private:
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
+        case kIdLearnFrom: learnFromTexts(); break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdNotationForm:

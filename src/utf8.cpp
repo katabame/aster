@@ -179,4 +179,37 @@ bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &
     return !ec;
 }
 
+std::optional<std::string> decodeText(std::string_view bytes) {
+    if (bytes.substr(0, 3) == "\xEF\xBB\xBF") {
+        bytes.remove_prefix(3);
+    }
+    const bool little = bytes.substr(0, 2) == "\xFF\xFE";
+    if (!little && bytes.substr(0, 2) != "\xFE\xFF") {
+        if (checkUtf8(bytes) != Utf8State::Valid) {
+            return std::nullopt;
+        }
+        return std::string(bytes);
+    }
+    bytes.remove_prefix(2);
+    std::u32string text;
+    char32_t high = 0;
+    for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        const auto a = static_cast<unsigned char>(bytes[i]);
+        const auto b = static_cast<unsigned char>(bytes[i + 1]);
+        const char32_t unit = little ? a | b << 8 : b | a << 8;
+        if (unit >= 0xD800 && unit < 0xDC00) {
+            high = unit;
+        } else if (unit >= 0xDC00 && unit < 0xE000) {
+            if (high != 0) {
+                text += 0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00);
+            }
+            high = 0;
+        } else {
+            text += unit;
+            high = 0;
+        }
+    }
+    return toU8(text);
+}
+
 } // namespace aster

@@ -26,40 +26,6 @@ std::string_view trim(std::string_view s) {
     return s;
 }
 
-// The text of a file in UTF-8 or UTF-16 (with a byte order mark).
-std::optional<std::string> decode(std::string_view bytes) {
-    if (bytes.substr(0, 3) == "\xEF\xBB\xBF") {
-        bytes.remove_prefix(3);
-    }
-    const bool little = bytes.substr(0, 2) == "\xFF\xFE";
-    if (!little && bytes.substr(0, 2) != "\xFE\xFF") {
-        if (checkUtf8(bytes) != Utf8State::Valid) {
-            return std::nullopt;
-        }
-        return std::string(bytes);
-    }
-    bytes.remove_prefix(2);
-    std::u32string text;
-    char32_t high = 0;
-    for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
-        const auto a = static_cast<unsigned char>(bytes[i]);
-        const auto b = static_cast<unsigned char>(bytes[i + 1]);
-        const char32_t unit = little ? a | b << 8 : b | a << 8;
-        if (unit >= 0xD800 && unit < 0xDC00) {
-            high = unit;
-        } else if (unit >= 0xDC00 && unit < 0xE000) {
-            if (high != 0) {
-                text += 0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00);
-            }
-            high = 0;
-        } else {
-            text += unit;
-            high = 0;
-        }
-    }
-    return toU8(text);
-}
-
 bool isAlone(const std::string &pos) {
     return pos == "短縮よみ" || pos == "記号" || pos == "顔文字" || pos == "サジェストのみ";
 }
@@ -114,7 +80,7 @@ bool UserDictionary::assign(std::string_view bytes) {
     inflected_.clear();
     count_ = 0;
     longest_ = 0;
-    const auto text = decode(bytes);
+    const auto text = decodeText(bytes);
     if (!text) {
         return false;
     }
@@ -244,7 +210,7 @@ std::optional<std::string> readText(const std::filesystem::path &path) {
         return std::nullopt;
     }
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto text = decode(bytes);
+    auto text = decodeText(bytes);
     if (text && !text->empty() && text->back() != '\n') {
         *text += '\n';
     }

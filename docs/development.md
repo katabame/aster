@@ -69,6 +69,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 ./build/aster-cli -E kyouhagithubni  # ローマ字の中の英単語と、打ったとおりに入れる文字列
 ./build/aster-cli -E --chords "kyo u ha g i t h ub ni" # 同じことを同時押しで（1 組ごとに空白で区切る）
 ./build/aster-cli --stats            # 学習の件数と、よく選ぶ候補（~/.local/share/aster のファイルから）
+./build/aster-cli --learn-from メモ.txt # 書いた文章から、違う語に変換される語を探して覚える（どれを覚えるか尋ねる）
 ```
 
 ## 仕組み

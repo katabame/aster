@@ -9,10 +9,15 @@
 //   aster-server --shutdown  stop the running server
 //   aster-server --enable    add Aster to the current user's keyboards
 //   aster-server --disable   remove it from the current user's keyboards
+//   aster-server --learn-from FILE...  look for words to learn in texts of the
+//                            user's, for the settings window (textwords.h); no
+//                            running server is asked
 
 #include "common.h"
 #include "discord.h"
 #include "gpustate.h"
+#include "history.h"
+#include "learntext.h"
 #include "localbackend.h"
 #include "pipe.h"
 #include "resource.h"
@@ -59,6 +64,81 @@ std::string findDataFile(const Settings &settings, const char *key, const char *
         }
     }
     return {};
+}
+
+// The files that the settings name, or those that come with Aster.
+ZenzOptions optionsOf(const Settings &settings) {
+    ZenzOptions options;
+    options.gpu = settings.getBool("UseGpu", false);
+    options.gpuState = narrow(gpuStatePath());
+    for (const char *name : kModelFileNames) {
+        options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", name);
+        if (!options.modelPath.empty()) {
+            break;
+        }
+    }
+    options.dictionaryPath =
+        findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
+    options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");
+    options.findEnglish = settings.getBool("CorrectEnglish", true);
+    options.findTokens = settings.getBool("KeepTyped", true);
+    if (options.findEnglish || options.findTokens) {
+        options.englishPath = findDataFile(settings, "", "ASTER_ENGLISH", "english.txt");
+        options.englishNamesPath =
+            findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
+    }
+    options.threads = settings.getInt("Threads", 0, 0, 64);
+    options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
+    return options;
+}
+
+// Looks for words to learn in these files, as the running server would convert
+// them, and writes a TextWordsReport to the standard output.
+int learnFromTexts(const std::vector<std::string> &files) {
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); // (typing goes first)
+    const Settings settings = Settings::load();
+    ZenzOptions options = optionsOf(settings);
+    // (The server keeps what became of the GPU in that file.)
+    options.gpu = options.gpu && readGpuState(options.gpuState).kind == GpuState::Kind::Gpu;
+    options.gpuState.clear();
+
+    Dictionary dictionary;
+    Connection connection;
+    const auto dir = pathFromUtf8(options.dictionaryPath).parent_path();
+    if (options.dictionaryPath.empty() || !dictionary.load(options.dictionaryPath) ||
+        !connection.load(toU8Path(dir / "mozc-connection.txt"), toU8Path(dir / "mozc-pos.txt"))) {
+        return 1;
+    }
+    const LatticeConverter lattice(dictionary, connection);
+    KanjiReadings readings;
+    readings.load(options.extrasPath);
+    UserDictionary user;
+    user.load(narrow(userDictionaryPath())); // (there may be none)
+    Notation notation;
+    notation.load(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"));
+    notation.prefer(settings.get("Notation"));
+    UserHistory history;
+    history.load(narrow(historyPath()));
+    HistoryChanges::find(narrow(historyPath())).apply(history);
+    LearnedWords::Choices chosen;
+    for (const auto &entry : history.entries()) {
+        chosen.push_back({entry.reading, entry.text});
+    }
+    Zenz zenz;
+    if (std::string error;
+        !options.modelPath.empty() && !zenz.load(options, &error)) { // (then the lattice converts)
+        log(kLogName, error);
+    }
+    const ConversionData data{&dictionary, &readings,   lattice.available() ? &lattice : nullptr,
+                              &user,       &connection, &notation};
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    const bool finished = reportTextWords(
+        files, zenz.loaded() ? &zenz : nullptr, data, chosen, [out](const std::string &line) {
+            DWORD written = 0;
+            return WriteFile(out, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) &&
+                   written == line.size();
+        });
+    return finished ? 0 : 1;
 }
 
 // The program at the other end of a pipe (empty: not known).
@@ -185,28 +265,7 @@ private:
             DeleteFileW(gpuStatePath().c_str()); // (chosen again, it is tried again)
         }
         gpu_ = gpu;
-        ZenzOptions options;
-        options.gpu = gpu;
-        options.gpuState = narrow(gpuStatePath());
-        for (const char *name : kModelFileNames) {
-            options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", name);
-            if (!options.modelPath.empty()) {
-                break;
-            }
-        }
-        options.dictionaryPath =
-            findDataFile(settings, "DictionaryPath", "ASTER_DICTIONARY", "dictionary.tsv");
-        options.extrasPath = findDataFile(settings, "ExtrasPath", "ASTER_EXTRAS", "mozc-extras.tsv");
-        options.findEnglish = settings.getBool("CorrectEnglish", true);
-        options.findTokens = settings.getBool("KeepTyped", true);
-        if (options.findEnglish || options.findTokens) {
-            options.englishPath = findDataFile(settings, "", "ASTER_ENGLISH", "english.txt");
-            options.englishNamesPath =
-                findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
-        }
-        options.threads = settings.getInt("Threads", 0, 0, 64);
-        options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
-        backend_.setOptions(options);
+        backend_.setOptions(optionsOf(settings));
         presence_.configure(settings.getBool("DiscordPresence", false),
                             settings.get("DiscordClientId"),
                             settings.getBool("DiscordAlways", false));
@@ -615,6 +674,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const std::wstring command = argc > 1 ? argv[1] : L"";
+    std::vector<std::string> files;
+    for (int i = 2; i < argc; ++i) {
+        files.push_back(aster::win::narrow(argv[i]));
+    }
     LocalFree(argv);
     if (command == L"--shutdown") {
         return aster::win::shutdownServer();
@@ -624,6 +687,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         const int r = aster::win::setKeyboard(command == L"--enable");
         CoUninitialize();
         return r;
+    }
+    if (command == L"--learn-from") {
+        return aster::win::learnFromTexts(files);
     }
     return aster::win::runServer();
 }

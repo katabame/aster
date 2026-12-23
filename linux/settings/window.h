@@ -76,8 +76,10 @@ public:
     explicit SettingsWindow(backup::Paths paths, const DataFiles &files);
     void showData(); // that page
 
-    // Opens a file in the text editor. (Replaced in tests.)
+    // Opens a file in the text editor, and asks for the texts to learn from.
+    // (Replaced in tests.)
     std::function<bool(const std::string &path)> openText;
+    std::function<QStringList()> chooseTexts;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -105,6 +107,7 @@ private:
     void importWords();
     void openDictionaries();
     void forget();
+    void learnFromTexts();
     void unblock();
     void chooseNotation(size_t group, int form);
     std::string romajiPath(const std::string &name) const;
@@ -127,7 +130,8 @@ private:
     DataPage *data_;
     Table *wordTable_, *learnedTable_, *blockedTable_;
     QLabel *wordStatus_, *learnedStatus_, *blockedStatus_;
-    QPushButton *wordAdd_, *wordImport_, *wordEdit_, *wordRemove_, *forget_, *unblock_;
+    QPushButton *wordAdd_, *wordImport_, *wordEdit_, *wordRemove_, *forget_, *learnFrom_,
+        *unblock_;
     std::vector<QComboBox *> notationForms_;
 
     std::vector<UserWord> words_;
