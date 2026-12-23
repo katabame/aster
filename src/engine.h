@@ -145,6 +145,8 @@ FCITX_CONFIGURATION(
                                  defaultKeys(KeyAction::Respell), keyConstrain()};
     fcitx::KeyListOption rephrase{this, "Rephrase", keyActionDescription(KeyAction::Rephrase),
                                   defaultKeys(KeyAction::Rephrase), keyConstrain()};
+    fcitx::KeyListOption assist{this, "Assist", keyActionDescription(KeyAction::Assist),
+                                defaultKeys(KeyAction::Assist), keyConstrain()};
     fcitx::KeyListOption editSelection{this, "EditSelection",
                                        keyActionDescription(KeyAction::EditSelection),
                                        defaultKeys(KeyAction::EditSelection), keyConstrain()};);
@@ -299,6 +301,15 @@ FCITX_CONFIGURATION(
     fcitx::Option<std::string> notation{
         this, "Notation",
         "先に出す表記（例: ください, できる, 子ども）", ""};
+    fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> assistantUrl{
+        this, "AssistantUrl",
+        "選択した文を書き換える LLM のサーバー（例: http://localhost:11434。空なら使わない）", "", {}, {},
+        {"このパソコンで動いている ollama や llama-server の URL を書きます。ほかのパソコンには送りません。"}};
+    fcitx::Option<std::string> assistantModel{
+        this, "AssistantModel", "LLM のモデルの名前（空ならサーバーの一覧の最初のもの）", ""};
+    fcitx::Option<std::string> assistantCommands{
+        this, "AssistantCommands",
+        "LLM への自分の指示（例: 敬語 = 取引先への敬語にする; 要約 = 1 文に要約する）", ""};
     fcitx::Option<std::string> syncFolder{
         this, "SyncFolder",
         "学習とユーザー辞書をほかの端末と共有するフォルダー（空なら共有しない）", ""};
@@ -581,6 +592,7 @@ private:
     void notifyMissing();
     // Tells what in the settings for applications cannot be read.
     void notifyUnknownSettings();
+    void notifyAssistantElsewhere();
 
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());

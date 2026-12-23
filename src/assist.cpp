@@ -1,0 +1,223 @@
+// The part of the session for a text that is selected and that a language model
+// on this computer is to write in another way (see assistanttext.h). What it wrote is
+// shown first: the text in the application stays as it is until Enter.
+
+#include "session.h"
+
+#include "segments.h"
+#include "utf8.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace aster {
+
+namespace {
+
+constexpr size_t kColumns = 72; // of a line shown (36 kanji or kana)
+constexpr size_t kLines = 10;   // on a page (Fcitx has labels for no more than that)
+
+bool isNarrow(char32_t c) { return c < 0x500 || (c >= 0xFF61 && c <= 0xFF9F); }
+
+// The text in lines that are not too long: words of Latin letters stay whole, and
+// 、 and 。 do not begin one.
+std::vector<std::string> linesOf(const std::u32string &text) {
+    constexpr std::u32string_view kNotFirst = U"、。，．,.！？!?」』）)】〕ー";
+    std::vector<std::string> lines;
+    std::u32string line;
+    size_t width = 0;
+    auto end = [&](std::u32string rest) {
+        lines.push_back(toU8(line.empty() ? U"　" : line));
+        line = std::move(rest);
+        width = 0;
+        for (const char32_t c : line) {
+            width += isNarrow(c) ? 1 : 2;
+        }
+    };
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char32_t c = text[i];
+        if (c == U'\n' || c == U'\r') {
+            i += c == U'\r' && i + 1 < text.size() && text[i + 1] == U'\n';
+            end({});
+            continue;
+        }
+        const size_t wide = isNarrow(c) ? 1 : 2;
+        if (width + wide > kColumns && kNotFirst.find(c) == std::u32string_view::npos) {
+            const size_t space = isNarrow(c) && c != U' ' ? line.rfind(U' ') : std::u32string::npos;
+            if (space != std::u32string::npos && line.size() - space < kColumns / 2 &&
+                std::all_of(line.begin() + static_cast<std::ptrdiff_t>(space), line.end(), isNarrow)) {
+                std::u32string rest = line.substr(space + 1);
+                line.resize(space);
+                end(std::move(rest));
+            } else {
+                end({});
+            }
+        }
+        line += c == U'\t' ? U' ' : c;
+        width += wide;
+    }
+    if (!line.empty() || lines.empty()) {
+        end({});
+    }
+    return lines;
+}
+
+} // namespace
+
+// The text, if a language model may be asked to write it in another way.
+std::string Session::assistable(const std::string &text) const {
+    const std::u32string chars = toU32(text);
+    const bool written = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
+        return c > U' ' && c != U'　';
+    });
+    return config_.assistantCommands.empty() || composing() || host_.sensitive() || !written ||
+                   chars.size() > kMaxSelection
+               ? std::string()
+               : text;
+}
+
+// Shows what it may be asked to do.
+bool Session::openAssistant() {
+    std::string text = assistable(host_.selectedText());
+    if (text.empty()) {
+        return false;
+    }
+    dismissAfterCommit();
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    menu_->commands = config_.assistantCommands;
+    updateUI();
+    return true;
+}
+
+void Session::askAssistant(const std::string &text, const AssistantCommand &command) {
+    assist_ = Assist{text, command.name, {}, {}, {}, 0};
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Assist;
+    request.kana = toU32(command.instruction) + kSegmentsSeparator + toU32(text);
+    request.length = request.kana.size();
+    request.useHistory = false;
+    assistId_ = request.id;
+    submit(std::move(request));
+    updateUI();
+}
+
+// Nothing is waited for any more: the model need not go on.
+void Session::stopAssistant() {
+    if (std::exchange(assistId_, 0) != 0) {
+        ConversionRequest nothing;
+        nothing.id = newRequestId();
+        nothing.kind = RequestKind::Assist;
+        nothing.useHistory = false;
+        backend_.submit(std::move(nothing));
+    }
+    assist_.reset();
+}
+
+void Session::onAssisted(const ConversionResult &result) {
+    assistId_ = 0;
+    if (!assist_) {
+        return;
+    }
+    std::string told;
+    if (!stillAfterCommit()) {
+        // (Something else is selected by now: it is left alone.)
+    } else if (result.kind != RequestKind::Assist) {
+        told = "LLM で書き換えられません（変換サーバーが古い版です）";
+    } else if (result.candidates.empty() || result.candidates.front().empty()) {
+        told = result.learned.empty() ? "LLM の答えが届きませんでした" : result.learned.front();
+    } else if (result.candidates.front() == assist_->text) {
+        told = "「" + assist_->name + "」で変わるところはありません";
+    } else {
+        assist_->written = result.candidates.front();
+        const std::u32string written = toU32(assist_->written);
+        assist_->lines = linesOf(written);
+        assist_->changes = changesBetween(toU32(assist_->text), written);
+        updateUI();
+        return;
+    }
+    assist_.reset();
+    updateUI();
+    if (!told.empty()) {
+        host_.notify(told);
+    }
+}
+
+// What a key does while it is waited for, or shown (nullopt: it is the
+// application's, and ends that). What would be typed is not: it would take the
+// place of the selected text.
+std::optional<Session::AssistKey> Session::assistKey(const Key &key) const {
+    if (!assist_) {
+        return std::nullopt;
+    }
+    const auto idle = config_.keymap.lookup(key, KeyState::Idle);
+    if (idle == KeyAction::EditSelection || idle == KeyAction::Assist) {
+        return AssistKey::Stop; // (as for the list that it was chosen from)
+    }
+    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(KeyAction::Convert)) {
+    case KeyAction::NextCandidate:
+    case KeyAction::NextPage: return AssistKey::Next;
+    case KeyAction::PrevCandidate:
+    case KeyAction::PrevPage: return AssistKey::Prev;
+    case KeyAction::Commit: return assist_->lines.empty() ? AssistKey::Nothing : AssistKey::Take;
+    case KeyAction::Backspace:
+    case KeyAction::Cancel: return AssistKey::Stop;
+    default: break;
+    }
+    const bool types = !hasModifier(key) && (key.sym == Key::Sym::Char ||
+                                             key.sym == Key::Sym::Space || kanaOf(key) != 0);
+    return types ? std::optional(AssistKey::Nothing) : std::nullopt;
+}
+
+void Session::handleAssistKey(AssistKey key) {
+    const size_t pages = (assist_->lines.size() + kLines - 1) / kLines;
+    switch (key) {
+    case AssistKey::Take: takeAssisted(); return;
+    case AssistKey::Next:
+    case AssistKey::Prev:
+        if (pages < 2) {
+            return;
+        }
+        assist_->page = (assist_->page + (key == AssistKey::Next ? 1 : pages - 1)) % pages;
+        break;
+    case AssistKey::Stop: stopAssistant(); break;
+    case AssistKey::Nothing: return;
+    }
+    updateUI();
+}
+
+// Puts what was written in the place of the selected text.
+void Session::takeAssisted() {
+    const Assist done = std::move(*assist_);
+    assist_.reset();
+    updateUI();
+    if (host_.selectedText() == done.text) { // (else something else is selected by now)
+        replaceSelection(done.text, done.written,
+                         "書き換えました" + hint(KeyAction::UndoCommit, " で戻せます）", "（"));
+    }
+}
+
+void Session::viewAssist(SessionView &view) const {
+    const std::string stop = hint(KeyAction::Cancel, " でやめる");
+    if (assist_->lines.empty()) {
+        view.aux = "LLM が書き換えています（" + assist_->name + "）…  " + stop;
+        return;
+    }
+    const size_t pages = (assist_->lines.size() + kLines - 1) / kLines;
+    view.pageSize = static_cast<int>(kLines);
+    for (size_t i = assist_->page * kLines; i < std::min(assist_->lines.size(), (assist_->page + 1) * kLines);
+         ++i) {
+        view.candidates.push_back({assist_->lines[i], ""});
+    }
+    view.aux = assist_->name + ": " + hint(KeyAction::Commit, " で置き換え  ") + stop;
+    if (pages > 1) {
+        view.aux += "  [" + std::to_string(assist_->page + 1) + "/" + std::to_string(pages) + "]" +
+                    hint(KeyAction::NextPage, " で次へ", " ");
+    }
+    if (!assist_->changes.empty()) {
+        view.description = "変わるところ: " + assist_->changes;
+    }
+}
+
+} // namespace aster

@@ -76,6 +76,7 @@ Session::~Session() {
         proofId_ != 0) {
         backend_.cancel();
     }
+    stopAssistant();
 }
 
 bool parsePunctuation(std::string_view value, SessionConfig &config) {
@@ -139,6 +140,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Restyle && !self.restylable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Respell && !self.respellable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Rephrase && !self.rephrasings(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && undo_->replaced.empty()) || !self.leftOfCaret().text.empty()))) {
@@ -373,7 +375,7 @@ bool Session::processKey(const Key &key) {
 }
 
 bool Session::takeKey(const Key &key) {
-    if (proof_ || menu_) { // (nothing is typed then: no chords, no thumb keys)
+    if (proof_ || menu_ || assist_) { // (nothing is typed then: no chords, no thumb keys)
         thumbs_.forgetKey();
         return dispatchKey(key);
     }
@@ -494,6 +496,10 @@ bool Session::dispatchKey(const Key &key) {
             handleProofKey(*doing);
             return true;
         }
+        if (const auto doing = assistKey(key); doing && state == KeyState::Idle) {
+            handleAssistKey(*doing);
+            return true;
+        }
         if (state == KeyState::Idle && wantsAfterCommit(key)) {
             if (action == KeyAction::AddWord && suggested_) {
                 const Learned word = std::move(*suggested_);
@@ -567,6 +573,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::Restyle && restyleSelection()) ||
         (action == KeyAction::Respell && respellSelection()) ||
         (action == KeyAction::Rephrase && openRephrasings()) ||
+        (action == KeyAction::Assist && openAssistant()) ||
         (action == KeyAction::EditSelection && openSelectionMenu()) || (left && reconvertLeft())) {
         return true;
     }
@@ -918,6 +925,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (proofId_ != 0 && result.id == proofId_) {
         onProofread(result);
+        return true;
+    }
+    if (assistId_ != 0 && result.id == assistId_) {
+        onAssisted(result);
         return true;
     }
     if (suggestId_ != 0 && result.id == suggestId_) {
@@ -3644,6 +3655,12 @@ void Session::selectCandidate(int index) {
     if (proof_) {
         if (proof_->at < proof_->words.size() && (index == 0 || index == 1)) {
             chooseWord(index == 0);
+        }
+        return;
+    }
+    if (assist_) {
+        if (!assist_->lines.empty()) {
+            takeAssisted();
         }
         return;
     }

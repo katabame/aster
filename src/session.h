@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assistanttext.h"
 #include "blocklist.h"
 #include "chord.h"
 #include "composer.h"
@@ -88,6 +89,9 @@ struct SessionConfig {
     SymbolForms symbols;
     std::shared_ptr<const RomajiTable> symbolTable; // null: needs no other table
     bool notation = false;               // there are words to write in one way: 下さい as ください
+    // What a language model on this computer may be asked to make of a text that is
+    // selected (none: there is no such model).
+    std::vector<AssistantCommand> assistantCommands;
     Keymap keymap;                       // which key does what while composing
 };
 
@@ -320,7 +324,10 @@ public:
     // after that, ahead of a conversion, is for the application as well.
     void giveBackQueued();
     // Whether something is offered after a commit (nothing is composed).
-    bool offering() const { return nextSelected_ < 0 && (!next_.empty() || fix_ || suggested_ || proof_ || menu_); }
+    bool offering() const {
+        return nextSelected_ < 0 &&
+               (!next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_);
+    }
     // Takes it away, e.g. because the caret moved. True: there was something.
     bool dismissOffer();
     // The same, if the application tells that the caret is elsewhere by now.
@@ -662,7 +669,7 @@ private:
     bool openSelectionMenu();
     std::vector<Rephrasing> rephrasings(const std::string &text);
     bool openRephrasings();
-    enum class MenuKey { Choose, Next, Prev, Back, Stop, Nothing };
+    enum class MenuKey { Choose, Next, Prev, NextPage, PrevPage, Back, Stop, Nothing };
     std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
     void handleMenuKey(MenuKey key, size_t index);
     void chooseFromMenu(size_t index);
@@ -674,6 +681,18 @@ private:
     void respell(const std::string &text, std::u32string_view words, size_t changed);
     void requestRewriting(RequestKind kind, const std::string &text);
     void onRewritten(const ConversionResult &result);
+
+    // Having a language model write a selected text in another way (assist.cpp).
+    enum class AssistKey { Take, Next, Prev, Stop, Nothing };
+    std::string assistable(const std::string &text) const;
+    bool openAssistant();
+    void askAssistant(const std::string &text, const AssistantCommand &command);
+    void stopAssistant();
+    void onAssisted(const ConversionResult &result);
+    std::optional<AssistKey> assistKey(const Key &key) const;
+    void handleAssistKey(AssistKey key);
+    void takeAssisted();
+    void viewAssist(SessionView &view) const;
 
     // A commit before the last one that goes on with it: to be taken back as well.
     struct Former {
@@ -858,10 +877,22 @@ private:
         std::vector<KeyAction> actions;  // what may be made of it
         std::string said;                // the first of the words for it
         std::vector<Rephrasing> words;   // to choose one, once Rephrase is chosen
+        std::vector<AssistantCommand> commands; // the same, for Assist
         size_t selected = 0;
-        size_t size() const { return words.empty() ? actions.size() : words.size(); }
+        bool further() const { return !words.empty() || !commands.empty(); }
+        size_t size() const { return further() ? words.size() + commands.size() : actions.size(); }
     };
     std::optional<Menu> menu_; // what to do with a selected text, being chosen
+    struct Assist {
+        std::string text;    // selected
+        std::string name;    // of what is made of it
+        std::string written; // by the language model (none: it is waited for)
+        std::vector<std::string> lines; // the same, to be shown
+        std::string changes; // what differs, if that can be told
+        size_t page = 0;     // of the lines
+    };
+    std::optional<Assist> assist_;
+    uint64_t assistId_ = 0; // request for it
     uint64_t proofId_ = 0;       // request for a sentence of it
     struct SelectionChange {
         KeyAction action;       // what is done to it

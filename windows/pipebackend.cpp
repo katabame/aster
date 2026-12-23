@@ -111,7 +111,11 @@ void PipeBackend::failOutstanding(std::unique_lock<std::mutex> &lock) {
 
 void PipeBackend::submit(ConversionRequest request) {
     std::unique_lock lock(mutex_);
-    if (request.kind == RequestKind::Suggest || request.kind == RequestKind::Phrase) {
+    const bool ends = request.kind == RequestKind::Assist && request.kana.empty();
+    if (ends && outstanding_ && outstanding_->kind == RequestKind::Assist) {
+        outstanding_.reset();
+    }
+    if (ends || request.kind == RequestKind::Suggest || request.kind == RequestKind::Phrase) {
         // (Nothing waits for it.)
         protocol::Message message;
         message.type = protocol::Type::Submit;

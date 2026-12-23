@@ -1,4 +1,6 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
+#include "assistant.h"
+#include "assistanttext.h"
 #include "backup.h"
 #include "blocklist.h"
 #include "chord.h"
@@ -7,6 +9,7 @@
 #include "history.h"
 #include "dictionary.h"
 #include "evaluation.h"
+#include "http.h"
 #include "learntext.h"
 #include "worker.h"
 #include "kanjireadings.h"
@@ -320,6 +323,32 @@ int addWords(const std::string &path, const std::vector<aster::UserWord> &words)
     return 0;
 }
 
+int rewriteTexts(const aster::AssistantOptions &options, std::string instruction,
+                 const std::vector<std::string> &texts) {
+    for (const auto &command : aster::assistantCommands("")) { // (by its name, too)
+        if (command.name == instruction) {
+            instruction = command.instruction;
+        }
+    }
+    aster::Http http;
+    bool ok = true;
+    for (const auto &text : texts) {
+        const auto began = std::chrono::steady_clock::now();
+        const auto answer = aster::Assistant::rewrite(options, instruction, text, http);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - began).count();
+        if (!answer.error.empty()) {
+            std::cerr << answer.error << "\n";
+            ok = false;
+            continue;
+        }
+        std::cout << answer.text << "\t"
+                  << aster::changesBetween(aster::toU32(text), aster::toU32(answer.text)) << "\t" << ms
+                  << " ms\n";
+    }
+    return ok ? 0 : 1;
+}
+
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
                  "[-r] [-P] [-l N] [reading...]\n"
@@ -342,6 +371,9 @@ void usage() {
                  "      (です・ます or だ・である; as Restyle does): text, style, changed, left\n"
                  "  --respell  show the given texts with their words as --notation has them (as\n"
                  "      Respell does): text, changed\n"
+                 "  --assist URL INSTRUCTION  have a language model on this computer rewrite the\n"
+                 "      given texts (AssistantUrl; --assist-model NAME: as AssistantModel does):\n"
+                 "      text, what differs, how long it took\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  -E  find what is no kana in keys typed as romaji (githubnipushsuru): English\n"
@@ -545,6 +577,8 @@ int main(int argc, char **argv) {
     bool noLattice = false;
     bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
     bool showRespelled = false;
+    aster::AssistantOptions assistant;
+    std::string instruction;
     bool showEnglish = false;
     bool chorded = false;
     std::shared_ptr<const aster::ChordTable> chordTable;
@@ -621,6 +655,11 @@ int main(int argc, char **argv) {
         else if (a == "-R") showReading = true;
         else if (a == "-S") showRestyled = true;
         else if (a == "--respell") showRespelled = true;
+        else if (a == "--assist") {
+            assistant.url = next();
+            instruction = next();
+        }
+        else if (a == "--assist-model") assistant.model = next();
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "-E") showEnglish = true;
@@ -676,6 +715,9 @@ int main(int argc, char **argv) {
             return 2;
         }
         else inputs.push_back(a);
+    }
+    if (!assistant.url.empty()) {
+        return rewriteTexts(assistant, instruction, inputs);
     }
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME

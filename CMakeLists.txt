@@ -127,6 +127,7 @@ add_library(aster-input STATIC
   src/autocommit.cpp
   src/proofread.cpp
   src/selection.cpp
+  src/assist.cpp
   src/reconvert.cpp
   src/dictionary.cpp
   src/protocol.cpp
@@ -137,6 +138,10 @@ add_library(aster-input STATIC
   src/meanings.cpp
   src/shortcodes.cpp
   src/extras.cpp
+  src/json.cpp
+  src/http.cpp
+  src/assistanttext.cpp
+  src/assistant.cpp
   src/update.cpp
   src/kanjiparts.cpp src/kanjireadings.cpp
   src/lattice.cpp
@@ -216,8 +221,13 @@ if(NOT ASTER_TIP_ONLY)
   target_compile_definitions(aster-cli PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
   # Unit tests ---------------------------------------------------------------
+  add_library(aster-testserver STATIC src/testserver.cpp)
+  target_link_libraries(aster-testserver PUBLIC Threads::Threads)
+  if(WIN32)
+    target_link_libraries(aster-testserver PUBLIC ws2_32)
+  endif()
   add_executable(aster-test src/test.cpp)
-  target_link_libraries(aster-test PRIVATE aster-core)
+  target_link_libraries(aster-test PRIVATE aster-core aster-testserver)
   target_compile_definitions(aster-test PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-test COMMAND aster-test)
 endif()
@@ -299,7 +309,7 @@ if(ASTER_BUILD_WINDOWS)
 
     # Talks to a running aster-server through the pipe.
     add_executable(aster-win-test windows/test.cpp)
-    target_link_libraries(aster-win-test PRIVATE aster-win)
+    target_link_libraries(aster-win-test PRIVATE aster-win aster-testserver)
     add_test(NAME aster-win-test
              COMMAND aster-win-test $<TARGET_FILE:aster-server>)
 
@@ -342,7 +352,8 @@ if(ASTER_BUILD_FCITX)
   find_package(Fcitx5ModuleTestFrontend QUIET)
   if(Fcitx5ModuleTestFrontend_FOUND)
     add_executable(aster-fcitx-test src/fcitxtest.cpp)
-    target_link_libraries(aster-fcitx-test PRIVATE Fcitx5::Core Fcitx5::Module::TestFrontend)
+    target_link_libraries(aster-fcitx-test PRIVATE Fcitx5::Core Fcitx5::Module::TestFrontend
+                          aster-testserver)
     target_compile_definitions(aster-fcitx-test PRIVATE
       ASTER_TEST_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
     add_dependencies(aster-fcitx-test aster)

@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <commctrl.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -319,20 +320,33 @@ int wmain(int argc, wchar_t **argv) {
         SendMessageW(GetDlgItem(run.window, kIdColorReset), BM_CLICK, 0, 0);
         // And a setting that no application has of its own.
         const int apps = GetDlgCtrlID(field(run.window, L"アプリごとの設定"));
+        auto refused = [&] { // what is told about it, up to the first が or は
+            press(run.window, kIdApply);
+            box = run.dialog();
+            std::string told;
+            if (box) {
+                wchar_t text[500] = {};
+                SendMessageW(GetDlgItem(box, 0xFFFF), WM_GETTEXT, 500, reinterpret_cast<LPARAM>(text));
+                told = narrow(text);
+                press(box, IDOK);
+                PostMessageW(box, WM_CLOSE, 0, 0);
+            }
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+            return told.substr(0, std::min(told.find("が"), told.find("は")));
+        };
         setText(run.window, apps, L"notepad.exe = LiveConversion=false, PageSize=5");
-        press(run.window, kIdApply);
-        box = run.dialog();
-        std::string told;
-        if (box) {
-            wchar_t text[500] = {};
-            SendMessageW(GetDlgItem(box, 0xFFFF), WM_GETTEXT, 500, reinterpret_cast<LPARAM>(text));
-            told = narrow(text);
-            press(box, IDOK);
-            PostMessageW(box, WM_CLOSE, 0, 0);
-        }
-        expect("bad-app-setting", told.substr(0, told.find("が")), "「PageSize=5」");
-        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        expect("bad-app-setting", refused(), "「PageSize=5」");
         expect("bad-app-setting-unchanged", contents(config), before);
+        // No text goes to another computer.
+        const int url = GetDlgCtrlID(field(run.window, L"LLM のサーバー"));
+        setText(run.window, url, L"http://example.com:11434");
+        expect("bad-assistant", refused(), "「http://example.com:11434」");
+        expect("bad-assistant-unchanged", contents(config), before);
+        setText(run.window, url, L"localhost:11434");
+        const int model = GetDlgCtrlID(field(run.window, L"モデルの名前"));
+        setText(run.window, model, L"glm-4.6:cloud");
+        expect("bad-assistant-model", refused(), "「glm-4.6:cloud」");
+        setText(run.window, model, L"");
         setText(run.window, apps, L"notepad.exe = LiveConversion=false, Punctuation=，．");
         SendMessageW(field(run.window, L"配色"), CB_SETCURSEL, 2, 0);
         setText(run.window, GetDlgCtrlID(field(run.window, L"選んでいる候補の背景")), L"0a3c78");
@@ -376,6 +390,7 @@ int wmain(int argc, wchar_t **argv) {
                "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\n"
                "NumCandidates=5\r\nKeyCommit=Return\r\n"
                "AppSettings=notepad.exe = LiveConversion=false, Punctuation=，．\r\n"
+               "AssistantUrl=localhost:11434\r\n"
                "ColorScheme=dark\r\n"
                "ColorSelected=#0A3C78\r\nKanaInput=true\r\n"
                "KeyConvert=space Control+k\r\nLiveConversion=true\r\n"

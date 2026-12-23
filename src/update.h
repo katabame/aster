@@ -1,6 +1,7 @@
 #pragma once
 
-#include <mutex>
+#include "http.h"
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,7 +22,7 @@ struct Release {
 };
 
 // The latest release from the GitHub API's JSON (releases/latest).
-std::optional<Release> parseLatestRelease(std::string_view json);
+std::optional<Release> parseLatestRelease(std::string_view answer);
 
 // Compares dotted versions numerically (0.10.0 > 0.9.1): <0, 0 or >0.
 int compareVersions(std::string_view a, std::string_view b);
@@ -34,17 +35,15 @@ bool shouldNotify(const Release &latest, std::string_view current, std::string_v
 std::string readNotified(const std::string &path);
 void writeNotified(const std::string &path, const std::string &version);
 
-// Fetches the latest release over HTTPS (the curl program on Linux, WinHTTP on
-// Windows). cancel() from another thread makes a running fetch return.
+// Fetches the latest release. cancel() from another thread makes a running fetch
+// return.
 class Fetcher {
 public:
     std::optional<Release> fetchLatest();
-    void cancel();
+    void cancel() { http_.cancel(); }
 
 private:
-    std::mutex mutex_;
-    bool cancelled_ = false;
-    long long running_ = 0; // curl's pid / the WinHTTP request handle
+    Http http_;
 };
 
 } // namespace aster::update

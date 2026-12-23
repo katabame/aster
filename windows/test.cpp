@@ -13,13 +13,16 @@
 #include "discord.h"
 #include "pipe.h"
 #include "pipebackend.h"
+#include "segments.h"
 #include "settings/search.h"
+#include "testserver.h"
 #include "utf8.h"
 
 #include <windows.h>
 #include <shellapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -27,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -535,6 +539,78 @@ void serverTests(const std::wstring &server) {
             backend.cancel();
             expect("server-other-not-cancelled", results.waitFor(12, result, 30),
                    "another application's cancel stopped the conversion");
+        }
+
+        // A text for a language model on this computer, which works beside the
+        // conversions and only for one application at a time.
+        {
+            const bool wine = underWine();
+            std::atomic<int> gone{0}, slow{0};
+            TestServer model([&](const TestServer::Request &asked) -> TestServer::Reply {
+                if (asked.body.find("slow") != std::string::npos) {
+                    ++slow;
+                    gone += asked.gone(wine ? 1000 : 20000) || wine ? 1 : 0;
+                }
+                return {200, R"({"choices":[{"message":{"content":"直した。"},"finish_reason":"stop"}]})", ""};
+            });
+            const std::string before = [&] {
+                std::ifstream in(config, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), {});
+            }();
+            std::ofstream(config, std::ios::binary)
+                << before << "AssistantUrl=" << model.address() << "\r\nAssistantModel=m\r\n";
+            backend.preload();
+            auto ask = [](PipeBackend &from, uint64_t id, const std::u32string &instruction) {
+                from.submit(request(id, instruction.empty() ? instruction
+                                                            : instruction + kSegmentsSeparator + U"治した。",
+                                    RequestKind::Assist));
+            };
+            auto within = [](const std::atomic<int> &count, int wanted) {
+                for (int i = 0; i < 200 && count < wanted; ++i) {
+                    Sleep(50);
+                }
+                return count == wanted;
+            };
+            ask(backend, 40, U"直す");
+            expect("server-assist", results.waitFor(40, result, 30) &&
+                                        result.kind == RequestKind::Assist &&
+                                        join(result.candidates) == "直した。" && result.learned.empty(),
+                   join(result.candidates) + join(result.learned));
+            ask(backend, 41, U"slow");
+            expect("server-assist-asked", within(slow, 1));
+            backend.submit(request(42, U"にほんご"));
+            expect("server-assist-beside", results.waitFor(42, result, 30) && !result.candidates.empty());
+            {
+                PipeBackend other(server, [&](ConversionResult r) { results.push(std::move(r)); });
+                expect("server-assist-connect", other.waitConnected(20000), "no server");
+                ask(other, 43, U""); // (it has asked for nothing: the other's goes on)
+                other.submit(request(44, U"きしゃ"));
+                expect("server-assist-goes-on", results.waitFor(44, result, 30) && (gone == 0 || wine));
+                ask(other, 45, U"直す");
+                expect("server-assist-dropped", results.waitFor(41, result, 30) &&
+                                                    result.kind == RequestKind::Assist &&
+                                                    result.candidates.empty(),
+                       join(result.candidates));
+                expect("server-assist-other", results.waitFor(45, result, 30) &&
+                                                  join(result.candidates) == "直した。" && gone == 1,
+                       join(result.candidates) + join(result.learned));
+                ask(other, 46, U"slow");
+                expect("server-assist-again", within(slow, 2));
+            }
+            // (Its application is gone: the model need not go on.)
+            expect("server-assist-left", within(gone, 2));
+            ask(backend, 47, U"slow");
+            expect("server-assist-third", within(slow, 3));
+            ask(backend, 48, U"");
+            expect("server-assist-stopped", within(gone, 3));
+            std::ofstream(config, std::ios::binary) << before << "AssistantUrl=http://example.com\r\n";
+            backend.preload();
+            ask(backend, 49, U"直す");
+            expect("server-assist-elsewhere", results.waitFor(49, result, 30) && result.candidates.empty() &&
+                                                  join(result.learned).find("AssistantUrl") != std::string::npos,
+                   join(result.learned));
+            std::ofstream(config, std::ios::binary) << before;
+            backend.preload();
         }
 
         // All that was learned goes (the settings window asks).

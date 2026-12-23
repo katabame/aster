@@ -4,6 +4,7 @@
 // config.ini again when it gets the focus; the server when told to.
 
 #include "apps.h"
+#include "assistanttext.h"
 #include "backup.h"
 #include "blocklist.h"
 #include "chord.h"
@@ -48,11 +49,11 @@ namespace {
 // (As docs/settings.md has them. The last is what a search found, not in the list.)
 enum Page {
     kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
-    kLearning, kOther, kFound, kPageCount
+    kLearning, kAssistant, kOther, kFound, kPageCount
 };
 constexpr const wchar_t *kPageNames[kFound] = {
     L"入力", L"変換", L"候補", L"文字の書き方", L"表記", L"候補ウィンドウ", L"キー",
-    L"ユーザー辞書", L"候補に出さない語", L"学習", L"その他"};
+    L"ユーザー辞書", L"候補に出さない語", L"学習", L"LLM で書き換え", L"その他"};
 
 enum class Kind {
     Check,
@@ -155,6 +156,10 @@ constexpr Field kFields[] = {
     {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
     {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
     {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
+
+    {kAssistant, Kind::Text, "AssistantUrl", L"LLM のサーバー（このパソコンのもの。例: http://localhost:11434。空なら使わない）", ""},
+    {kAssistant, Kind::Text, "AssistantModel", L"モデルの名前（例: qwen3.6。空ならサーバーの一覧の最初のもの）", ""},
+    {kAssistant, Kind::Text, "AssistantCommands", L"自分の指示（例: 敬語 = 取引先への敬語にする; 要約 = 1 文に要約する）", ""},
 
     {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
     {kOther, Kind::Text, "EscapeOffApps", L"Esc でオフにするアプリ（例: gvim.exe, WindowsTerminal.exe）", ""},
@@ -719,6 +724,14 @@ private:
             addRow(spellings, static_cast<int>(i), {forms, L""});
         }
 
+        // The language model.
+        add(kAssistant, L"STATIC",
+            L"ollama や llama-server などで、このパソコンで動かしている LLM を使います。文章を選択して "
+            L"Alt+; を押し、「LLM で書き換える」を選ぶと、誤字を直す・丁寧にする・短くする・英語にする・"
+            L"自分の指示から選べます。書き換えた文を見て、Enter で置き換えます。\n\n"
+            L"送るのは、選択した文章と指示だけです。ほかのパソコンには送りません。",
+            0, kLeft, y[kAssistant] + 10, kInner, 100, -1);
+
         // Colors.
         add(kView, L"STATIC",
             L"#RRGGBB の形で書くか、ボタンで選びます。空の色は、配色に合わせて決まります。", 0,
@@ -1224,6 +1237,20 @@ private:
             }
             if (field.kind == Kind::Short && !now.empty() && !parseKeyBinding(now)) {
                 complain(field.page, control, L"「" + widen(now) + L"」というキーはありません。");
+                return false;
+            }
+            if (std::string_view(field.key) == "AssistantUrl" && !now.empty() && !assistantAddress(now)) {
+                complain(field.page, control,
+                         L"「" + widen(now) +
+                             L"」は使えません。\nこのパソコンで動いているサーバーの URL を書いてください"
+                             L"（例: http://localhost:11434）。ほかのパソコンには、文章を送りません。");
+                return false;
+            }
+            if (std::string_view(field.key) == "AssistantModel" && runsElsewhere(now)) {
+                complain(field.page, control,
+                         L"「" + widen(now) +
+                             L"」は使えません。\nollama が、文章をこのパソコンの外に送るモデルです。"
+                             L"このパソコンで動くモデルの名前を書いてください。");
                 return false;
             }
             if (std::string_view(field.key) == "AppSettings") {

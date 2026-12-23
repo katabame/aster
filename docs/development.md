@@ -71,6 +71,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 ./build/aster-cli --names いながきくるみ # 固有名詞の辞書も使う
 ./build/aster-cli --stats            # 学習の件数と、よく選ぶ候補（~/.local/share/aster のファイルから）
 ./build/aster-cli --learn-from メモ.txt # 書いた文章から、違う語に変換される語を探して覚える（どれを覚えるか尋ねる）
+./build/aster-cli --assist http://localhost:11434 誤字を直す "検当した。" # 手元の LLM に書き換えさせる（--assist-model でモデルを選ぶ）
 ```
 
 ## 仕組み

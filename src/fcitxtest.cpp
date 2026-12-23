@@ -1,5 +1,7 @@
 // Integration test: loads the aster addon into an in-process Fcitx5 instance
 // with the test frontend and feeds key events.
+#include "testserver.h"
+
 #include <testfrontend_public.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/log.h>
@@ -992,6 +994,73 @@ void setup(TestRunner &t) {
         ic->surroundingText().invalidate();
         return true;
     });
+    // 25d. A language model on this computer (here only something in the place of
+    //      one) rewrites what is selected: that is shown, and Return takes it.
+    auto model = std::make_shared<std::unique_ptr<aster::TestServer>>();
+    static const char *const kRewritten = "検討した。\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11";
+    const auto assistant = [aster](const std::string &url) {
+        RawConfig config;
+        config.setValueByPath("AssistantUrl", url);
+        aster->setConfig(config);
+    };
+    t.steps.push_back(step([=, ic = t.ic] {
+        *model = std::make_unique<aster::TestServer>([](const aster::TestServer::Request &) {
+            return aster::TestServer::Reply{200,
+                                            "{\"data\":[{\"id\":\"m\"}],\"choices\":[{\"message\":{\"content\":\"" +
+                                                stringutils::replaceAll(kRewritten, "\n", "\\n") + "\"}}]}",
+                                            ""};
+        });
+        assistant((*model)->address());
+        ic->surroundingText().setText("前。検当した。後", 7, 2);
+        ic->updateSurroundingText();
+        altKey(f, u, "semicolon");
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->size() > 1 &&
+                     list->candidate(list->size() - 1).text().toString() == "LLM で書き換える");
+        key(f, u, "Up");
+        key(f, u, "Return");
+        FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 4 &&
+                     ic->inputPanel().candidateList()->candidate(0).text().toString() == "誤字を直す");
+        key(f, u, "1");
+        FCITX_ASSERT(ic->inputPanel().auxUp().toString().find("LLM が書き換えています") == 0)
+            << ic->inputPanel().auxUp().toString();
+    }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        if (ic->inputPanel().auxUp().toString().find("LLM が書き換えています") == 0) {
+            FCITX_ASSERT(++*tries < 4000) << "no answer";
+            return false;
+        }
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->candidate(0).text().toString() == "検討した。")
+            << ic->inputPanel().auxUp().toString();
+        for (int i = 0; i < list->size(); ++i) { // (what shows them asks for the labels)
+            FCITX_ASSERT(list->label(i).toString().empty());
+        }
+        FCITX_ASSERT(ic->surroundingText().text() == "前。検当した。後"); // (not yet)
+        expect(kRewritten);
+        key(f, u, "Return");
+        return true;
+    });
+    t.steps.push_back(has("前。検討した。\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11後"));
+    //      Not without the setting, nor with an address of another computer.
+    t.steps.push_back(step([=, ic = t.ic] {
+        // (Other texts than before: that one would be taken for one told late.)
+        for (const auto &[url, text] : {std::pair("", "前。検討する。後"),
+                                        std::pair("http://example.com", "前。検算する。後")}) {
+            assistant(url);
+            ic->surroundingText().setText(text, 7, 2);
+            ic->updateSurroundingText();
+            altKey(f, u, "semicolon");
+            const auto list = ic->inputPanel().candidateList();
+            for (int i = 0; list && i < list->size(); ++i) {
+                FCITX_ASSERT(list->candidate(i).text().toString().find("LLM") == std::string::npos) << url;
+            }
+            key(f, u, "Escape");
+        }
+        assistant("");
+        ic->surroundingText().invalidate();
+        model->reset();
+    }));
     // 26. An application to start in with the input method off; the user can
     //     still turn it on.
     t.steps.push_back(step([=, ic = t.ic] {

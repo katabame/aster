@@ -49,6 +49,15 @@ std::string RecentRequests::contextOf(const std::string &reading) const {
 
 LocalBackend::LocalBackend(ResultCallback onResult, ErrorCallback onError)
     : onResult_(std::move(onResult)), onError_(std::move(onError)),
+      assistant_([this](uint64_t id, Assistant::Answer answer) {
+          ConversionResult result;
+          result.id = id;
+          result.kind = RequestKind::Assist;
+          result.modelAvailable = true;
+          (answer.text.empty() ? result.learned : result.candidates)
+              .push_back(std::move(answer.text.empty() ? answer.error : answer.text));
+          onResult_(std::move(result));
+      }),
       worker_([this](ConversionResult result) { deliver(std::move(result)); },
               [this](const std::string &error) { onError_(error); }) {}
 
@@ -327,6 +336,10 @@ void LocalBackend::submit(ConversionRequest request) {
         notePhrase(request);
         return;
     }
+    if (request.kind == RequestKind::Assist) {
+        askAssistant(request);
+        return;
+    }
     {
         std::lock_guard lock(mutex_);
         refreshUserDictionary(request.program);
@@ -343,6 +356,16 @@ void LocalBackend::submit(ConversionRequest request) {
         recent_.add(request);
     }
     worker_.submit(std::move(request));
+}
+
+void LocalBackend::askAssistant(const ConversionRequest &request) {
+    const size_t separator = request.kana.find(kSegmentsSeparator);
+    if (separator == std::u32string::npos) {
+        assistant_.cancel();
+        return;
+    }
+    assistant_.ask(request.id, toU8(request.kana.substr(0, separator)),
+                   toU8(request.kana.substr(separator + 1)));
 }
 
 // A sentence committed in pieces: learned as a whole once it was written again.

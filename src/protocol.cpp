@@ -170,6 +170,7 @@ bool decode(std::string_view payload, Message &message) {
         case static_cast<uint8_t>(RequestKind::English): return RequestKind::English;
         case static_cast<uint8_t>(RequestKind::Respell): return RequestKind::Respell;
         case static_cast<uint8_t>(RequestKind::Period): return RequestKind::Period;
+        case static_cast<uint8_t>(RequestKind::Assist): return RequestKind::Assist;
         default: return RequestKind::Conversion;
         }
     };

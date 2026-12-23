@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assistant.h"
 #include "dictionaries.h"
 #include "history.h"
 #include "request.h"
@@ -71,6 +72,9 @@ public:
     // those there are, and the setting.
     void setNotation(const std::string &path, const std::string &setting);
 
+    // The language model on this computer that RequestKind::Assist asks.
+    void setAssistant(const AssistantOptions &options) { assistant_.setOptions(options); }
+
     // Shares the history and the user's words with other devices through the
     // files of this folder (empty: not), every `interval` and after changes.
     void setSyncFolder(const std::string &folder,
@@ -126,6 +130,7 @@ private:
     ConversionRequest latest_;
     RecentRequests recent_;
     void notePhrase(const ConversionRequest &request);
+    void askAssistant(const ConversionRequest &request);
 
     WordCounts counts_;       // of words that may be worth registering
     WordCounts phrases_{2};   // of sentences written in pieces: learned the second time
@@ -141,7 +146,8 @@ private:
     std::condition_variable syncWake_;
     std::thread syncThread_; // made when a folder is set
 
-    ConversionWorker worker_; // last: its thread uses the members above
+    Assistant assistant_;     // (their threads use the members above)
+    ConversionWorker worker_;
 };
 
 } // namespace aster

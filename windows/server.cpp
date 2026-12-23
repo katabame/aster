@@ -281,6 +281,7 @@ private:
                              settings.get("Notation"));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setKeepContexts(settings.getBool("UseContext", true));
+        backend_.setAssistant({settings.get("AssistantUrl"), settings.get("AssistantModel")});
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 
@@ -339,6 +340,10 @@ private:
                     }
                     request.id = serverId;
                     backend_.submit(std::move(request));
+                    break;
+                }
+                if (request.kind == RequestKind::Assist) {
+                    assist(client, std::move(request), serverId);
                     break;
                 }
                 std::map<uint64_t, Route> dropped;
@@ -411,7 +416,39 @@ private:
                 break; // not sent by clients
             }
         }
+        ConversionRequest nothing; // (nobody waits for its text any more)
+        nothing.kind = RequestKind::Assist;
+        assist(client, std::move(nothing), nextId_++);
         client->done = true;
+    }
+
+    // Has the language model rewrite a text, beside the conversions: one at a
+    // time, instead of the one before. An empty request ends the client's own.
+    void assist(const std::shared_ptr<Client> &client, ConversionRequest request, uint64_t serverId) {
+        std::map<uint64_t, Route> dropped;
+        {
+            std::lock_guard requests(requestMutex_);
+            {
+                std::lock_guard lock(mutex_);
+                const bool ends = request.kana.empty();
+                if (ends && (assistRoutes_.empty() ||
+                             assistRoutes_.begin()->second.client.lock() != client)) {
+                    return;
+                }
+                dropped.swap(assistRoutes_);
+                if (!ends) {
+                    assistRoutes_[serverId] = {client, request.id, request.kind, request.kana,
+                                               request.length};
+                }
+            }
+            request.id = serverId;
+            backend_.submit(std::move(request));
+        }
+        for (auto &[id, route] : dropped) {
+            if (route.client.lock() != client) {
+                answerEmpty(route); // (of another application, which waits)
+            }
+        }
     }
 
     // Where the result of a request goes.
@@ -437,12 +474,14 @@ private:
         client->connection.send(message);
     }
 
-    // Worker thread.
+    // On the threads of the backend.
     void deliver(ConversionResult result) {
         std::shared_ptr<Client> client;
         {
             std::lock_guard lock(mutex_);
-            auto &routes = result.kind == RequestKind::Suggest ? suggestRoutes_ : routes_;
+            auto &routes = result.kind == RequestKind::Suggest  ? suggestRoutes_
+                           : result.kind == RequestKind::Assist ? assistRoutes_
+                                                                : routes_;
             const auto it = routes.find(result.id);
             if (it == routes.end()) {
                 return;
@@ -467,6 +506,7 @@ private:
     std::vector<std::shared_ptr<Client>> clients_;
     std::map<uint64_t, Route> routes_;
     std::map<uint64_t, Route> suggestRoutes_; // of RequestKind::Suggest: none supersedes another
+    std::map<uint64_t, Route> assistRoutes_;  // of RequestKind::Assist: one at most
     discord::Presence presence_{update::currentVersion()};
     LocalBackend backend_; // last: its worker calls deliver()
 };

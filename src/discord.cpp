@@ -1,5 +1,7 @@
 #include "discord.h"
 
+#include "json.h"
+
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -25,26 +27,6 @@ namespace aster::discord {
 const char *const kDefaultClientId = "1582316860073054292";
 
 namespace {
-
-std::string jsonString(std::string_view text) {
-    std::string out = "\"";
-    for (const char c : text) {
-        switch (c) {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                char buf[8];
-                std::snprintf(buf, sizeof buf, "\\u%04x", c);
-                out += buf;
-            } else {
-                out += c;
-            }
-        }
-    }
-    return out + "\"";
-}
 
 // Opcodes of Discord's IPC frames.
 constexpr uint32_t kHandshake = 0;
@@ -129,22 +111,22 @@ System currentSystem() {
 std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t nonce) {
     const std::string state = "今日 " + groupDigits(activity.characters) + " 文字・" +
                               groupDigits(activity.conversions) + " 回変換";
-    std::string json = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + std::to_string(pid) +
-                       ",\"activity\":{\"details\":" +
-                       jsonString(activity.typing ? "日本語を入力中" : "待機中") +
-                       ",\"state\":" + jsonString(state);
+    std::string command = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + std::to_string(pid) +
+                          ",\"activity\":{\"details\":" +
+                          json::quote(activity.typing ? "日本語を入力中" : "待機中") +
+                          ",\"state\":" + json::quote(state);
     if (activity.start > 0) {
-        json += ",\"timestamps\":{\"start\":" + std::to_string(activity.start) + "}";
+        command += ",\"timestamps\":{\"start\":" + std::to_string(activity.start) + "}";
     }
-    json += ",\"assets\":{\"large_image\":\"aster\",\"large_text\":" +
-            jsonString("Aster " + activity.version);
+    command += ",\"assets\":{\"large_image\":\"aster\",\"large_text\":" +
+               json::quote("Aster " + activity.version);
     if (!activity.system.image.empty()) {
-        json += ",\"small_image\":" + jsonString(activity.system.image) +
-                ",\"small_text\":" + jsonString(activity.system.name);
+        command += ",\"small_image\":" + json::quote(activity.system.image) +
+                   ",\"small_text\":" + json::quote(activity.system.name);
     }
-    json += "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
-            "}},\"nonce\":\"" + std::to_string(nonce) + "\"}";
-    return json;
+    command += "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
+               "}},\"nonce\":\"" + std::to_string(nonce) + "\"}";
+    return command;
 }
 
 // A connection to the Discord app.
@@ -426,7 +408,7 @@ void Presence::run() {
             lock.unlock();
             if (!connection.isOpen() && connection.open()) {
                 if (connection.exchange(kHandshake,
-                                        "{\"v\":1,\"client_id\":" + jsonString(clientId) + "}")) {
+                                        "{\"v\":1,\"client_id\":" + json::quote(clientId) + "}")) {
                     connectedId = clientId;
                 }
             }

@@ -1,13 +1,17 @@
 // Minimal unit tests for the parts that do not need the model.
+#include "assistant.h"
+#include "assistanttext.h"
 #include "gpustate.h"
 #include "composer.h"
 #include "cpushare.h"
 #include "dictionary.h"
 #include "evaluation.h"
 #include "discord.h"
+#include "json.h"
 #include "hepburn.h"
 #include "history.h"
 #include "holidays.h"
+#include "http.h"
 #include "inflection.h"
 #include "extras.h"
 #include "textwords.h"
@@ -34,6 +38,7 @@
 #include "romajiedit.h"
 #include "session.h"
 #include "shortcodes.h"
+#include "testserver.h"
 #include "tokens.h"
 #include "wordlist.h"
 #include "update.h"
@@ -2546,6 +2551,641 @@ void rephraseTests() {
         many = std::max(many, of);
     });
     expect("rephrase-data-many", std::to_string(many), "10"); // (as many as there are digits)
+}
+
+// Having a language model on this computer write a text in another way: what is
+// sent and what is made of the answer, with a server that only stands in for one.
+void assistantTests() {
+    using aster::Assistant;
+    using aster::TestServer;
+    namespace json = aster::json;
+    {
+        const auto value = json::parse(
+            R"( {"a": [1, -2.5e3, true, null, "x\n\"\\\/\u3042\ud83d\ude00\ud83d"], "b": {"c": "d"}, "": {}} )");
+        expect("json-parse", value ? "y" : "n", "y");
+        if (value) {
+            const auto &list = (*value)["a"];
+            expect("json-values", std::to_string(list.items.size()) + list.at(0).text + list.at(1).text +
+                                      list.at(2).text + list.at(3).text + list.at(4).string(),
+                   "51-2.5e3truenullx\n\"\\/あ😀\uFFFD");
+            expect("json-members", (*value)["b"]["c"].string() + (*value)["b"]["c"]["d"].string() +
+                                       (*value)["z"].at(3)["y"].string() + list.at(0).string() +
+                                       (list.at(9) ? "y" : "n"),
+                   "dn");
+        }
+        for (const char *bad : {"", "{", "[1,", "[1 2]", "{\"a\"}", "{\"a\":}", "\"a", "\"\\x\"", "\"\\u12\"",
+                                "tru", "1 2", "{\"a\":1,}", "nothing"}) {
+            expect(std::string("json-bad ") + bad, json::parse(bad) ? "y" : "n", "n");
+        }
+        expect("json-deep", std::string(json::parse(std::string(60, '[') + std::string(60, ']')) ? "y" : "n") +
+                                (json::parse(std::string(100000, '[')) ? "y" : "n"),
+               "yn");
+        const std::string text = "「\"\\」\n\t\x01終";
+        expect("json-quote", json::quote(text), "\"「\\\"\\\\」\\n\\u0009\\u0001終\"");
+        expect("json-quote-back", json::parse(json::quote(text))->string(), text);
+    }
+    {
+        // Only this computer is written to.
+        const std::pair<const char *, const char *> addresses[] = {
+            {"http://localhost:11434", "http://localhost:11434/v1"},
+            {" localhost:8080/ ", "http://localhost:8080/v1"},
+            {"HTTP://LocalHost", "http://localhost/v1"},
+            {"http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1"},
+            {"http://127.8.9.1/v1/", "http://127.8.9.1/v1"},
+            {"http://[::1]:8080", "http://[::1]:8080/v1"},
+            {"http://[::1]", "http://[::1]/v1"},
+            {"http://localhost:8080/v1/chat/completions", "http://localhost:8080/v1"},
+            {"http://localhost:8080/Llm/", "http://localhost:8080/Llm/v1"},
+            {"", ""},
+            {"https://localhost:8080", ""},
+            {"http://example.com", ""},
+            {"http://localhost.example.com:80", ""},
+            {"http://localhost@example.com", ""},
+            {"http://example.com/localhost", ""},
+            {"http://192.168.0.2:8080", ""},
+            {"http://127.0.0.1.example.com", ""},
+            {"http://127.0.0", ""},
+            {"http://1127.0.0.1", ""},
+            {"http://127.0.0.256", ""},
+            {"http://0.0.0.0:8080", ""},
+            {"http://localhost:99999", ""},
+            {"http://localhost:", ""},
+            {"http://localhost:80 --output x", ""},
+            {"http://localhost/v1?x=\"y\"", ""},
+            {"file://localhost/etc/passwd", ""},
+        };
+        for (const auto &[url, want] : addresses) {
+            expect(std::string("assistant-address ") + url, aster::assistantAddress(url).value_or(""), want);
+        }
+        // ollama has models that do not run on this computer.
+        std::string elsewhere;
+        for (const char *model : {"gpt-oss:120b-cloud", "glm-4.6:cloud", " Kimi:1T-Cloud ", "qwen3.6",
+                                  "qwen3.6:latest", "cloud", "my-cloud", "cloud:7b", "my-cloud:latest", ""}) {
+            elsewhere += aster::runsElsewhere(model) ? "y" : "n";
+        }
+        expect("assistant-elsewhere", elsewhere, "yyynnnnnnn");
+        auto names = [](const char *own) {
+            std::string out;
+            const auto commands = aster::assistantCommands(own);
+            for (size_t i = 0; i < commands.size(); ++i) {
+                out += (i > 0 ? "|" : "") + commands[i].name +
+                       (i < 4 ? "" : "=" + commands[i].instruction);
+            }
+            return out;
+        };
+        const std::string always = "誤字を直す|丁寧にする|短くする|英語にする";
+        expect("assistant-commands", names(""), always);
+        expect("assistant-commands-own", names(" 敬語 = 取引先への敬語にする。;; 関西弁にする ;=x; y= ; z＝a=b；w"),
+               always + "|敬語=取引先への敬語にする。|関西弁にする=関西弁にする|z=a=b|w=w");
+        expect("assistant-commands-many",
+               std::to_string(aster::assistantCommands("a;b;c;d;e;f;g;h").size()), "10");
+    }
+    {
+        // What a model may put around what it was asked for.
+        const std::pair<std::pair<const char *, const char *>, const char *> answers[] = {
+            {{"直した。", "治した。"}, "直した。"},
+            {{"\n 直した。\n\n", "治した。"}, "直した。"},
+            {{"直した。", "　治した。\n"}, "　直した。\n"},
+            {{"<think>\nえっと\n</think>\n\n直した。", "治した。"}, "直した。"},
+            {{"えっと</think>直した。", "治した。"}, "直した。"},
+            {{"<think>えっと", "治した。"}, ""},
+            {{"```\n直した。\n```", "治した。"}, "直した。"},
+            {{"```text\n直\nした。\n```\n", "治\nした。"}, "直\nした。"},
+            {{"<文章>\n直した。\n</文章>", "治した。"}, "直した。"},
+            {{"「直した。」", "治した。"}, "直した。"},
+            {{"「直した。」", "「治した。」"}, "「直した。」"},
+            {{"「直」と「した」", "治とした"}, "「直」と「した」"},
+            {{"\"Fixed.\"", "治した。"}, "Fixed."},
+            {{"直\nした。", "治\r\nした。"}, "直\r\nした。"},
+            {{"直\r\nした。", "治\rした。"}, "直\rした。"},
+            {{"直\x1b[31mし\x07た\u202e。\ufeff", "治した。"}, "直[31mした。"},
+            {{"", "治した。"}, ""},
+            {{" \n", "治した。"}, ""},
+            {{"👨\u200d👩\u200d👧です", "家族"}, "👨\u200d👩\u200d👧です"},
+        };
+        for (const auto &[texts, want] : answers) {
+            expect(std::string("assistant-tidy ") + texts.first + " " + texts.second,
+                   aster::tidyAnswer(texts.first, texts.second), want);
+        }
+        auto changes = [](const char32_t *before, const char32_t *after) {
+            return aster::changesBetween(before, after);
+        };
+        expect("assistant-changes",
+               changes(U"検当した結果を、月用日に本読む。", U"検討した結果を、月曜日に本を読む。"),
+               "検当 → 検討、月用日 → 月曜日、本読 → 本を読");
+        expect("assistant-changes-one", changes(U"この機能わ便利", U"この機能は便利") + "|" +
+                                            changes(U"同じ", U"同じ") + "|" + changes(U"が", U"は") + "|" +
+                                            changes(U"これはこれは", U"これは") + "|" + changes(U"", U"あ") +
+                                            changes(U"あ", U""),
+               "機能わ → 機能は||||"); // (one that is written anew is not listed)
+        expect("assistant-changes-ends", changes(U"一緒に行くく", U"一緒に行く") + "|" +
+                                             changes(U"緒に行きましょう", U"一緒に行きましょう") + "|" +
+                                             changes(U"明日は一緒\nに東京へ行こ", U"明日は一緒に東京へ行こう"),
+               "行くく → 行く|緒 → 一緒|緒 に → 緒に、行こ → 行こう");
+        expect("assistant-changes-many",
+               changes(U"あの山え登る。その川え行く。この町え帰る。どの店え入る。",
+                       U"あの山へ登る。その川へ行く。この町へ帰る。どの店へ入る。"),
+               "山え → 山へ、川え → 川へ、町え → 町へ、店え → 店へ");
+        expect("assistant-changes-more",
+               changes(U"大きな検当会議の後で、確忍作業を行い、東京国祭空港へ迎かう。",
+                       U"大きな検討会議の後で、確認作業を行い、東京国際空港へ向かう。"),
+               "検当会議 → 検討会議、確忍作業 → 確認作業、ほか 2 か所");
+        expect("assistant-changes-anew", changes(U"遅れるから先に始めといて。", U"遅れますので、先に始めてください。"), "");
+    }
+    {
+        // Sending it.
+        std::string content = "直した。", finish = "stop";
+        int status = 200, refusals = 0;
+        std::string failure;
+        std::string models =
+            R"({"object":"list","data":[{"id":"nomic-embed-text"},{"id":"big:1t-cloud"},{"id":"small:1b"},{"id":"b"}]})";
+        std::mutex mutex; // (the server answers on a thread of its own)
+        auto set = [&](auto &what, const auto &to) {
+            std::lock_guard lock(mutex);
+            what = to;
+        };
+        TestServer server([&](const TestServer::Request &request) -> TestServer::Reply {
+            std::lock_guard lock(mutex);
+            if (request.line.starts_with("GET /v1/models ")) {
+                return {200, models, ""};
+            }
+            if (refusals > 0) {
+                --refusals;
+                return {400, R"({"error":{"message":"unknown field"}})", ""};
+            }
+            if (status != 200) {
+                return {status, failure, "Location: http://127.0.0.1:1/v1/x\r\n"};
+            }
+            return {200, "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" +
+                             json::quote(content) + "},\"finish_reason\":" + json::quote(finish) + "}]}", ""};
+        });
+        aster::Http http;
+        aster::AssistantOptions options{server.address(), ""};
+        auto ask = [&](const char *text = "治\nした。") {
+            const auto answer = Assistant::rewrite(options, "誤りを直す", text, http);
+            return answer.text + "|" + answer.error;
+        };
+        expect("assistant-answer", ask(), "直した。|");
+        auto requests = server.requests();
+        expect("assistant-asked", requests.size() == 2 ? requests[0].line + "|" + requests[1].line : "",
+               "GET /v1/models HTTP/1.1|POST /v1/chat/completions HTTP/1.1");
+        const auto sent = json::parse(requests.empty() ? "" : requests.back().body);
+        expect("assistant-sent", sent ? "y" : "n", "y");
+        if (sent) {
+            const auto &messages = (*sent)["messages"];
+            expect("assistant-sent-fields",
+                   (*sent)["model"].string() + " " + (*sent)["stream"].text + " " +
+                       (*sent)["reasoning_effort"].string() + " " +
+                       (*sent)["chat_template_kwargs"]["enable_thinking"].text + " " +
+                       messages.at(0)["role"].string() + " " + messages.at(1)["role"].string(),
+                   "small:1b false none false system user");
+            expect("assistant-sent-text", messages.at(1)["content"].string(),
+                   "指示: 誤りを直す\n\n<文章>\n治\nした。\n</文章>");
+        }
+        expect("assistant-sent-type",
+               requests.back().headers.find("content-type: application/json") != std::string::npos ? "y" : "n", "y");
+        // None but those that do not run here: nothing is sent.
+        const size_t before = server.requests().size();
+        set(models, R"({"data":[{"id":"big:1t-cloud"},{"id":"glm:cloud"}]})");
+        expect("assistant-no-model", ask(), "|LLM のサーバーに、このパソコンで動くモデルがありません");
+        options.model = "big:1t-cloud";
+        expect("assistant-cloud", ask(),
+               "|「big:1t-cloud」は使えません（ollama が、文章をこのパソコンの外に送るモデルです）");
+        expect("assistant-cloud-asked", std::to_string(server.requests().size() - before), "1"); // (the list)
+        options.model.clear();
+        set(models, "404 page not found");
+        expect("assistant-no-list", ask(), "直した。|");
+        options.model = "mine";
+        const size_t asked = server.requests().size();
+        expect("assistant-model", ask(), "直した。|");
+        expect("assistant-model-once", std::to_string(server.requests().size() - asked), "1");
+        expect("assistant-model-sent", (*json::parse(server.requests().back().body))["model"].string(), "mine");
+        // A server that does not know how to be told not to think.
+        set(refusals, 1);
+        expect("assistant-again", ask(), "直した。|");
+        const auto again = json::parse(server.requests().back().body);
+        expect("assistant-again-plain", (*again)["reasoning_effort"] || (*again)["chat_template_kwargs"] ? "y" : "n",
+               "n");
+        set(refusals, 2);
+        expect("assistant-refused", ask(), "|LLM のサーバーがエラーを返しました（400）: unknown field");
+        set(finish, "length");
+        expect("assistant-cut", ask(), "|LLM の答えが長すぎて、途中で切れました");
+        set(finish, "stop");
+        set(content, "<think>");
+        expect("assistant-empty", ask(), "|LLM の答えが空でした");
+        set(content, "直した。");
+        set(status, 404);
+        set(failure, R"({"error":"model 'mine' not\nfound"})");
+        expect("assistant-error", ask(), "|LLM のサーバーがエラーを返しました（404）: model 'mine' not found");
+        set(failure, "<html>");
+        expect("assistant-error-other", ask(), "|LLM のサーバーがエラーを返しました（404）");
+        // Not to where the answer may send one.
+        set(status, 302);
+        expect("assistant-redirect", ask(), "|LLM のサーバーがエラーを返しました（302）");
+        set(status, 200);
+#ifndef _WIN32
+        // Nor through a proxy.
+        for (const char *name : {"http_proxy", "HTTP_PROXY", "ALL_PROXY"}) {
+            setenv(name, "http://127.0.0.1:1", 1);
+        }
+        expect("assistant-proxy", ask(), "直した。|");
+        for (const char *name : {"http_proxy", "HTTP_PROXY", "ALL_PROXY"}) {
+            unsetenv(name);
+        }
+#endif
+        options.url = "http://127.0.0.1:1";
+        expect("assistant-unreachable", ask(), "|LLM のサーバーにつながりません（http://127.0.0.1:1/v1）");
+        options.url = "http://example.com";
+        expect("assistant-elsewhere", ask(),
+               "|LLM のサーバーの設定（AssistantUrl）が、このパソコンの中のものではありません");
+        // (A long one: as much as may be selected, in quotes to be escaped.)
+        std::string longest;
+        for (size_t i = 0; i < 500; ++i) {
+            longest += "\"文";
+        }
+        set(content, longest);
+        options.url = server.address();
+        expect("assistant-long", ask("短い") == longest + "|" ? "y" : "n", "y");
+        const auto lengthy = Assistant::rewrite(options, "x", longest, http);
+        expect("assistant-long-sent",
+               (*json::parse(server.requests().back().body))["messages"].at(1)["content"].string() ==
+                       "指示: x\n\n<文章>\n" + longest + "\n</文章>" ? "y" : "n",
+               "y");
+        http.cancel();
+        expect("assistant-cancelled", ask(), "|LLM のサーバーにつながりません（" + server.address() + "/v1）");
+    }
+    {
+        // On a thread of its own: the last thing asked for is answered, and what is
+        // not waited for any more is not worked at.
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<std::string> events;
+        auto note = [&](const std::string &event) {
+            std::lock_guard lock(mutex);
+            events.push_back(event);
+            changed.notify_all();
+        };
+        auto wait = [&](size_t count) {
+            std::unique_lock lock(mutex);
+            changed.wait_for(lock, std::chrono::seconds(10), [&] { return events.size() >= count; });
+            std::string out;
+            for (const auto &event : events) out += event + ";";
+            return out;
+        };
+        TestServer server([&](const TestServer::Request &request) -> TestServer::Reply {
+            if (request.body.find("slow") != std::string::npos) {
+                note("asked");
+                note(request.gone(8000) ? "gone" : "still there");
+            }
+            return {200, R"({"choices":[{"message":{"content":"ok"}}]})", ""};
+        });
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::string told;
+                for (const auto *list : {&r.candidates, &r.learned}) {
+                    for (const auto &text : *list) told += text + ",";
+                }
+                note(std::to_string(r.id) + (r.kind == aster::RequestKind::Assist ? "" : " other") + "=" +
+                     told);
+            },
+            [](const std::string &) {});
+        backend.setAssistant({server.address(), "m"});
+        auto ask = [&](uint64_t id, const std::u32string &kana) {
+            aster::ConversionRequest request;
+            request.id = id;
+            request.kind = aster::RequestKind::Assist;
+            request.kana = kana;
+            request.length = kana.size();
+            backend.submit(request);
+        };
+        const std::u32string mark(1, aster::kSegmentsSeparator);
+        ask(1, U"する" + mark + U"文");
+        expect("assistant-backend", wait(1), "1=ok,;");
+        if (aster::underWine()) {
+            return;
+        }
+        ask(2, U"slow" + mark + U"文");
+        expect("assistant-backend-asked", wait(2), "1=ok,;asked;");
+        // (A conversion meanwhile is as quick as ever.)
+        aster::ConversionRequest conversion;
+        conversion.id = 3;
+        conversion.kana = U"あ";
+        conversion.length = 1;
+        backend.submit(conversion);
+        expect("assistant-backend-beside", wait(3), "1=ok,;asked;3 other=;");
+        ask(4, {}); // (not waited for)
+        expect("assistant-backend-stopped", wait(4), "1=ok,;asked;3 other=;gone;");
+        ask(5, U"slow" + mark + U"文");
+        wait(5);
+        ask(6, U"する" + mark + U"文");
+        expect("assistant-backend-last", wait(7), "1=ok,;asked;3 other=;gone;asked;gone;6=ok,;");
+        ask(7, U"slow" + mark + U"文"); // (still running at the end)
+        wait(8);
+    }
+}
+
+// The same from the keys: a text is selected, what is to be done is chosen from the
+// list, the answer is shown, and put in the place of the text.
+void assistTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.assistantCommands = {{"直す", "誤りを直す。"}, {"英語にする", "英語に翻訳する。"}};
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    Key copy = Key::character('c');
+    copy.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+        std::string lines() const {
+            std::string all;
+            for (const auto &candidate : host.view.candidates) {
+                all += (all.empty() ? "" : "/") + candidate.text;
+            }
+            return all;
+        }
+        void key(const Key &key) {
+            if (session.wantsKey(key)) {
+                session.processKey(key);
+            } else {
+                session.keyPassed(key);
+            }
+        }
+        // From the list to what is asked.
+        void choose(const Key &edit, char number) {
+            key(edit);
+            key(Key::special(S::Up)); // (the last one)
+            key(Key::special(S::Return));
+            key(Key::character(number));
+        }
+        // "id is waited for: instruction|text"
+        std::string asked() const {
+            if (backend.submitted.empty() || backend.submitted.back().kind != RequestKind::Assist) {
+                return "no";
+            }
+            std::u32string kana = backend.submitted.back().kana;
+            std::replace(kana.begin(), kana.end(), aster::kSegmentsSeparator, U'|');
+            return aster::toU8(kana);
+        }
+        void answer(std::vector<std::string> texts, std::vector<std::string> told = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(texts), std::move(told));
+            session.onResult(result);
+        }
+    };
+    {
+        Case c(config, "検当した。");
+        c.key(edit);
+        expect("assist-listed", c.host.view.candidates.back().text, "LLM で書き換える");
+        const size_t count = c.host.view.candidates.size();
+        const std::string first = c.lines();
+        c.key(Key::special(S::Up));
+        c.key(Key::special(S::Return));
+        expect("assist-commands", c.lines() + " " + c.host.view.aux,
+               "直す/英語にする LLM で書き換える: 検当した。");
+        c.key(Key::special(S::Escape));
+        expect("assist-back", c.lines() + std::to_string(c.host.view.selected),
+               first + std::to_string(count - 1));
+        c.key(Key::special(S::Return));
+        c.key(Key::special(S::Space));
+        expect("assist-second", std::to_string(c.host.view.selected), "1");
+        c.key(Key::character('1'));
+        expect("assist-asked", c.asked(), "誤りを直す。|検当した。");
+        expect("assist-waiting", c.lines() + c.host.view.aux + (c.session.offering() ? "" : "?"),
+               "LLM が書き換えています（直す）…  Esc でやめる");
+        // Nothing takes the place of the selected text meanwhile.
+        for (const Key &key : {Key::character('a'), Key::special(S::Space), Key::special(S::Return),
+                               Key::special(S::Down)}) {
+            expect("assist-waiting-key", c.session.processKey(key) ? c.state() : "passed", "前。|検当した。");
+        }
+        c.answer({"検討した。"});
+        expect("assist-shown", c.lines() + " " + c.host.view.aux + " " + c.host.view.description + " " +
+                                   std::to_string(c.host.view.selected) +
+                                   (c.host.view.conversion ? " numbers" : ""),
+               "検討した。 直す: Enter で置き換え  Esc でやめる 変わるところ: 検当 → 検討 -1");
+        expect("assist-nothing-yet", c.state(), "前。|検当した。");
+        c.key(Key::character('1')); // (there are no numbers)
+        c.key(Key::special(S::Down));
+        expect("assist-one-page", c.lines() + c.state(), "検討した。前。|検当した。");
+        c.key(Key::special(S::Return));
+        expect("assist-done", c.state() + c.lines() + c.host.view.aux, "前。検討した。|");
+        expect("assist-told", c.host.telling, "書き換えました（Ctrl+BackSpace で戻せます）");
+        expect("assist-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.key(undo);
+        expect("assist-undone", c.state(), "前。検当した。|");
+        expect("assist-learned", std::to_string(c.backend.recorded.size()), "0");
+        expect("assist-asked-once", std::to_string(c.backend.submitted.size()), "1");
+    }
+    {
+        // Given up, before and after the answer.
+        for (const Key &key : {Key::special(S::Escape), Key::special(S::BackSpace), edit}) {
+            Case c(config, "検当した。");
+            c.choose(edit, '1');
+            const auto id = c.backend.submitted.back().id;
+            c.key(key);
+            expect("assist-stopped", c.host.view.aux + c.state(), "前。|検当した。");
+            expect("assist-stopped-told", std::to_string(c.backend.submitted.size()) + c.asked(), "2");
+            auto late = resultFor(c.backend.submitted.front(), {"検討した。"});
+            expect("assist-late", std::to_string(late.id == id), "1");
+            c.session.onResult(late);
+            expect("assist-late-shown", c.lines() + c.host.view.aux + c.state(), "前。|検当した。");
+            c.choose(edit, '1');
+            c.answer({"検討した。"});
+            c.key(key);
+            expect("assist-refused", c.lines() + c.host.view.aux + c.state(), "前。|検当した。");
+            // (It has answered: there is nothing to be stopped.)
+            expect("assist-refused-told", std::to_string(c.backend.submitted.size()), "3");
+        }
+        // A key for the application ends it as well, and does its work there.
+        Case c(config, "検当した。");
+        c.choose(edit, '1');
+        expect("assist-copy", c.session.wantsKey(copy) ? "y" : "n", "n");
+        c.key(copy);
+        expect("assist-copy-stopped", c.host.view.aux + std::to_string(c.backend.submitted.size()) + c.asked(),
+               "2");
+        c.choose(edit, '2');
+        expect("assist-english", c.asked(), "英語に翻訳する。|検当した。");
+        c.answer({"I examined it."});
+        expect("assist-anew", c.lines() + c.host.view.description, "I examined it.");
+        c.session.selectCandidate(0); // by the mouse
+        expect("assist-clicked", c.state(), "前。I examined it.|");
+        // The caret goes elsewhere.
+        c.host.selected = "検当した。";
+        c.choose(edit, '1');
+        c.session.dismissOffer();
+        expect("assist-dismissed", c.host.view.aux + c.asked(), "");
+    }
+    {
+        // What it cannot do is told.
+        const std::tuple<std::vector<std::string>, std::vector<std::string>, const char *> answers[] = {
+            {{"検当した。"}, {}, "「直す」で変わるところはありません"},
+            {{}, {"LLM のサーバーにつながりません"}, "LLM のサーバーにつながりません"},
+            {{}, {}, "LLM の答えが届きませんでした"},
+        };
+        for (const auto &[texts, told, want] : answers) {
+            Case c(config, "検当した。");
+            c.choose(edit, '1');
+            c.answer(texts, told);
+            expect("assist-failed", c.host.telling + c.lines() + c.host.view.aux + c.state(),
+                   std::string(want) + "前。|検当した。");
+            expect("assist-failed-passes", c.session.wantsKey(Key::special(S::Escape)) ? "y" : "n", "n");
+        }
+        // A server from before there was this takes it for a conversion.
+        Case c(config, "検当した。");
+        c.choose(edit, '1');
+        auto other = resultFor(c.backend.submitted.back(), {"誤りを直す"});
+        other.kind = RequestKind::Conversion;
+        c.session.onResult(other);
+        expect("assist-old-server", c.host.telling + c.lines() + c.state(),
+               "LLM で書き換えられません（変換サーバーが古い版です）前。|検当した。");
+        // Another text is selected by now: it is left alone.
+        c.choose(edit, '1');
+        c.host.selected = "別の文";
+        c.answer({"検討した。"});
+        expect("assist-elsewhere", c.lines() + c.host.view.aux + c.state(), "前。|別の文");
+        c.host.selected = "検当した。";
+        c.choose(edit, '1');
+        c.answer({"検討した。"});
+        c.host.selected = "別の文";
+        c.key(Key::special(S::Return));
+        expect("assist-elsewhere-taken", c.lines() + c.host.view.aux + c.state(), "前。|別の文");
+    }
+    {
+        // With all that may be done there are more than ten: the eleventh is on
+        // another page.
+        Case c(config, "Ａb書く");
+        c.host.synonyms["Ａb書く"] = {"記す"};
+        c.host.committed = "";
+        auto notation = config;
+        notation.spaceAroundAlnum = true; // (something to respell)
+        aster::Session session(c.backend, c.host, notation);
+        session.processKey(edit);
+        auto shown = [&] {
+            const auto &view = c.host.view;
+            return std::to_string(view.candidates.size()) + "/" + std::to_string(view.pageSize) + " " +
+                   view.candidates[static_cast<size_t>(std::max(view.selected, 0))].text;
+        };
+        expect("menu-eleven", shown(), "11/10 再変換");
+        const Key down = Key::special(S::PageDown), up = Key::special(S::PageUp);
+        expect("menu-page-wants", session.wantsKey(down) && session.wantsKey(up) ? "y" : "n", "y");
+        session.processKey(down);
+        expect("menu-page", shown(), "11/10 LLM で書き換える");
+        session.processKey(down);
+        expect("menu-page-last", shown(), "11/10 LLM で書き換える");
+        session.processKey(Key::character('2')); // (there is no twelfth)
+        expect("menu-page-none", shown(), "11/10 LLM で書き換える");
+        session.processKey(up);
+        expect("menu-page-first", shown(), "11/10 再変換");
+        session.processKey(up);
+        expect("menu-page-stays", shown(), "11/10 再変換");
+        session.processKey(down);
+        session.processKey(Key::character('1'));
+        expect("menu-page-digit", c.lines() + c.host.view.aux, "直す/英語にするLLM で書き換える: Ａb書く");
+    }
+    {
+        // A long one is shown in lines and pages.
+        std::string text, want;
+        for (size_t i = 0; i < 12; ++i) {
+            text += "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九。";
+        }
+        Case c(config, "短い");
+        c.choose(edit, '1');
+        c.answer({"初め\n\n  " + text + "\r\nThis is a long line of words that goes on and on until it is as long "
+                  "as can be shown."});
+        const auto &shown = c.host.view.candidates;
+        expect("assist-lines", std::to_string(shown.size()) + shown[0].text + "|" + shown[1].text + "|" +
+                                   shown[2].text + "|" + shown[3].text.substr(0, 12),
+               "10初め|　|  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五|六七八九");
+        expect("assist-pages", c.host.view.aux,
+               "直す: Enter で置き換え  Esc でやめる  [1/2] PageDown で次へ");
+        const std::string first = c.lines();
+        c.key(Key::special(S::Space));
+        expect("assist-next-page", c.host.view.aux.substr(c.host.view.aux.find('['), 5) + " " +
+                                       shown[shown.size() - 2].text + "|" + shown.back().text,
+               "[2/2] This is a long line of words that goes on and on until it is as long as|can be shown.");
+        c.key(Key::special(S::Space));
+        expect("assist-first-page", c.lines() == first ? "y" : "n", "y");
+        c.key(Key::special(S::Up));
+        expect("assist-last-page", c.lines() == first ? "y" : "n", "n");
+        c.key(Key::special(S::Return));
+        expect("assist-long-done", c.host.committed.size() > 1500 && c.host.selected.empty() ? "y" : "n", "y");
+    }
+    {
+        // Where it cannot be asked, it is not in the list.
+        aster::SessionConfig without = config;
+        without.assistantCommands.clear();
+        const std::pair<const aster::SessionConfig *, std::string> cases[] = {
+            {&without, "検当した。"},
+            {&config, " 　\n"},
+            {&config, [] {
+                 std::string s;
+                 for (int i = 0; i < 1001; ++i) s += "あ";
+                 return s;
+             }()},
+        };
+        for (const auto &[used, text] : cases) {
+            Case c(*used, text);
+            if (c.session.wantsKey(edit)) {
+                c.session.processKey(edit);
+            }
+            expect("assist-not-listed", c.lines().find("LLM") == std::string::npos ? "y" : "n", "y");
+        }
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Assist, {*aster::parseKeyBinding("Control+Shift+g")});
+        Key key = Key::character('G');
+        key.ctrl = key.shift = true;
+        Case c(own, "検当した。");
+        expect("assist-own-key", c.session.wantsKey(key) ? "y" : "n", "y");
+        c.key(key);
+        expect("assist-own-key-commands", c.lines(), "直す/英語にする");
+        c.key(Key::special(S::Escape)); // (there is no list behind)
+        expect("assist-own-key-closed", c.lines() + c.state(), "前。|検当した。");
+        c.key(key);
+        c.key(Key::character('1'));
+        c.key(key);
+        expect("assist-own-key-stops", c.host.view.aux + std::to_string(c.backend.submitted.size()), "2");
+        c.host.isSensitive = true;
+        expect("assist-sensitive", c.session.wantsKey(key) ? "y" : "n", "n");
+        c.host.isSensitive = false;
+        c.host.selected.clear();
+        expect("assist-nothing-selected", c.session.wantsKey(key) ? "y" : "n", "n");
+    }
+    {
+        // While the application is asked what is selected, and when that goes away.
+        Case c(config, "検当した。");
+        c.host.settlesAtOnce = false;
+        c.choose(edit, '1');
+        c.answer({"検討した。"});
+        c.key(Key::special(S::Return));
+        expect("assist-settling", c.state(), "前。|検当した。");
+        c.host.settling(true);
+        expect("assist-settled", c.state(), "前。検討した。|");
+        FakeBackend backend;
+        {
+            FakeHost host;
+            host.tells = true;
+            host.selected = "検当した。";
+            aster::Session session(backend, host, config);
+            session.processKey(edit);
+            session.processKey(Key::special(S::Up));
+            session.processKey(Key::special(S::Return));
+            session.processKey(Key::character('1'));
+        }
+        expect("assist-closed", std::to_string(backend.submitted.size()) +
+                                    aster::toU8(backend.submitted.back().kana), "2");
+    }
 }
 
 void proofreadTests() {
@@ -5544,6 +6184,12 @@ static void backupTests() {
            "あすた\tAster\t名詞\tIME\nくも\t雲\t名詞\n");
     expect("backup-settings-azik", backup::settingsFor("RomajiTable=azik\n", "RomajiTable=C:\\t.tsv\n"),
            "RomajiTable=azik\n");
+    // (The language model is of the computer; what it is asked to do is not.)
+    expect("backup-settings-assistant",
+           backup::settingsFor("AssistantUrl=http://localhost:1\nAssistantModel=a\n"
+                               "AssistantCommands=敬語 = 敬語にする\n",
+                               "AssistantUrl=http://localhost:2\nAssistantCommands=要約 = 要約する\n"),
+           "AssistantUrl=http://localhost:2\nAssistantCommands=敬語 = 敬語にする\n");
     // The user's own romaji table goes with the settings that name it.
     expect("backup-settings-own-table",
            backup::settingsFor("RomajiTable=romaji.tsv\n", "RomajiTable=/b/t.tsv\n"),
@@ -11849,7 +12495,8 @@ void protocolTests() {
         }
         expect("protocol-stream", error ? "error" : "ok", "ok");
     }
-    for (const auto kind : {aster::RequestKind::Correction, aster::RequestKind::Segments}) {
+    for (const auto kind : {aster::RequestKind::Correction, aster::RequestKind::Segments,
+                            aster::RequestKind::Assist}) {
         pr::Message sent, back;
         sent.type = pr::Type::Submit;
         sent.request.kind = kind;
@@ -12497,6 +13144,8 @@ int main() {
     userSpaceTests();
     rephraseTests();
     proofreadTests();
+    assistantTests();
+    assistTests();
     selectionTests();
     settlingTests();
     kanjiPartsTests();

@@ -2,7 +2,8 @@
 // into hiragana, katakana or another width, with the readings of its kanji, in
 // another style, as the settings have it, or into another word for it. What is to
 // be done is chosen from a list (EditSelection), which begins with converting it
-// again (reconvert.cpp). Text with kanji is read first.
+// again (reconvert.cpp) and ends with what a language model may do (assist.cpp).
+// Text with kanji is read first.
 
 #include "session.h"
 
@@ -24,6 +25,7 @@ namespace {
 
 constexpr size_t kMaxText = 400; // characters selected (with kanji: selectedWord's)
 constexpr size_t kShown = 12;    // characters of a text in the list
+constexpr size_t kMenuPage = 10; // of the list (each with a digit; Fcitx shows no more)
 
 bool changesSelection(KeyAction action) {
     using A = KeyAction;
@@ -312,6 +314,9 @@ std::vector<KeyAction> Session::selectionActions() {
     if (!rephrasings(text).empty()) {
         actions.push_back(A::Rephrase);
     }
+    if (!assistable(text).empty()) {
+        actions.push_back(A::Assist);
+    }
     return actions;
 }
 
@@ -332,7 +337,9 @@ bool Session::openRephrasings() {
         return false;
     }
     dismissAfterCommit();
-    menu_ = Menu{std::move(text), {}, {}, std::move(words), 0};
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    menu_->words = std::move(words);
     updateUI();
     return true;
 }
@@ -343,8 +350,10 @@ bool Session::openSelectionMenu() {
         return false;
     }
     dismissAfterCommit();
-    menu_ = Menu{host_.selectedText(), std::move(actions), {}, {}, 0};
-    if (menu_->actions.back() == KeyAction::Rephrase) {
+    menu_ = Menu{};
+    menu_->text = host_.selectedText();
+    menu_->actions = std::move(actions);
+    if (std::count(menu_->actions.begin(), menu_->actions.end(), KeyAction::Rephrase) > 0) {
         for (const auto &[text, word] : rephrasings(menu_->text)) {
             if (!menu_->said.empty() && toU32(menu_->said + text).size() >= kShown) {
                 menu_->said += "…";
@@ -367,7 +376,8 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     const bool plain = !hasModifier(key);
     // (Alt may still be held: Alt+; opened the list. 0 is the tenth.)
     if (key.sym == Key::Sym::Char && !key.ctrl && !key.super && key.ch >= '0' && key.ch <= '9') {
-        const size_t index = key.ch == '0' ? 9 : static_cast<size_t>(key.ch - '1');
+        const size_t index = menu_->selected / kMenuPage * kMenuPage +
+                             (key.ch == '0' ? 9 : static_cast<size_t>(key.ch - '1'));
         if (index < menu_->size()) {
             return std::pair(MenuKey::Choose, index);
         }
@@ -375,9 +385,18 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
     if (config_.keymap.lookup(key, KeyState::Idle) == KeyAction::EditSelection) {
         return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
     }
-    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(KeyAction::Convert)) {
+    const KeyAction action =
+        config_.keymap.lookup(key, KeyState::Conversion).value_or(KeyAction::Convert);
+    switch (action) {
     case KeyAction::NextCandidate: return std::pair(MenuKey::Next, size_t{0});
     case KeyAction::PrevCandidate: return std::pair(MenuKey::Prev, size_t{0});
+    case KeyAction::NextPage:
+    case KeyAction::PrevPage:
+        if (menu_->size() <= kMenuPage) {
+            break;
+        }
+        return std::pair(action == KeyAction::NextPage ? MenuKey::NextPage : MenuKey::PrevPage,
+                         size_t{0});
     case KeyAction::Commit: return std::pair(MenuKey::Choose, menu_->selected);
     case KeyAction::Backspace:
     case KeyAction::Cancel: return std::pair(MenuKey::Back, size_t{0});
@@ -394,11 +413,19 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
     case MenuKey::Choose: chooseFromMenu(index); return;
     case MenuKey::Next: menu_->selected = (menu_->selected + 1) % count; break;
     case MenuKey::Prev: menu_->selected = (menu_->selected + count - 1) % count; break;
+    case MenuKey::NextPage:
+        menu_->selected = std::min(count - 1, (menu_->selected / kMenuPage + 1) * kMenuPage);
+        break;
+    case MenuKey::PrevPage:
+        menu_->selected = (std::max(menu_->selected / kMenuPage, size_t{1}) - 1) * kMenuPage;
+        break;
     case MenuKey::Back:
-        if (!menu_->words.empty() && !menu_->actions.empty()) { // to what may be done
+        if (menu_->further() && !menu_->actions.empty()) { // to what may be done
+            const KeyAction from = menu_->words.empty() ? KeyAction::Assist : KeyAction::Rephrase;
             menu_->words.clear();
+            menu_->commands.clear();
             menu_->selected = static_cast<size_t>(
-                std::find(menu_->actions.begin(), menu_->actions.end(), KeyAction::Rephrase) -
+                std::find(menu_->actions.begin(), menu_->actions.end(), from) -
                 menu_->actions.begin());
             break;
         }
@@ -411,12 +438,17 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
 }
 
 void Session::chooseFromMenu(size_t index) {
-    if (menu_->words.empty() && menu_->actions[index] == KeyAction::Rephrase) {
-        // (The list stays, with words in it.)
-        menu_->words = rephrasings(menu_->text);
+    if (const KeyAction action = menu_->further() ? KeyAction::Convert : menu_->actions[index];
+        action == KeyAction::Rephrase || action == KeyAction::Assist) {
+        // (The list stays, with words or commands in it.)
+        if (action == KeyAction::Rephrase) {
+            menu_->words = rephrasings(menu_->text);
+        } else {
+            menu_->commands = config_.assistantCommands;
+        }
         menu_->selected = 0;
-        if (menu_->words.empty()) {
-            menu_.reset(); // (what follows the text has changed)
+        if (!menu_->further()) {
+            menu_.reset(); // (what follows the text has changed, or the setting)
         }
         updateUI();
         return;
@@ -429,6 +461,10 @@ void Session::chooseFromMenu(size_t index) {
     }
     if (!menu.words.empty()) {
         replaceSelection(menu.text, menu.words[index].text);
+        return;
+    }
+    if (!menu.commands.empty()) {
+        askAssistant(menu.text, menu.commands[index]);
         return;
     }
     const KeyAction action = menu.actions[index];
@@ -449,7 +485,7 @@ void Session::viewMenu(SessionView &view) const {
         return toU8(chars.substr(0, kShown)) + (chars.size() > kShown ? "…" : "");
     };
     view.conversion = true;
-    view.pageSize = std::max(view.pageSize, static_cast<int>(menu_->size()));
+    view.pageSize = static_cast<int>(kMenuPage);
     view.selected = static_cast<int>(menu_->selected);
     if (!menu_->words.empty()) {
         for (const auto &word : menu_->words) {
@@ -466,6 +502,13 @@ void Session::viewMenu(SessionView &view) const {
         }
         return;
     }
+    if (!menu_->commands.empty()) {
+        for (const auto &command : menu_->commands) {
+            view.candidates.push_back({command.name, ""});
+        }
+        view.aux = "LLM で書き換える: " + cut(text);
+        return;
+    }
     for (const KeyAction action : menu_->actions) {
         std::string name, becomes;
         switch (action) {
@@ -478,6 +521,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Furigana: name = "ふりがな"; break;
         case KeyAction::Restyle: name = "文体をそろえる（です・ます / だ・である）"; break;
         case KeyAction::Respell: name = "表記をそろえる（設定のとおりに）"; break;
+        case KeyAction::Assist: name = "LLM で書き換える"; break;
         default: name = "言い換え"; break;
         }
         if (action == KeyAction::Reconvert) {

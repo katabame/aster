@@ -312,8 +312,9 @@ void Session::onReview(const ConversionResult &result) {
 
 // Takes away what is offered. False: there was nothing to be seen.
 bool Session::dismissAfterCommit() {
-    const bool seen = !next_.empty() || fix_ || suggested_ || proof_ || menu_;
+    const bool seen = !next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_;
     menu_.reset();
+    stopAssistant();
     if (proofId_ != 0) {
         proofId_ = 0;
         backend_.cancel();
@@ -335,6 +336,9 @@ bool Session::stillAfterCommit() {
     if (menu_) {
         return host_.selectedText() == menu_->text;
     }
+    if (assist_) {
+        return host_.selectedText() == assist_->text;
+    }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());
     if (!before) {
@@ -355,6 +359,9 @@ bool Session::wantsAfterCommit(const Key &key) const {
     }
     if (menu_) {
         return menuKey(key).has_value();
+    }
+    if (assist_) {
+        return assistKey(key).has_value();
     }
     if (!next_.empty() && isPlainTab(key)) {
         // (Asking the application what is in it changes nothing here.)
@@ -513,6 +520,10 @@ void Session::viewAfterCommit(SessionView &view) const {
     }
     if (proof_) {
         viewProof(view);
+        return;
+    }
+    if (assist_) {
+        viewAssist(view);
         return;
     }
     if (!next_.empty()) {

@@ -72,6 +72,12 @@ enum class RequestKind {
                 // end (main.): the only candidate is the word before it, if that
                 // may be the name of a file or a site that goes on (none: it is the
                 // end of a sentence; servers before 0.22.0 answer with a conversion)
+    Assist,     // `kana` has an instruction, U+EE01 and a text that a language
+                // model on this computer is to rewrite by it: the only candidate is
+                // what it wrote (none: `learned` says why, for the user). It takes
+                // as long as that model does, beside the other requests. An empty
+                // `kana`: nothing is waited for any more, and nothing is answered
+                // (servers before 0.24.0 answer with a conversion)
 };
 
 struct ConversionRequest {

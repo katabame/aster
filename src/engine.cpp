@@ -1490,6 +1490,23 @@ void AsterEngine::notifyUnknownSettings() {
     }
 }
 
+// A text is sent to no other computer.
+void AsterEngine::notifyAssistantElsewhere() {
+    const bool address = !config_.assistantUrl->empty() && !assistantAddress(*config_.assistantUrl);
+    if (!address && (config_.assistantUrl->empty() || !runsElsewhere(*config_.assistantModel))) {
+        return;
+    }
+    if (auto *addon = notifications()) {
+        addon->call<fcitx::INotifications::sendNotification>(
+            "Aster", 0, "fcitx-aster",
+            address ? "LLM のサーバーの URL を使えません" : "LLM のモデルを使えません",
+            address ? "このパソコンのもの（http://localhost:11434 など）だけを使えます: " +
+                          *config_.assistantUrl
+                    : "ollama が、文章をこのパソコンの外に送るモデルです: " + *config_.assistantModel,
+            std::vector<std::string>{}, -1, nullptr, nullptr);
+    }
+}
+
 AsterEngine::~AsterEngine() {
     {
         std::lock_guard lock(updateMutex_);
@@ -1517,6 +1534,7 @@ void AsterEngine::setConfig(const fcitx::RawConfig &config) {
     fcitx::safeSaveAsIni(config_, kConfigFile);
     applyConfig();
     notifyUnknownSettings();
+    notifyAssistantElsewhere();
 }
 
 std::string AsterEngine::resolveDataFile(const std::string &configured, const char *env,
@@ -1622,6 +1640,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Restyle, &keys.restyle},
         {KeyAction::Respell, &keys.respell},
         {KeyAction::Rephrase, &keys.rephrase},
+        {KeyAction::Assist, &keys.assist},
         {KeyAction::EditSelection, &keys.editSelection},
     };
     static_assert(std::size(options) == kKeyActionCount);
@@ -1707,6 +1726,12 @@ void AsterEngine::applyConfig() {
     loadChords();
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     sessionConfig_.notation = !config_.notation->empty();
+    const bool assisted = assistantAddress(*config_.assistantUrl).has_value();
+    sessionConfig_.assistantCommands =
+        assisted ? assistantCommands(*config_.assistantCommands) : std::vector<AssistantCommand>{};
+    if (!assisted && !config_.assistantUrl->empty()) {
+        FCITX_WARN() << "aster: not on this computer: " << *config_.assistantUrl;
+    }
     applyKeys();
     updateSessionConfigs();
     for (const auto &setting : unknownAppSettings(*config_.appSettings)) {
@@ -1830,6 +1855,7 @@ void AsterEngine::applyConfig() {
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
+    backend_->setAssistant({*config_.assistantUrl, *config_.assistantModel});
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 
