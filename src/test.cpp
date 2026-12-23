@@ -11009,6 +11009,30 @@ void reconversionTests() {
             expect("reading-plain", read(U"今日は", {&dictionary, nullptr, nullptr, nullptr}), "きょうは");
             expect("reading-nothing", read(U"今日", {}), "-");
         }
+        {
+            // What a kanji by itself hardly is costs the least here: 4 suffixes.
+            std::ofstream out(path, std::ios::binary);
+            out << "いち\t市\t200\t4\t4\nうえ\t上\t600\t3\t3\nうえ\t上\t200\t4\t4\n"
+                   "かみ\t上\t400\t3\t3\nし\t市\t400\t4\t4\nじょう\t上\t400\t4\t4\n"
+                   "の\tの\t100\t2\t2\nもの\t者\t900\t1\t1\nれきし\t歴史\t3000\t1\t1\n";
+        }
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path);
+            aster::Connection connection;
+            // (A suffix after a noun, a noun after a particle.)
+            connection.assign("5\n0\n0\n0\n0\n9000\n0\n5000\n0\n5000\n0\n0\n0\n5000\n0\n9000\n"
+                              "0\n5000\n0\n5000\n0\n0\n5000\n0\n5000\n5000\n",
+                              "1 名詞,一般,*,*,*,*,*\n2 助詞\n3 名詞,一般,*,*,*,*,上\n"
+                              "4 名詞,接尾,一般,*,*,*,*\n");
+            std::string read;
+            for (const auto text : {U"歴史市", U"歴史上", U"歴史の上", U"歴史の者"}) {
+                read += aster::toU8(
+                            aster::findReading(text, {&dictionary, &connection, nullptr, nullptr})
+                                .value_or(U"-")) + " ";
+            }
+            expect("reading-odd", read, "れきしし れきしじょう れきしのうえ れきしのもの ");
+        }
         fs::remove_all(dir);
     }
     {

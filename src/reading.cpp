@@ -27,6 +27,17 @@ constexpr int kUserCost = 500;
 // A word after another when the parts of speech are not known.
 constexpr int kPlainConnection = 3000;
 
+// Readings that a kanji by itself hardly has as a suffix (横浜市, 投稿者), and as a
+// noun, although they cost the least in the dictionary: they cost more here.
+struct OddReading {
+    std::string_view word, reading;
+};
+constexpr OddReading kNoSuffixes[] = {{"上", "うえ"}, {"中", "なか"}, {"人", "ひと"}, {"力", "りき"},
+                                      {"川", "かわ"}, {"市", "いち"}, {"店", "みせ"}, {"日", "ひ"},
+                                      {"者", "もの"}, {"車", "くるま"}};
+constexpr OddReading kRareNouns[] = {{"上", "かみ"}, {"下", "しも"}, {"魚", "うお"}};
+constexpr int kOddCost = 1500;
+
 bool isKana(char32_t c) {
     return (c >= U'ぁ' && c <= U'ゖ') || (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
 }
@@ -145,6 +156,18 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
                     break;
                 }
                 p = parsed.ptr < end ? parsed.ptr + 1 : end;
+            }
+            if (word.size() == 3 && data.connection) {
+                const std::string &pos = data.connection->posName(values[1]);
+                auto isThis = [&](const OddReading &odd) {
+                    return odd.word == word && odd.reading == reading;
+                };
+                if (pos.starts_with("名詞,接尾")
+                        ? std::any_of(std::begin(kNoSuffixes), std::end(kNoSuffixes), isThis)
+                        : pos.starts_with("名詞,一般") &&
+                              std::any_of(std::begin(kRareNouns), std::end(kRareNouns), isThis)) {
+                    values[0] += kOddCost;
+                }
             }
             add(word, reading, values[1], values[2], values[0]);
         });
