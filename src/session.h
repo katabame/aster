@@ -5,6 +5,7 @@
 #include "composer.h"
 #include "computed.h"
 #include "extras.h"
+#include "forms.h"
 #include "furigana.h"
 #include "key.h"
 #include "kanjiparts.h"
@@ -261,6 +262,8 @@ public:
     // The candidates the user does not want to see, read again if changed
     // (null: none are left out).
     virtual BlockList *blockList() { return nullptr; }
+    // How dates and numbers were written before (as it is now).
+    virtual Forms *forms() { return nullptr; }
     // How frequent an English word is (0: the most), if it is one.
     virtual std::optional<size_t> englishRank(const std::string & /*word*/) { return std::nullopt; }
     // Whether the text is one of the symbols and emoticons lookupExtras gives
@@ -450,6 +453,7 @@ private:
     void forgetSelected();
     void blockSelected();
 
+    using Form = std::pair<std::string_view, std::string_view>; // of a Computed: kind, form
     // Segment by segment (文節): the conversion of the whole taken apart.
     struct Segment {
         std::u32string reading;
@@ -459,6 +463,7 @@ private:
         bool fresh = false;  // not converted yet
         bool chosen = false; // learned on its own
         bool computed = false; // a date and so on: not learned
+        Form form = {};        // how it is written, if it is one
         bool known = false;    // learned before
         bool symbol = false;   // an emoji and so on: without furigana
         bool asIs = false;     // not in the width that is set (distinct_)
@@ -470,6 +475,7 @@ private:
         std::unordered_set<std::string> noMeaning;
         std::unordered_set<std::string> verbatim;
         std::unordered_set<std::string> computed;
+        std::unordered_map<std::string, Form> forms;
         std::vector<std::string> learned;
         std::vector<std::string> unlearned;
         std::unordered_set<std::string> elsewhere;
@@ -529,6 +535,7 @@ private:
     void onCorrection(ConversionResult &result);
     void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
                         bool whole);
+    void noteForm(const Form &form);
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
     // As the user's settings show punctuation (、 → ，): the reading and what
@@ -744,6 +751,7 @@ private:
     std::unordered_set<std::string> verbatim_;  // emoji, symbols, emoticons: not styled
     std::unordered_set<std::string> distinct_;  // not styled: another one looks like that
     std::unordered_set<std::string> computed_;  // dates, results: never learned
+    std::unordered_map<std::string, Form> forms_; // how the dates and numbers are written
     // The candidates learned, and the order of all without what was learned.
     std::vector<std::string> learned_;
     std::vector<std::string> unlearned_;

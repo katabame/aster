@@ -1160,6 +1160,12 @@ BlockList *FcitxHost::blockList() {
     return &list;
 }
 
+Forms *FcitxHost::forms() {
+    Forms &forms = engine_->forms();
+    forms.refresh();
+    return &forms;
+}
+
 bool FcitxHost::isSymbol(const std::string &text) { return engine_->extras().isSymbol(text); }
 
 std::optional<size_t> FcitxHost::englishRank(const std::string &word) {
@@ -1320,17 +1326,16 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
     });
     reloadConfig();
 
-    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-        backend_->setUserDictionaryPath(std::string(xdg) + "/aster/user-dictionary.tsv");
-        backend_->setHistoryPath(std::string(xdg) + "/aster/history.tsv");
-        blockList_.setPath(std::string(xdg) + "/aster/blocked.tsv");
+    const char *xdg = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
+    if (const std::string data = xdg && *xdg ? xdg
+                                 : home      ? std::string(home) + "/.local/share"
+                                             : std::string();
+        !data.empty()) {
+        backend_->setUserDictionaryPath(data + "/aster/user-dictionary.tsv");
+        backend_->setHistoryPath(data + "/aster/history.tsv");
+        blockList_.setPath(data + "/aster/blocked.tsv");
         backend_->setBlockedPath(blockList_.path());
-    } else if (const char *home = std::getenv("HOME")) {
-        backend_->setUserDictionaryPath(std::string(home) +
-                                        "/.local/share/aster/user-dictionary.tsv");
-        backend_->setHistoryPath(std::string(home) + "/.local/share/aster/history.tsv");
-        blockList_.setPath(std::string(home) + "/.local/share/aster/blocked.tsv");
-        backend_->setBlockedPath(blockList_.path());
+        forms_.setPath(data + "/aster/forms.tsv");
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }

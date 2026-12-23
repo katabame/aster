@@ -1,11 +1,6 @@
 #include "blocklist.h"
 
-#include "utf8.h"
-
-#include <chrono>
-#include <fstream>
-#include <random>
-#include <system_error>
+#include <utility>
 
 namespace aster {
 
@@ -19,55 +14,21 @@ bool storable(const std::string &text) {
 } // namespace
 
 void BlockList::setPath(std::string path) {
-    if (path != path_) {
-        path_ = std::move(path);
-        read_ = false;
+    if (file_.setPath(std::move(path))) {
         entries_.clear();
     }
 }
 
 bool BlockList::refresh() {
-    if (path_.empty()) {
+    if (path().empty()) {
         return true;
     }
-    const auto path = pathFromUtf8(path_);
-    std::error_code ec;
-    const auto time = std::filesystem::last_write_time(path, ec);
-    if (ec && ec != std::errc::no_such_file_or_directory) {
-        return false; // (try again next time)
+    std::string text;
+    const auto read = file_.read(text);
+    if (read == SharedFile::Read::Changed) {
+        assign(text);
     }
-    if (ec) {
-        // No file (yet): nothing is blocked.
-        entries_.clear();
-        read_ = true;
-        size_ = 0;
-        time_ = {};
-        return true;
-    }
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return false;
-    }
-    // (A file written just now may change again within the same time stamp.)
-    const bool recent = std::filesystem::file_time_type::clock::now() - time < std::chrono::seconds(5);
-    if (read_ && time == time_ && size == size_ && !recent) {
-        return true;
-    }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return false; // (try again next time)
-    }
-    std::string text(static_cast<size_t>(size), '\0');
-    in.read(text.data(), static_cast<std::streamsize>(text.size()));
-    text.resize(static_cast<size_t>(in.gcount()));
-    if (in.bad()) {
-        return false;
-    }
-    assign(text);
-    read_ = true;
-    time_ = time;
-    size_ = size;
-    return true;
+    return read != SharedFile::Read::Failed;
 }
 
 void BlockList::assign(std::string_view text) {
@@ -115,10 +76,10 @@ bool BlockList::blocksPrefix(std::string_view prefix, std::string_view text) con
 }
 
 bool BlockList::add(const std::string &reading, const std::string &text) {
-    if (path_.empty() || text.empty() || !storable(reading) || !storable(text)) {
+    if (path().empty() || text.empty() || !storable(reading) || !storable(text)) {
         return false;
     }
-    read_ = false;
+    file_.forget();
     if (!refresh()) { // (what other applications added)
         return false; // writing would lose what is in the file
     }
@@ -131,10 +92,10 @@ bool BlockList::add(const std::string &reading, const std::string &text) {
 }
 
 bool BlockList::remove(const std::string &reading, const std::string &text) {
-    if (path_.empty()) {
+    if (path().empty()) {
         return false;
     }
-    read_ = false;
+    file_.forget();
     if (!refresh()) {
         return false;
     }
@@ -149,10 +110,10 @@ bool BlockList::remove(const std::string &reading, const std::string &text) {
 }
 
 bool BlockList::change(const std::set<Entry> &add, const std::set<Entry> &remove) {
-    if (path_.empty()) {
+    if (path().empty()) {
         return false;
     }
-    read_ = false;
+    file_.forget();
     if (!refresh()) {
         return false;
     }
@@ -178,26 +139,9 @@ bool BlockList::write() {
     for (const auto &[reading, blocked] : entries_) {
         text += reading + "\t" + blocked + "\n";
     }
-    const std::filesystem::path target = linkTarget(pathFromUtf8(path_));
-    std::error_code ec;
-    std::filesystem::create_directories(target.parent_path(), ec);
-    // (Applications may write at the same time: each its own temporary file.)
-    std::filesystem::path tmp = target;
-    tmp += "." + std::to_string(std::random_device{}()) + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
-        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())) ||
-            !out.flush()) {
-            out.close();
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-    }
-    if (!replaceFile(tmp, target)) {
-        std::filesystem::remove(tmp, ec);
+    if (!file_.write(text)) {
         return false;
     }
-    read_ = false;
     refresh();
     return true;
 }

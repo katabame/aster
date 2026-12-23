@@ -368,6 +368,7 @@ public:
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override;
     std::optional<size_t> englishRank(const std::string &word) override;
     BlockList *blockList() override;
+    Forms *forms() override;
     bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
@@ -519,6 +520,7 @@ public:
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
     const WordList &englishWords() const { return englishWords_; }
     BlockList &blockList() { return blockList_; }
+    Forms &forms() { return forms_; }
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Extras &extras() const { return *extras_; }
@@ -565,6 +567,7 @@ private:
     SessionConfig sessionConfig_;
     WordList englishWords_;
     BlockList blockList_; // candidates not to show (blocked.tsv)
+    Forms forms_;         // how dates and numbers were written (forms.tsv)
     std::string englishWordsPath_;
     std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable
     std::string meaningsPath_;

@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <tuple>
 #include <unordered_map>
 
@@ -284,16 +286,27 @@ std::vector<Computed> dayForms(chrono::sys_days at, std::string comment) {
     const int m = static_cast<int>(static_cast<unsigned>(day.month()));
     const int d = static_cast<int>(static_cast<unsigned>(day.day()));
     const std::string monthDay = number(m) + "月" + number(d) + "日";
+    static constexpr std::string_view kDate = "date";
     std::vector<Computed> out = {
-        {number(y) + "/" + number(m, 2) + "/" + number(d, 2), comment},
-        {number(y) + "-" + number(m, 2) + "-" + number(d, 2), comment},
-        {monthDay + "（" + kWeekdays[chrono::weekday(at).c_encoding()] + "）", comment},
-        {number(y) + "年" + monthDay, comment},
+        {number(y) + "/" + number(m, 2) + "/" + number(d, 2), comment, kDate, "y/m/d"},
+        {number(y) + "-" + number(m, 2) + "-" + number(d, 2), comment, kDate, "y-m-d"},
+        {monthDay + "（" + kWeekdays[chrono::weekday(at).c_encoding()] + "）", comment, kDate,
+         "m月d日（曜）"},
+        {number(y) + "年" + monthDay, comment, kDate, "y年m月d日"},
     };
     if (const std::string e = era(day); !e.empty()) {
-        out.push_back({e + monthDay, comment});
+        out.push_back({e + monthDay, comment, kDate, "和暦"});
     }
+    out.push_back({monthDay, comment, kDate, "m月d日"});
     return out;
+}
+
+std::vector<Computed> timeForms(int hour, int minute, const std::string &comment) {
+    const std::string minutes = number(minute) + "分";
+    return {{number(hour, 2) + ":" + number(minute, 2), comment, "time", "h:m"},
+            {number(hour) + "時" + minutes, comment, "time", "h時m分"},
+            {(hour < 12 ? "午前" : "午後") + number(hour % 12) + "時" + minutes, comment, "time",
+             "午後h時m分"}};
 }
 
 } // namespace
@@ -349,30 +362,28 @@ std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm 
         const auto month = today.year() / today.month() + chrono::months(it->second.first);
         const int y = static_cast<int>(month.year());
         const int m = static_cast<int>(static_cast<unsigned>(month.month()));
-        std::vector<Computed> out = {{number(y) + "年" + number(m) + "月", comment},
-                                     {number(y) + "/" + number(m, 2), comment},
-                                     {number(m) + "月", comment}};
+        std::vector<Computed> out = {
+            {number(y) + "年" + number(m) + "月", comment, "month", "y年m月"},
+            {number(y) + "/" + number(m, 2), comment, "month", "y/m"},
+            {number(m) + "月", comment, "month", "m月"}};
         if (const std::string e = era(month / 1); !e.empty()) {
-            out.push_back({e + number(m) + "月", comment});
+            out.push_back({e + number(m) + "月", comment, "month", "和暦"});
         }
         return out;
     }
     if (const auto it = years.find(key); it != years.end()) {
         const std::string comment = it->second.second;
         const chrono::year year = today.year() + chrono::years(it->second.first);
-        std::vector<Computed> out = {{number(static_cast<int>(year)) + "年", comment}};
+        std::vector<Computed> out = {
+            {number(static_cast<int>(year)) + "年", comment, "year", "y年"}};
         // A year is named after the era it ends in (2019: 令和元年).
         if (const std::string e = era(year / 12 / 31); !e.empty()) {
-            out.push_back({e, comment});
+            out.push_back({e, comment, "year", "和暦"});
         }
         return out;
     }
     if (key == "いま" || key == "じこく") {
-        const int h = now.tm_hour, m = now.tm_min;
-        const std::string minutes = number(m) + "分", comment = "現在の時刻";
-        return {{number(h, 2) + ":" + number(m, 2), comment},
-                {number(h) + "時" + minutes, comment},
-                {(h < 12 ? "午前" : "午後") + number(h % 12) + "時" + minutes, comment}};
+        return timeForms(now.tm_hour, now.tm_min, "現在の時刻");
     }
     return {};
 }
@@ -393,7 +404,7 @@ bool take(std::string_view &text, std::string_view prefix) {
 }
 
 // A whole number at the start of the text, in digits (half or full width).
-std::optional<int> takeDigits(std::string_view &text) {
+std::optional<int> takeDigits(std::string_view &text, int *digits = nullptr) {
     static const char *const kWide[] = {"０", "１", "２", "３", "４", "５", "６", "７", "８", "９"};
     int value = 0, count = 0;
     while (count < 5) {
@@ -413,6 +424,9 @@ std::optional<int> takeDigits(std::string_view &text) {
         }
         value = value * 10 + digit;
         ++count;
+    }
+    if (digits) {
+        *digits = count;
     }
     return count > 0 ? std::optional<int>(value) : std::nullopt;
 }
@@ -527,8 +541,8 @@ std::vector<Computed> yearCandidates(std::string_view text) {
             const std::string year = std::to_string(era.first + *number - 1) + "年";
             const std::string name =
                 std::string(era.name) + (*number == 1 ? "元" : std::to_string(*number)) + "年";
-            out.push_back({year, name});
-            out.push_back({name + "（" + year + "）", "和暦と西暦"});
+            out.push_back({year, name, "era", "other"});
+            out.push_back({name + "（" + year + "）", "和暦と西暦", "era", "both"});
         }
         return out;
     }
@@ -539,9 +553,9 @@ std::vector<Computed> yearCandidates(std::string_view text) {
                 const std::string name =
                     std::string(era.name) + (n == 1 ? "元" : std::to_string(n)) + "年";
                 const std::string western = std::to_string(*year) + "年";
-                out.push_back({name, western});
+                out.push_back({name, western, "era", "other"});
                 if (out.size() == 1) {
-                    out.push_back({western + "（" + name + "）", "西暦と和暦"});
+                    out.push_back({western + "（" + name + "）", "西暦と和暦", "era", "both"});
                 }
             }
         }
@@ -624,6 +638,295 @@ std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const 
         }
     }
     return yearCandidates(key);
+}
+
+namespace {
+
+// A month and a day in digits at the start, with or without the year: 12/25,
+// 2026/12/25, 2026-12-25, 12がつ25にち. Without it, it is the year in which the day is
+// nearest to today, or the next one (`ahead`).
+std::optional<chrono::sys_days> takeDay(std::string_view &text, chrono::sys_days today,
+                                        bool ahead) {
+    // What follows the year, the month and the day.
+    static constexpr std::string_view kWays[][3] = {
+        {"/", "/", ""},   {"・", "・", ""}, {"／", "／", ""},
+        {"-", "-", ""},   {"ー", "ー", ""}, {"ねん", "がつ", "にち"}};
+    for (const auto &[afterYear, afterMonth, afterDay] : kWays) {
+        std::string_view rest = text;
+        int digits = 0;
+        std::optional<int> year, month = takeDigits(rest, &digits);
+        if (digits == 4) {
+            year = month;
+            if (!take(rest, afterYear)) {
+                continue;
+            }
+            month = takeDigits(rest);
+        } else if (afterMonth == "-" || afterMonth == "ー") {
+            continue; // 3-4 is none
+        }
+        if (!month || !take(rest, afterMonth)) {
+            continue;
+        }
+        const auto day = takeDigits(rest);
+        if (!day || !take(rest, afterDay) || *month < 1 || *month > 12 || *day < 1 || *day > 31) {
+            continue;
+        }
+        auto in = [&](int y) {
+            return chrono::year(y) / *month / *day;
+        };
+        std::optional<chrono::sys_days> found;
+        const int now = static_cast<int>(chrono::year_month_day(today).year());
+        // (February 29 is not in every year.)
+        for (int y = year.value_or(now - 8); y <= year.value_or(now + 8); ++y) {
+            if (!in(y).ok() || (ahead && !year && chrono::sys_days(in(y)) < today)) {
+                continue;
+            }
+            const chrono::sys_days one = in(y);
+            if (!found || chrono::abs(one - today) < chrono::abs(*found - today)) {
+                found = one;
+            }
+        }
+        if (found) {
+            text = rest;
+        }
+        return found;
+    }
+    return std::nullopt;
+}
+
+// A number below 100 at the start, in digits or as it reads (さんじゅうご).
+std::optional<int> takeNumber(std::string_view &text) {
+    if (const auto digits = takeDigits(text)) {
+        return digits;
+    }
+    auto one = [](std::string_view &rest) {
+        for (const auto &[name, value] : kNumbers) {
+            if (value < 10 && take(rest, name)) {
+                return value;
+            }
+        }
+        return take(rest, "く") ? 9 : 0;
+    };
+    int value = one(text);
+    if (take(text, "じゅう") || take(text, "じゅっ") || take(text, "じっ")) {
+        value = std::max(value, 1) * 10;
+        value += one(text);
+    }
+    return value > 0 ? std::optional<int>(value) : std::nullopt;
+}
+
+// 14:35 at the start, in minutes. The hours of a night go on after 24 (25:30).
+std::optional<int> takeClock(std::string_view &text) {
+    std::string_view rest = text;
+    int digits = 0;
+    const auto hour = takeDigits(rest, &digits);
+    if (!hour || digits > 2 || *hour > 29 || (!take(rest, ":") && !take(rest, "："))) {
+        return std::nullopt;
+    }
+    const auto minute = takeDigits(rest, &digits);
+    if (!minute || digits != 2 || *minute > 59) {
+        return std::nullopt;
+    }
+    text = rest;
+    return *hour * 60 + *minute;
+}
+
+std::string clock(int minutes) { return number(minutes / 60) + ":" + number(minutes % 60, 2); }
+
+// 65 → 1時間5分, 65分, 1:05.
+std::vector<Computed> durationForms(int minutes, const std::string &comment) {
+    static constexpr std::string_view kDuration = "duration";
+    const int hours = minutes / 60, rest = minutes % 60;
+    std::vector<Computed> out;
+    if (hours > 0) {
+        out.push_back({number(hours) + "時間" + (rest > 0 ? number(rest) + "分" : ""), comment,
+                       kDuration, "h時間m分"});
+    }
+    out.push_back({number(minutes) + "分", comment, kDuration, "m分"});
+    out.push_back({clock(minutes), comment, kDuration, "h:m"});
+    if (minutes % 3 == 0) { // (it takes no more than two decimals)
+        out.push_back({formatValue(minutes / 60.0) + "時間", comment, kDuration, "h.h時間"});
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<Computed> typedDateCandidates(std::u32string_view reading, const std::tm &now) {
+    constexpr size_t kMaxLength = 24;
+    if (reading.size() > kMaxLength) {
+        return {};
+    }
+    const std::string key = toU8(reading);
+    const chrono::sys_days at = dayOf(now);
+    std::string_view text = key;
+    if (const auto day = takeDay(text, at, true); day && text == "まで") {
+        const int days = static_cast<int>((*day - at).count());
+        const std::string comment = dayForms(*day, "")[2].text + "まで";
+        if (days < 0) {
+            return {};
+        }
+        if (days == 0) {
+            return {{"今日まで", comment}, {"本日まで", comment}};
+        }
+        std::vector<Computed> out = {
+            {"あと" + number(days) + "日", comment, "until", "あと"},
+            {"残り" + number(days) + "日", comment, "until", "残り"}};
+        constexpr int kMaxDays = 2 * 366; // (nobody plans further than that by working days)
+        if (days <= kMaxDays) {
+            if (const auto work = workingDaysUntil(at, *day); work && work->count > 0) {
+                out.push_back({"あと" + number(work->count) + "営業日",
+                               comment + (work->overNewYear ? "（12/29〜1/3 も除く）" : ""),
+                               "until", "営業日"});
+            }
+        }
+        return out;
+    }
+    text = key;
+    const auto day = takeDay(text, at, false);
+    if (!day || !text.empty() || key.find("にち") != std::string::npos) {
+        return {}; // (12がつ25にち becomes 12月25日 anyway)
+    }
+    const int days = static_cast<int>((*day - at).count());
+    auto forms = dayForms(*day, days == 0  ? "今日"
+                                : days > 0 ? number(days) + "日後"
+                                           : number(-days) + "日前");
+    // 12月25日 is what 12/25 is written for, and 12月25日（金）.
+    std::rotate(forms.begin(), forms.end() - 1, forms.end());
+    std::rotate(forms.begin() + 1, forms.begin() + 3, forms.begin() + 4);
+    forms.erase(std::remove_if(forms.begin(), forms.end(),
+                               [&](const Computed &form) { return form.text == key; }),
+                forms.end());
+    return forms;
+}
+
+std::vector<Computed> timeCandidates(std::u32string_view reading, const std::tm &now) {
+    constexpr size_t kMaxLength = 24;
+    if (reading.size() > kMaxLength) {
+        return {};
+    }
+    const std::string key = toU8(katakanaToHiragana(reading));
+    std::string_view text = key;
+    if (const auto from = takeClock(text)) {
+        bool between = false;
+        for (const char *dash : {"-", "ー", "−", "–", "〜", "～", "~", "から"}) {
+            between = between || take(text, dash);
+        }
+        const auto to = between ? takeClock(text) : std::nullopt;
+        if (!to || (!text.empty() && text != "まで") || *to == *from) {
+            return {};
+        }
+        constexpr int kDay = 24 * 60;
+        const bool next = *to < *from;
+        return durationForms(*to - *from + (next ? kDay : 0),
+                             clock(*from) + "〜" + (next ? "翌" : "") + clock(*to));
+    }
+    // 1じかん30ぷんご, 1じかんはんまえ
+    int minutes = 0;
+    std::string told;
+    std::string_view rest = text;
+    if (const auto hours = takeNumber(rest); hours && take(rest, "じかん")) {
+        text = rest;
+        minutes = *hours * 60;
+        told = number(*hours) + "時間";
+        if (take(text, "はん")) {
+            minutes += 30;
+            told += "半";
+        }
+    }
+    rest = text;
+    if (const auto some = takeNumber(rest);
+        some && (take(rest, "ふん") || take(rest, "ぷん")) &&
+        (told.empty() || (*some < 60 && told.find("半") == std::string::npos))) {
+        text = rest;
+        minutes += *some;
+        told += number(*some) + "分";
+    }
+    const int sign = text == "ご" ? 1 : text == "まえ" ? -1 : 0;
+    if (sign == 0 || minutes == 0) {
+        return {};
+    }
+    const chrono::sys_days today = dayOf(now);
+    const auto at = today + chrono::minutes(now.tm_hour * 60 + now.tm_min + sign * minutes);
+    const auto day = chrono::floor<chrono::days>(at);
+    const int left = static_cast<int>((at - day).count());
+    std::string comment = told + (sign > 0 ? "後" : "前");
+    if (const auto days = (day - today).count(); days != 0) {
+        const chrono::year_month_day date(day);
+        comment += days == 1    ? "（明日）"
+                   : days == -1 ? "（昨日）"
+                                : "（" + number(static_cast<int>(static_cast<unsigned>(date.month()))) +
+                                      "/" + number(static_cast<int>(static_cast<unsigned>(date.day()))) +
+                                      "）";
+    }
+    return timeForms(left / 60, left % 60, comment);
+}
+
+namespace {
+
+bool isName(std::string_view text, std::string_view name) {
+    return std::equal(text.begin(), text.end(), name.begin(), name.end(), [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
+    });
+}
+
+} // namespace
+
+std::vector<Computed> unixTimeCandidates(std::string_view text, const std::tm &now) {
+    if (!isName(text, "unixtime") && text != "ゆにっくすたいむ") {
+        return {};
+    }
+    std::tm local = now;
+    local.tm_isdst = -1;
+    const std::time_t seconds = std::mktime(&local);
+    if (seconds < 0) {
+        return {};
+    }
+    const std::string value = std::to_string(static_cast<long long>(seconds));
+    return {{value, "現在の UNIX 時間（秒）", "unixtime", "s"},
+            {value + "000", "現在の UNIX 時間（ミリ秒）", "unixtime", "ms"}};
+}
+
+std::vector<Computed> uuidCandidates(std::string_view text) {
+    if (!isName(text, "uuid") && text != "ゆーゆーあいでぃー") {
+        return {};
+    }
+    std::random_device random;
+    auto make = [&random](int version) {
+        unsigned char bytes[16];
+        for (unsigned char &byte : bytes) {
+            byte = static_cast<unsigned char>(random() & 0xFF);
+        }
+        if (version == 7) { // begins with the time, in milliseconds
+            const auto now = static_cast<std::uint64_t>(
+                chrono::duration_cast<chrono::milliseconds>(
+                    chrono::system_clock::now().time_since_epoch())
+                    .count());
+            for (int i = 0; i < 6; ++i) {
+                bytes[i] = static_cast<unsigned char>(now >> (8 * (5 - i)));
+            }
+        }
+        bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0F) | (version << 4));
+        bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3F) | 0x80);
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string out;
+        for (int i = 0; i < 16; ++i) {
+            if (i == 4 || i == 6 || i == 8 || i == 10) {
+                out += '-';
+            }
+            out += kHex[bytes[i] >> 4];
+            out += kHex[bytes[i] & 0x0F];
+        }
+        return out;
+    };
+    const std::string plain = make(4);
+    std::string upper = plain;
+    for (char &c : upper) {
+        c = c >= 'a' && c <= 'f' ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    return {{plain, "新しい UUID（v4）", "uuid", "v4"},
+            {make(7), "新しい UUID（v7、時刻順）", "uuid", "v7"},
+            {upper, "新しい UUID（v4、大文字）", "uuid", "V4"}};
 }
 
 std::vector<Computed> unitCandidates(std::string_view text) {
@@ -784,15 +1087,15 @@ std::vector<Computed> calculatorCandidates(std::u32string_view reading) {
     if (result.empty()) {
         return {};
     }
-    std::vector<Computed> out = {{result, "計算結果"}};
+    std::vector<Computed> out = {{result, "計算結果", "result", "1234"}};
     const size_t sign = result[0] == '-' ? 1 : 0;
     const size_t point = std::min(result.find('.'), result.size());
     if (point - sign > 3) {
         out.push_back({result.substr(0, sign) + grouped(result.substr(sign, point - sign)) +
                            result.substr(point),
-                       "計算結果"});
+                       "計算結果", "result", "1,234"});
     }
-    out.push_back({text + result, "式と計算結果"});
+    out.push_back({text + result, "式と計算結果", "result", "="});
     return out;
 }
 
@@ -824,24 +1127,25 @@ std::vector<Computed> numberCandidates(std::u32string_view reading) {
         return {};
     }
     const std::string wide = toU8(toFullWidthAscii(toU32(text)));
+    static constexpr std::string_view kNumber = "number";
     if (point != text.size()) {
-        return {{text, "小数"}, {wide, "全角"}}; // typed as 3。14
+        return {{text, "小数", kNumber, "1.2"}, {wide, "全角", kNumber, "１２"}}; // typed as 3。14
     }
     std::vector<Computed> out;
     if (whole.size() == 1 || whole[0] != '0') {
         if (whole.size() > 3) {
-            out.push_back({grouped(whole), "桁区切り"});
+            out.push_back({grouped(whole), "桁区切り", kNumber, "1,234"});
         }
         if (const std::string kanji = kanjiNumber(whole); !kanji.empty()) {
-            out.push_back({kanji, "漢数字"});
+            out.push_back({kanji, "漢数字", kNumber, "十二"});
         }
     }
     std::u32string plain;
     for (const char c : whole) {
         plain += kDigits[c - '0'];
     }
-    out.push_back({toU8(plain), "漢数字"});
-    out.push_back({wide, "全角"});
+    out.push_back({toU8(plain), "漢数字", kNumber, "一二"});
+    out.push_back({wide, "全角", kNumber, "１２"});
     return out;
 }
 

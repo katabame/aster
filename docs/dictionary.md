@@ -14,6 +14,7 @@
 | `dictionaries/` | 用途別の辞書 |
 | `blocked.tsv` | 候補に出さない語 |
 | `history.tsv` | 学習した候補 |
+| `forms.tsv` | 日付・時刻・数字の、選んだことのある[書き方](conversion.md#日付計算郵便番号) |
 | `word-counts.tsv` | 続けて確定した語の回数（[登録の提案](#登録の提案)を有効にしたときだけ） |
 | `phrase-counts.tsv` | 分けて確定した文の回数（[文全体の予測](conversion.md#文全体の予測)を有効にしたときだけ） |
 

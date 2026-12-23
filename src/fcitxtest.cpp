@@ -644,6 +644,34 @@ void setup(TestRunner &t) {
         key(f, u, "space");
         key(f, u, "Return");
     }));
+    //     How a result was written is remembered, for others too.
+    t.steps.push_back(step([=] {
+        typeString(f, u, "5*60=");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all->candidateFromAll(1).text().toString() == "300");
+        FCITX_ASSERT(all->candidateFromAll(2).text().toString() == "5*60=300");
+        expect("5*60=300");
+        all->candidateFromAll(2).select(ic);
+        return true;
+    });
+    t.steps.push_back(step([=] {
+        typeString(f, u, "5*70=");
+        key(f, u, "space");
+    }));
+    t.steps.push_back([=, ic = t.ic] {
+        const auto *all = ic->inputPanel().candidateList()->toBulk();
+        FCITX_ASSERT(all->candidateFromAll(1).text().toString() == "5*70=350");
+        FCITX_ASSERT(all->candidateFromAll(2).text().toString() == "350");
+        expect("350"); // (and that comes first again)
+        all->candidateFromAll(2).select(ic);
+        std::ifstream in(std::filesystem::path(getenv("XDG_DATA_HOME")) / "aster" / "forms.tsv");
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        FCITX_ASSERT(text.find("\nresult\t1234\t=\n") != std::string::npos) << text;
+        return true;
+    });
     // 24. Control+BackSpace takes back the last commit, where the application
     //     tells what is left of the caret.
     t.steps.push_back(step([=, ic = t.ic] {

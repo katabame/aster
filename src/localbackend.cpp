@@ -191,8 +191,7 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     std::error_code ec;
     const auto size = path.empty() ? 1 : std::filesystem::file_size(pathFromUtf8(path), ec);
     if (size == 0 || ec == std::errc::no_such_file_or_directory) {
-        counts_.clear(); // (all was cleared by hand)
-        phrases_.clear();
+        clearCounts(); // (all was cleared by hand)
     }
     historyDirectoryTime_ = {};
     sync_.reset();
@@ -421,6 +420,16 @@ void LocalBackend::addWord(const std::string &reading, const std::string &text) 
     }
 }
 
+// What else is known of how the user writes, next to the history.
+void LocalBackend::clearCounts() {
+    counts_.clear();
+    phrases_.clear();
+    if (!historyPath_.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(pathFromUtf8(historyPath_).parent_path() / "forms.tsv", ec);
+    }
+}
+
 void LocalBackend::clearHistory() {
     std::string error;
     {
@@ -432,8 +441,7 @@ void LocalBackend::clearHistory() {
             syncSoon();
         }
         history_.clear();
-        counts_.clear();
-        phrases_.clear();
+        clearCounts();
         if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;
         }

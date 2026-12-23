@@ -99,6 +99,7 @@ private:
     void refreshChoices();        // the same: the worker uses the words in the history
     void takeHistoryChanges();    // the same: what other programs changed
     bool saveHistory();           // the same
+    void clearCounts();           // the same
     Sync *sync();                 // with mutex_ held; null: no sync
     void syncSoon();              // with mutex_ held
     void syncLoop();

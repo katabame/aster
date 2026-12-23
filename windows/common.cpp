@@ -294,6 +294,7 @@ std::wstring chordTablePath(const std::string &name) {
 }
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
+std::wstring formsPath() { return userFile(L"ASTER_FORMS", L"forms.tsv"); }
 
 std::wstring gpuStatePath() {
     return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);

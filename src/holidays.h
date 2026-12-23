@@ -29,4 +29,11 @@ struct WorkingDay {
 };
 std::optional<WorkingDay> workingDayFrom(std::chrono::sys_days from, int count);
 
+// How many working days there are after `from` until `to`, which counts too.
+struct WorkingDays {
+    int count = 0;
+    bool overNewYear = false;
+};
+std::optional<WorkingDays> workingDaysUntil(std::chrono::sys_days from, std::chrono::sys_days to);
+
 } // namespace aster

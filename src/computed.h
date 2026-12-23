@@ -12,6 +12,10 @@ namespace aster {
 struct Computed {
     std::string text;
     std::string comment;
+    // What it is, if there are several ways to write it (date), and which of them this
+    // is (y/m/d): Forms remembers those that were chosen.
+    std::string_view kind = {};
+    std::string_view form = {};
 };
 
 // Dates and times (きょう → 2026/12/16, いま → 14:05, けいろうのひ → the next one)
@@ -22,6 +26,19 @@ std::vector<Computed> dateCandidates(std::u32string_view reading, const std::tm 
 // 3えいぎょうびご, らいしゅうのげつようび, らいげつまつ), and a year of the
 // western calendar or of an era in the other (2026ねん → 令和8年).
 std::vector<Computed> relativeDateCandidates(std::u32string_view reading, const std::tm &now);
+
+// A day that was typed in digits (12/25 → 12月25日), and how far it is
+// (12/31まで → あと8日).
+std::vector<Computed> typedDateCandidates(std::u32string_view reading, const std::tm &now);
+
+// A time told by how far it is (30ぷんご → 15:05), and the time between two
+// (14:35-15:10 → 35分).
+std::vector<Computed> timeCandidates(std::u32string_view reading, const std::tm &now);
+
+// The seconds since 1970 (unixtime), and new identifiers (uuid). `text` is what was
+// typed or its reading.
+std::vector<Computed> unixTimeCandidates(std::string_view text, const std::tm &now);
+std::vector<Computed> uuidCandidates(std::string_view text);
 
 // An amount in other units (5km → 3.107mi, 100f → 37.78℃). `text` is what was
 // typed or its reading (30つぼ → 99.17㎡).

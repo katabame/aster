@@ -262,6 +262,11 @@ struct FakeHost : aster::SessionHost {
         blocked.refresh();
         return &blocked;
     }
+    aster::Forms written;
+    aster::Forms *forms() override {
+        written.refresh();
+        return &written;
+    }
 };
 
 void typeKeys(aster::Session &session, const std::string &text) {
@@ -5574,15 +5579,19 @@ static void segmentTests() {
                 told += result(id++);
             }
             expect("suggest-backend", told, seen ? "----" : "--学校勉強-");
+            std::ofstream(dir / "forms.tsv") << "date\ty-m-d\n";
             backend.clearHistory();
             expect("suggest-backend-cleared",
-                   fs::exists(dir / "word-counts.tsv") ? "there" : "", "");
+                   fs::exists(dir / "word-counts.tsv") || fs::exists(dir / "forms.tsv") ? "there"
+                                                                                        : "",
+                   "");
         }
         // Cleared by hand, as docs/dictionary.md tells: the file is emptied or deleted.
         for (const std::string how : {"kept", "emptied", "deleted"}) {
             const fs::path place = dir / ("cleared-" + how);
             fs::create_directories(place);
             std::ofstream(place / "word-counts.tsv") << "がっこうべんきょう\t学校勉強\t2\t1\n";
+            std::ofstream(place / "forms.tsv") << "date\ty-m-d\n";
             if (how != "deleted") {
                 std::ofstream(place / "history.tsv")
                     << (how == "kept" ? "がっこう\t学校\t1\t1\t\n" : "");
@@ -5590,6 +5599,8 @@ static void segmentTests() {
             aster::LocalBackend backend([](aster::ConversionResult) {}, {});
             backend.setHistoryPath(aster::toU8Path(place / "history.tsv"));
             expect("suggest-" + how, fs::exists(place / "word-counts.tsv") ? "there" : "",
+                   how == "kept" ? "there" : "");
+            expect("forms-" + how, fs::exists(place / "forms.tsv") ? "there" : "",
                    how == "kept" ? "there" : "");
         }
         { // (the files are in use until it ends)
@@ -7559,7 +7570,7 @@ void computedTests() {
     };
     const std::tm now = at(2026, 12, 16, 14, 5);
     expect("date-today", date(U"きょう", now),
-           "2026/12/16,2026-12-16,12月16日（水）,2026年12月16日,令和8年12月16日,");
+           "2026/12/16,2026-12-16,12月16日（水）,2026年12月16日,令和8年12月16日,12月16日,");
     expect("date-katakana", date(U"キョウ", now).substr(0, 10), "2026/12/16");
     expect("date-other", date(U"きょうと", now), "");
     expect("date-month-end", date(U"あした", at(2026, 4, 30)).substr(0, 10), "2026/05/01");
@@ -7568,9 +7579,9 @@ void computedTests() {
     expect("date-no-leap", date(U"きのう", at(2027, 3, 1)).substr(0, 10), "2027/02/28");
     expect("date-century", date(U"あした", at(2100, 2, 28)).substr(0, 10), "2100/03/01");
     expect("date-era-first", date(U"きょう", at(2019, 5, 1)),
-           "2019/05/01,2019-05-01,5月1日（水）,2019年5月1日,令和元年5月1日,");
+           "2019/05/01,2019-05-01,5月1日（水）,2019年5月1日,令和元年5月1日,5月1日,");
     expect("date-era-before", date(U"きのう", at(2019, 5, 1)),
-           "2019/04/30,2019-04-30,4月30日（火）,2019年4月30日,平成31年4月30日,");
+           "2019/04/30,2019-04-30,4月30日（火）,2019年4月30日,平成31年4月30日,4月30日,");
     expect("date-weekday-today", date(U"すいようび", now).substr(0, 10), "2026/12/16");
     expect("date-weekday-next", date(U"かようび", now).substr(0, 10), "2026/12/22");
     auto told = [&](const std::u32string &reading, const std::tm &day) {
@@ -7625,6 +7636,101 @@ void computedTests() {
     expect("date-time", date(U"いま", now), "14:05,14時5分,午後2時5分,");
     expect("date-midnight", date(U"いま", at(2026, 1, 1, 0, 0)), "00:00,0時0分,午前0時0分,");
     expect("date-noon", date(U"いま", at(2026, 1, 1, 12, 30)), "12:30,12時30分,午後0時30分,");
+
+    // Days, times and the like that are typed in digits.
+    auto texts = [](const std::vector<aster::Computed> &list, size_t most = 99) {
+        std::string out;
+        for (size_t i = 0; i < std::min(most, list.size()); ++i) out += list[i].text + ",";
+        return list.empty() ? "-" : out + list[0].comment;
+    };
+    auto day = [&](const std::u32string &reading, const std::tm &today, size_t most = 99) {
+        return texts(aster::typedDateCandidates(reading, today), most);
+    };
+    expect("typed-date", day(U"12/25", now),
+           "12月25日,12月25日（金）,2026/12/25,2026-12-25,2026年12月25日,令和8年12月25日,9日後");
+    expect("typed-date-kana", day(U"12・16", now, 1) + " " + day(U"１２／１５", now, 1),
+           "12月16日,今日 12月15日,1日前");
+    expect("typed-date-year", day(U"2027/1/5", now, 3), "1月5日,1月5日（火）,2027/01/05,20日後");
+    expect("typed-date-dashes", day(U"2027ー01ー05", now, 3), "1月5日,1月5日（火）,2027/01/05,20日後");
+    expect("typed-date-same", day(U"2027/01/05", now, 3), "1月5日,1月5日（火）,2027-01-05,20日後");
+    // (In the year in which it is nearest.)
+    expect("typed-date-nearest",
+           day(U"12/9", now, 3) + " " + day(U"12/28", at(2027, 1, 4), 3) + " " + day(U"1/3", now, 3),
+           "12月9日,12月9日（水）,2026/12/09,7日前 12月28日,12月28日（月）,2026/12/28,7日前 "
+           "1月3日,1月3日（日）,2027/01/03,18日後");
+    expect("typed-date-leap", day(U"2/29", now, 3), "2月29日,2月29日（火）,2028/02/29,440日後");
+    expect("typed-date-holiday", day(U"1/1", now, 1), "1月1日,16日後（元日）");
+    for (const auto *none : {U"13/1", U"2/30", U"3-4", U"12/", U"/25", U"12/25/", U"1/2/3", U"12/32", U"0/5",
+                             U"5/0", U"2026/2/29", U"12がつ25にち", U"12:25", U"12/25=", U"2026/12",
+                             U"20261/2/3", U"12がつまで", U"25まで", U""}) {
+        expect("typed-date-none " + aster::toU8(none), day(none, now), "-");
+    }
+    const std::tm christmas = at(2026, 12, 23, 20, 30);
+    expect("until", day(U"12/31まで", christmas),
+           "あと8日,残り8日,あと3営業日,12月31日（木）まで");
+    expect("until-words", day(U"12がつ31にちまで", christmas), day(U"12/31まで", christmas));
+    expect("until-new-year", aster::typedDateCandidates(U"12・31まで", christmas).back().comment,
+           "12月31日（木）まで（12/29〜1/3 も除く）");
+    expect("until-weekend", day(U"12/27まで", at(2026, 12, 25)), "あと2日,残り2日,12月27日（日）まで");
+    expect("until-next", day(U"12/22まで", christmas, 1), "あと364日,12月22日（水）まで");
+    expect("until-year", day(U"2027/3/31まで", christmas) + " " + day(U"2027ねん3がつ31にちまで", christmas, 1),
+           "あと98日,残り98日,あと62営業日,3月31日（水）まで あと98日,3月31日（水）まで");
+    expect("until-today", day(U"12/23まで", christmas), "今日まで,本日まで,12月23日（水）まで");
+    expect("until-past", day(U"2026/12/22まで", christmas), "-");
+
+    auto time = [&](const std::u32string &reading, size_t most = 99, int hour = 14, int minute = 35) {
+        return texts(aster::timeCandidates(reading, at(2026, 12, 16, hour, minute)), most);
+    };
+    expect("time-after", time(U"30ぷんご"), "15:05,15時5分,午後3時5分,30分後");
+    expect("time-kana", time(U"さんじゅっぷんまえ", 1) + " " + time(U"じゅうごふんご", 1) + " " +
+                            time(U"いちじかんごふんご", 1) + " " + time(U"くじかんはんまえ", 1),
+           "14:05,30分前 14:50,15分後 15:40,1時間5分後 05:05,9時間半前");
+    expect("time-both", time(U"1じかん20ぷんまえ", 1) + " " + time(U"90ぷんご", 1),
+           "13:15,1時間20分前 16:05,90分後");
+    expect("time-tomorrow", time(U"10じかんご", 1) + " " + time(U"15じかんまえ", 1) + " " +
+                                time(U"48じかんご", 1),
+           "00:35,10時間後（明日） 23:35,15時間前（昨日） 14:35,48時間後（12/18）");
+    expect("between", time(U"14:35-15:10") + " " + time(U"14:35ー15:10", 1),
+           "35分,0:35,14:35〜15:10 35分,14:35〜15:10");
+    expect("between-hours", time(U"9:00〜17:45"), "8時間45分,525分,8:45,8.75時間,9:00〜17:45");
+    expect("between-night", time(U"22:00から6:00まで"), "8時間,480分,8:00,8時間,22:00〜翌6:00");
+    expect("between-late", time(U"23:10-25:15"), "2時間5分,125分,2:05,23:10〜25:15");
+    for (const auto *none : {U"30ぷん", U"ふんご", U"0ふんご", U"1じかんはん5ふんご", U"1じかん60ぷんご", U"ごご",
+                             U"14:35", U"14:35-", U"14:35-14:35", U"14:3-15:10", U"14:60-15:10", U"30:00-31:00",
+                             U"14:35-15:10-", U"114:35-15:10", U"3-4", U""}) {
+        expect("time-none " + aster::toU8(none), time(none), "-");
+    }
+
+    {
+        const auto list = aster::unixTimeCandidates("UnixTime", now);
+        std::tm local = now;
+        local.tm_isdst = -1;
+        const std::string seconds = std::to_string(static_cast<long long>(std::mktime(&local)));
+        expect("unixtime", texts(list), seconds + "," + seconds + "000,現在の UNIX 時間（秒）");
+        expect("unixtime-not", texts(aster::unixTimeCandidates("unixtimes", now)) +
+                                   texts(aster::unixTimeCandidates("", now)), "--");
+        std::string ids;
+        const auto one = aster::uuidCandidates("uuid"), other = aster::uuidCandidates("UUID");
+        for (const auto &id : one) {
+            std::string shape;
+            for (size_t i = 0; i < id.text.size(); ++i) {
+                const char c = id.text[i];
+                shape += i == 14                                       ? c // the version
+                         : i == 19 && std::string("89abAB").find(c) != std::string::npos ? 'v'
+                         : c == '-'                                    ? '-'
+                         : (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ? 'x'
+                         : c >= 'A' && c <= 'F'                         ? 'X'
+                                                                        : '?';
+            }
+            ids += (ids.empty() ? "" : " ") + shape.substr(9);
+        }
+        expect("uuid", ids.substr(0, 55), "xxxx-4xxx-vxxx-xxxxxxxxxxxx xxxx-7xxx-vxxx-xxxxxxxxxxxx");
+        expect("uuid-new", one[0].text != other[0].text && one[1].text != other[1].text ? "y" : "n", "y");
+        std::string lower = one[2].text;
+        for (char &c : lower) c = c >= 'A' && c <= 'F' ? static_cast<char>(c - 'A' + 'a') : c;
+        expect("uuid-upper", lower, one[0].text);
+        expect("uuid-not", texts(aster::uuidCandidates("uui")) + texts(aster::uuidCandidates("")), "--");
+    }
 
     auto calc = [&](const std::u32string &reading) {
         return join(aster::calculatorCandidates(reading));
@@ -7769,6 +7875,203 @@ void computedTests() {
                                   : "-",
                "東京都千代田区千代田,香川県仲多度郡琴平町,山形県飽海郡遊佐町菅里");
     }
+}
+
+// How dates and numbers were written before comes first.
+void formsTests() {
+    namespace fs = std::filesystem;
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const fs::path path = fs::temp_directory_path() / "aster-test-forms.tsv";
+    fs::remove_all(path);
+    auto contents = [&path] {
+        std::ifstream in(path, std::ios::binary);
+        std::string text, line;
+        while (std::getline(in, line)) {
+            text += line.rfind("#", 0) == 0 ? "" : line + "|";
+        }
+        return text;
+    };
+    {
+        auto sorted = [](const aster::Forms &forms, std::vector<aster::Computed> list) {
+            forms.sort(list);
+            std::string out;
+            for (const auto &item : list) out += item.text;
+            return out;
+        };
+        const std::vector<aster::Computed> list = {{"1", "", "a", "x"}, {"2", "", "a", "y"}, {"3", "", "a", "z"},
+                                                   {"4", "", "b", "x"}, {"5", "", "b", "y"}, {"6", ""}, {"7", ""}};
+        aster::Forms forms;
+        expect("forms-none", sorted(forms, list) + sorted(forms, {}), "1234567");
+        forms.assign("# comment\na\tz\ty\r\n\nb\n\tx\nb\ty\t\tq\nc\tx");
+        expect("forms-read", sorted(forms, list), "3215467");
+        forms.note("a", "y"); // (without a file: only here)
+        forms.note("", "y");
+        expect("forms-note", sorted(forms, list), "2315467");
+
+        aster::Forms one, other;
+        one.setPath(path.string());
+        other.setPath(path.string());
+        one.note("a", "y");
+        other.note("b", "y");
+        one.note("a", "z");
+        one.note("a", "z");
+        expect("forms-file", contents(), "a\tz\ty|b\ty|");
+        other.refresh();
+        expect("forms-shared", sorted(other, list), "3215467");
+        // Gone: nothing is known any more.
+        fs::remove(path);
+        other.refresh();
+        expect("forms-gone", sorted(other, list), "1234567");
+        // One that cannot be written: known here nevertheless.
+        fs::create_directory(path);
+        aster::Forms stuck;
+        stuck.setPath(path.string());
+        stuck.note("a", "z");
+        stuck.refresh();
+        expect("forms-unwritable", sorted(stuck, list) + (fs::is_directory(path) ? "y" : "n"), "3124567y");
+        fs::remove(path);
+        aster::Forms nowhere;
+        nowhere.setPath((path / "forms.tsv").string());
+        std::ofstream(path).close(); // (a file where the directory should be)
+        nowhere.note("a", "z");
+        nowhere.note("b", "y");
+        nowhere.refresh();
+        expect("forms-nowhere", sorted(nowhere, list), "3125467");
+        fs::remove(path);
+    }
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    FakeBackend backend;
+    FakeHost host;
+    host.written.setPath(path.string());
+    aster::Session session(backend, host, config);
+    auto convert = [&](const std::string &keys, std::vector<std::string> candidates) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        if (backend.submitted.back().kind == aster::RequestKind::English) { // (there is none)
+            auto none = resultFor(backend.submitted.back(), {});
+            session.onResult(none);
+        }
+        auto result = resultFor(backend.submitted.back(), std::move(candidates));
+        session.onResult(result);
+    };
+    auto choose = [&](const std::string &text) {
+        const auto &list = host.view.candidates;
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (list[i].text == text) {
+                session.selectCandidate(static_cast<int>(i));
+                return;
+            }
+        }
+        expect("forms-choose", candidateTexts(host.view), text);
+    };
+    auto escape = [&] {
+        for (int i = 0; i < 3; ++i) session.processKey(Key::special(S::Escape));
+    };
+    // The first `n` after the first candidate.
+    auto listed = [&](size_t from, size_t n) {
+        std::string out;
+        for (size_t i = from; i < std::min(from + n, host.view.candidates.size()); ++i) {
+            out += host.view.candidates[i].text + ",";
+        }
+        return out;
+    };
+    convert("kyou", {"今日", "強", "京", "教"});
+    choose("2026年12月16日");
+    expect("forms-commit", host.committed + contents(), "2026年12月16日date\ty年m月d日|");
+    convert("asita", {"明日", "朝", "足田", "芦田"});
+    expect("forms-date", listed(3, 3), "2026年12月17日,2026/12/17,2026-12-17,");
+    choose("12月17日（木）");
+    convert("mikkago", {"三日後"});
+    expect("forms-relative", listed(1, 3), "12月19日（土）,2026年12月19日,2026/12/19,");
+    escape();
+    convert("12/25", {"12/25"});
+    expect("forms-typed", listed(0, 4), "12/25,12月25日（金）,2026年12月25日,12月25日,");
+    escape();
+    expect("forms-escaped", contents(), "date\tm月d日（曜）\ty年m月d日|");
+    // Another kind is written its own way.
+    convert("ima", {"今", "居間", "いま", "胃魔"});
+    expect("forms-time", listed(3, 3), "14:05,14時5分,午後2時5分,");
+    choose("14時5分");
+    convert("30punngo", {"30分後"});
+    expect("forms-later", listed(1, 2), "14時35分,14:35,");
+    escape();
+    convert("14:35-15:40", {"14:35-15:40"});
+    expect("forms-between", listed(1, 3), "1時間5分,65分,1:05,");
+    choose("1:05");
+    convert("9:00-9:30", {"9:00-9:30"});
+    expect("forms-between-again", listed(1, 3), "0:30,30分,0.5時間,");
+    escape();
+    // A number the model lists itself: it is learned, and its form comes first as well.
+    convert("1234", {"1234", "千二百三十四", "１２３４"});
+    backend.recorded.clear();
+    choose("１２３４");
+    expect("forms-listed", backend.recorded.empty() ? "-" : backend.recorded.back().second, "１２３４");
+    convert("5678", {"5678", "五千六百七十八", "５６７８"});
+    expect("forms-listed-first", listed(0, 4), "5678,５６７８,5,678,五六七八,");
+    escape();
+    convert("12*30=", {"12*30="});
+    choose("12*30=360");
+    convert("1000+234=", {"1000+234="});
+    expect("forms-result", listed(1, 3), "1000+234=1234,1234,1,234,");
+    escape();
+    const std::string known = contents();
+    // Nothing is noted where nothing is learned, nor is what was learned used.
+    for (bool FakeHost::*off : {&FakeHost::paused, &FakeHost::isSensitive, &FakeHost::noLearning}) {
+        host.*off = true;
+        convert("kyou", {"今日", "強", "京", "教"});
+        if (!host.view.candidates.empty()) {
+            expect("forms-off", listed(3, 2), "2026/12/16,2026-12-16,");
+            choose("2026-12-16");
+        }
+        escape();
+        host.*off = false;
+    }
+    expect("forms-off-file", contents(), known);
+    // In a segment.
+    auto segments = [&] {
+        convert("kyouiku", {"今日行く"});
+        session.processKey(Key::special(S::Right));
+        auto taken = resultFor(backend.submitted.back(), {"今日", "行く"}, {"きょう", "いく"});
+        session.onResult(taken);
+        auto today = resultFor(backend.submitted.back(), {"今日", "強", "京"});
+        session.onResult(today);
+    };
+    segments();
+    expect("forms-segment", listed(3, 2), "12月16日（水）,2026年12月16日,");
+    session.processKey(Key::special(S::Return)); // (as it was: nothing chosen)
+    expect("forms-segment-not-chosen", contents(), known);
+    segments();
+    choose("2026-12-16");
+    host.committed.clear();
+    session.processKey(Key::special(S::Return));
+    expect("forms-segment-chosen", host.committed + " " + contents().substr(0, 12),
+           "2026-12-16行く date\ty-m-d\tm");
+    // The names: typed as letters.
+    convert("uuid", {"ううid"});
+    expect("forms-uuid", host.view.candidates.size() > 3 ? host.view.candidates[1].comment : "-", "新しい UUID（v4）");
+    const std::string id = host.view.candidates[2].text;
+    choose(id);
+    expect("forms-uuid-commit", host.committed.size() >= 36 &&
+                                        host.committed.substr(host.committed.size() - 36) == id
+                                    ? "y"
+                                    : "n",
+           "y");
+    convert("uuid", {"ううid"});
+    expect("forms-uuid-again", host.view.candidates[1].comment, "新しい UUID（v7、時刻順）");
+    escape();
+    convert("unixtime", {"うにxちめ"});
+    expect("forms-unixtime", host.view.candidates.size() > 2 ? host.view.candidates[2].comment : "-",
+           "現在の UNIX 時間（ミリ秒）");
+    escape();
+    expect("forms-no-dates", contents().find("2026") == std::string::npos &&
+                                     contents().find(id) == std::string::npos
+                                 ? "y"
+                                 : contents(),
+           "y");
+    fs::remove(path);
 }
 
 // Taking back what was just committed (Control+BackSpace).
@@ -10834,6 +11137,7 @@ int main() {
     mixedTests();
     tokenTests();
     blockTests();
+    formsTests();
     punctuationCandidateTests();
     modelNameTests();
     cpuShareTests();

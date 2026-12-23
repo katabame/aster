@@ -206,6 +206,7 @@ private:
     // never need them).
     WordList englishWords_;
     BlockList blockList_; // candidates not to show (blocked.tsv)
+    Forms forms_;         // how dates and numbers were written (forms.tsv)
     std::string englishPath_;
     bool englishLoaded_ = false;
     Meanings meanings_; // mapped on first use

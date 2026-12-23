@@ -106,6 +106,22 @@ std::optional<Holiday> nextHoliday(std::string_view reading, chrono::sys_days fr
     return std::nullopt;
 }
 
+namespace {
+
+enum class Work { Yes, No, NewYear };
+
+Work workOn(chrono::sys_days at) {
+    if (chrono::weekday(at).iso_encoding() > 5 || !holidayOn(at).empty()) {
+        return Work::No;
+    }
+    const chrono::year_month_day day(at);
+    const unsigned date =
+        static_cast<unsigned>(day.month()) * 100 + static_cast<unsigned>(day.day());
+    return date >= 1229 || date <= 103 ? Work::NewYear : Work::Yes;
+}
+
+} // namespace
+
 std::optional<WorkingDay> workingDayFrom(chrono::sys_days from, int count) {
     WorkingDay found{from};
     const chrono::days step(count < 0 ? -1 : 1);
@@ -114,17 +130,24 @@ std::optional<WorkingDay> workingDayFrom(chrono::sys_days from, int count) {
         if (!isKnown(found.day)) {
             return std::nullopt;
         }
-        const chrono::year_month_day day(found.day);
-        const unsigned at = static_cast<unsigned>(day.month()) * 100 + static_cast<unsigned>(day.day());
-        const unsigned weekday = chrono::weekday(found.day).iso_encoding();
-        if (weekday > 5 || !holidayOn(found.day).empty()) {
-            continue;
+        const Work work = workOn(found.day);
+        found.overNewYear = found.overNewYear || work == Work::NewYear;
+        if (work == Work::Yes) {
+            count -= static_cast<int>(step.count());
         }
-        if (at >= 1229 || at <= 103) {
-            found.overNewYear = true;
-            continue;
+    }
+    return found;
+}
+
+std::optional<WorkingDays> workingDaysUntil(chrono::sys_days from, chrono::sys_days to) {
+    WorkingDays found;
+    for (auto day = from + chrono::days(1); day <= to; day += chrono::days(1)) {
+        if (!isKnown(day)) {
+            return std::nullopt;
         }
-        count -= static_cast<int>(step.count());
+        const Work work = workOn(day);
+        found.count += work == Work::Yes;
+        found.overNewYear = found.overNewYear || work == Work::NewYear;
     }
     return found;
 }

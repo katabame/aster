@@ -1250,22 +1250,46 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
     if (!whole) {
         return; // the start of a longer reading: きょう in きょうと
     }
-    auto insert = [&](size_t at, const std::vector<Computed> &list) {
+    const Forms *forms = canLearn() ? host_.forms() : nullptr;
+    auto insert = [&](size_t at, std::vector<Computed> list) {
+        if (forms) {
+            forms->sort(list); // (as the user writes them)
+        }
         at = std::min(at, candidates.size());
         for (const auto &item : list) {
-            if (std::find(candidates.begin(), candidates.end(), item.text) != candidates.end()) {
+            const auto place = [&] {
+                return candidates.begin() + static_cast<std::ptrdiff_t>(at);
+            };
+            forms_[item.text] = {item.kind, item.form};
+            const auto found = std::find(candidates.begin(), candidates.end(), item.text);
+            if (found != candidates.end()) {
+                if (forms && found >= place() && forms->wasChosen(item.kind, item.form)) {
+                    std::rotate(place(), found, found + 1);
+                    ++at;
+                }
                 continue;
             }
-            candidates.insert(candidates.begin() + static_cast<std::ptrdiff_t>(at++), item.text);
+            candidates.insert(place(), item.text);
+            ++at;
             candidateComments_[item.text] = item.comment;
             noMeaning_.insert(item.text);
             computed_.insert(item.text);
         }
         return at;
     };
+    // Units and names are typed in letters that romaji may take for kana (5mi).
+    const bool typed = !typed_.empty() && !config_.romajiTable && kanaTyped() == reading;
+    auto fromKeys = [&](const auto &candidatesFor) {
+        auto found = candidatesFor(typed ? typed_ : toU8(reading));
+        return found.empty() && typed ? candidatesFor(pressedKeys()) : found; // (5in in chords: 5ni)
+    };
     if (config_.enableDateTime) {
-        insert(3, dateCandidates(reading, host_.now()));
-        insert(1, relativeDateCandidates(reading, host_.now()));
+        const std::tm now = host_.now();
+        insert(3, dateCandidates(reading, now));
+        insert(1, relativeDateCandidates(reading, now));
+        insert(1, typedDateCandidates(reading, now));
+        insert(1, timeCandidates(reading, now));
+        insert(1, fromKeys([&](const std::string &keys) { return unixTimeCandidates(keys, now); }));
     }
     size_t at = 1;
     if (config_.enableKanjiParts) {
@@ -1296,13 +1320,8 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
             }
         }
         at = insert(at, results);
-        // Units are typed in letters that romaji may take for kana (5mi).
-        const bool typed = !typed_.empty() && !config_.romajiTable && kanaTyped() == reading;
-        auto units = unitCandidates(typed ? typed_ : toU8(reading));
-        if (units.empty() && typed) {
-            units = unitCandidates(pressedKeys()); // (5in in chords: 5ni)
-        }
-        at = insert(at, units);
+        at = insert(at, fromKeys(unitCandidates));
+        at = insert(at, fromKeys(uuidCandidates));
         insert(at, numberCandidates(reading));
     }
 }
@@ -1339,7 +1358,20 @@ bool Session::canLearn() const {
            !host_.learningPaused();
 }
 
+// The user chose to write a date or a number like this.
+void Session::noteForm(const Form &form) {
+    if (!form.first.empty() && canLearn()) {
+        if (Forms *forms = host_.forms()) {
+            forms->note(form.first, form.second);
+        }
+    }
+}
+
 void Session::learn(size_t length, const std::string &text) {
+    if (const auto form = forms_.find(text);
+        form != forms_.end() && mode_ == Mode::Conversion && pendingId_ == 0) {
+        noteForm(form->second);
+    }
     // (A date would be wrong tomorrow.)
     if (!canLearn() || pendingId_ != 0 || computed_.count(text) ||
         (!englishTyped_.empty() && text == englishTyped_ && learned_.empty())) {
@@ -1912,6 +1944,7 @@ void Session::selectSuggestions() {
     noMeaning_.clear();
     verbatim_.clear();
     computed_.clear();
+    forms_.clear();
     predicted_ = true;
     selected_ = 0;
     clearSegments();
@@ -2835,6 +2868,7 @@ void Session::beginCandidates(const std::u32string &reading, bool whole) {
         verbatim_.insert(englishTyped_); // (as it was typed, not ｈｅｌｌｏ)
     }
     computed_.clear();
+    forms_.clear();
     predicted_ = false;
     selected_ = 0;
 }
@@ -2846,6 +2880,7 @@ Session::Converting Session::saveConverting() const {
     state.noMeaning = noMeaning_;
     state.verbatim = verbatim_;
     state.computed = computed_;
+    state.forms = forms_;
     state.learned = learned_;
     state.unlearned = unlearned_;
     state.elsewhere = elsewhere_;
@@ -2869,6 +2904,7 @@ void Session::restoreConverting(Converting state) {
     noMeaning_ = std::move(state.noMeaning);
     verbatim_ = std::move(state.verbatim);
     computed_ = std::move(state.computed);
+    forms_ = std::move(state.forms);
     learned_ = std::move(state.learned);
     unlearned_ = std::move(state.unlearned);
     elsewhere_ = std::move(state.elsewhere);
@@ -3182,6 +3218,8 @@ void Session::storeSegment() {
     segment.shown = shown(segment.text);
     segment.chosen = segment.text != segment.initial;
     segment.computed = computed_.count(segment.text) > 0;
+    const auto form = forms_.find(segment.text);
+    segment.form = form != forms_.end() ? form->second : Form();
     segment.symbol = verbatim_.count(segment.text) > 0;
     segment.asIs = distinct_.count(segment.text) > 0;
     segment.known =
@@ -3288,6 +3326,9 @@ void Session::commitSegments() {
             }
         };
         for (const auto &segment : segments_) {
+            if (segment.chosen) {
+                noteForm(segment.form);
+            }
             if (segment.chosen && !segment.computed) {
                 record(toU8(segment.reading), asStored(segment.text), segment.known);
             }
@@ -4100,6 +4141,7 @@ void Session::clear() {
     verbatim_.clear();
     distinct_.clear();
     computed_.clear();
+    forms_.clear();
     templates_.clear();
     correctionId_ = 0;
     corrected_.clear();

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
-#include <filesystem>
+#include "sharedfile.h"
+
 #include <set>
 #include <string>
 #include <string_view>
@@ -20,7 +20,7 @@ public:
     using Entry = std::pair<std::string, std::string>; // reading, text
 
     void setPath(std::string path);
-    const std::string &path() const { return path_; }
+    const std::string &path() const { return file_.path(); }
 
     // Reads the file again if it changed since (or was never read).
     // False if it is there but cannot be read (the entries stay).
@@ -47,11 +47,8 @@ public:
 private:
     bool write();
 
-    std::string path_;
+    SharedFile file_;
     std::set<Entry> entries_;
-    bool read_ = false;
-    std::filesystem::file_time_type time_{};
-    uintmax_t size_ = 0;
 };
 
 } // namespace aster

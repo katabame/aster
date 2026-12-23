@@ -328,6 +328,7 @@ api	API
 rest	REST
 rpc	RPC
 grpc	gRPC
+uuid	UUID
 sdk	SDK
 ide	IDE
 cli	CLI
@@ -517,6 +518,7 @@ ff	FF
 dq	DQ
 xp	XP
 # 小文字の語
+unixtime	unixtime
 npm	npm
 pnpm	pnpm
 nginx	nginx

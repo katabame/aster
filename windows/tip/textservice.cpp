@@ -350,6 +350,13 @@ public:
         service_->blockList_.refresh();
         return &service_->blockList_;
     }
+    Forms *forms() override {
+        if (service_->forms_.path().empty()) {
+            service_->forms_.setPath(narrow(formsPath()));
+        }
+        service_->forms_.refresh();
+        return &service_->forms_;
+    }
     std::optional<size_t> englishRank(const std::string &word) override {
         return englishWords().rank(word);
     }
