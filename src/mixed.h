@@ -1,5 +1,7 @@
 #pragma once
 
+#include "typedkeys.h"
+
 #include <functional>
 #include <optional>
 #include <string>
@@ -54,7 +56,7 @@ struct MixedReading {
     };
     std::u32string reading; // kana, with the words as they were typed
     std::vector<Word> words; // and the tokens
-    size_t length = 0;      // the keys it is for
+    size_t length = 0;      // the keys it is for (of the romaji)
     int cost = 0;           // as the lattice's
     std::optional<int> slip; // that of the likeliest reading with one slip instead
 };
@@ -65,20 +67,19 @@ bool mayHaveEnglish(std::u32string_view reading);
 
 // The best reading of the keys with English words or tokens in it, whatever the
 // difference to a slip (for tuning). nullopt: there is none, or the reading
-// without any is better. Letters that belong to neither stay as they are.
+// without any is better. Letters that belong to neither stay as they are. Those
+// words are looked for among the keys as they were pressed, if they were typed
+// in chords.
 //
-// `complete` is given while the keys are being typed (live conversion): so many
-// make whole kana, and those after them the beginning of one. The reading is
-// for all the keys if it ends in such a word, which may be the beginning of one
-// too (githu, main.cp), and for the first `complete` if not.
-std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &data,
-                                      const std::function<bool()> &cancelled = {},
-                                      std::optional<size_t> complete = std::nullopt);
+// While the keys are being typed (typed.complete), the reading is for all of
+// them if it ends in such a word, which may be the beginning of one too (githu,
+// main.cp), and for those that make whole kana if not.
+std::optional<MixedReading> bestMixed(const TypedKeys &typed, const MixedData &data,
+                                      const std::function<bool()> &cancelled = {});
 
 // The reading with such words in it, if that is what was meant and not a slip of
 // the fingers.
-std::optional<MixedReading> findEnglish(std::string_view typed, const MixedData &data,
-                                        const std::function<bool()> &cancelled = {},
-                                        std::optional<size_t> complete = std::nullopt);
+std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
+                                        const std::function<bool()> &cancelled = {});
 
 } // namespace aster

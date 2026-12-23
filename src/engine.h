@@ -227,6 +227,10 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> chordInput{
         this, "ChordInput", "ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）",
         false};
+    fcitx::Option<std::string> chordTable{
+        this, "ChordTable",
+        "同時押しで語を入れる表（空: 使わない、standard: 付属の表、ほかはファイル。「Aster の設定」で編集できます）",
+        ""};
     fcitx::Option<std::string> romajiTable{
         this, "RomajiTable", "ローマ字表（空: 標準、azik: AZIK、ほかはファイル。「Aster の設定」で編集できます）", ""};
     fcitx::Option<bool> keepRepeatedLetters{
@@ -504,6 +508,11 @@ private:
     void applyKeys();
     std::string resolveDataFile(const std::string &configured, const char *env,
                                 const std::string &fileName) const;
+    // A table named in the settings: `bundled`, which comes with Aster as
+    // `fileName`, or a file (a name alone: next to the other data).
+    std::string tablePath(const std::string &name, std::string_view bundled, const char *env,
+                          const std::string &fileName) const;
+    void loadChords();
 
     void updateLoop();
     void notifyUpdate(const update::Release &release);
@@ -533,6 +542,7 @@ private:
     std::unique_ptr<KanjiParts> kanjiParts_ = std::make_unique<KanjiParts>();
     std::string kanjiPartsPath_;
     std::string shortcodesPath_;
+    std::string chordsPath_; // with when it was changed
     bool modelMissing_ = false;
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;

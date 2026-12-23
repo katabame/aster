@@ -686,6 +686,11 @@ void symbolTests() {
     };
     expect("symbols-typed", type("（）：!?", "(a):!?$"), "（あ）：!?=（あ）：!?");
     expect("symbols-typed-time", type("：", "12:30$7:$"), "12:30=7：=12:307：");
+    config.keepTyped = false; // (nothing to wait for)
+    // (An unfinished n is ん once it is committed.)
+    expect("symbols-typed-n", type("：", "ks:n$"), "ks：n=ks：ん");
+    expect("symbols-typed-letter", type("：", "ks:k$"), "ks:k=ks:k");
+    config.keepTyped = true;
     expect("symbols-key", type("／［］", "a/[i]z/$"), "あ／［い］・=あ／［い］・");
     expect("symbols-key-half", type("/[]", "a/[i]$"), "あ/[い]=あ/[い]");
     expect("symbols-key-date", type("／", "12/25$"), "12/25=12/25");
@@ -4142,6 +4147,109 @@ void chordTests() {
     expect("chord-small-tsu", aster::chordRomaji("utx"), "xtu");
     expect("chord-consonant", aster::chordRomaji("k"), "k");
     expect("chord-two-vowels", aster::chordRomaji("aki"), "kai");
+    // What letters make that went down at these times; / between chords.
+    auto read = [](const std::string &letters, std::vector<uint32_t> times,
+                   const aster::ChordTable *table = nullptr) {
+        std::string out;
+        for (const auto &chord : aster::readChord(letters, times, table)) {
+            out += (out.empty() ? "" : "/") + chord.romaji;
+        }
+        return out;
+    };
+    for (const auto &[letters, times, want] : {
+             std::tuple("kan", std::vector<uint32_t>{100, 110, 120}, "kann"),
+             std::tuple("nka", std::vector<uint32_t>{100, 140, 150}, "nka"), // n was the first
+             std::tuple("nka", std::vector<uint32_t>{100, 110, 120}, "kann"),  // or was it?
+             std::tuple("kyou", std::vector<uint32_t>{100, 110, 120, 130}, "kyou"),
+             std::tuple("kyuo", std::vector<uint32_t>{100, 110, 120, 130}, "kyou"),
+             std::tuple("sie", std::vector<uint32_t>{100, 110, 120}, "sei"),
+             std::tuple("sho", std::vector<uint32_t>{100, 110, 120}, "sho"),
+             std::tuple("hosu", std::vector<uint32_t>{100, 110, 160, 170}, "ho/su"),
+             std::tuple("hosu", std::vector<uint32_t>{100, 105, 110, 115}, "shou"),
+             std::tuple("n", std::vector<uint32_t>{100}, "nn"),
+             std::tuple("naka", std::vector<uint32_t>{}, "naka")}) {
+        expect(std::string("chord-times-") + letters + std::to_string(times.empty() ? 0 : times.back()),
+               read(letters, times), want);
+    }
+    // Letters that go up while others go down: which of them are of one chord.
+    auto released = [](const std::string &letters, std::vector<uint32_t> times, char up, uint32_t at) {
+        aster::Chord chord;
+        for (size_t i = 0; i < letters.size(); ++i) chord.press(letters[i], times[i]);
+        std::string out;
+        for (const auto &one : chord.release(up, at, nullptr)) out += one.pressed + " ";
+        return out + "+" + chord.takeKeys();
+    };
+    expect("chord-next", released("kata", {100, 110, 210, 215}, 'k', 220), "ka +t"); // (a is still down)
+    expect("chord-next-letter", released("gi", {100, 200}, 'g', 220), "g +i");
+    expect("chord-slow", released("ka", {100, 160}, 'k', 200), "ka +");
+    expect("chord-long-ago", released("gi", {100, 200}, 'g', 300), "gi +");
+    {
+        // Chords for whole words.
+        const auto table = aster::ChordTable::parse(
+            "\xEF\xBB\xBF# mine\r\nds\tです\r\nmst  ました\nky\tきょ\nka\tか\nss\tさ\n"
+            "kb\tかx\nx\nabcdefghi\tあ\nrsy\tよろしく\n");
+        expect("chord-table", table ? std::to_string(table->size()) : "-", "3");
+        expect("chord-table-unusable", table ? aster::describeChords(*table) : "-",
+               "3 組を使えます。使えない組: ky、ka、ss、kb、x、abcdefghi（ローマ字の音と重なるか、"
+               "かなにできないもの）");
+        expect("chord-table-none", aster::ChordTable::parse("# ds です\nky\tきょ\n") ? "y" : "n", "n");
+        expect("chord-table-any-order", read("sd", {100, 120}, table.get()) + " " +
+                                            read("tsm", {}, table.get()),
+               "desu masita");
+        // Letters pressed one after the other are none of it.
+        expect("chord-table-apart", read("ds", {100, 160}, table.get()), "ds");
+        expect("chord-table-after", read("ads", {100, 200, 210}, table.get()), "a/desu");
+        const auto standard = aster::ChordTable::load(ASTER_SOURCE_DIR "/data/chords-standard.tsv");
+        expect("chord-table-standard", standard ? std::to_string(standard->unusable().size()) : "-",
+               "0");
+    }
+    {
+        // The keys as requests have them, and as they were pressed.
+        aster::TypedKeys typed("githubnn");
+        typed.chorded = true;
+        typed.chords = {{4, "ub", "bu", 0}, {6, "nn", "n", 0}};
+        typed.chords[0] = {4, "bu", "ub", 90};
+        typed.keys = "githbunn";
+        typed.complete = 6;
+        const auto back = aster::TypedKeys::ofRequest(typed.request());
+        expect("chord-request", back.keys + (back.chorded ? "y" : "n") +
+                                    (back.chords == typed.chords ? "y" : "n") +
+                                    (back.complete == typed.complete ? "y" : "n"),
+               "githbunnyyy");
+        aster::TypedKeys plain("kyou");
+        expect("chord-request-none", aster::toU8(plain.request()), "kyou");
+        const aster::PressedKeys pressed(typed.keys, typed.chords);
+        expect("chord-pressed", pressed.keys() + " " + pressed.romaji(0, 7) + " " +
+                                    pressed.romajiFrom(6) + " " + pressed.romaji(3, 5),
+               "githubn githbunn nn hu");
+        expect("chord-places", (pressed.romajiAt(5) ? "?" : "-") +
+                                   std::to_string(pressed.romajiAt(6).value_or(99)) +
+                                   std::to_string(pressed.pressedAt(8).value_or(99)),
+               "-67");
+    }
+    {
+        // Slips: a chord cut in two, and one that has a wrong key.
+        auto fixes = [](std::vector<std::string> chords, const char32_t *meant) {
+            aster::TypedKeys typed;
+            typed.chorded = true;
+            for (const auto &letters : chords) {
+                for (const auto &chord : aster::readChord(letters)) {
+                    typed.chords.push_back({typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
+                    typed.keys += chord.romaji;
+                }
+            }
+            for (const auto &fix : aster::typoFixes(typed)) {
+                if (fix.reading == meant) return true;
+            }
+            return false;
+        };
+        expect("chord-slips", std::string(fixes({"yo", "k", "u", "ha"}, U"きょうは") ? "y" : "n") +
+                                  (fixes({"kyo", "u", "hs"}, U"きょうは") ? "y" : "n") +
+                                  (fixes({"kyo", "u", "h"}, U"きょうは") ? "y" : "n") +
+                                  (fixes({"u", "kyo", "ha"}, U"きょうは") ? "y" : "n") +
+                                  (fixes({"kyo", "u", "ha"}, U"きょうは") ? "y" : "n"),
+               "yyyyn");
+    }
 
     aster::SessionConfig config;
     config.chordInput = true;
@@ -4209,6 +4317,173 @@ void chordTests() {
         press(session, 'p');
         expect("chord-session-english", host.view.preeditText(), "App");
         expect("chord-session-english-release", release(session, 'p') ? "y" : "n", "n");
+    }
+    // Keys that go down 10 ms apart and up again, and the next ones some time later.
+    uint32_t now = 1000;
+    auto send = [](aster::Session &session, char c, uint32_t at, bool down) {
+        Key key = Key::character(c);
+        key.time = at;
+        down ? session.processKey(key) : session.releaseKey(key);
+    };
+    auto chords = [&](aster::Session &session, const std::string &keys) { // "ka i"
+        std::istringstream in(keys);
+        for (std::string letters; in >> letters; now += 300) {
+            for (size_t i = 0; i < letters.size(); ++i) {
+                send(session, letters[i], now + static_cast<uint32_t>(i) * 10, true);
+            }
+            for (const char c : letters) send(session, c, now + 150, false);
+        }
+    };
+    // The letters of an English word, each before the one before it is up.
+    auto letters = [&](aster::Session &session, const std::string &word) {
+        for (size_t i = 0; i < word.size(); ++i) {
+            const auto at = now + static_cast<uint32_t>(i) * 100;
+            const bool again = i > 0 && word[i] == word[i - 1]; // (the same key)
+            if (again) send(session, word[i], at - 20, false);
+            send(session, word[i], at, true);
+            if (i > 0 && !again) send(session, word[i - 1], at + 20, false);
+        }
+        now += static_cast<uint32_t>(word.size()) * 100 + 50;
+        send(session, word.back(), now, false);
+        now += 200;
+    };
+    // What the backend is asked: the keys, and the chords among them as they
+    // were pressed.
+    auto asked = [](const FakeBackend &backend) {
+        if (backend.submitted.empty()) return std::string("nothing");
+        const auto &request = backend.submitted.back();
+        const auto typed = aster::TypedKeys::ofRequest(request.kana);
+        std::string out = request.kind == aster::RequestKind::English      ? "English "
+                          : request.kind == aster::RequestKind::Correction ? "Correction "
+                                                                           : "";
+        out += typed.chorded ? typed.keys : aster::toU8(request.kana);
+        for (const auto &chord : typed.chords) {
+            if (chord.pressed != chord.romaji) {
+                out += " " + std::to_string(chord.begin) + chord.romaji + ":" + chord.pressed;
+            }
+        }
+        return out;
+    };
+    auto answer = [](aster::Session &session, FakeBackend &backend, const std::string &reading,
+                     std::vector<std::string> words, std::vector<std::string> written = {}) {
+        auto result = resultFor(backend.submitted.back(), words, written.empty() ? words : written);
+        result.kana = aster::toU32(reading);
+        result.length = result.kana.size();
+        session.onResult(result);
+    };
+    config.enablePrediction = false;
+    {
+        // A word of English is looked for by the keys as they were pressed.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        chords(session, "kyo u ha");
+        letters(session, "github");
+        chords(session, "ni");
+        session.processKey(Key::special(S::Space));
+        expect("chord-english", asked(backend), "English kyouhagithubni");
+        answer(session, backend, "きょうはgithubに", {"github"}, {"GitHub"});
+        expect("chord-english-converted", asked(backend), "きょうはgithubに");
+        session.reset();
+        // (Two of its letters went down at once.)
+        letters(session, "gith");
+        chords(session, "ub ni");
+        session.processKey(Key::special(S::Space));
+        expect("chord-english-at-once", asked(backend), "English githbuni 4bu:ub");
+        session.reset();
+        // Nothing to look for in what is Japanese.
+        backend.submitted.clear();
+        chords(session, "kyo u ha n");
+        session.processKey(Key::special(S::Space));
+        expect("chord-no-english", asked(backend), "きょうはん");
+        session.reset();
+    }
+    {
+        // Slips are put right as they are key by key.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        chords(session, "yo k u ha i i");
+        session.processKey(Key::special(S::Space));
+        if (backend.submitted.back().kind == aster::RequestKind::English) {
+            answer(session, backend, "", {});
+        }
+        auto result = resultFor(backend.submitted.back(), {"よく廃位"});
+        session.onResult(result);
+        expect("chord-slip", asked(backend), "Correction yokuhaii");
+        result = resultFor(backend.submitted.back(), {"今日はいい"});
+        result.kana = U"きょうはいい";
+        session.onResult(result);
+        expect("chord-slip-second", host.view.candidates.at(1).text, "今日はいい");
+    }
+    {
+        // Within an address the letters go in as they are pressed, and
+        // Japanese goes on after it.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        letters(session, "https");
+        for (const char c : std::string("://")) session.processKey(Key::character(c));
+        letters(session, "a");
+        chords(session, "ub");
+        expect("chord-address", host.view.preeditText() + " " + asked(backend),
+               "https://aub English https://abu 9bu:ub");
+        answer(session, backend, "https://aub", {"https://aub"});
+        session.processKey(Key::special(S::BackSpace));
+        expect("chord-address-less", host.view.preeditText(), "https://au");
+        answer(session, backend, "https://au", {"https://au"});
+        chords(session, "ow");
+        session.processKey(Key::special(S::Space));
+        expect("chord-address-asked", asked(backend), "English https://auwo 10wo:ow");
+        answer(session, backend, "https://auを", {"https://au"});
+        expect("chord-address-converted", asked(backend), "https://auを");
+    }
+    {
+        // F10: the romaji, but the letters as they were pressed for what is no
+        // Japanese. BackSpace takes a kana with its chord.
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        chords(session, "ow ka");
+        session.processKey(Key::special(S::F10));
+        expect("chord-f10", host.view.preeditText(), "woka");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::BackSpace));
+        expect("chord-backspace", host.view.preeditText(), "を");
+        session.processKey(Key::special(S::F10));
+        expect("chord-backspace-f10", host.view.preeditText(), "wo");
+        session.reset();
+        letters(session, "gith");
+        chords(session, "ub");
+        session.processKey(Key::special(S::F10));
+        expect("chord-f10-english", host.view.preeditText(), "github");
+    }
+    {
+        // A chord of the table types a word; F10 has its letters.
+        aster::SessionConfig words = config;
+        words.chordTable = aster::ChordTable::parse("ds\tです\nst\tした\n");
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, words);
+        chords(session, "so u sd");
+        expect("chord-word", host.view.preeditText(), "そうです");
+        session.processKey(Key::special(S::Return));
+        expect("chord-word-committed", host.committed, "そうです");
+        // Not where letters go in as they are.
+        session.processKey(Key::character('A', true));
+        chords(session, "ds");
+        expect("chord-word-letters", host.view.preeditText(), "Ads");
+        session.reset();
+        // Taken back and gone on with.
+        host.committed.clear();
+        host.tells = true;
+        chords(session, "ds");
+        session.processKey(Key::special(S::Return));
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        session.processKey(undo);
+        chords(session, "ka");
+        expect("chord-word-undone", host.committed + "/" + host.view.preeditText(), "/ですか");
     }
     {
         // Off: keys go in as they are pressed; releases are not ours.
@@ -4820,7 +5095,7 @@ static void backupTests() {
         return backup::Paths{system, aster::toU8Path(at / "settings.ini"),
                              aster::toU8Path(at / "user-dictionary.tsv"),
                              aster::toU8Path(at / "history.tsv"), aster::toU8Path(at / "blocked.tsv"),
-                             aster::toU8Path(at / "romaji.tsv")};
+                             aster::toU8Path(at / "romaji.tsv"), aster::toU8Path(at / "chords.txt")};
     };
     auto write = [](const fs::path &path, const std::string &text) {
         std::ofstream(path, std::ios::binary) << text;
@@ -4976,6 +5251,26 @@ static void backupTests() {
     backup::restore(w, file, &done);
     expect("backup-romaji-other-kept", read(dir / "w/romaji.tsv") + (done.romaji ? "y" : "n"),
            "kq\tかう\nn");
+    // The same for the table of chords.
+    expect("backup-settings-own-chords",
+           backup::settingsFor("ChordTable=chords.txt\n", "ChordTable=/b/c.tsv\n") +
+               backup::settingsFor("ChordTable=/a/c.tsv\n", "ChordTable=standard\n"),
+           "ChordTable=chords.txt\n");
+    expect("backup-chords-damaged", std::to_string(restoreText(made("chords", "", "ky\tきょ\n"))), "2");
+    write(dir / "a/settings.ini", "ChordTable=chords.txt\n");
+    write(dir / "a/chords.txt", "# mine\nds\tです\n");
+    write(dir / "b/chords.txt", "ds\tでした\n");
+    backup::save(a, file);
+    backup::restore(b, file, &done);
+    expect("backup-chords",
+           read(dir / "b/chords.txt") + read(dir / "b/chords.txt.bak") + read(dir / "b/settings.ini") +
+               (done.chords ? "y" : "n") + (done.romaji ? "y" : "n"),
+           "# mine\nds\tです\nds\tでした\nChordTable=chords.txt\nyn");
+    fs::remove(dir / "w/romaji.tsv");
+    backup::restore(w, file, &done);
+    expect("backup-chords-other-new",
+           read(dir / "w/chords.txt") + (done.chords ? "y" : "n") + (done.romaji ? "y" : "n"),
+           "# mine\nds\tです\nyy");
     fs::remove_all(dir);
 }
 
@@ -7931,6 +8226,23 @@ void mixedTests() {
                     got += (i ? "," : "") + found->words[i].written;
                 }
                 expect(std::string("mixed-") + typed, got, want);
+            }
+            // In chords: by the letters as they were pressed.
+            for (const auto &[keys, want] : {
+                     std::pair("kyo u ha g i t h ub ni p us h su ru", "きょうはgithubにpushする"),
+                     std::pair("ho n ap p l e ow", "ほんappleを"),
+                     std::pair("ow su ru", "-"), std::pair("a ri ga to u", "-")}) {
+                aster::TypedKeys typed;
+                typed.chorded = true;
+                std::istringstream chords(keys);
+                for (std::string letters; chords >> letters;) {
+                    for (const auto &chord : aster::readChord(letters)) {
+                        typed.chords.push_back({typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
+                        typed.keys += chord.romaji;
+                    }
+                }
+                const auto found = aster::findEnglish(typed, data);
+                expect(std::string("mixed-chords-") + keys, found ? aster::toU8(found->reading) : "-", want);
             }
         }
         std::error_code ec;

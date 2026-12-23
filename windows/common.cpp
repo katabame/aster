@@ -1,5 +1,6 @@
 #include "common.h"
 
+#include "chord.h"
 #include "romajiedit.h"
 
 #include "utf8.h"
@@ -273,16 +274,23 @@ static std::wstring dataFile(const wchar_t *variable, const wchar_t *name) {
 
 std::wstring notationPath() { return dataFile(L"ASTER_NOTATION", L"notation.tsv"); }
 
-std::wstring romajiTablePath(const std::string &name) {
-    if (name == "azik") {
-        return dataFile(L"ASTER_AZIK", L"romaji-azik.tsv");
-    }
-    if (name == kOwnRomajiTable) {
-        return userFile(L"ASTER_ROMAJI", widen(kOwnRomajiTable).c_str());
-    }
+// A file named in the settings (a name alone: next to config.ini).
+static std::wstring namedPath(const std::string &name) {
     const std::filesystem::path path(widen(name));
     return path.is_relative() ? (std::filesystem::path(roamingDirectory()) / path).wstring()
                               : path.wstring();
+}
+
+std::wstring romajiTablePath(const std::string &name) {
+    return name == "azik"            ? dataFile(L"ASTER_AZIK", L"romaji-azik.tsv")
+           : name == kOwnRomajiTable ? userFile(L"ASTER_ROMAJI", widen(kOwnRomajiTable).c_str())
+                                     : namedPath(name);
+}
+
+std::wstring chordTablePath(const std::string &name) {
+    return name == kStandardChordTable ? dataFile(L"ASTER_CHORDS", L"chords-standard.tsv")
+           : name == kOwnChordTable    ? userFile(L"ASTER_OWN_CHORDS", widen(kOwnChordTable).c_str())
+                                       : namedPath(name);
 }
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }

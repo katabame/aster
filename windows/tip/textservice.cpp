@@ -554,7 +554,8 @@ static std::filesystem::file_time_type fileTime(const std::filesystem::path &pat
 
 void TextService::refreshConfig() {
     if (!session_ || session_->composing() || session_->busy() ||
-        (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_)) {
+        (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_ &&
+         fileTime(chordsPath_) == chordsTime_)) {
         return;
     }
     loadConfig();
@@ -637,6 +638,17 @@ void TextService::loadConfig() {
         config_.romajiTable = RomajiTable::load(narrow(romajiPath_), config_.keepRepeats);
         if (!config_.romajiTable) {
             log(L"tip", "failed to load the romaji table " + name);
+        }
+    }
+    config_.chordTable = nullptr;
+    chordsPath_.clear();
+    chordsTime_ = {};
+    if (const std::string name = s.get("ChordTable"); !name.empty()) {
+        chordsPath_ = chordTablePath(name);
+        chordsTime_ = fileTime(chordsPath_);
+        config_.chordTable = ChordTable::load(narrow(chordsPath_));
+        if (!config_.chordTable) {
+            log(L"tip", "failed to load the table of chords " + name);
         }
     }
     setSymbols(s.get("Symbols"), s.getBool("HalfWidthSymbols", false), s.getBool("WaveDash", false),
@@ -1021,6 +1033,7 @@ Key TextService::releasedKey(WPARAM vk, LPARAM lParam) const {
         key.sym = Key::Sym::Char;
         key.ch = static_cast<char>('a' + (vk - 'A'));
     }
+    key.time = static_cast<uint32_t>(GetMessageTime());
     return key;
 }
 

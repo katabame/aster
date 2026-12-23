@@ -2,6 +2,7 @@
 
 #include "keyshift.h"
 #include "romaji.h"
+#include "typedkeys.h"
 
 #include <algorithm>
 #include <cmath>
@@ -148,13 +149,21 @@ size_t particleAt(sv keys) {
 }
 bool isParticleAt(sv keys) { return particleAt(keys) > 0; }
 
+// The keys from some place on as Japanese has them: the romaji of chords.
+constexpr size_t kLongestAfter = 12; // (more than any particle)
+std::string romajiAfter(const PressedKeys &pressed, size_t begin) {
+    return pressed.romaji(begin, std::min(begin + kLongestAfter, pressed.keys().size()));
+}
+
 // Whether they begin with the name of an option, and nothing more, such as no-cache.
-bool beginsWithOption(sv keys) {
-    return std::any_of(std::begin(kOptions), std::end(kOptions), [keys](sv option) {
-        const sv after = keys.substr(std::min(option.size(), keys.size()));
-        const bool ends = after.empty() || !isLetter(after.front());
+// `after` has the keys from some place on.
+template <typename After> bool beginsWithOption(sv keys, const After &after) {
+    return std::any_of(std::begin(kOptions), std::end(kOptions), [&](sv option) {
+        const sv rest = keys.substr(std::min(option.size(), keys.size()));
+        const bool ends = rest.empty() || !isLetter(rest.front());
         return keys.starts_with(option) &&
-               (option == "no" ? !after.empty() && after.front() == '-' : ends || isParticleAt(after));
+               (option == "no" ? !rest.empty() && rest.front() == '-'
+                               : ends || isParticleAt(after(option.size())));
     });
 }
 
@@ -283,39 +292,51 @@ std::optional<size_t> directoryAtEnd(std::string_view keys) {
 
 bool isToken(std::string_view word) { return !std::all_of(word.begin(), word.end(), isLetter); }
 
-bool showsToken(std::string_view typed) {
+namespace {
+
+template <typename After> bool showsTokenIn(sv typed, const After &after) {
     if (typed.starts_with("./") || typed.starts_with("../") || typed.find("~/") != sv::npos) {
         return true;
     }
     auto at = [typed](size_t i) { return i < typed.size() ? typed[i] : '\0'; };
+    // Whether a name ends there: no letters follow it, or a particle.
+    auto ends = [&](size_t i) { return !isLetter(at(i)) || isParticleAt(after(i)); };
     for (size_t i = 0; i < typed.size(); ++i) {
-        const sv before = typed.substr(0, i), after = typed.substr(i + 1);
+        const sv before = typed.substr(0, i), rest = typed.substr(i + 1);
         const bool joins = i > 0 && isLetter(typed[i - 1]);
         auto endsIn = [before](const auto &names) {
             return std::any_of(std::begin(names), std::end(names),
                                [before](sv name) { return before.ends_with(name); });
         };
-        if ((typed[i] == '-' && ((isDigit(at(i + 1)) && endsIn(kBeforeNumbers)) ||    // sha-256
-                                 (at(i + 1) == '-' && isLetter(at(i + 2)) &&
-                                  (i == 0 || beginsWithOption(after.substr(1)))))) || // --user
-            (typed[i] == '.' && joins && after.starts_with("com")) ||                 // openai.com
+        auto afterOption = [&](size_t length) { return after(i + 2 + length); };
+        if ((typed[i] == '-' &&
+             ((isDigit(at(i + 1)) && endsIn(kBeforeNumbers)) || // sha-256
+              (at(i + 1) == '-' && isLetter(at(i + 2)) &&
+               (i == 0 || beginsWithOption(rest.substr(1), afterOption))))) || // --user
+            (typed[i] == '.' && joins && rest.starts_with("com")) ||           // openai.com
             (typed[i] == '.' && joins &&
-             std::any_of(std::begin(kEndsInKana), std::end(kEndsInKana), [after](sv name) {
-                 const sv rest = after.substr(std::min(name.size(), after.size()));
-                 return after.starts_with(name) &&
-                        (rest.empty() || !isLetter(rest.front()) || isParticleAt(rest));
-             })) ||
+             std::any_of(std::begin(kEndsInKana), std::end(kEndsInKana),
+                         [&](sv name) { return rest.starts_with(name) && ends(i + 1 + name.size()); })) ||
             (typed[i] == '#' && std::any_of(std::begin(kDirectives), std::end(kDirectives),
-                                            [after](sv name) { return after.starts_with(name); })) ||
-            (typed[i] == '/' && isLetter(at(i + 1)) && endsIn(kBranches))) {          // origin/main
+                                            [rest](sv name) { return rest.starts_with(name); })) ||
+            (typed[i] == '/' && isLetter(at(i + 1)) && endsIn(kBranches))) { // origin/main
             return true;
         }
     }
-    return std::any_of(std::begin(kNames), std::end(kNames), [typed](sv name) {
+    return std::any_of(std::begin(kNames), std::end(kNames), [&](sv name) {
         const size_t begin = typed.find(name);
-        const sv after = typed.substr(begin == sv::npos ? typed.size() : begin + name.size());
-        return begin != sv::npos && (after.empty() || !isLetter(after.front()) || isParticleAt(after));
+        return begin != sv::npos && ends(begin + name.size());
     });
+}
+
+} // namespace
+
+bool showsToken(std::string_view typed) {
+    return showsTokenIn(typed, [typed](size_t i) { return typed.substr(std::min(i, typed.size())); });
+}
+
+bool showsToken(const PressedKeys &pressed) {
+    return showsTokenIn(pressed.keys(), [&pressed](size_t i) { return romajiAfter(pressed, i); });
 }
 
 bool mayHaveToken(std::string_view typed) {
@@ -346,9 +367,33 @@ bool isWholeToken(std::string_view typed, const RankOf &rankOf) {
                        [typed](const Token &token) { return token.end == typed.size(); });
 }
 
-TokenFinder::TokenFinder(std::string_view typed, RankOf rankOf, bool typing)
-    : typed_(typed), rankOf_(std::move(rankOf)), typing_(typing), kana_(kanaLettersIn(typed)),
-      words_(typed.size()) {
+TokenFinder::TokenFinder(std::string_view typed, RankOf rankOf, bool typing,
+                         const PressedKeys *pressed)
+    : typed_(typed), rankOf_(std::move(rankOf)), typing_(typing), words_(typed.size()) {
+    if (pressed && !pressed->chords().empty()) {
+        // Those of a chord are of its kana, or not, in whatever order they are; but
+        // not if they were pressed one after the other.
+        const std::vector<bool> kana = kanaLettersIn(pressed->romajiFrom(0));
+        const std::vector<bool> letters = kanaLettersIn(typed);
+        auto chord = pressed->chords().begin();
+        for (size_t i = 0; i < typed.size(); ++i) {
+            after_.push_back(romajiAfter(*pressed, i));
+            while (chord != pressed->chords().end() && chord->end <= i) {
+                ++chord;
+            }
+            if (chord != pressed->chords().end() && chord->begin <= i) {
+                bool all = !chord->apart || letters[i];
+                for (size_t at = chord->romajiBegin; at < chord->romajiEnd; ++at) {
+                    all = all && kana[at];
+                }
+                kana_.push_back(all);
+            } else {
+                kana_.push_back(kana[*pressed->romajiAt(i)]);
+            }
+        }
+    } else {
+        kana_ = kanaLettersIn(typed);
+    }
     for (size_t begin = 0; begin < typed.size(); ++begin) {
         bool kana = true; // so far
         for (size_t length = 1; length <= kLongestWord && begin + length <= typed.size() &&
@@ -361,7 +406,7 @@ TokenFinder::TokenFinder(std::string_view typed, RankOf rankOf, bool typing)
             const bool alone = !isWord(before) && !isWord(next);
             if (length == 1) {
                 if (alone || next == '-' || // e-mail, usb-c
-                    (before == '-' && isParticleAt(typed.substr(begin + 1)))) {
+                    (before == '-' && isParticleAt(after(begin + 1)))) {
                     words_[begin].push_back({length, kOneLetter, true});
                 } else if ((word == "v" || word == "x") && isDigit(next)) { // v0, x86
                     words_[begin].push_back({length, 100, true});
@@ -483,7 +528,7 @@ size_t TokenFinder::longestWordAt(size_t begin) const {
 // Whether a word that is no kana ends there and a particle is likely to follow it:
 // githubnomain.cpp is the main.cpp of github, but textdecoder.js is one name.
 bool TokenFinder::endsBeforeParticle(size_t begin, size_t end) const {
-    const size_t particle = kana_[end] ? particleAt(typed_.substr(end)) : 0;
+    const size_t particle = kana_[end] ? particleAt(after(end)) : 0;
     if (particle == 0 || longestWordAt(end + particle) + particle <= longestWordAt(end)) {
         return false;
     }
@@ -510,12 +555,16 @@ bool TokenFinder::cutsWord(size_t begin) const {
             const size_t end = from + found.length;
             if (found.common && found.length > 2 && end > begin && !isKana(from, end) &&
                 found.length > longestWordAt(begin) &&
-                (end == typed_.size() || !isWord(typed_[end]) || isParticleAt(typed_.substr(end)))) {
+                (end == typed_.size() || !isWord(typed_[end]) || isParticleAt(after(end)))) {
                 return true;
             }
         }
     }
     return false;
+}
+
+std::string_view TokenFinder::after(size_t begin) const {
+    return begin < after_.size() ? sv(after_[begin]) : typed_.substr(std::min(begin, typed_.size()));
 }
 
 bool TokenFinder::isKana(size_t begin, size_t end) const {
@@ -531,10 +580,9 @@ void TokenFinder::rest(size_t from, int cost) {
         if (isWord(c)) {
             const size_t end = endOfPiece(i);
             for (size_t e = i + 1; e < end; ++e) {
-                const sv after = typed_.substr(e);
-                if (isLetter(typed_[e]) && isParticleAt(after)) {
+                if (isLetter(typed_[e]) && isParticleAt(after(e))) {
                     add(e, cost + costOf(i, e) +
-                               (isKnown(i, e) || after.starts_with("wo") ? 0 : kCutLetters), true);
+                               (isKnown(i, e) || after(e).starts_with("wo") ? 0 : kCutLetters), true);
                 }
             }
             cost += costOf(i, end);
@@ -601,7 +649,7 @@ void TokenFinder::fromLetters(size_t begin) {
     }
     if (head.size() > 1 && head.front() == 'v' && isDigit(head[1])) { // v0.21.1
         const size_t end = std::min(head.find_first_not_of("0123456789.", 1), head.size());
-        if (end == head.size() || isParticleAt(head.substr(end))) {
+        if (end == head.size() || isParticleAt(after(begin + end))) {
             known_ = true;
             add(begin + end, 1500);
         }
@@ -709,7 +757,7 @@ void TokenFinder::fromLetters(size_t begin) {
                 } else if (unfinished && beginsOne(last, kExtensions)) {
                     add(e, 4000 + cost);
                 } else if (only(".") && !unfinished && isForeign(part, begin) &&
-                           (e == end || isParticleAt(typed_.substr(e))) &&
+                           (e == end || isParticleAt(after(e))) &&
                            isForeign(partAt(next, e), next)) {
                     add(e, 3500 + cost + costOf(next, e)); // console.log, parser.y
                 }
@@ -758,8 +806,10 @@ void TokenFinder::fromSymbol(size_t begin) {
     if (keys.starts_with("--") && keys.size() > 2 && isLetter(keys[2]) &&
         (begin == 0 || typed_[begin - 1] != '-')) { // --no-verify
         int cost = start || !isLetter(typed_[begin - 1])           ? 1500
-                   : beginsWithOption(typed_.substr(begin + 2)) ? 3000
-                                                                   : 8000; // (or すごーーい)
+                   : beginsWithOption(typed_.substr(begin + 2),
+                                      [&](size_t length) { return after(begin + 2 + length); })
+                       ? 3000
+                       : 8000; // (or すごーーい)
         for (size_t at = begin + 2; at < n && isWord(typed_[at]);) {
             const size_t end = endOfPiece(at);
             for (size_t e = at + 1; e <= end; ++e) {

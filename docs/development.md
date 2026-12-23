@@ -65,6 +65,9 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 ./build/aster-cli -M きょうはいいてんきですね # Mozc 方式の変換だけ（区切りとコストを表示）
 ./build/aster-cli -C "が良いので散歩した" てんき # カーソルの右の文章（右文脈）を付けて変換
 ./build/aster-cli --notation "ください できる" きてください # 先に出す表記を試す
+./build/aster-cli -T arigatuo        # 打ち間違いの補正（1 か所だけ直した読みとコスト）
+./build/aster-cli -E kyouhagithubni  # ローマ字の中の英単語と、打ったとおりに入れる文字列
+./build/aster-cli -E --chords "kyo u ha g i t h ub ni" # 同じことを同時押しで（1 組ごとに空白で区切る）
 ./build/aster-cli --stats            # 学習の件数と、よく選ぶ候補（~/.local/share/aster のファイルから）
 ```
 

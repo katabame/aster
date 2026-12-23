@@ -295,6 +295,59 @@ void romajiTests(QWidget &window, const aster::backup::Paths &paths, const std::
     expect("romaji-standard", setting(), "");
 }
 
+// The table of chords: chosen, and copied to be changed in a text editor.
+void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths) {
+    auto *tables = child<QComboBox>(window, "chordTable");
+    auto *status = child<QLabel>(window, "chordStatus");
+    auto choices = [&] {
+        std::string all;
+        for (int i = 0; i < tables->count(); ++i) {
+            all += (i == tables->currentIndex() ? "*" : " ") + tables->itemText(i).toStdString();
+        }
+        return all;
+    };
+    auto choose = [&](int i) {
+        tables->setCurrentIndex(i);
+        emit tables->activated(i);
+    };
+    auto setting = [&] { return aster::confValue(read(paths.settings), "ChordTable"); };
+    expect("chords-none", choices() + (status->isHidden() ? "" : "s"), "*使わない 付属の表");
+    choose(1);
+    expect("chords-standard", setting(), "standard");
+    expect("chords-standard-status",
+           status->text().endsWith(QStringLiteral(" 組を使えます。")) && !status->isHidden() ? "y"
+                                                                                             : "n",
+           "y");
+    std::string opened;
+    window.openText = [&opened](const std::string &path) {
+        opened += path;
+        return true;
+    };
+    child<QPushButton>(window, "chordEdit")->click();
+    expect("chords-copied", read(paths.chords),
+           read(ASTER_SOURCE_DIR "/data/chords-standard.tsv"));
+    expect("chords-opened", opened, paths.chords);
+    expect("chords-own", setting() + choices(), "chords.txt 使わない 付属の表*自分の表");
+    // Another time: as the user left it. What cannot be used is told.
+    std::ofstream(paths.chords) << "ds です\nky\tきょ\n";
+    choose(0);
+    expect("chords-off", setting(), "");
+    child<QPushButton>(window, "chordEdit")->click();
+    expect("chords-kept", read(paths.chords), "ds です\nky\tきょ\n");
+    expect("chords-status", status->text().toStdString(),
+           "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにできないもの）");
+    std::ofstream(paths.chords) << "# nothing\n";
+    choose(2);
+    expect("chords-empty", status->text().toStdString(),
+           "この表のファイルを読み込めないか、使える組が 1 つもありません。");
+    // It cannot be opened: told.
+    window.openText = [](const std::string &) { return false; };
+    withDialog(answerOk);
+    child<QPushButton>(window, "chordEdit")->click();
+    std::filesystem::remove(paths.chords);
+    choose(0);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -307,15 +360,16 @@ int main(int argc, char **argv) {
     const std::string dir = home.path().toStdString();
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
-                                     dir + "/romaji.tsv"};
+                                     dir + "/romaji.tsv", dir + "/chords.txt"};
     std::ofstream(paths.settings) << "Profile=me\nNotation=下さい\n\n[Keys/Commit]\n0=Return\n";
     std::ofstream(paths.userDictionary) << "# mine\nあすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\nあした\t明日\t90\t2\n";
     std::ofstream(paths.blocked) << "きょう\t凶\n\t狂\n";
 
     aster::SettingsWindow window(
-        paths, QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"),
-        QString::fromUtf8(ASTER_SOURCE_DIR "/data/romaji-azik.tsv"));
+        paths, {QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"),
+                QString::fromUtf8(ASTER_SOURCE_DIR "/data/romaji-azik.tsv"),
+                QString::fromUtf8(ASTER_SOURCE_DIR "/data/chords-standard.tsv")});
     window.show();
     QApplication::processEvents();
     auto *words = child<QTableView>(window, "words");
@@ -378,6 +432,7 @@ int main(int argc, char **argv) {
            "Profile=me\nNotation=\n\n[Keys/Commit]\n0=Return\n");
 
     romajiTests(window, paths, pictures);
+    chordTests(window, paths);
 
     // A file that cannot be read is not written over.
     std::ofstream(paths.userDictionary, std::ios::binary) << "\x82\xa0\t\x88\x9f\n";

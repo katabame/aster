@@ -10,6 +10,8 @@
 
 namespace aster {
 
+class PressedKeys;
+
 // What is typed with the kana on and is meant as it is typed: numbers with
 // symbols in them (3.14, 12/25), and tokens: addresses (https://github.com/),
 // names of files (main.cpp), of versions (v0.21.1), of variables (user_name)
@@ -45,6 +47,7 @@ bool mayHaveToken(std::string_view typed);
 // Whether they do so though they make natural kana (origin/main, ~/.config):
 // what else may have one is told by its kana (mayHaveEnglish).
 bool showsToken(std::string_view typed);
+bool showsToken(const PressedKeys &pressed);
 // Whether they are one token and nothing else (npmjs.com), as far as that can be
 // told without a dictionary.
 bool isWholeToken(std::string_view typed, const RankOf &rankOf);
@@ -63,8 +66,10 @@ struct Token {
 class TokenFinder {
 public:
     // `typing`: more is typed after it, and the end may be the beginning of
-    // something (main.cp).
-    TokenFinder(std::string_view typed, RankOf rankOf, bool typing);
+    // something (main.cp). `pressed`: if they were typed in chords; `typed` is
+    // the keys as they were pressed then.
+    TokenFinder(std::string_view typed, RankOf rankOf, bool typing,
+                const PressedKeys *pressed = nullptr);
 
     // Those that begin with the key at `begin`, one for each end.
     const std::vector<Token> &at(size_t begin);
@@ -88,6 +93,8 @@ private:
     bool endsBeforeParticle(size_t begin, size_t end) const;
     bool cutsWord(size_t begin) const;
     bool isKana(size_t begin, size_t end) const; // it may be
+    // The keys from there on as Japanese has them: in the romaji of their chords.
+    std::string_view after(size_t begin) const;
 
     void add(size_t end, int cost, bool open = false);
     void fromLetters(size_t begin);
@@ -102,6 +109,7 @@ private:
     bool typing_;
     bool known_ = false; // of the one looked for
     std::vector<bool> kana_; // the letters that might be of a kana
+    std::vector<std::string> after_; // what `after` returns (empty: the keys themselves)
     struct Word {
         size_t length;
         int cost;

@@ -176,6 +176,10 @@ bool Session::typeKey(const Key &key) {
     if (config_.thumbShift) {
         beforeThumbTyped_ = composer_;
     }
+    if (!key.pressed.empty()) {
+        insertChord(key);
+        return true;
+    }
     if (const char32_t kana = kanaOf(key)) {
         typed_.clear();
         composer_.insertKana(kana);
@@ -190,10 +194,11 @@ bool Session::typeKey(const Key &key) {
 }
 
 bool Session::isChordKey(const Key &key) const {
-    // Letters that make romaji.
+    // Letters that make romaji. (While something is waited for, it is not known
+    // whether they will: insertChord.)
     return config_.chordInput && !config_.thumbShift && !config_.kanaInput && !config_.romajiTable &&
            key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) && key.ch >= 'a' &&
-           key.ch <= 'z' && !typesLetters();
+           key.ch <= 'z' && (pendingId_ != 0 || !typesLetters());
 }
 
 namespace {
@@ -334,13 +339,17 @@ bool Session::releaseKey(const Key &key) {
         }
         return true;
     }
-    typeChord(chord_.release(releasedLetter(key)));
+    typeChords(chord_.release(releasedLetter(key), key.time, config_.chordTable.get()));
     return true;
 }
 
-void Session::typeChord(const std::string &romaji) {
-    for (char ch : romaji) {
-        feedKey(Key::character(ch));
+void Session::typeChords(const std::vector<ChordKeys> &chords) {
+    for (const auto &chord : chords) {
+        Key key = Key::character(chord.romaji.front());
+        key.pressed = chord.pressed;
+        key.romaji = chord.romaji;
+        key.gap = chord.gap;
+        feedKey(key);
     }
 }
 
@@ -363,11 +372,11 @@ bool Session::takeKey(const Key &key) {
         closing_.clear();
     }
     if (isChordKey(key)) {
-        chord_.press(key.ch);
+        chord_.press(key.ch, key.time);
         return true;
     }
     // Another key ends the chord being pressed: the chord goes first.
-    typeChord(chord_.take());
+    typeChords(chord_.take(config_.chordTable.get()));
     if (config_.thumbShift) {
         return processThumbShift(key);
     }
@@ -667,6 +676,9 @@ void Session::takeBackBrackets() {
     }
     composer_.insertFront(typed);
     typed_.insert(0, missing, '(');
+    for (auto &chord : chords_) {
+        chord.begin += missing;
+    }
 }
 
 void Session::replayQueuedKeys() {
@@ -691,12 +703,17 @@ void Session::replayQueuedKeys() {
 // Gives a key that was taken to the application after all.
 void Session::giveBack(const Key &key) {
     closing_.clear();
-    host_.forwardKey(key);
+    if (key.pressed.empty()) {
+        host_.forwardKey(key);
+    }
+    for (const char letter : key.pressed) {
+        host_.forwardKey(Key::character(letter));
+    }
 }
 
 void Session::giveBackQueued() {
     for (const Key &key : std::exchange(queuedKeys_, {})) {
-        host_.forwardKey(key);
+        giveBack(key);
     }
     for (const char letter : chord_.takeKeys()) {
         host_.forwardKey(Key::character(letter));
@@ -1106,7 +1123,7 @@ void Session::selectAsShown(Segment &segment) {
 // Asks whether the keys typed were a slip (arigatuo), once the conversion of
 // what they say is there.
 void Session::requestCorrection() {
-    if (!config_.correctTypos || config_.chordInput || config_.kanaInput || config_.romajiTable ||
+    if (!config_.correctTypos || config_.kanaInput || config_.romajiTable ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
         !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
         !learned_.empty() || !segments_.empty()) {
@@ -1119,7 +1136,7 @@ void Session::requestCorrection() {
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::Correction;
-    request.kana = toU32(typed_);
+    request.kana = typedKeys().request();
     request.length = request.kana.size();
     request.numCandidates = config_.numCandidates;
     request.condition = condition();
@@ -1240,9 +1257,11 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         }
         at = insert(at, results);
         // Units are typed in letters that romaji may take for kana (5mi).
-        const auto units = unitCandidates(
-            !typed_.empty() && !config_.romajiTable && kanaOfKeys(typed_) == reading ? typed_
-                                                                                     : toU8(reading));
+        const bool typed = !typed_.empty() && !config_.romajiTable && kanaTyped() == reading;
+        auto units = unitCandidates(typed ? typed_ : toU8(reading));
+        if (units.empty() && typed) {
+            units = unitCandidates(pressedKeys()); // (5in in chords: 5ni)
+        }
         at = insert(at, units);
         insert(at, numberCandidates(reading));
     }
@@ -1373,7 +1392,7 @@ void Session::clearLive() {
 // Whether what is typed is looked at key by key: to show it converted or, without
 // live conversion, with its tokens (main.cpp, and not まいん。cっp).
 bool Session::looksWhileTyping() const {
-    return config_.liveConversion || (config_.keepTyped && mayHaveToken(typed_));
+    return config_.liveConversion || (config_.keepTyped && mayHaveToken(pressedKeys()));
 }
 
 bool Session::requestLive() {
@@ -1405,8 +1424,9 @@ bool Session::requestLive() {
         return false;
     }
     const std::u32string typed = english ? composer_.displayText() : kana;
+    const std::u32string asked = english ? liveKeys().request() : std::u32string();
     const auto isOf = [&](const Live &live) {
-        return typed == live.typed && (!english || pending == live.pending);
+        return typed == live.typed && (!english || asked == live.asked);
     };
     if (isOf(live_) && !live_.guessed) {
         // Back to a reading converted already: a conversion of other kana is
@@ -1428,7 +1448,7 @@ bool Session::requestLive() {
     requestedKana_.clear();
     liveNext_ = {};
     liveNext_.typed = typed;
-    liveNext_.pending = english ? pending : std::string();
+    liveNext_.asked = asked;
     liveNext_.kana = kana;
     if (!english) {
         liveNext_.reading = kana;
@@ -1438,10 +1458,11 @@ bool Session::requestLive() {
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::English;
-    request.kana = toU32(typed_);
-    if (!liveEnds_) {
-        request.kana.insert(typed_.size() - pending.size(), 1, kSegmentsSeparator);
+    TypedKeys keys = liveKeys();
+    if (liveEnds_) {
+        keys.complete.reset();
     }
+    request.kana = keys.request();
     request.length = request.kana.size();
     request.useHistory = canLearn();
     liveNext_.keys = typed_;
@@ -1449,6 +1470,14 @@ bool Session::requestLive() {
     submit(std::move(request));
     guessLive();
     return true;
+}
+
+// What is typed, as its words are asked for: the letters after its kana are the
+// beginning of one.
+TypedKeys Session::liveKeys() const {
+    TypedKeys keys = typedKeys();
+    keys.complete = typed_.size() - std::min(typed_.size(), composer_.pending().size());
+    return keys;
 }
 
 // The word at the end goes on, and its kana became others (main.cpp: まいん。cp
@@ -1464,7 +1493,12 @@ void Session::guessLive() {
     if (!live_.text.ends_with(last) || (live_.word.empty() && !toU8(live_.reading).ends_with(last))) {
         return;
     }
-    const std::string rest = typed_.substr(live_.found.size());
+    const PressedKeys pressed(typed_, chords_);
+    const auto found = pressed.pressedAt(live_.found.size());
+    if (!found) {
+        return;
+    }
+    const std::string rest = pressed.keys().substr(*found);
     Live guess = live_;
     guess.typed = guess.kana = text;
     guess.found = typed_;
@@ -1579,7 +1613,7 @@ void Session::onLive(ConversionResult &result) {
         }
     } else {
         live_.typed = std::move(liveNext_.typed); // what was typed since is not of it
-        live_.pending = std::move(liveNext_.pending);
+        live_.asked = std::move(liveNext_.asked);
         live_.words = std::move(liveNext_.words); // (12/25 may be one no more)
         live_.found = std::move(liveNext_.found);
     }
@@ -1627,7 +1661,8 @@ Session::Live Session::composeLive() {
         const std::u32string rest = composer_.kana().substr(live.kana.size());
         composer_.clear();
         composer_.insertLiteral(live.reading + rest);
-        keyShiftTyped_ = std::exchange(typed_, {});
+        keyShiftTyped_ = typedWithWords(live.words);
+        typed_.clear();
     }
     return live;
 }
@@ -1677,8 +1712,10 @@ const Session::Live *Session::wordsTyped() const {
     if (composer_.displayCursor() < typed.size()) {
         return nullptr;
     }
+    // (し may be shi or si.)
     for (const Live *live : {&liveWords_, &live_}) {
-        if (!live->words.empty() && !live->guessed && live->typed == typed && mayTypeWords()) {
+        if (!live->words.empty() && !live->guessed && live->typed == typed && mayTypeWords() &&
+            live->asked == liveKeys().request()) {
             return live;
         }
     }
@@ -1701,10 +1738,10 @@ bool Session::eraseKeyOfWord() {
     if (!endsInWord()) {
         return false;
     }
-    typed_.pop_back();
+    dropLastKey(true);
     typedEdited_ = true;
     composer_.clear();
-    for (const char c : typed_) {
+    for (const char c : composedKeys()) {
         composer_.insert(c);
     }
     return true;
@@ -1715,11 +1752,13 @@ bool Session::eraseKeyOfWord() {
 void Session::settleWords(bool english) {
     const Live *words = wordsTyped();
     if (!words) {
-        const auto begin = english && config_.keepTyped && mayTypeWords() ? directoryAtEnd(typed_)
-                                                                          : std::nullopt;
-        if (begin) {
-            const std::u32string text = kanaOfKeys(std::string_view(typed_).substr(0, *begin)) +
-                                        toU32(typed_.substr(*begin));
+        const PressedKeys pressed(typed_, chords_);
+        const auto name = english && config_.keepTyped && mayTypeWords()
+                              ? directoryAtEnd(pressed.keys())
+                              : std::nullopt;
+        if (const auto begin = name ? pressed.romajiAt(*name) : std::nullopt) {
+            const std::u32string text =
+                kanaOfKeys(composedKeys(*begin)) + toU32(pressed.keys().substr(*name));
             composer_.clear();
             composer_.insertLiteral(text);
             typed_.clear();
@@ -1734,6 +1773,7 @@ void Session::settleWords(bool english) {
     composer_.clear();
     composer_.insertLiteral(reading + rest);
     typed_.clear();
+    live_.typed.clear(); // (the same text may read otherwise now)
 }
 
 // Enter with live conversion: once the conversion of all that was typed is
@@ -2050,13 +2090,68 @@ bool Session::handleCompletionSelectKey(const Key &key) {
     return dispatchKey(key);
 }
 
-void Session::insertChar(char ch) {
+void Session::beginTyping() {
     if (composer_.empty()) {
         typed_.clear();
         typedEdited_ = false;
         composer_.setTable(romajiTable());
         composer_.setKeepTyped(config_.keepTyped);
     }
+    chords_ = chordsIn(typed_, chords_);
+}
+
+// Types a chord: its romaji, or its letters where they stay as they are typed.
+void Session::insertChord(const Key &key) {
+    const std::string &keys = typesLetters() ? key.pressed : key.romaji;
+    beginTyping();
+    // (What follows an address may be kana again: https://github.com/wo.)
+    const bool kept = !composer_.token().empty();
+    if (keys.size() > 1 || keys != key.pressed) {
+        chords_.push_back({typed_.size(), keys, key.pressed, key.gap, kept});
+    }
+    typed_ += keys;
+    for (const char c : kept ? key.pressed : keys) {
+        composer_.insert(c);
+    }
+    updateUI();
+}
+
+// The keys typed (up to one of them) as they went into the composition.
+std::string Session::composedKeys(size_t end) const {
+    const std::string keys = typed_.substr(0, end);
+    std::string out;
+    size_t at = 0;
+    for (const auto &chord : chordsIn(keys, chords_)) {
+        if (chord.kept) {
+            out += keys.substr(at, chord.begin - at) + chord.pressed;
+            at = chord.begin + chord.romaji.size();
+        }
+    }
+    return out + keys.substr(at);
+}
+
+// Takes away the last of the keys typed. `pressed`: of a chord, too, the last that
+// was pressed; else that is done only where its letters are shown.
+void Session::dropLastKey(bool pressed) {
+    chords_ = chordsIn(typed_, chords_);
+    if (chords_.empty() || chords_.back().begin + chords_.back().romaji.size() < typed_.size() ||
+        (!pressed && !chords_.back().kept)) {
+        typed_.pop_back();
+        return;
+    }
+    TypedChord last = std::move(chords_.back());
+    chords_.pop_back();
+    typed_.resize(last.begin);
+    last.pressed.pop_back();
+    if (!last.pressed.empty()) {
+        last.romaji = chordRomaji(last.pressed, config_.chordTable.get());
+        typed_ += last.romaji;
+        chords_.push_back(std::move(last));
+    }
+}
+
+void Session::insertChar(char ch) {
+    beginTyping();
     // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
     // comes after another, or after keys still to make one.)
     const bool colonIsKana = [&] {
@@ -2122,9 +2217,9 @@ std::shared_ptr<const RomajiTable> Session::romajiTable() const {
 // Whether the keys typed make the reading, with the standard table too (what
 // corrects them knows no other): not with ／ for the key of ・.
 bool Session::typedMakes(const std::u32string &kana) const {
-    return kanaOfKeys(typed_) == kana &&
+    return kanaTyped() == kana &&
            (!config_.symbolTable || config_.romajiTable ||
-            readingOf(typed_, nullptr, config_.keepTyped) == kana);
+            readingOf(composedKeys(), nullptr, config_.keepTyped) == kana);
 }
 
 std::u32string Session::kanaOfKeys(std::string_view keys) const {
@@ -2147,15 +2242,16 @@ void Session::tryCorrectKeyShift() {
     englishTyped_.clear();
     // An English word typed with kana on (hello: へっぉ): offered as typed.
     constexpr size_t kMaxEnglishRank = 20000;
+    const std::string pressed = pressedKeys();
     const bool letters =
-        typed_.size() >= 2 && std::all_of(typed_.begin(), typed_.end(), [](char c) {
+        pressed.size() >= 2 && std::all_of(pressed.begin(), pressed.end(), [](char c) {
             return c >= 'a' && c <= 'z';
         });
-    if (config_.correctEnglish && letters && !typedEdited_ && !config_.chordInput && !config_.kanaInput &&
+    if (config_.correctEnglish && letters && !typedEdited_ && !config_.kanaInput &&
         !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
-        kanaOfKeys(typed_) == composer_.kana() && !isNaturalReading(composer_.kana())) {
-        if (const auto rank = host_.englishRank(typed_); rank && *rank < kMaxEnglishRank) {
-            englishTyped_ = typed_;
+        kanaTyped() == composer_.kana() && !isNaturalReading(composer_.kana())) {
+        if (const auto rank = host_.englishRank(pressed); rank && *rank < kMaxEnglishRank) {
+            englishTyped_ = pressed;
             return; // (not a key shift)
         }
     }
@@ -2191,17 +2287,28 @@ void Session::convertTyped() {
 // Whether the keys that made the composition are known, for the English words
 // and the tokens among them.
 bool Session::mayTypeWords() const {
-    return (config_.correctEnglish || config_.keepTyped) && !config_.chordInput &&
-           !config_.kanaInput && !config_.thumbShift && !config_.romajiTable && !typed_.empty() &&
+    return (config_.correctEnglish || config_.keepTyped) && !config_.kanaInput &&
+           !config_.thumbShift && !config_.romajiTable && !typed_.empty() &&
            !composer_.alphaMode() && std::none_of(typed_.begin(), typed_.end(), isCapital) &&
-           kanaOfKeys(typed_) == composer_.kana();
+           kanaTyped() == composer_.kana();
 }
 
 // Whether there may be some, for the kana that the keys make.
 bool Session::mayHaveWords(std::u32string_view kana) const {
-    return (config_.correctEnglish || mayHaveToken(typed_)) &&
-           (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(typed_)));
+    const PressedKeys pressed(typed_, chords_);
+    return (config_.correctEnglish || mayHaveToken(pressed.keys())) &&
+           (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(pressed)));
 }
+
+TypedKeys Session::typedKeys() const {
+    TypedKeys out = typed_;
+    out.chorded = config_.chordInput;
+    out.chords = chordsIn(typed_, chords_);
+    return out;
+}
+
+// The keys as they were pressed: those of chords, too.
+std::string Session::pressedKeys() const { return PressedKeys(typed_, chords_).keys(); }
 
 bool Session::isOnlyToken() const {
     const std::u32string token = composer_.token(), &kana = composer_.kana();
@@ -2221,18 +2328,47 @@ std::u32string Session::readingWithWords(const ConversionResult &result,
         return result.kana;
     }
     std::u32string plain, own;
-    keys = keys.substr(0, result.length);
-    for (size_t i = 0; i <= result.candidates.size(); ++i) {
-        const std::string word = i < result.candidates.size() ? result.candidates[i] : "";
-        const size_t at = word.empty() ? keys.size() : keys.find(word);
-        if (at == std::string_view::npos) {
+    const auto around = romajiAround(result.candidates, keys.substr(0, result.length));
+    for (size_t i = 0; i < around.size(); ++i) {
+        const std::u32string word = i > 0 ? toU32(result.candidates[i - 1]) : std::u32string();
+        plain += word + readingOf(around[i], nullptr, config_.keepTyped);
+        own += word + kanaOfKeys(around[i]);
+    }
+    return !around.empty() && plain == result.kana ? own : std::u32string();
+}
+
+// The romaji before, between and after the words that were found among the keys
+// (the first of those typed). Empty: they are not there.
+std::vector<std::string> Session::romajiAround(const std::vector<std::string> &words,
+                                               std::string_view keys) const {
+    const PressedKeys pressed(keys, chords_);
+    std::vector<std::string> out;
+    size_t from = 0;
+    for (const auto &word : words) {
+        const size_t at = pressed.keys().find(word, from);
+        if (at == std::string::npos) {
             return {};
         }
-        plain += readingOf(keys.substr(0, at), nullptr, config_.keepTyped) + toU32(word);
-        own += kanaOfKeys(keys.substr(0, at)) + toU32(word);
-        keys.remove_prefix(at + word.size());
+        out.push_back(pressed.romaji(from, at));
+        from = at + word.size();
     }
-    return plain == result.kana ? own : std::u32string();
+    out.push_back(pressed.romajiFrom(from));
+    return out;
+}
+
+// All that was typed, with the words in it as they were pressed.
+std::string
+Session::typedWithWords(const std::vector<std::pair<std::string, std::string>> &words) const {
+    std::vector<std::string> typed;
+    for (const auto &word : words) {
+        typed.push_back(word.first);
+    }
+    std::string out;
+    const auto around = romajiAround(typed, typed_);
+    for (size_t i = 0; i < around.size(); ++i) {
+        out += (i > 0 ? typed[i - 1] : std::string()) + around[i];
+    }
+    return around.empty() ? pressedKeys() : out;
 }
 
 // Asks for the English words among the romaji (kyouhagithubnipushsuru), and for
@@ -2246,7 +2382,7 @@ bool Session::requestEnglish() {
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::English;
-    request.kana = toU32(typed_);
+    request.kana = typedKeys().request();
     request.length = request.kana.size();
     request.useHistory = canLearn();
     englishId_ = pendingId_ = request.id; // keys typed meanwhile wait
@@ -2259,25 +2395,29 @@ void Session::onEnglish(const ConversionResult &result) {
     englishId_ = 0;
     pendingId_ = 0;
     const auto &words = result.candidates;
+    // (A server that does not know chords takes them for more keys.)
     const std::u32string reading = result.kind == RequestKind::English && !words.empty() &&
-                                           words.size() == result.learned.size()
+                                           words.size() == result.learned.size() &&
+                                           result.length <= typed_.size()
                                        ? readingWithWords(result, typed_)
                                        : std::u32string();
     if (!reading.empty()) {
-        const bool alone = words.size() == 1 && words.front() == typed_;
+        std::vector<std::pair<std::string, std::string>> found;
+        for (size_t i = 0; i < words.size(); ++i) {
+            found.emplace_back(words[i], result.learned[i]);
+        }
+        const std::string pressed = pressedKeys();
+        const bool alone = words.size() == 1 && words.front() == pressed;
         if (alone) {
-            englishTyped_ = typed_; // its kana may be what was meant all the same
+            englishTyped_ = pressed; // its kana may be what was meant all the same
         } else if (englishTyped_.empty()) {
             composer_.clear();
             composer_.insertLiteral(reading);
-            keyShiftTyped_ = typed_;
+            keyShiftTyped_ = typedWithWords(found);
             typed_.clear();
         }
         if (alone || !keyShiftTyped_.empty()) {
-            englishWords_.clear();
-            for (size_t i = 0; i < words.size(); ++i) {
-                englishWords_.emplace_back(words[i], result.learned[i]);
-            }
+            englishWords_ = std::move(found);
         }
     }
     const bool only = !englishTyped_.empty() && toU32(englishTyped_) == composer_.kana();
@@ -2420,7 +2560,8 @@ bool Session::handleInputKey(const Key &key) {
             return true;
         }
         if (config_.enablePrediction) {
-            if (!suggestions_.empty() && suggestionKana_ == c.fixedKana()) {
+            const bool words = liveId_ != 0 && !liveNext_.keys.empty(); // (githu, and b)
+            if (!words && !suggestions_.empty() && suggestionKana_ == c.fixedKana()) {
                 selectSuggestions();
                 return true;
             }
@@ -3132,11 +3273,12 @@ void Session::commitSegments() {
     updateUI();
 }
 
-// The keys that typed a part of the reading, if they are known.
-std::optional<std::string> Session::typedFor(size_t begin, size_t length) const {
+// The keys that typed a part of the reading, if they are known: the likeliest
+// first, if they are chords (の may be "on").
+std::vector<std::string> Session::typedFor(size_t begin, size_t length) const {
     const std::u32string kana = composer_.kana();
-    if (typed_.empty() || kanaOfKeys(typed_) != kana) {
-        return std::nullopt;
+    if (typed_.empty() || kanaTyped() != kana) {
+        return {};
     }
     // (The keys are cut where both sides still read as their kana.)
     auto cut = [&](size_t at, size_t from) -> std::optional<size_t> {
@@ -3157,33 +3299,45 @@ std::optional<std::string> Session::typedFor(size_t begin, size_t length) const 
     const auto first = cut(begin, 0);
     const auto last = first ? cut(begin + length, *first) : std::nullopt;
     if (!last) {
-        return std::nullopt;
+        return {};
     }
-    return typed_.substr(*first, *last - *first);
+    std::vector<std::string> out{typed_.substr(*first, *last - *first)};
+    const PressedKeys pressed(typed_, chords_);
+    const auto from = pressed.pressedAt(*first);
+    const auto to = pressed.pressedAt(*last);
+    if (from && to && pressed.keys().substr(*from, *to - *from) != out.front()) {
+        out.insert(isNaturalReading(kana.substr(begin, length)) ? out.end() : out.begin(),
+                   pressed.keys().substr(*from, *to - *from));
+    }
+    return out;
 }
 
 // After a deletion: the keys that still make what is left, if those before
 // some point do (kyoo, less the last: kyo).
 void Session::trimTyped() {
     const std::u32string kana = composer_.kana();
-    for (size_t length = typed_.size() + 1; length-- > 0;) {
-        if (kanaOfKeys(std::string_view(typed_).substr(0, length)) == kana) {
-            typed_.resize(length);
-            typedEdited_ = true;
-            // The letters before the one that was deleted go on with the keys
-            // that follow (kz, BackSpace, a: か).
-            Composer again = composer_;
-            again.clear();
-            for (const char c : typed_) {
-                again.insert(c);
-            }
-            if (!composer_.alphaMode() && again.displayText() == composer_.displayText() &&
-                again.displayCursor() == composer_.displayCursor()) {
-                composer_ = std::move(again);
-            }
-            return;
-        }
+    const std::string typed = typed_;
+    const std::vector<TypedChord> chords = chords_;
+    while (!typed_.empty() && kanaTyped() != kana) {
+        dropLastKey(false);
     }
+    if (kanaTyped() == kana) {
+        typedEdited_ = true;
+        // The letters before the one that was deleted go on with the keys that
+        // follow (kz, BackSpace, a: か).
+        Composer again = composer_;
+        again.clear();
+        for (const char c : composedKeys()) {
+            again.insert(c);
+        }
+        if (!composer_.alphaMode() && again.displayText() == composer_.displayText() &&
+            again.displayCursor() == composer_.displayCursor()) {
+            composer_ = std::move(again);
+        }
+        return;
+    }
+    typed_ = typed;
+    chords_ = chords;
     // A part of what the last keys made is left (ちょっと, きゃ): as if it had been
     // typed by itself. The words before it are found still.
     const auto table = romajiTable();
@@ -3312,12 +3466,16 @@ void Session::selectAlpha(bool fullWidth) {
     }
     const std::u32string reading = converted();
     const bool whole = reading.size() == composer_.kana().size();
-    const std::string keys = whole && !keyShiftTyped_.empty()
-                                 ? keyShiftTyped_
-                                 : typedFor(convBegin_, convLength_).value_or(toU8(reading));
+    std::vector<std::string> keys = whole && !keyShiftTyped_.empty()
+                                        ? std::vector<std::string>{keyShiftTyped_}
+                                        : typedFor(convBegin_, convLength_);
+    if (keys.empty()) {
+        keys = {toU8(reading)};
+    }
     std::vector<std::string> forms;
-    for (const int form : {0, 1, 2, 3}) { // as typed, UPPER, Capital, lower
-        std::string text = keys;
+    for (size_t i = 0; i < 4 * keys.size(); ++i) {
+        std::string text = keys[i / 4];
+        const size_t form = i % 4; // as typed, UPPER, Capital, lower
         bool initial = true;
         for (char &c : text) {
             const auto u = static_cast<unsigned char>(c);
@@ -3354,7 +3512,7 @@ void Session::selectAlpha(bool fullWidth) {
         it = candidates_.end() - 1;
         verbatim_.insert(target); // (the width was asked for)
     }
-    if (target != toU8(reading) && keys != toU8(reading)) {
+    if (target != toU8(reading) && keys.front() != toU8(reading)) {
         computed_.insert(target); // learned, it would come before what きょう means
     }
     selected_ = static_cast<int>(it - candidates_.begin());
@@ -3477,11 +3635,13 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
     if (!undo.pieces) {
         // (Among keys that end in English no more words were looked for.)
         undo.typed = composer_.alphaMode() ? std::string() : typed_;
+        undo.chords = chords_;
         undo.typedEdited = typedEdited_;
         undo.keyShift = keyShiftTyped_;
         undo.reconverted = reconverted_;
-        undo.shortcode =
-            shortcodeMode_ && composer_.displayCursor() >= composer_.displayText().size();
+        undo.shortcode = shortcodeMode_;
+        const size_t length = composer_.displayText().size();
+        undo.right = length - std::min(composer_.displayCursor(), length);
     }
     undo.english = englishWords_;
     if (mode_ == Mode::Conversion && !undo.pieces) {
@@ -3668,6 +3828,7 @@ bool Session::undoCommit() {
         return true;
     }
     typed_ = std::move(undo.typed);
+    chords_ = std::move(undo.chords);
     typedEdited_ = undo.typedEdited;
     keyShiftTyped_ = std::move(undo.keyShift);
     reconverted_ = std::move(undo.reconverted);
@@ -3677,10 +3838,14 @@ bool Session::undoCommit() {
     } else if (!config_.liveConversion) {
         // As it was committed: more words are looked for once more is typed.
         live_ = std::move(undo.live);
-        live_.typed = composer_.displayText();
-        live_.kana = live_.typed.substr(0, live_.kana.size()); // (n at its end is ん now)
+        live_.typed = composer_.displayText(); // (n at its end is ん now)
+        live_.asked = liveKeys().request();
+        live_.kana = live_.typed.substr(0, live_.kana.size());
     }
     if (undo.shortcode) {
+        for (; undo.right > 0; --undo.right) {
+            composer_.moveLeft();
+        }
         shortcodeMode_ = true;
         alphaBeforeShortcode_ = false;
         composer_.setAlphaMode(true);
@@ -3887,6 +4052,12 @@ std::u32string Session::styledInput(const std::u32string &text) const {
     std::u32string out = toU32(styled(toU8(text)));
     const size_t code = shortcodeMode_ ? shortcodeLength() : 0;
     const size_t end = std::min(composer_.displayCursor(), text.size());
+    if (end > 1 && text[end - 1] == U'n' && composer_.pending() == "n") {
+        // (It is ん once it is committed, and what is between letters is not then.)
+        std::u32string whole = text;
+        whole[end - 1] = U'ん';
+        out[end - 2] = toU32(styled(toU8(whole)))[end - 2];
+    }
     if (code > 1 && code <= end) { // (":" alone may be no shortcode)
         out.replace(end - code, code, text, end - code, code);
     }

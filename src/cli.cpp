@@ -1,6 +1,7 @@
 // aster-cli: converts readings given on the command line or stdin with zenz.
 #include "backup.h"
 #include "blocklist.h"
+#include "chord.h"
 #include "composer.h"
 #include "cpushare.h"
 #include "history.h"
@@ -15,6 +16,7 @@
 #include "respell.h"
 #include "restyle.h"
 #include "segments.h"
+#include "typedkeys.h"
 #include "typo.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -29,6 +31,7 @@
 #include <fstream>
 #include <algorithm>
 #include <iostream>
+#include <sstream>
 
 namespace {
 
@@ -206,7 +209,8 @@ int backUp(const std::string &file, bool restore) {
               << (done.settings ? "settings: replaced (restart Fcitx5 to use them: fcitx5 -rd)\n"
                   : done.otherSettings ? "settings: not used (they are those of another system)\n"
                                        : "")
-              << (done.romaji ? "romaji table: put in place\n" : "");
+              << (done.romaji ? "romaji table: put in place\n" : "")
+              << (done.chords ? "table of chords: put in place\n" : "");
     return 0;
 }
 
@@ -247,6 +251,9 @@ void usage() {
                  "  -E  find what is no kana in keys typed as romaji (githubnipushsuru): English\n"
                  "      words and tokens (main.cpp, v1.2); the reading, the words as they are\n"
                  "      usually written, its cost and that of a slip\n"
+                 "  --chords  -T and -E of chords: the keys pressed together, in the order they went\n"
+                 "      down, with a space after each chord (\"g i t h u b on ihsa ta\")\n"
+                 "  --chord-table FILE  the same with a table of chords (see data/chords-standard.tsv)\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
@@ -434,6 +441,8 @@ int main(int argc, char **argv) {
     bool showReading = false, showTypos = false, showRestyled = false, showWords = false;
     bool showRespelled = false;
     bool showEnglish = false;
+    bool chorded = false;
+    std::shared_ptr<const aster::ChordTable> chordTable;
     bool noRightContext = false;
     bool learn = false;
     std::vector<aster::LearnedWords::Choice> chosen;
@@ -509,6 +518,16 @@ int main(int argc, char **argv) {
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "-E") showEnglish = true;
+        else if (a == "--chords") chorded = true;
+        else if (a == "--chord-table") {
+            chorded = true;
+            const std::string file = next();
+            chordTable = aster::ChordTable::load(file);
+            if (!chordTable) {
+                std::cerr << "no chords in " << file << "\n";
+                return 1;
+            }
+        }
         else if (a == "--segments") segmentsPath = next();
         else if (a == "--notation") preferred = next();
         else if (a == "--gpu") options.gpu = true;
@@ -631,6 +650,23 @@ int main(int argc, char **argv) {
         return printSegments(segmentsPath, {&dictionary, &connection, &lattice,
                                             user.empty() ? nullptr : &user}, notation);
     }
+    // What was typed: keys, or chords.
+    auto typedBy = [&](const std::string &input) {
+        aster::TypedKeys typed;
+        typed.chorded = chorded;
+        if (!chorded) {
+            typed.keys = input;
+            return typed;
+        }
+        std::istringstream chords(input);
+        for (std::string letters; chords >> letters;) {
+            for (const auto &chord : aster::readChord(letters, {}, chordTable.get())) {
+                typed.chords.push_back({typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
+                typed.keys += chord.romaji;
+            }
+        }
+        return typed;
+    };
     if (showEnglish) {
         aster::WordList words;
         aster::EnglishNames names;
@@ -641,13 +677,14 @@ int main(int argc, char **argv) {
         names.load(findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv"));
         const aster::MixedData data{&dictionary, &connection, &lattice,
                                     user.empty() ? nullptr : &user, &words, &names, true, true};
-        auto show = [&](const std::string &typed) {
+        auto show = [&](const std::string &input) {
+            const auto typed = typedBy(input);
             const auto t0 = std::chrono::steady_clock::now();
             const auto best = aster::bestMixed(typed, data);
             const bool taken = aster::findEnglish(typed, data).has_value();
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count() / 2;
-            std::cout << typed << "\t" << (best ? aster::toU8(best->reading) : "-");
+            std::cout << input << "\t" << (best ? aster::toU8(best->reading) : "-");
             if (best) {
                 std::cout << "\t";
                 for (size_t i = 0; i < best->words.size(); ++i) {
@@ -671,13 +708,14 @@ int main(int argc, char **argv) {
             return 1;
         }
         const aster::UserDictionary *words = user.empty() ? nullptr : &user;
-        auto show = [&](const std::string &typed) {
+        auto show = [&](const std::string &input) {
+            const auto typed = typedBy(input);
             const auto t0 = std::chrono::steady_clock::now();
             const auto best = aster::bestTypoFix(typed, lattice, words);
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count();
             const auto chosen = aster::correctTypo(typed, dictionary, lattice, words);
-            std::cout << typed << "\t" << aster::toU8(aster::readingOf(typed)) << "\t"
+            std::cout << input << "\t" << aster::toU8(aster::readingOf(typed.keys)) << "\t"
                       << (chosen ? aster::toU8(*chosen) : "-");
             if (best) {
                 std::cout << "\t" << aster::toU8(best->reading) << "\t" << best->typedCost << "\t"

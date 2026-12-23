@@ -375,17 +375,11 @@ void ConversionWorker::run() {
                     result.learned.push_back(std::to_string(respelled.changed));
                 }
             } else if (request->kind == RequestKind::English) {
-                std::u32string keys = request->kana;
-                std::optional<size_t> complete; // (while they are typed)
-                if (const size_t at = keys.find(kSegmentsSeparator); at != std::u32string::npos) {
-                    keys.erase(at, 1);
-                    complete = at;
-                }
-                const auto found = findEnglish(toU8(keys),
+                const auto found = findEnglish(TypedKeys::ofRequest(request->kana),
                                                {data.dictionary, data.connection, data.lattice,
                                                 data.user, english_.get(), englishNames_.get(),
                                                 findEnglish_, findTokens_},
-                                               cancelled, complete);
+                                               cancelled);
                 if (found) {
                     result.kana = found->reading;
                     result.length = found->length;
@@ -414,8 +408,8 @@ void ConversionWorker::run() {
             } else if (request->kind == RequestKind::Correction) {
                 const auto reading =
                     data.lattice && data.dictionary
-                        ? correctTypo(toU8(request->kana), *data.dictionary, *data.lattice,
-                                      data.user, cancelled)
+                        ? correctTypo(TypedKeys::ofRequest(request->kana), *data.dictionary,
+                                      *data.lattice, data.user, cancelled)
                         : std::nullopt;
                 if (reading) {
                     ConversionRequest meant = *request;

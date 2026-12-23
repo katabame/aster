@@ -71,6 +71,9 @@ std::wstring notationPath();
 // The file of a romaji table, by its name in the settings: "azik", that of the
 // user (kOwnRomajiTable), or a path (a name alone: next to config.ini).
 std::wstring romajiTablePath(const std::string &name);
+// The same for the table of chords (ChordTable): kStandardChordTable,
+// kOwnChordTable, or a path.
+std::wstring chordTablePath(const std::string &name);
 // What became of the GPU (gpustate.h), in localDirectory() ($ASTER_GPU_STATE).
 std::wstring gpuStatePath();
 

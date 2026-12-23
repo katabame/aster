@@ -1232,6 +1232,30 @@ std::string AsterEngine::resolveDataFile(const std::string &configured, const ch
     return {};
 }
 
+std::string AsterEngine::tablePath(const std::string &name, std::string_view bundled,
+                                   const char *env, const std::string &fileName) const {
+    return name.find('/') != std::string::npos ? expandHome(name)
+           : name == bundled                   ? resolveDataFile("", env, fileName)
+                                               : resolveDataFile("", "", name);
+}
+
+// The table of chords. It is a text file that the user may be changing.
+void AsterEngine::loadChords() {
+    const std::string &name = *config_.chordTable;
+    const std::string path =
+        name.empty() ? std::string()
+                     : tablePath(name, kStandardChordTable, "ASTER_CHORDS", "chords-standard.tsv");
+    const std::string now = name + '\n' + path + '\n' + stampOf(path);
+    if (now == chordsPath_) {
+        return;
+    }
+    chordsPath_ = now;
+    sessionConfig_.chordTable = name.empty() ? nullptr : ChordTable::load(path);
+    if (!name.empty() && !sessionConfig_.chordTable) {
+        FCITX_WARN() << "aster: failed to load the table of chords " << name;
+    }
+}
+
 void AsterEngine::applyKeys() {
     const AsterKeyConfig &keys = *config_.keys;
     const std::pair<KeyAction, const fcitx::KeyListOption *> options[] = {
@@ -1343,15 +1367,14 @@ void AsterEngine::applyConfig() {
     sessionConfig_.keepRepeats = *config_.keepRepeatedLetters;
     sessionConfig_.romajiTable = nullptr;
     if (const std::string &name = *config_.romajiTable; !name.empty()) {
-        // "azik", or a file (a name alone: next to the other data).
-        const std::string path = name.find('/') != std::string::npos ? expandHome(name)
-                                 : name == "azik" ? resolveDataFile("", "ASTER_AZIK", "romaji-azik.tsv")
-                                                  : resolveDataFile("", "", name);
-        sessionConfig_.romajiTable = RomajiTable::load(path, sessionConfig_.keepRepeats);
+        sessionConfig_.romajiTable =
+            RomajiTable::load(tablePath(name, "azik", "ASTER_AZIK", "romaji-azik.tsv"),
+                              sessionConfig_.keepRepeats);
         if (!sessionConfig_.romajiTable) {
             FCITX_WARN() << "aster: failed to load the romaji table " << name;
         }
     }
+    loadChords();
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     sessionConfig_.notation = !config_.notation->empty();
     applyKeys();
@@ -1531,6 +1554,7 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
     if (modelMissing_) {
         notifyNoModel();
     }
+    loadChords();
     // Load the model in the background so the first conversion is fast.
     backend_->preload();
 }
@@ -1562,6 +1586,7 @@ void AsterEngine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &key
         Key released = toKey(keyEvent.key());
         const int code = keyEvent.rawKey().code();
         released.code = code > 8 ? static_cast<unsigned>(code - 8) : 0;
+        released.time = static_cast<uint32_t>(keyEvent.time());
         if (state(keyEvent.inputContext())->session.releaseKey(released)) {
             keyEvent.filterAndAccept();
         }

@@ -61,6 +61,8 @@ public:
     std::vector<RomajiRule> rules() const;
     // The shortest keys that make just this (っ: xtu; empty: none do).
     std::string keysFor(std::u32string_view kana) const;
+    // Keys that make a whole text (です: desu, まって: matte). Empty: there are none.
+    std::string keysForText(std::u32string_view kana) const;
     // Whether it has only its own rules.
     bool standsAlone() const { return !implicitRules_; }
 

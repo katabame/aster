@@ -17,7 +17,7 @@
 | Linux | `fcitx5-configtool` と「Aster の設定」（`aster-settings`） | `~/.config/fcitx5/conf/aster.conf` |
 | Windows | 「Aster の設定」 | `%APPDATA%\Aster\config.ini` |
 
-**Linux** では、このページの設定は `fcitx5-configtool` で変えます。アプリの一覧の「Aster の設定」では、ユーザー辞書の編集と取り込み、学習した候補の検索と削除、候補に出さない語、表記の好み、[ローマ字表の編集](input.md#表の編集)、モデルと辞書の取得、バックアップができます。
+**Linux** では、このページの設定は `fcitx5-configtool` で変えます。アプリの一覧の「Aster の設定」では、ユーザー辞書の編集と取り込み、学習した候補の検索と削除、候補に出さない語、表記の好み、[ローマ字表の編集](input.md#表の編集)、[同時押しの表](input.md#語を-1-回で入れる)、モデルと辞書の取得、バックアップができます。
 
 **Windows** では、スタートメニューの「Aster の設定」か、タスクバーの「あ」の右クリックメニューの「設定...」で開きます。ユーザー辞書の編集と取り込み、学習した候補の検索と削除、[ローマ字表の編集](input.md#表の編集)、バックアップもここでできます。上の検索欄に「ライブ」や `LiveConversion` のように打つと、設定を名前で探せます。変更は、入力欄に次に移ったときから使われます。
 
@@ -49,6 +49,7 @@ EnableEmoji=false
 | 全角のチルダ（～）を波ダッシュ（〜）にする | `WaveDash` |
 | [GPU で変換する](#gpu) | `UseGpu` |
 | [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
+| [語を 1 回で入れる](input.md#語を-1-回で入れる): 同時押しで D+S → です | `ChordTable` |
 | [ほかの端末との共有](dictionary.md#ほかの端末との共有) | `SyncFolder` |
 | [Discord への表示](#discord-への表示) | `DiscordPresence` |
 
@@ -111,6 +112,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `ThumbLeftKey` / `ThumbRightKey` | `Muhenkan` / `Henkan` | 左 / 右の親指キー |
 | `ThumbShiftTime` | 100 | 親指シフトで同時とみなす時間（ミリ秒） |
 | `ChordInput` | 無効 | ローマ字の[同時押し](input.md#同時押し入力)で入力する |
+| `ChordTable` | 空 | 同時押しで[語を 1 回で入れる](input.md#語を-1-回で入れる)表。空なら使わず、`standard` なら付属の表（D+S → です）、`chords.txt` なら自分の表、ほかはファイルのパス |
 | `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)を直した候補を出す（arigatuo → ありがとう） |
 | `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |
 | `CorrectEnglish` | 有効 | [かなのまま打った英単語](input.md#かなのまま打った英単語correctenglish)を見分ける（へっぉ → hello、ぎてゅbに → githubに） |

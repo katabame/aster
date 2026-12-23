@@ -139,6 +139,7 @@ add_library(aster-input STATIC
   src/keyshift.cpp
   src/tokens.cpp
   src/chord.cpp
+  src/typedkeys.cpp
   src/keymap.cpp
   src/latin.cpp
   src/discord.cpp
@@ -374,7 +375,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
-                data/notation.tsv data/english-names.tsv
+                data/notation.tsv data/english-names.tsv data/chords-standard.tsv
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt
                 data/translations.tsv data/translations-LICENSE.txt

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <tuple>
 
 namespace aster {
 
@@ -284,15 +285,51 @@ std::vector<RomajiRule> RomajiTable::rules() const {
 }
 
 std::string RomajiTable::keysFor(std::u32string_view kana) const {
+    auto rank = [](const std::string &keys) { // (few type し with a c, or く with a q)
+        const bool rare = !keys.empty() && (keys.front() == 'c' || keys.front() == 'q');
+        return std::tuple(keys.size(), rare, keys);
+    };
     std::string best;
     for (const auto &[keys, rule] : rules_) {
-        const bool first =
-            best.empty() || std::pair(keys.size(), keys) < std::pair(best.size(), best);
-        if (first && rule.kana == kana && rule.next.empty()) {
+        if (rule.kana == kana && rule.next.empty() && (best.empty() || rank(keys) < rank(best))) {
             best = keys;
         }
     }
     return best;
+}
+
+std::string RomajiTable::keysForText(std::u32string_view kana) const {
+    std::string out;
+    bool doubled = false; // a っ before this
+    for (size_t i = 0; i < kana.size();) {
+        if (kana[i] == U'っ' && !doubled && i + 1 < kana.size()) {
+            doubled = true;
+            ++i;
+            continue;
+        }
+        size_t length = kana[i] == U'ん' ? 1 : std::min<size_t>(kana.size() - i, 3);
+        std::string keys = kana[i] == U'ん' ? "nn" : "";
+        for (; keys.empty() && length > 0; length -= keys.empty()) {
+            keys = keysFor(kana.substr(i, length)); // (きょ before き)
+        }
+        if (keys.empty()) {
+            return {};
+        }
+        if (doubled) {
+            const bool consonant = std::string_view("aiueon").find(keys.front()) == std::string_view::npos;
+            out += consonant && keys.front() >= 'a' && keys.front() <= 'z' ? std::string(1, keys.front())
+                                                                             : keysFor(U"っ");
+        }
+        doubled = false;
+        out += keys;
+        i += length;
+    }
+    std::string pending;
+    std::u32string made; // (a table of the user's may have other rules)
+    for (const char c : out) {
+        made += feed(pending, c);
+    }
+    return pending.empty() && made == kana ? out : std::string();
 }
 
 bool RomajiTable::accepts(char c) const {

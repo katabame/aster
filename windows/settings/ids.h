@@ -46,6 +46,8 @@ enum SettingsControl : int {
     kIdFound,
     kIdFoundStatus,
     kIdEditRomaji,
+    kIdEditChords,
+    kIdChordStatus,
     // The window of one word.
     kIdReading = 200,
     kIdText,

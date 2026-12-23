@@ -1233,6 +1233,20 @@ int main() {
         typist.key(VK_RETURN);
         check("settings: thumb shift", edit, L"みのばは", 5000);
 
+        // Keys that are down together: a syllable, and a word of the table of
+        // chords that comes with Aster.
+        refocus("[Aster]\r\nChordInput=true\r\nChordTable=standard\r\n");
+        for (const char *keys : {"OK", "SD"}) {
+            for (const char *key = keys; *key; ++key) {
+                typist.down(static_cast<WPARAM>(*key), 0);
+            }
+            for (const char *key = keys; *key; ++key) {
+                typist.up(static_cast<WPARAM>(*key), 0);
+            }
+        }
+        typist.key(VK_RETURN);
+        check("settings: chords", edit, L"こです", 5000);
+
         // The caret is put between the brackets, and after them.
         refocus("[Aster]\r\nAutoCloseBrackets=true\r\n");
         typist.type("[");

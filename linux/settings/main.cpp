@@ -76,8 +76,9 @@ int main(int argc, char **argv) {
                                                     QStringLiteral("aster/") + name);
     };
     aster::SettingsWindow window(
-        paths, dataFile("ASTER_NOTATION", QStringLiteral("notation.tsv")),
-        dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")));
+        paths, {dataFile("ASTER_NOTATION", QStringLiteral("notation.tsv")),
+                dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")),
+                dataFile("ASTER_CHORDS", QStringLiteral("chords-standard.tsv"))});
     if (data) {
         window.showData();
     }

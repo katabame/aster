@@ -1,5 +1,6 @@
 #include "window.h"
 
+#include "chord.h"
 #include "common.h"
 #include "conf.h"
 #include "datapage.h"
@@ -13,6 +14,7 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
@@ -180,9 +182,12 @@ void Table::select(size_t row) {
 
 // SettingsWindow --------------------------------------------------------------
 
-SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile,
-                               const QString &azikFile)
-    : paths_(std::move(paths)), notationFile_(notationFile), azikFile_(azikFile), pages_(new QTabWidget) {
+SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
+    : openText([](const std::string &path) {
+          return QDesktopServices::openUrl(QUrl::fromLocalFile(qs(path)));
+      }),
+      paths_(std::move(paths)), notationFile_(files.notation), azikFile_(files.azik),
+      chordsFile_(files.chords), pages_(new QTabWidget) {
     setWindowTitle(kTitle);
     pages_->setObjectName(QStringLiteral("pages"));
     pages_->addTab(wordsPage(), QStringLiteral("ユーザー辞書"));
@@ -201,6 +206,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const QString &notationFile,
     loadBlocked(true);
     loadNotation();
     loadRomaji();
+    loadChords();
 }
 
 // A word may have been added, or text learned, while another window had the
@@ -218,6 +224,7 @@ void SettingsWindow::load() {
     loadBlocked();
     loadNotation();
     loadRomaji();
+    loadChords();
     data_->load();
 }
 
@@ -548,7 +555,7 @@ void SettingsWindow::chooseNotation(size_t group, int form) {
     loadNotation();
 }
 
-// The romaji table --------------------------------------------------------------
+// The tables of romaji and of chords ---------------------------------------------
 
 QWidget *SettingsWindow::romajiPage() {
     auto *page = new QWidget;
@@ -573,18 +580,36 @@ QWidget *SettingsWindow::romajiPage() {
     layout->addWidget(note(QStringLiteral(
         "標準や AZIK を編集して保存すると、元の表は変えずに「自分の表」を作って切り替えます。\n\n"
         "同時押し入力と、手がずれた入力の補正は、標準の表のときだけ働きます。")));
+
+    layout->addSpacing(16);
+    auto *box = new QGroupBox(QStringLiteral("同時押しで入れる語の表"));
+    auto *chords = new QVBoxLayout(box);
+    chords->addWidget(note(QStringLiteral(
+        "D と S を同時に押すと「です」のように、語を 1 回で入れるための表です。"
+        "Fcitx5 の設定の「ローマ字のキーを同時に押して入力する」を有効にすると働きます。")));
+    chordTable_ = new QComboBox;
+    chordTable_->setObjectName(QStringLiteral("chordTable"));
+    auto *edit = button("chordEdit", QStringLiteral("自分の表を開く(&O)..."));
+    connect(chordTable_, &QComboBox::activated, this, [this] {
+        chooseChords(chordTable_->currentData().toString().toStdString());
+    });
+    connect(edit, &QPushButton::clicked, this, [this] { editChords(); });
+    auto *chordRow = new QHBoxLayout;
+    chordRow->addWidget(chordTable_, 1);
+    chordRow->addWidget(edit);
+    chords->addLayout(chordRow);
+    chordStatus_ = note(QString());
+    chordStatus_->setObjectName(QStringLiteral("chordStatus"));
+    chords->addWidget(chordStatus_);
+    layout->addWidget(box);
     layout->addStretch(1);
     return page;
 }
 
-// As the input method finds it.
-std::string SettingsWindow::romajiPath(const std::string &name) const {
-    if (name == "azik") {
-        return azikFile_.toStdString();
-    }
-    if (name == kOwnRomajiTable) {
-        return paths_.romaji;
-    }
+namespace {
+
+// A file named in the settings, as the input method finds it.
+std::string namedPath(const std::string &name) {
     if (name.rfind("~/", 0) == 0) {
         return QDir::homePath().toStdString() + name.substr(1);
     }
@@ -593,6 +618,14 @@ std::string SettingsWindow::romajiPath(const std::string &name) const {
                : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                         QStringLiteral("aster/") + qs(name))
                      .toStdString();
+}
+
+} // namespace
+
+std::string SettingsWindow::romajiPath(const std::string &name) const {
+    return name == "azik"            ? azikFile_.toStdString()
+           : name == kOwnRomajiTable ? paths_.romaji
+                                     : namedPath(name);
 }
 
 void SettingsWindow::loadRomaji() {
@@ -617,16 +650,20 @@ void SettingsWindow::loadRomaji() {
     romajiStatus_->setVisible(!usable);
 }
 
-bool SettingsWindow::chooseRomaji(const std::string &name) {
+bool SettingsWindow::chooseTable(const char *key, const std::string &name) {
     const auto text = readFile(paths_.settings);
-    const bool saved =
-        text && (confValue(*text, "RomajiTable") == name ||
-                 writeFile(paths_.settings, withConfValue(*text, "RomajiTable", name)));
+    const bool saved = text && (confValue(*text, key) == name ||
+                                writeFile(paths_.settings, withConfValue(*text, key, name)));
     if (!saved) {
         cannotSave(paths_.settings);
     } else {
         reloadFcitx();
     }
+    return saved;
+}
+
+bool SettingsWindow::chooseRomaji(const std::string &name) {
+    const bool saved = chooseTable("RomajiTable", name);
     loadRomaji();
     return saved;
 }
@@ -670,13 +707,62 @@ bool SettingsWindow::saveRomaji(QWidget *parent, const RomajiEditor &editor, boo
     return chooseRomaji(kOwnRomajiTable);
 }
 
+void SettingsWindow::loadChords() {
+    const std::string name = confValue(readFile(paths_.settings).value_or(""), "ChordTable");
+    std::error_code ec;
+    chordTable_->clear();
+    chordTable_->addItem(QStringLiteral("使わない"), QString());
+    chordTable_->addItem(QStringLiteral("付属の表"), QString::fromLatin1(kStandardChordTable));
+    if (name == kOwnChordTable || fs::exists(pathFromUtf8(paths_.chords), ec)) {
+        chordTable_->addItem(QStringLiteral("自分の表"), QString::fromLatin1(kOwnChordTable));
+    }
+    if (chordTable_->findData(qs(name)) < 0) {
+        chordTable_->addItem(qs(name), qs(name));
+    }
+    chordTable_->setCurrentIndex(chordTable_->findData(qs(name)));
+    QString status;
+    if (!name.empty()) {
+        const auto table = ChordTable::load(name == kStandardChordTable ? chordsFile_.toStdString()
+                                            : name == kOwnChordTable    ? paths_.chords
+                                                                        : namedPath(name));
+        status = table ? qs(describeChords(*table))
+                       : QStringLiteral("この表のファイルを読み込めないか、使える組が 1 つもありません。");
+    }
+    chordStatus_->setText(status);
+    chordStatus_->setVisible(!status.isEmpty());
+}
+
+bool SettingsWindow::chooseChords(const std::string &name) {
+    const bool saved = chooseTable("ChordTable", name);
+    loadChords();
+    return saved;
+}
+
+// The user's own table, in a text editor: at first a copy of the one that comes
+// with Aster.
+void SettingsWindow::editChords() {
+    std::error_code ec;
+    if (!fs::exists(pathFromUtf8(paths_.chords), ec)) {
+        const auto standard = readFile(chordsFile_.toStdString());
+        if (!standard || standard->empty() || !writeFile(paths_.chords, *standard)) {
+            cannotSave(paths_.chords);
+            return;
+        }
+    }
+    if (chooseChords(kOwnChordTable) && !openText(paths_.chords)) {
+        QMessageBox::warning(this, kTitle,
+                             QStringLiteral("ファイルを開けません。テキストエディターで開いてください。\n") +
+                                 qs(paths_.chords));
+    }
+}
+
 // Backup ----------------------------------------------------------------------
 
 QWidget *SettingsWindow::backupPage() {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     layout->addWidget(note(QStringLiteral(
-        "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分のローマ字表を、1 つのファイルに保存します。"
+        "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（ローマ字、同時押し）を、1 つのファイルに保存します。"
         "ほかのパソコンに移すときや、入れ直すときに使えます。\n\n"
         "ファイルは暗号化されません。打った言葉（学習した候補）が入るので、置き場所に注意してください。")));
     auto *save = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
@@ -723,15 +809,15 @@ void SettingsWindow::restoreBackup() {
         QMessageBox::question(
             this, kTitle,
             QStringLiteral("辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                           "設定は、バックアップのものに置き換えます（直前の設定は aster.conf.bak に"
-                           "残ります）。自分のローマ字表も置き換えます（直前のものは romaji.tsv.bak に残ります）。\n\n"
+                           "設定と、自分の表（ローマ字、同時押し）は、バックアップのものに置き換えます"
+                           "（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
                            "バックアップから戻しますか？"),
             QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
         return;
     }
     backup::Restored done;
     const auto error = backup::restore(paths_, path.toStdString(), &done);
-    if (done.settings || done.romaji) {
+    if (done.settings || done.romaji || done.chords) {
         reloadFcitx();
     }
     load();

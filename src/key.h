@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace aster {
 
@@ -39,6 +40,12 @@ struct Key {
     unsigned code = 0;
     uint32_t time = 0;  // when, in milliseconds from some point (0: not known)
     char32_t kana = 0;  // what it types in thumb-shift input, once that is known
+    // A chord (chord.h) is one key: its letters as they were pressed, the romaji
+    // that they make, whose first letter is `ch`, and the longest time between
+    // two of them.
+    std::string pressed;
+    std::string romaji;
+    unsigned gap = 0;
     bool shift = false;
     bool ctrl = false;
     bool alt = false;

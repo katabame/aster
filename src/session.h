@@ -13,6 +13,7 @@
 #include "rephrase.h"
 #include "request.h"
 #include "symbols.h"
+#include "typedkeys.h"
 
 #include <cstdint>
 #include <deque>
@@ -59,6 +60,7 @@ struct SessionConfig {
     bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
     bool keepTyped = true;               // addresses, file names and 3.14 as they are typed
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
+    std::shared_ptr<const ChordTable> chordTable; // and whole words: D+S → です
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
     bool keepRepeats = false;            // wwww stays so, and is not っっっw
@@ -326,7 +328,7 @@ private:
         return composer_.empty() && mode_ != Mode::Conversion && !chord_.pending();
     }
     bool isChordKey(const Key &key) const;
-    void typeChord(const std::string &romaji);
+    void typeChords(const std::vector<ChordKeys> &chords);
     size_t closedBrackets(const std::string &text);
     // What is composed was in the application with its closing bracket: that
     // right of the caret is another.
@@ -350,6 +352,7 @@ private:
     void requestPrediction();
     void submit(ConversionRequest request);
     bool requestLive();
+    TypedKeys liveKeys() const;
     void guessLive();
     void convertLive();
     void onLive(ConversionResult &result);
@@ -376,7 +379,9 @@ private:
     void acceptCompletion(int index);
     size_t shortcodeLength() const;
     void endShortcode();
+    void beginTyping();
     void insertChar(char ch);
+    void insertChord(const Key &key);
     ThumbFace thumbOf(const Key &key) const;
     bool isHeldThumb(const Key &key) const;
     // Whether a letter belongs to an English word or a shortcode, whatever makes
@@ -403,6 +408,11 @@ private:
     bool requestEnglish();
     void onEnglish(const ConversionResult &result);
     std::u32string readingWithWords(const ConversionResult &result, std::string_view keys) const;
+    std::vector<std::string> romajiAround(const std::vector<std::string> &words,
+                                          std::string_view keys) const;
+    std::string typedWithWords(const std::vector<std::pair<std::string, std::string>> &words) const;
+    TypedKeys typedKeys() const;
+    std::string pressedKeys() const;
     std::string withEnglishWritten(const std::string &text) const;
     std::string withKanaMarks(const std::string &text) const;
     // Whether what is composed is an address or the like and nothing else.
@@ -411,6 +421,9 @@ private:
     void keepTokens(const std::u32string &text, std::u32string &styled) const;
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
     std::u32string kanaOfKeys(std::string_view keys) const; // as they are typed here
+    std::string composedKeys(size_t end = std::string::npos) const;
+    std::u32string kanaTyped() const { return kanaOfKeys(composedKeys()); }
+    void dropLastKey(bool pressed);
     bool typedMakes(const std::u32string &kana) const;
     bool hasRepeats() const;
     bool closeShortcode(const std::string &code, size_t length);
@@ -489,7 +502,7 @@ private:
     void onFresh(ConversionResult &result);
     std::string firstOf(ConversionResult &result);
     void commitSegments();
-    std::optional<std::string> typedFor(size_t begin, size_t length) const;
+    std::vector<std::string> typedFor(size_t begin, size_t length) const;
     void trimTyped();
     // Leaves out what the user blocked for `reading` (as text or as stored).
     void removeBlocked(std::vector<std::string> &texts, const std::string &reading,
@@ -526,9 +539,9 @@ private:
     // What was typed, converted while typing.
     struct Live {
         std::u32string typed;   // all there was then
-        std::string pending;    // the letters at its end that were no kana yet
+        std::u32string asked;   // the keys of it, if it may have words in it (liveKeys)
         std::u32string kana;    // the beginning of it the text stands for
-        std::string keys;       // and the keys, while its English words are asked for
+        std::string keys;       // and the romaji, while its English words are asked for
         std::u32string reading; // how that was read: with its English words in it
         std::vector<std::pair<std::string, std::string>> words; // as englishWords_
         std::string word;       // it is this English word (`reading` is its kana)
@@ -559,12 +572,14 @@ private:
         bool known = false;      // a live conversion that was learned before
         std::string replaced;    // the selected text it took the place of
         std::string typed;       // the keys (not if committed piece by piece)
+        std::vector<TypedChord> chords;
         bool typedEdited = false;
         std::string keyShift;    // the same, if the reading was corrected
         std::vector<std::pair<std::string, std::string>> english; // englishWords_
         std::string reconverted; // the text that was converted again
         Live live;               // the words shown as they were typed (Live::plain)
-        bool shortcode = false;  // it ends in a shortcode that was being typed
+        bool shortcode = false;  // a shortcode was being typed, with
+        size_t right = 0;        // so many characters right of the caret
         Converting state;
     };
     static uint64_t newRequestId();
@@ -713,7 +728,10 @@ private:
     bool segmentsLast_ = false; // to start at the last of them
     uint64_t freshId_ = 0;    // request for a segment other than the active one
     size_t fresh_ = 0;        // which one
-    std::string typed_;         // keys typed into the composition, as typed
+    std::string typed_;         // keys typed into the composition: the romaji
+    // The chords among them. (Those that it does not have any more are dropped
+    // when the next key is typed: chordsIn.)
+    std::vector<TypedChord> chords_;
     bool typedEdited_ = false; // some were deleted: looked at, so no slip
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word

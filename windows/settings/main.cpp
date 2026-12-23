@@ -5,6 +5,7 @@
 
 #include "backup.h"
 #include "blocklist.h"
+#include "chord.h"
 #include "colors.h"
 #include "common.h"
 #include "gpustate.h"
@@ -57,6 +58,7 @@ enum class Kind {
     Short, // a key, on one line
     KanaInput,
     RomajiTable,
+    ChordTable,
     ColorScheme,
     Font,
     Color, // "": as the scheme has it
@@ -80,6 +82,7 @@ constexpr Field kFields[] = {
     {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
     {kInput, Kind::Check, "KeepRepeatedLetters", L"同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", "false"},
     {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
+    {kInput, Kind::ChordTable, "ChordTable", L"同時押しの表", ""},
     {kInput, Kind::Check, "ThumbShift", L"親指シフト（NICOLA）で入力する", "false"},
     {kInput, Kind::Short, "ThumbLeftKey", L"左親指キー", "Muhenkan"},
     {kInput, Kind::Short, "ThumbRightKey", L"右親指キー（US 配列では space など）", "Henkan"},
@@ -177,6 +180,9 @@ constexpr const wchar_t *kRomajiAzik = L"AZIK";
 constexpr const wchar_t *kRomajiOwn = L"自分の表"; // (kOwnRomajiTable)
 
 constexpr const wchar_t *kNoRomaji = L"ローマ字表のファイルを読み込めません。";
+
+constexpr const wchar_t *kNoChords =
+    L"同時押しの表のファイルを読み込めないか、使える組が 1 つもありません。";
 
 struct KeyRow {
     std::string key; // in config.ini
@@ -445,7 +451,8 @@ public:
 
 private:
     static constexpr UINT_PTR kGpuTimer = 1;
-    static constexpr UINT kShowPreview = WM_APP + 1, kGoToFound = WM_APP + 2;
+    static constexpr UINT kShowPreview = WM_APP + 1, kGoToFound = WM_APP + 2,
+                          kShowChords = WM_APP + 3;
     static constexpr int kWidth = 822;
     static constexpr int kHeight = 640;
     static constexpr int kPagesWidth = 170;
@@ -598,6 +605,18 @@ private:
                 add(field.page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 474, top - 1, 110,
                     26, kIdBrowseRomaji);
                 top += 34;
+                break;
+            }
+            case Kind::ChordTable: { // (goes with the check box above)
+                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft + 20, top, 110, 24,
+                    label);
+                add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 130, top,
+                    226, 120, id);
+                add(field.page, L"BUTTON", L"自分の表を開く...", WS_TABSTOP, kLeft + 366, top - 1,
+                    150, 26, kIdEditChords);
+                add(field.page, L"STATIC", L"", 0, kLeft + 130, top + 30, kInner - 130, 38,
+                    kIdChordStatus);
+                top += 70;
                 break;
             }
             case Kind::Font: {
@@ -763,7 +782,7 @@ private:
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
         add(kOther, L"STATIC",
-            L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分のローマ字表を 1 つの"
+            L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（ローマ字、同時押し）を 1 つの"
             L"ファイルにします。暗号化しません。入力した語句が入るので、人に渡さないでください。",
             0, kLeft, y[kOther] + 58, kInner, 40, -1);
         add(kOther, L"BUTTON", L"ファイルに保存...", WS_TABSTOP, kLeft, y[kOther] + 102, 180, 28,
@@ -901,6 +920,7 @@ private:
         }
         for (const auto &[label, page, control] :
              {std::tuple<const wchar_t *, int, int>{L"ローマ字表を編集する（キーとかなの割り当て、インポート）", kInput, kIdEditRomaji},
+              {L"同時に押して語を入れるキーの組を編集する（D+S → です）", kInput, kIdEditChords},
               {L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
               {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
@@ -1067,6 +1087,7 @@ private:
                 showRomaji(settings.get(field.key));
                 break;
             }
+            case Kind::ChordTable: listChords(settings.get(field.key)); break;
             }
             loaded_[i] = value(i);
         }
@@ -1118,6 +1139,13 @@ private:
                 now = kOwnRomajiTable;
             }
             break;
+        case Kind::ChordTable: {
+            const LRESULT chosen = SendMessageW(control, CB_GETCURSEL, 0, 0);
+            now = chosen >= 0 && chosen < static_cast<LRESULT>(chordNames_.size())
+                      ? chordNames_[static_cast<size_t>(chosen)]
+                      : std::string();
+            break;
+        }
         case Kind::AlnumWidth:
             now = kAlnumWidths[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
                                                    std::size(kAlnumWidths) - 1)];
@@ -1195,6 +1223,11 @@ private:
                 complain(field.page, control, kNoRomaji);
                 return false;
             }
+            if (field.kind == Kind::ChordTable && !now.empty() &&
+                !ChordTable::load(narrow(chordTablePath(now)))) {
+                complain(field.page, control, kNoChords);
+                return false;
+            }
             changes[field.key] = now;
         }
         for (const auto &row : keys_) {
@@ -1222,13 +1255,15 @@ private:
 
     // The romaji table ------------------------------------------------------------
 
-    static int romajiField() {
+    static int fieldOf(Kind kind) { // the only one
         int i = 0;
-        while (kFields[i].kind != Kind::RomajiTable) {
+        while (kFields[i].kind != kind) {
             ++i;
         }
         return i;
     }
+
+    static int romajiField() { return fieldOf(Kind::RomajiTable); }
 
     // The tables to choose from.
     void listRomaji() {
@@ -1289,6 +1324,85 @@ private:
         showRomaji(name);
         loaded_[romajiField()] = name;
         return true;
+    }
+
+    // The table of chords ---------------------------------------------------------
+
+    // The tables to choose from, with the one that is `name`.
+    void listChords(const std::string &name) {
+        HWND combo = item(kIdFirstField + fieldOf(Kind::ChordTable));
+        std::error_code ec;
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        chordNames_.clear();
+        auto add = [&](const std::string &one, const std::wstring &text) {
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+            if (one == name) {
+                SendMessageW(combo, CB_SETCURSEL, chordNames_.size(), 0);
+            }
+            chordNames_.push_back(one);
+        };
+        add("", L"使わない");
+        add(kStandardChordTable, L"付属の表");
+        if (name == kOwnChordTable ||
+            std::filesystem::exists(chordTablePath(kOwnChordTable), ec)) {
+            add(kOwnChordTable, L"自分の表");
+        }
+        if (std::find(chordNames_.begin(), chordNames_.end(), name) == chordNames_.end()) {
+            add(name, widen(name));
+        }
+        showChords();
+    }
+
+    // How many chords the table has, and what cannot be used.
+    void showChords() {
+        const std::string name = value(fieldOf(Kind::ChordTable));
+        const auto table = name.empty() ? nullptr : ChordTable::load(narrow(chordTablePath(name)));
+        const std::wstring text = name.empty() ? L"D と S を同時に押すと「です」のように、語を 1 回で入れます。"
+                                  : table      ? widen(describeChords(*table))
+                                               : kNoChords;
+        if (text != windowText(item(kIdChordStatus))) {
+            SetWindowTextW(item(kIdChordStatus), text.c_str());
+        }
+    }
+
+    // The user's own table, in a text editor: at first a copy of the one that
+    // comes with Aster. It is used at once.
+    void editChords() {
+        const std::wstring path = chordTablePath(kOwnChordTable);
+        const int field = fieldOf(Kind::ChordTable);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) {
+            const std::string standard = readTable(chordTablePath(kStandardChordTable));
+            if (standard.empty() || !writeTable(path, standard)) {
+                MessageBoxW(hwnd_, (L"保存できません。\n" + path).c_str(), L"Aster の設定",
+                            MB_OK | MB_ICONERROR);
+                return;
+            }
+        }
+        if (!Settings::save({{kFields[field].key, kOwnChordTable}})) {
+            MessageBoxW(hwnd_, (L"設定を保存できません。\n" + Settings::path()).c_str(),
+                        L"Aster の設定", MB_OK | MB_ICONERROR);
+            return;
+        }
+        listChords(kOwnChordTable);
+        loaded_[field] = kOwnChordTable;
+        if (!openText(path)) {
+            MessageBoxW(hwnd_,
+                        (L"ファイルを開けません。テキストエディターで開いてください。\n" + path).c_str(),
+                        L"Aster の設定", MB_OK | MB_ICONWARNING);
+        }
+    }
+
+    // Opens a file as Windows does, or with the program in $ASTER_EDITOR (tests).
+    bool openText(const std::wstring &path) {
+        wchar_t editor[MAX_PATH] = {};
+        const DWORD length = GetEnvironmentVariableW(L"ASTER_EDITOR", editor, MAX_PATH);
+        const bool set = length > 0 && length < MAX_PATH;
+        const std::wstring quoted = L"\"" + path + L"\"";
+        const HINSTANCE result =
+            ShellExecuteW(hwnd_, L"open", set ? editor : path.c_str(), set ? quoted.c_str() : nullptr,
+                          nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<INT_PTR>(result) > 32;
     }
 
     std::wstring chooseFile(const wchar_t *title) {
@@ -1776,7 +1890,7 @@ private:
     static backup::Paths backupPaths() {
         return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
                 narrow(historyPath()), narrow(blockedPath()),
-                narrow(romajiTablePath(kOwnRomajiTable))};
+                narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable))};
     }
 
     void tell(const std::wstring &text, UINT icon) {
@@ -1811,9 +1925,9 @@ private:
         if (path.empty() ||
             MessageBoxW(hwnd_,
                         L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                        L"設定は、この画面で変更中のものも含めて、バックアップのものに置き換えます"
-                        L"（直前の設定は config.ini.bak に残ります）。自分のローマ字表も置き換えます（直前のものは "
-                        L"romaji.tsv.bak に残ります）。\n\nバックアップから戻しますか？",
+                        L"設定（この画面で変更中のものも含む）と、自分の表（ローマ字、同時押し）は、バックアップの"
+                        L"ものに置き換えます（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
+                        L"バックアップから戻しますか？",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
             return;
         }
@@ -1823,10 +1937,11 @@ private:
             tellServer(protocol::Type::Preload);
             if (done.settings) {
                 load();
-            } else if (done.romaji) { // (one to choose now)
+            } else { // (there may be tables to choose now)
                 const std::string name = value(romajiField());
                 listRomaji();
                 showRomaji(name);
+                listChords(value(fieldOf(Kind::ChordTable)));
             }
             loadWords();
             loadBlocked();
@@ -1910,6 +2025,9 @@ private:
             if (code == EN_CHANGE && std::string_view(kFields[id - kIdFirstField].key) == "Notation") {
                 showNotation();
             }
+            if (kind == Kind::ChordTable && code == CBN_SELCHANGE) {
+                showChords();
+            }
             return;
         }
         if (id >= kIdFirstColorButton && id < kIdFirstColorButton + kFieldCount) {
@@ -1950,6 +2068,7 @@ private:
             }
             break;
         case kIdEditRomaji: editRomaji(); break;
+        case kIdEditChords: editChords(); break;
         case kIdWordAdd: addWord(); break;
         case kIdWordEdit: editWord(); break;
         case kIdWordRemove: removeWords(); break;
@@ -2036,6 +2155,16 @@ private:
                 self->drawItem(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
             }
             return TRUE;
+        case WM_ACTIVATE: // (back from the text editor)
+            if (self && LOWORD(wParam) != WA_INACTIVE) {
+                PostMessageW(hwnd, kShowChords, 0, 0);
+            }
+            return DefWindowProcW(hwnd, message, wParam, lParam);
+        case kShowChords:
+            if (self && self->item(kIdChordStatus)) {
+                self->showChords();
+            }
+            return 0;
         case WM_SETTINGCHANGE: // the mode of Windows, dark or light
             if (self) {
                 self->showColors();
@@ -2064,6 +2193,7 @@ private:
     COLORREF customColors_[16] = {}; // of the window that chooses a color
     std::vector<HWND> pages_[kPageCount];
     std::string loaded_[kFieldCount]; // as in config.ini
+    std::vector<std::string> chordNames_; // in the list of them
     std::vector<KeyRow> keys_;
     std::map<std::string, std::string> loadedKeys_;
     std::vector<UserWord> words_; // as listed

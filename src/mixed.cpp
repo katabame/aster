@@ -16,6 +16,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <unordered_set>
 #include <utility>
@@ -37,6 +38,7 @@ constexpr int kAfterLetter = 1000;    // a token that may begin in a word of kan
 constexpr int kWithinToken = 3000;    // or one that leaves out what is joined to it
 constexpr int kNoParticle = 5000;     // other than a particle after what may go on
 constexpr int kAfterCut = 4000;       // or one of a vowel after n for ん (hanako@)
+constexpr int kAtOnce = 2500;         // a word with a syllable whose keys went down at once
 constexpr size_t kNameRank = 2000;    // of a name in the list of words
 constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
 
@@ -105,11 +107,108 @@ std::optional<int> costOfRest(std::string_view keys, const RomajiTable &table) {
     return keys.empty() ? 0 : keys.front() == 'x' || keys.front() == 'l' ? 8000 : 3000;
 }
 
-// A word of the lattice, over the keys [begin, end).
+// Where a word of the lattice may begin and end. What makes kana is read from the
+// romaji, and the words that stay as they are typed from the keys as they were
+// pressed: the same, but within a chord.
+struct Place {
+    size_t line = 0;    // the romaji that it goes on with,
+    size_t offset = 0;  // from there on
+    size_t pressed = 0; // among the pressed keys. kNone: between the letters of
+                        // the romaji of a chord, where no such word begins
+};
+
+constexpr size_t kNone = static_cast<size_t>(-1);
+
+// The places among the keys, each before those that come after it.
+class Places {
+public:
+    Places(const std::string &romaji, const PressedKeys &pressed) : pressed_(pressed) {
+        lines_.push_back({romaji, romaji.size() + 1, 0, {}});
+        lines_[0].places.assign(romaji.size() + 1, kNone);
+        auto chord = pressed.chords().begin();
+        const auto last = pressed.chords().end();
+        for (size_t p = 0; p <= pressed.keys().size(); ++p) {
+            while (chord != last && chord->end <= p) {
+                ++chord;
+            }
+            size_t line = 0, offset = 0, end = 0;
+            if (chord == last || p < chord->begin) {
+                offset = *pressed.romajiAt(p);
+                end = offset + 1;
+            } else if (p == chord->begin) {
+                offset = chord->romajiBegin;
+                end = chord->romajiEnd;
+            } else { // a word may end here: the rest of the chord is read by itself
+                line = lines_.size();
+                std::string rest = pressed.romaji(p, chord->end);
+                end = rest.size();
+                lines_.push_back({rest + romaji.substr(chord->romajiEnd), end, chord->romajiEnd,
+                                  std::vector<size_t>(end, kNone)});
+            }
+            byKey_.push_back(places_.size());
+            for (size_t at = offset; at < end; ++at) {
+                lines_[line].places[at] = places_.size();
+                places_.push_back({line, at, at == offset ? p : kNone});
+            }
+        }
+        // Those of the romaji where the same keys were pressed up to there.
+        same_.resize(places_.size());
+        for (const auto &c : pressed.chords()) {
+            for (size_t from = c.begin; from < c.end; ++from) {
+                const Place place = places_[byKey_[from]];
+                const std::string &keys = lines_[place.line].keys;
+                for (size_t p = from + 1; p < c.end; ++p) {
+                    const size_t at = place.offset + (p - from);
+                    if (keys[at - 1] != pressed.keys()[p - 1] || at >= endOfChord(place, c)) {
+                        break;
+                    }
+                    same_[byKey_[p]].push_back(lines_[place.line].places[at]);
+                }
+            }
+        }
+    }
+
+    size_t size() const { return places_.size(); }
+    const Place &operator[](size_t i) const { return places_[i]; }
+    const std::string &romajiOf(const Place &place) const { return lines_[place.line].keys; }
+    // The place of an offset in the same romaji.
+    size_t at(const Place &place, size_t offset) const {
+        const Line &line = lines_[place.line];
+        return offset < line.own ? line.places[offset]
+                                 : lines_[0].places[offset - line.own + line.joins];
+    }
+    // How many of the keys of its romaji there are up to the first `count` of all.
+    size_t limit(const Place &place, size_t count) const {
+        const Line &line = lines_[place.line];
+        return place.line == 0 ? count : count < line.joins ? 0 : count - line.joins + line.own;
+    }
+    size_t ofRomaji(size_t offset) const { return lines_[0].places[offset]; }
+    size_t ofPressed(size_t key) const { return byKey_[key]; }
+    // Places that are the same for a word that follows them.
+    const std::vector<size_t> &same(size_t place) const { return same_[place]; }
+
+private:
+    struct Line {
+        std::string keys;
+        size_t own;   // so many of them are its own; the rest is that of the
+        size_t joins; // whole from there on
+        std::vector<size_t> places;
+    };
+    size_t endOfChord(const Place &place, const PressedKeys::Chord &chord) const {
+        return place.line == 0 ? chord.romajiEnd : lines_[place.line].own;
+    }
+
+    const PressedKeys &pressed_;
+    std::vector<Line> lines_;
+    std::vector<Place> places_;
+    std::vector<size_t> byKey_; // the place of each of the pressed keys
+    std::vector<std::vector<size_t>> same_;
+};
+
+// A word of the lattice, from one place to another.
 struct Node {
     enum class Kind { Kana, Symbol, Letter, English, Token };
     std::u32string text;
-    size_t begin = 0;
     size_t end = 0;
     int lid = 0;
     int rid = 0;
@@ -118,7 +217,7 @@ struct Node {
     bool cut = false; // ends in a ん that is one only if no kana follows
     bool open = false; // a token that might as well go on
     int total = kInfinity;
-    size_t before = static_cast<size_t>(-1);
+    size_t before = kNone;
 };
 
 // How common the word is. Those of the names, and of the user's dictionary, are
@@ -269,11 +368,13 @@ bool mayHaveEnglish(std::u32string_view reading) {
     return !isNatural(kana);
 }
 
-std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &data,
-                                      const std::function<bool()> &cancelled,
-                                      std::optional<size_t> complete) {
+std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &data,
+                                      const std::function<bool()> &cancelled) {
+    const std::string &typed = keys.keys; // in romaji
+    const PressedKeys asPressed(typed, keys.chords);
+    const std::string &pressed = asPressed.keys();
     const bool english = data.english && data.words && !data.words->empty();
-    const bool tokens = data.tokens && mayHaveToken(typed);
+    const bool tokens = data.tokens && mayHaveToken(pressed);
     if (typed.size() < 3 || typed.size() > kMaxKeys || !data.dictionary || !data.connection ||
         !data.lattice || !data.lattice->available() || (!english && !tokens)) {
         return std::nullopt;
@@ -292,21 +393,34 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
     comma = comma < 0 ? symbol : comma;
 
     const size_t n = typed.size();
-    const size_t whole = std::min(complete.value_or(n), n);
-    auto kanaAt = [&](size_t i) { // (the っ of a double consonant looks at the second)
-        auto unit = unitAt(typed, i, table);
-        return unit && unit->end <= whole ? unit : std::nullopt;
-    };
+    const bool typing = keys.complete.has_value();
+    const size_t whole = std::min(keys.complete.value_or(n), n);
+    const Places places(typed, asPressed);
     const std::vector<bool> ofNumber =
-        data.tokens ? numberSymbolsIn(typed) : std::vector<bool>(n, false);
-    auto inNumber = [&](size_t i) {
-        return isDigit(static_cast<unsigned char>(typed[i])) || ofNumber[i];
+        data.tokens ? numberSymbolsIn(pressed) : std::vector<bool>(pressed.size(), false);
+    auto inNumber = [&](size_t key) {
+        return isDigit(static_cast<unsigned char>(pressed[key])) || ofNumber[key];
     };
     std::optional<TokenFinder> finder;
     if (tokens) {
-        finder.emplace(typed, [&data](const std::string &word) { return rankOf(word, data); },
-                       complete.has_value());
+        finder.emplace(pressed, [&data](const std::string &word) { return rankOf(word, data); },
+                       typing, &asPressed);
     }
+    // What a word that stays as it is typed costs more for the chords in it (up to
+    // each key), and which keys end in one of n alone: it may be a letter, not ん.
+    std::vector<int> atOnce(pressed.size() + 1, 0);
+    std::vector<bool> loneN(pressed.size() + 1, false);
+    for (const auto &chord : chordsIn(typed, keys.chords)) {
+        const size_t begin = *asPressed.pressedAt(chord.begin);
+        const size_t count = chord.pressed.size();
+        loneN[begin + count] = chord.pressed == "n";
+        if (isAtOnce(chord) && isNatural(readingOf(chord.romaji))) {
+            for (size_t i = begin; i < begin + count; ++i) {
+                atOnce[i + 1] = kAtOnce / static_cast<int>(count);
+            }
+        }
+    }
+    std::partial_sum(atOnce.begin(), atOnce.end(), atOnce.begin());
     // What may follow a token that might as well go on: a particle, or the like.
     std::unordered_map<int, bool> particles;
     auto isParticle = [&](int id) {
@@ -319,22 +433,34 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
         return it->second;
     };
     std::vector<Node> nodes;
-    std::vector<std::vector<size_t>> ending(n + 1);
-    const size_t none = static_cast<size_t>(-1);
+    std::vector<std::vector<size_t>> ending(places.size());
     std::vector<Node> here;
-    for (size_t at = 0; at < whole; ++at) {
-        if (at > 0 && ending[at].empty()) {
+    std::vector<size_t> alsoBefore; // words that stay as they are typed
+    for (size_t at = 0; at < places.size(); ++at) {
+        const Place &place = places[at];
+        const std::string &romaji = places.romajiOf(place);
+        const size_t limit = places.limit(place, whole);
+        alsoBefore.clear();
+        for (const size_t same : places.same(at)) {
+            alsoBefore.insert(alsoBefore.end(), ending[same].begin(), ending[same].end());
+        }
+        if (place.offset >= limit || (at > 0 && ending[at].empty() && alsoBefore.empty())) {
             continue;
         }
         if (cancelled && cancelled()) {
             return std::nullopt;
         }
+        auto kanaAt = [&](size_t i) { // (the っ of a double consonant looks at the second)
+            auto unit = unitAt(romaji, i, table);
+            return unit && unit->end <= limit ? unit : std::nullopt;
+        };
         here.clear();
         // The words of the dictionary that the keys make from here on.
         std::u32string kana;
-        for (size_t i = at; i < whole && kana.size() < kMaxReading;) {
+        for (size_t i = place.offset; i < limit && kana.size() < kMaxReading;) {
             const auto unit = kanaAt(i);
-            auto words = [&](const std::u32string &reading, size_t end, bool cut) {
+            auto words = [&](const std::u32string &reading, size_t last, bool cut) {
+                const size_t end = places.at(place, last);
                 const std::string key = toU8(reading);
                 for (const auto &entry : data.dictionary->lookup(key, kMaxEntries)) {
                     const size_t tab = entry.extra.find('\t');
@@ -346,23 +472,23 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
                             std::errc{}) {
                         continue;
                     }
-                    here.push_back({reading, at, end, lid, rid, entry.cost, Node::Kind::Kana, cut, false});
+                    here.push_back({reading, end, lid, rid, entry.cost, Node::Kind::Kana, cut, false});
                 }
                 if (data.user && reading.size() <= data.user->longestReading()) {
                     for (const UserWord *word : data.user->inSentence(key)) {
                         const int id = data.lattice->userPosId(word->pos);
                         const int cost = reading.size() == 1 ? 9000 : reading.size() == 2 ? 5000 : 2500;
-                        here.push_back({reading, at, end, id, id, cost, Node::Kind::Kana, cut, false});
+                        here.push_back({reading, end, id, id, cost, Node::Kind::Kana, cut, false});
                     }
                 }
-                if (i == at) { // (a kana that no word covers)
-                    here.push_back({reading, at, end, noun, noun,
+                if (i == place.offset) { // (a kana that no word covers)
+                    here.push_back({reading, end, noun, noun,
                                     kUnknownKana * static_cast<int>(reading.size()),
                                     Node::Kind::Kana, cut, false});
                 }
             };
             // n is ん before a word that begins with a vowel, too.
-            if (typed[i] == 'n' && (!unit || unit->text != U"ん" || unit->end != i + 1)) {
+            if (romaji[i] == 'n' && (!unit || unit->text != U"ん" || unit->end != i + 1)) {
                 words(kana + U"ん", i + 1, true);
             }
             if (!unit || !isKana(unit->text.front())) {
@@ -371,54 +497,60 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
             kana += unit->text;
             words(kana, unit->end, false);
             i = unit->end;
-            if (complete && i == whole && isNatural(unfinished(kana))) {
-                here.push_back({kana, at, i, noun, noun,
+            if (typing && i == limit && isNatural(unfinished(kana))) {
+                here.push_back({kana, places.at(place, i), noun, noun,
                                 kUnfinishedKana + kUnfinishedEach * static_cast<int>(kana.size()),
                                 Node::Kind::Kana, false, false});
             }
         }
-        if (inNumber(at)) {
-            size_t end = at;
-            while (end < whole && inNumber(end)) {
+        const size_t key = place.pressed;
+        if (key != kNone && inNumber(key)) { // (which are the same in the romaji)
+            size_t end = key;
+            while (end < pressed.size() && inNumber(end) &&
+                   place.offset + (end - key) < limit) {
                 ++end;
             }
-            here.push_back({toU32(typed.substr(at, end - at)), at, end, number, number, kPassThrough,
-                            Node::Kind::Symbol, false, false});
-        } else if (const auto unit = kanaAt(at); !unit) {
-            if (isLetter(typed[at]) && typed[at] != 'n') {
-                here.push_back({toU32(typed.substr(at, 1)), at, at + 1, noun, noun, kLeftLetter,
-                                Node::Kind::Letter, false, false});
+            here.push_back({toU32(pressed.substr(key, end - key)), places.ofPressed(end), number,
+                            number, kPassThrough, Node::Kind::Symbol, false, false});
+        } else if (const auto unit = kanaAt(place.offset); !unit) {
+            const char letter = romaji[place.offset];
+            if (isLetter(letter) && letter != 'n') {
+                here.push_back({toU32(std::string(1, letter)), places.at(place, place.offset + 1),
+                                noun, noun, kLeftLetter, Node::Kind::Letter, false, false});
             }
         } else if (!isKana(unit->text.front())) {
             const int id = unit->text == U"。" ? period : unit->text == U"、" ? comma : symbol;
-            here.push_back({unit->text, at, unit->end, id, id, kPassThrough, Node::Kind::Symbol,
-                            false, false});
+            here.push_back({unit->text, places.at(place, unit->end), id, id, kPassThrough,
+                            Node::Kind::Symbol, false, false});
         }
-        if (finder && (at == 0 || !inNumber(at) || !inNumber(at - 1))) {
-            const char before = at > 0 ? typed[at - 1] : '\0';
-            const bool after = isLetter(before) && isLetter(typed[at]);
+        const char before = key != kNone && key > 0 ? pressed[key - 1] : '\0';
+        if (finder && key != kNone && (key == 0 || !inNumber(key) || !inNumber(key - 1))) {
+            const bool after = isLetter(before) && isLetter(pressed[key]);
             const bool within = std::string_view("/.@_:\\-").find(before) != std::string_view::npos;
-            for (const Token &token : finder->at(at)) {
-                here.push_back({toU32(typed.substr(at, token.end - at)), at, token.end, noun, noun,
+            for (const Token &token : finder->at(key)) {
+                here.push_back({toU32(pressed.substr(key, token.end - key)),
+                                places.ofPressed(token.end), noun, noun,
                                 token.cost + (after && !token.known ? kAfterLetter : 0) +
-                                    (at > 0 && within ? kWithinToken : 0),
+                                    (key > 0 && within ? kWithinToken : 0) +
+                                    atOnce[token.end] - atOnce[key],
                                 Node::Kind::Token, false, token.open});
             }
         }
-        for (size_t length = 1; english && length <= kMaxLetters && at + length <= n &&
-                                isLetter(typed[at + length - 1]);
+        for (size_t length = 1; english && key != kNone && length <= kMaxLetters &&
+                                key + length <= pressed.size() && isLetter(pressed[key + length - 1]);
              ++length) {
-            const std::string word(typed.substr(at, length));
+            const std::string word = pressed.substr(key, length);
             if (length < 2) {
                 continue;
             }
-            if (auto cost = costOf(word, data, complete && at + length == n)) {
-                if (length <= 3 && at > 0 && isDigit(static_cast<unsigned char>(typed[at - 1])) &&
+            if (auto cost = costOf(word, data, typing && key + length == pressed.size())) {
+                if (length <= 3 && isDigit(static_cast<unsigned char>(before)) &&
                     mayHaveEnglish(readingOf(word))) {
                     *cost -= 5000; // a unit (5km, but not 5man)
                 }
+                *cost += atOnce[key + length] - atOnce[key];
                 for (const int id : {noun, verbal}) {
-                    here.push_back({toU32(word), at, at + length, id, id, *cost,
+                    here.push_back({toU32(word), places.ofPressed(key + length), id, id, *cost,
                                     Node::Kind::English, false, false});
                 }
             }
@@ -426,7 +558,8 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
         // The best way to each of them.
         std::unordered_map<int, std::pair<int, size_t>> best[3]; // by lid: before kana,
                                                                  // English, tokens
-        const bool vowel = std::string_view("aiueoy").find(typed[at]) != std::string_view::npos;
+        const bool vowel = key != kNone && std::string_view("aiueoy").find(pressed[key]) !=
+                                               std::string_view::npos;
         for (auto &node : here) {
             if (at == 0) {
                 node.total = connection.cost(0, node.lid) + node.cost;
@@ -434,20 +567,28 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
             }
             const bool token = node.kind == Node::Kind::Token;
             const bool word = token || node.kind == Node::Kind::English;
-            auto [it, added] = best[token ? 2 : word].try_emplace(node.lid, kInfinity, none);
+            auto [it, added] = best[token ? 2 : word].try_emplace(node.lid, kInfinity, kNone);
             if (added) {
-                for (const size_t p : ending[at]) {
-                    const Node &left = nodes[p];
-                    // No kana after n for ん, no English after っ.
-                    if (word ? left.text.back() == U'っ' : left.cut) {
-                        continue;
+                auto from = [&](const std::vector<size_t> &those) {
+                    for (const size_t p : those) {
+                        const Node &left = nodes[p];
+                        // No kana after n for ん, no English after っ.
+                        if (word ? left.text.back() == U'っ' : left.cut) {
+                            continue;
+                        }
+                        const int total = left.total + connection.cost(left.rid, node.lid) +
+                                          (left.open && !isParticle(node.lid) ? kNoParticle : 0) +
+                                          (token && vowel && (left.cut || (key > 0 && loneN[key]))
+                                               ? kAfterCut
+                                               : 0);
+                        if (total < it->second.first) {
+                            it->second = {total, p};
+                        }
                     }
-                    const int total = left.total + connection.cost(left.rid, node.lid) +
-                                      (left.open && !isParticle(node.lid) ? kNoParticle : 0) +
-                                      (left.cut && token && vowel ? kAfterCut : 0);
-                    if (total < it->second.first) {
-                        it->second = {total, p};
-                    }
+                };
+                from(ending[at]);
+                if (word) {
+                    from(alsoBefore);
                 }
             }
             if (it->second.first < kInfinity) {
@@ -462,15 +603,15 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
             }
         }
     }
-    size_t last = none;
+    size_t last = kNone;
     MixedReading found;
     found.cost = kInfinity;
     for (size_t end = n + 1; end-- > 0;) {
-        const auto rest = costOfRest(typed.substr(end), table);
-        if (!rest || (end < n && !complete)) {
+        const auto rest = costOfRest(std::string_view(typed).substr(end), table);
+        if (!rest || (end < n && !typing)) {
             break;
         }
-        for (const size_t p : ending[end]) {
+        for (const size_t p : ending[places.ofRomaji(end)]) {
             const int total = nodes[p].total + connection.cost(nodes[p].rid, 0) + *rest;
             if (total < found.cost) {
                 found.cost = total;
@@ -480,7 +621,7 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
         }
     }
     bool joins = false; // the word after this one is English too
-    for (size_t p = last; p != none; p = nodes[p].before) {
+    for (size_t p = last; p != kNone; p = nodes[p].before) {
         found.reading.insert(0, nodes[p].text);
         const std::string word = toU8(nodes[p].text);
         if (nodes[p].kind != Node::Kind::English) {
@@ -506,15 +647,17 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
         return std::nullopt;
     }
     // One slip breaks the kana in one place.
-    const std::string_view kanaKeys = typed.substr(0, whole);
-    const auto breaks = breaksIn(kanaKeys);
+    TypedKeys kanaKeys = keys;
+    kanaKeys.keys.resize(whole);
+    kanaKeys.chords = chordsIn(kanaKeys.keys, keys.chords);
+    const auto breaks = breaksIn(kanaKeys.keys);
     if (!breaks.empty() && breaks.back() - breaks.front() <= 4) {
         const size_t first = breaks.front() > 3 ? breaks.front() - 3 : 0;
         std::unordered_set<std::u32string> seen;
-        const int rest = costOfRest(typed.substr(whole), table).value_or(0);
+        const int rest = costOfRest(std::string_view(typed).substr(whole), table).value_or(0);
         forEachSlip(kanaKeys, first, std::min(whole, breaks.back() + 4),
-                    [&](const std::string &keys, TypoFix::Kind) {
-                        std::u32string reading = readingOf(keys, nullptr, data.tokens);
+                    [&](const std::string &slipped, TypoFix::Kind) {
+                        std::u32string reading = readingOf(slipped, nullptr, data.tokens);
                         if (whole < n) {
                             reading = unfinished(reading);
                         }
@@ -532,10 +675,9 @@ std::optional<MixedReading> bestMixed(std::string_view typed, const MixedData &d
     return found;
 }
 
-std::optional<MixedReading> findEnglish(std::string_view typed, const MixedData &data,
-                                        const std::function<bool()> &cancelled,
-                                        std::optional<size_t> complete) {
-    auto found = bestMixed(typed, data, cancelled, complete);
+std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
+                                        const std::function<bool()> &cancelled) {
+    auto found = bestMixed(typed, data, cancelled);
     constexpr int kMargin = -7000;
     if (!found || (cancelled && cancelled()) || (found->slip && *found->slip < found->cost + kMargin)) {
         return std::nullopt;

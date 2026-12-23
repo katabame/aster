@@ -19,7 +19,9 @@
 #include <QTableView>
 #include <QTabWidget>
 
+#include <functional>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace aster {
@@ -62,13 +64,20 @@ private:
 };
 
 // What is not in fcitx5-configtool: the user's words, what was learned, the
-// words never to offer, the ways to write words, the romaji table, the data to convert with, and the
-// backup.
+// words never to offer, the ways to write words, the tables of romaji and of
+// chords, the data to convert with, and the backup.
 class SettingsWindow : public QMainWindow {
 public:
-    explicit SettingsWindow(backup::Paths paths, const QString &notationFile,
-                            const QString &azikFile = {});
+    // Files that come with Aster.
+    struct DataFiles {
+        QString notation, azik, chords;
+    };
+
+    explicit SettingsWindow(backup::Paths paths, const DataFiles &files);
     void showData(); // that page
+
+    // Opens a file in the text editor. (Replaced in tests.)
+    std::function<bool(const std::string &path)> openText;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -88,6 +97,7 @@ private:
     void loadBlocked(bool force = false);
     void loadNotation();
     void loadRomaji();
+    void loadChords();
 
     void addWord();
     void editWord();
@@ -102,12 +112,16 @@ private:
     void editRomaji();
     // `own`: it was the user's own table before. False: not saved.
     bool saveRomaji(QWidget *parent, const RomajiEditor &editor, bool own);
+    bool chooseChords(const std::string &name);
+    void editChords();
+    // Has the input method use another table. False: the settings cannot be saved.
+    bool chooseTable(const char *key, const std::string &name);
     void backUp();
     void restoreBackup();
     void cannotSave(const std::string &path);
 
     const backup::Paths paths_;
-    const QString notationFile_, azikFile_;
+    const QString notationFile_, azikFile_, chordsFile_;
 
     QTabWidget *pages_;
     DataPage *data_;
@@ -124,6 +138,8 @@ private:
     QPushButton *romajiEdit_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
+    QComboBox *chordTable_;
+    QLabel *chordStatus_;
 };
 
 } // namespace aster

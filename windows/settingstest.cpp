@@ -172,6 +172,12 @@ struct Run {
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
+    if (GetEnvironmentVariableW(L"ASTER_EDITOR", nullptr, 0) > 0 && argc == 2) {
+        // As the text editor that the settings window opens: the file is read.
+        const std::filesystem::path path(argv[1]);
+        write(path.parent_path() / "opened.txt", contents(path));
+        return 0;
+    }
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "aster-settings-test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
@@ -195,6 +201,13 @@ int wmain(int argc, wchar_t **argv) {
         std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) / "data" / "romaji-azik.tsv")
             .wstring()
             .c_str());
+    const auto chords = dir / "chords.txt", opened = dir / "opened.txt",
+               standardChords = std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) /
+                                                          "data" / "chords-standard.tsv");
+    SetEnvironmentVariableW(L"ASTER_OWN_CHORDS", chords.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_CHORDS", standardChords.wstring().c_str());
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
     const auto gpu = dir / "gpu-state.txt";
     SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpu.wstring().c_str());
     write(config, "; my settings\r\n[Aster]\r\nProfile=山田\r\nFuture=1\r\nEnableEmoji=false\r\n"
@@ -541,6 +554,53 @@ int wmain(int argc, wchar_t **argv) {
         expect("romaji-left", contents(romaji), "# base: standard\nkq\tかい\n");
         press(run.window, IDCANCEL);
         expect("romaji-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // The table of chords: a copy of the one that comes with Aster is opened
+        // in the text editor, which is this program here.
+        SetEnvironmentVariableW(L"ASTER_EDITOR", self);
+        Run run(program);
+        SetEnvironmentVariableW(L"ASTER_EDITOR", nullptr);
+        auto textOf = [&](int id) {
+            wchar_t text[400] = {};
+            SendMessageW(GetDlgItem(run.window, id), WM_GETTEXT, 400, reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        auto until = [&](const std::function<bool()> &done) {
+            waitFor([&] { return done() ? run.window : nullptr; });
+        };
+        showPage(run.window, L"入力");
+        const int table = GetDlgCtrlID(field(run.window, L"同時押しの表"));
+        auto choose = [&](int row) {
+            SendMessageW(GetDlgItem(run.window, table), CB_SETCURSEL, static_cast<WPARAM>(row), 0);
+            SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(table, CBN_SELCHANGE),
+                         reinterpret_cast<LPARAM>(GetDlgItem(run.window, table)));
+        };
+        expect("chords-none", textOf(table), "使わない");
+        choose(1);
+        const std::string standard = textOf(kIdChordStatus);
+        expect("chords-standard", standard.find(" 組を使えます。") != std::string::npos ? "y" : standard,
+               "y");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-chords.bmp");
+        }
+        press(run.window, kIdEditChords);
+        until([&] { return contents(opened) == contents(standardChords); });
+        expect("chords-copied", contents(chords) == contents(standardChords) ? "y" : "n", "y");
+        expect("chords-opened", contents(opened) == contents(standardChords) ? "y" : "n", "y");
+        expect("chords-own", textOf(table), "自分の表");
+        expect("chords-setting",
+               contents(config).find("ChordTable=chords.txt\r\n") != std::string::npos ? "y" : "n",
+               "y");
+        // What cannot be used is told.
+        write(chords, "ds です\r\nky\tきょ\r\n");
+        choose(2);
+        expect("chords-status", textOf(kIdChordStatus),
+               "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにできないもの）");
+        choose(0);
+        press(run.window, IDOK);
+        expect("chords-closes", run.ended() ? "y" : "n", "y");
+        expect("chords-off", contents(config).find("ChordTable") == std::string::npos ? "y" : "n", "y");
     }
     {
         // Only the window of a word that was just added.
