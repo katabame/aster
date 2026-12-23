@@ -52,6 +52,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #ifndef _WIN32
 #include <poll.h>
@@ -68,7 +70,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <sstream>
 #include <thread>
 
