@@ -1,5 +1,7 @@
 #!/bin/bash
-# Finds the packages release.yml already built of a commit when it was pushed:
+# Finds the packages release.yml already built of a commit, when it was pushed or
+# when it was started by hand for this version (a fix that came after the version
+# was raised, and changes nothing in packaging/):
 #
 #   packaging/find-packages.sh <commit> <version>
 #
@@ -17,9 +19,15 @@ if [ "$source_version" != "$version" ]; then
     exit 0
 fi
 
-# Only pushes to main: what anyone with a pull request cannot start.
-run=$(gh run list --workflow release.yml --event push --branch main --commit "$commit" \
-    --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+# Only pushes to main, and what was started by hand there: what anyone with a pull
+# request cannot start. (release.yml names the latter after the version.)
+run=$(gh run list --workflow release.yml --branch main --commit "$commit" \
+    --json databaseId,event,displayTitle,status,conclusion |
+    jq -r --arg title "Release $version" '
+        map(select(.event == "push" or
+                   (.event == "workflow_dispatch" and .displayTitle == $title))) |
+        sort_by(if .conclusion == "success" then 0 elif .status != "completed" then 1 else 2 end) |
+        .[0].databaseId // empty')
 if [ -z "$run" ]; then
     echo "No packages were built of $commit" >&2
     exit 0

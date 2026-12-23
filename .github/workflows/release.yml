@@ -1,4 +1,7 @@
 name: Release
+# (A run started by hand has its version in its name, for find-packages.sh; others are
+# named by GitHub.)
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Release {0}', inputs.version) || '' }}
 
 # Builds binary packages as workflow artifacts when the packaging changes on
 # main, as it does with every new version, and attaches them when a GitHub
