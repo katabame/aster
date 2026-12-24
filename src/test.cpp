@@ -167,10 +167,13 @@ struct FakeHost : aster::SessionHost {
     int deletedSelections = 0;
     bool tellsSigns = false; // ⏎ for line breaks, as RichEdit does
     size_t tellsUpTo = 1000; // characters
+    bool late = false; // what is committed gets there later (an old field on Windows)
+    std::string arrived;
+    bool arriving() const override { return late && arrived != committed; }
     std::optional<std::string> textBeforeCaret(size_t length) override {
         if (!tells || !selected.empty()) return std::nullopt;
         length = std::min(length, tellsUpTo);
-        auto text = aster::toU32(committed);
+        auto text = aster::toU32(late ? arrived : committed);
         if (tellsSigns) std::replace(text.begin(), text.end(), U'\n', U'⏎');
         return aster::toU8(text.substr(text.size() - std::min(text.size(), length)));
     }
@@ -179,7 +182,7 @@ struct FakeHost : aster::SessionHost {
     bool settlesAtOnce = true;
     std::function<void(bool)> settling;
     int unsettled = 0;
-    void settle(std::function<void(bool)> then) override {
+    void settle(const std::string &, std::function<void(bool)> then) override {
         if (settlesAtOnce) {
             then(true);
         } else {
@@ -187,6 +190,8 @@ struct FakeHost : aster::SessionHost {
         }
     }
     void unsettle() override { ++unsettled; }
+    bool settlesAtKeys() override { return atKeys; }
+    bool atKeys = false;
     void deleteBeforeCaret(const std::string &text) override {
         committed.resize(committed.size() - text.size());
     }
@@ -430,6 +435,53 @@ void typedAheadTests() {
         expect("ahead-arrived-late", c.session.keyArrived() || !c.session.busy() ? "y" : "n", "n");
         c.answer({"鵜"});
         expect("ahead-arrived-late-answer", c.state(), "亜|鵜|1");
+    }
+    {
+        // What was committed has yet to get to the application: a key that looks at
+        // its text waits for that, and no other does.
+        Case c(config);
+        c.host.late = true;
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        auto arrive = [&c] {
+            c.host.arrived = c.host.committed;
+            return c.session.keyArrived();
+        };
+        c.press("a_/");
+        c.session.processKey(undo);
+        c.press("/");
+        c.answer({"亜"});
+        expect("late-waits", c.state() + (c.session.busy() ? "busy" : ""), "亜||0busy");
+        expect("late-arrived", (arrive() ? "" : "nothing ") + c.state(), "亜||0"); // (and once more)
+        c.host.committed = c.host.arrived = "";
+        c.press("a_/i_");
+        c.answer({"亜"});
+        expect("late-letter", c.state(), "亜|い|0");
+        expect("late-letter-arrived", arrive() ? "y" : "n", "n");
+        c.answer({"胃"});
+        c.press("//u");
+        expect("late-return", c.state(), "亜胃|う|0");
+        // After a word that was offered, and with nothing on its way.
+        aster::SessionConfig next = config;
+        next.predictNext = true;
+        for (const bool late : {true, false}) {
+            Case d(next);
+            d.host.late = late;
+            d.press("a/");
+            d.host.arrived = d.host.committed;
+            auto offered = resultFor(d.backend.submitted.back(), {"い"});
+            offered.learned = {"い"};
+            d.session.onResult(offered);
+            d.press("<");
+            d.session.processKey(undo);
+            const std::string name = late ? "late-next" : "late-next-at-once";
+            if (late) {
+                expect(name + "-waits", d.state() + (d.session.busy() ? "busy" : ""), "あい||0busy");
+                d.host.arrived = d.host.committed;
+                d.session.keyArrived();
+            }
+            expect(name, d.state(), "あ|い|0");
+        }
     }
     for (const bool later : {false, true}) {
         // Escape turns it off here: what is typed after it is for the application.
@@ -2267,6 +2319,54 @@ void settlingTests() {
         e.answer({});
         expect("settle-no-reading", e.waits() + e.state() + e.host.notified + e.passed(),
                "-前の|記者|読みが分かりません0");
+    }
+    for (const char number : {'1', '2', '9'}) {
+        // Where that is known at a key only (this one goes up soon), it comes before
+        // anything is asked: converted again, in hiragana, or refused.
+        Case c(config, "前の", "記者");
+        c.host.atKeys = true;
+        c.session.processKey(edit);
+        c.session.processKey(Key::character(number == '9' ? '2' : number));
+        const std::string name = std::string("settle-at-keys ") + number;
+        expect(name, c.waits() + c.state() + std::to_string(c.backend.submitted.size()),
+               "waits busy前の|記者|0");
+        c.settle(number != '9');
+        if (number == '9') {
+            expect(name + " refused",
+                   c.waits() + c.state() + c.host.notified +
+                       std::to_string(c.backend.submitted.size()),
+                   "-前の|記者|" + refused + "0");
+            continue;
+        }
+        expect(name + " asks", c.waits() + std::to_string(c.backend.submitted.size()), "- busy1");
+        c.answer({"きしゃ"});
+        expect(name + " again", c.waits() + c.state(), "waits busy前の|記者|");
+        c.settle(true);
+        expect(name + " done", c.state(), number == '1' ? "前の||きしゃ" : "前のきしゃ||");
+    }
+    {
+        // The same with another style; the caret goes back if there is none.
+        auto styles = config;
+        styles.keymap.set(aster::KeyAction::Restyle, {*aster::parseKeyBinding("F8")});
+        for (const bool finds : {true, false}) {
+            Case c(styles, "", "行く。");
+            c.host.atKeys = true;
+            c.session.processKey(Key::special(S::F8));
+            expect("settle-at-keys restyle", c.waits() + std::to_string(c.backend.submitted.size()),
+                   "waits busy0");
+            c.settle(true);
+            expect("settle-at-keys restyle asks", std::to_string(c.backend.submitted.size()), "1");
+            const int before = c.host.unsettled;
+            if (finds) {
+                c.answer({"行きます。"}, {"polite", "1", "0"});
+                c.settle(true);
+            } else {
+                c.answer({});
+            }
+            expect("settle-at-keys restyle done",
+                   c.state() + std::to_string(c.host.unsettled - before),
+                   finds ? "行きます。||0" : "|行く。|1");
+        }
     }
     {
         // Left of the caret: that is made sure of before anything is asked.
@@ -12160,6 +12260,56 @@ void reconversionTests() {
         expect("reconvert-ahead", host.view.preeditText(), "汽車");
         session.processKey(Key::special(S::Return));
         expect("reconvert-commit", host.committed, "汽車");
+    }
+    {
+        // The application asks for it (a menu of it).
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        expect("reconvert-asked-can",
+               std::string(session.canReconvert("記者") ? "y" : "n") +
+                   (session.canReconvert("kyouha") ? "y" : "n") +
+                   (session.canReconvert("hello") ? "y" : "n") + (session.canReconvert("") ? "y" : "n"),
+               "yynn");
+        expect("reconvert-asked-nothing", session.reconvert() ? "y" : "n", "n");
+        setUp(host, "記者");
+        expect("reconvert-asked", session.reconvert() && session.busy() &&
+                                          backend.submitted.back().kind == K::Reading
+                                      ? "y"
+                                      : "n",
+               "y");
+        expect("reconvert-asked-busy", session.reconvert() ? "y" : "n", "n");
+        reading(session, backend, "きしゃ");
+        auto result = resultFor(backend.submitted.back(), {"記者", "汽車"});
+        session.onResult(result);
+        expect("reconvert-asked-converted", host.view.preeditText(), "記者");
+        expect("reconvert-asked-composing", session.reconvert() ? "y" : "n", "n");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        expect("reconvert-asked-commit", host.committed, "汽車");
+        host.isSensitive = true;
+        setUp(host, "記者");
+        expect("reconvert-asked-password",
+               session.canReconvert("記者") || session.reconvert() ? "y" : "n", "n");
+    }
+    {
+        // What was offered after a commit goes with it, and an older commit is not
+        // taken back any more.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::SessionConfig next = config;
+        next.predictNext = true;
+        aster::Session session(backend, host, next);
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Return));
+        auto offered = resultFor(backend.submitted.back(), {"い"}, {"い"});
+        session.onResult(offered);
+        expect("reconvert-asked-offered", candidateTexts(host.view), "い,");
+        host.selected = "記者";
+        expect("reconvert-asked-offer", session.reconvert() ? candidateTexts(host.view) : "no", "");
+        reading(session, backend, "きしゃ");
+        expect("reconvert-asked-offer-reading", host.view.preeditText(), "きしゃ");
     }
     for (const bool editing : {false, true}) {
         // Escape puts the text back, also after going back to the reading.

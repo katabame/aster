@@ -136,7 +136,7 @@ void Session::takeBack(const std::string &shown, std::function<void()> then) {
     }
     const uint64_t id = newRequestId();
     settlingId_ = pendingId_ = id;
-    host_.settle([this, id, text, then = std::move(then)](bool safe) {
+    host_.settle({}, [this, id, text, then = std::move(then)](bool safe) {
         if (settlingId_ != id) {
             return; // given up meanwhile
         }

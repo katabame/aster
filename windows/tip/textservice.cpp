@@ -21,6 +21,8 @@ namespace {
 
 constexpr UINT kResultMessage = WM_APP + 1;
 constexpr UINT kActivatedMessage = WM_APP + 2;
+constexpr UINT kArrivedMessage = WM_APP + 3; // comes after what an old field gets
+constexpr UINT kCaretMessage = WM_APP + 4;   // the caret of an old field may have moved
 constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
 constexpr LONG kContextLength = 40;
 constexpr UINT_PTR kNoticeTimer = 1;
@@ -32,6 +34,7 @@ constexpr UINT kEraseMs = 2000; // (what is composed next must not get them)
 constexpr UINT_PTR kHeldTimer = 3; // looks whether Alt is still held
 constexpr UINT kHeldMs = 15;
 constexpr ULONGLONG kMaxHeldMs = 2000;
+constexpr ULONGLONG kReadingMs = 700; // an application waits for the reading of a text
 
 // Conversion mode reported to the system while the input method is on
 // (hiragana, full width, romaji input) and off.
@@ -71,6 +74,36 @@ private:
     ULONG refs_ = 1;
     std::function<HRESULT(TfEditCookie)> body_;
 };
+
+class Variant {
+public:
+    Variant() { VariantInit(&value_); }
+    ~Variant() { VariantClear(&value_); }
+    Variant(const Variant &) = delete;
+    Variant &operator=(const Variant &) = delete;
+    VARIANT *operator&() { return &value_; }
+    const VARIANT *operator->() const { return &value_; }
+
+private:
+    VARIANT value_;
+};
+
+// Reads a compartment of a document or a context.
+template <class T>
+bool readCompartment(const ComPtr<T> &of, const GUID &guid, Variant &value) {
+    ComPtr<ITfCompartmentMgr> manager;
+    ComPtr<ITfCompartment> compartment;
+    return SUCCEEDED(of.as(manager)) &&
+           SUCCEEDED(manager->GetCompartment(guid, compartment.put())) && compartment &&
+           SUCCEEDED(compartment->GetValue(&value));
+}
+
+// Whether it is a number with one of these bits.
+template <class T>
+bool hasBits(const ComPtr<T> &of, const GUID &guid, LONG bits) {
+    Variant value;
+    return readCompartment(of, guid, value) && value->vt == VT_I4 && (value->lVal & bits) != 0;
+}
 
 LONG utf16Length(const std::string &utf8) { return static_cast<LONG>(widen(utf8).size()); }
 
@@ -137,7 +170,7 @@ public:
     }
     // BackSpaces follow. Alt cannot be let go of for them (see pressAgain), and
     // with it they are something else.
-    void settle(std::function<void(bool)> then) override {
+    void settle(const std::string & /*selected*/, std::function<void(bool)> then) override {
         unsettle();
         if (!service_->terminal_ || !service_->messageWindow_ || !altHeld()) {
             then(true);
@@ -150,16 +183,23 @@ public:
     void unsettle() override { service_->settled_ = nullptr; }
     static bool altHeld() { return heldNow(VK_MENU) || heldNow(VK_LWIN) || heldNow(VK_RWIN); }
     bool pressing() const override { return service_->returning_.has_value(); }
+    bool arriving() const override { return service_->arriving(); }
     void flush() override { service_->requestEdit(); }
     bool escapeTurnsOff() const override { return service_->escapeOff_; }
     std::optional<std::string> surroundingText() override {
-        readAround();
+        service_->readAround();
         return service_->leftContext_;
     }
     std::string textAfterCaret() override {
-        readAround();
+        service_->readAround();
         return service_->rightContext_;
     }
+    // (The caret of an old field goes behind all that is committed.)
+    bool movesCaret() const override {
+        const auto &context = service_->focusContext_;
+        return service_->textContext(context.get()) == context;
+    }
+    bool canReplace() override { return static_cast<bool>(textContext()); }
     bool sensitive() const override { return service_->sensitive_; }
     std::optional<std::string> profile() const override { return service_->appProfile_; }
     std::string program() const override { return service_->program_; }
@@ -236,7 +276,7 @@ public:
     std::string selectedText() override {
         // (When a result arrives the application may not let us read: what
         // was selected when the key was pressed still is.)
-        service_->readNow([&](TfEditCookie ec, ITfContext *context) {
+        const bool read = service_->readNow([&](TfEditCookie ec, ITfContext *context) {
             service_->selectedText_.clear();
             TF_SELECTION selection{};
             ULONG fetched = 0;
@@ -246,18 +286,12 @@ public:
             }
             ComPtr<ITfRange> range;
             range.attach(selection.range);
-            // (A character is two units at most, and so is a line break: one
-            // that is cut here is still too long for anything to be done.)
-            std::wstring text(kMaxSelection * 2 + 1, L'\0');
-            ULONG read = 0;
-            if (SUCCEEDED(range->GetText(ec, 0, text.data(), static_cast<ULONG>(text.size()),
-                                         &read))) {
-                text.resize(read);
-                service_->noteLineBreak(text);
-                service_->selectedText_ = narrow(withLineFeeds(text));
-            }
+            service_->selectedText_ = service_->readRange(ec, range.get());
             service_->readSurroundings(ec, context);
         });
+        if (!read && !textContext()) {
+            service_->selectedText_.clear();
+        }
         return service_->selectedText_;
     }
     // (deleteSelection: the composition takes the place of the selection.)
@@ -382,16 +416,8 @@ private:
         SetTimer(service_->messageWindow_, kReturnTimer, kReturnMs, nullptr);
         return true;
     }
-    // The caret may have moved since what is around it was read. (Not while
-    // something is composed, nor when what was done is not in the text yet.)
-    void readAround() {
-        if (!service_->composition_ &&
-            std::none_of(service_->ops_.begin(), service_->ops_.end(),
-                         [](const Op &op) { return op.changesText(); })) {
-            service_->readNow([this](TfEditCookie ec, ITfContext *context) {
-                service_->readSurroundings(ec, context);
-            });
-        }
+    ComPtr<ITfContext> textContext() const {
+        return service_->textContext(service_->focusContext_.get());
     }
     const Extras &extras() {
         if (!service_->extrasLoaded_) {
@@ -441,6 +467,11 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void **ppv) {
         *ppv = static_cast<ITfCompartmentEventSink *>(this);
     } else if (IsEqualIID(riid, __uuidof(ITfTextEditSink))) {
         *ppv = static_cast<ITfTextEditSink *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfFunctionProvider))) {
+        *ppv = static_cast<ITfFunctionProvider *>(this);
+    } else if (IsEqualIID(riid, __uuidof(ITfFunction)) ||
+               IsEqualIID(riid, __uuidof(ITfFnReconversion))) {
+        *ppv = static_cast<ITfFnReconversion *>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -478,6 +509,11 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
         keySinkAdvised_ = SUCCEEDED(keystrokes->AdviseKeyEventSink(
             clientId_, static_cast<ITfKeyEventSink *>(this), TRUE));
     }
+    ComPtr<ITfSourceSingle> single;
+    if (SUCCEEDED(threadMgr_.as(single))) {
+        providerAdvised_ = SUCCEEDED(single->AdviseSingleSink(
+            clientId_, __uuidof(ITfFunctionProvider), static_cast<ITfFunctionProvider *>(this)));
+    }
     if (auto openClose = compartment(kCompartmentOpenClose)) {
         ComPtr<ITfSource> compartmentSource;
         if (SUCCEEDED(openClose.as(compartmentSource))) {
@@ -499,11 +535,15 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     loadConfig();
     const std::wstring installDir = installDirectory(reinterpret_cast<const void *>(&dllAddRef));
     const HWND window = messageWindow_;
+    const HANDLE posted = resultEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     backend_ = std::make_unique<PipeBackend>(
-        installDir + L"\\aster-server.exe", [window](ConversionResult result) {
+        installDir + L"\\aster-server.exe", [window, posted](ConversionResult result) {
             auto *copy = new ConversionResult(std::move(result));
             if (!window || !PostMessageW(window, kResultMessage, 0, reinterpret_cast<LPARAM>(copy))) {
                 delete copy;
+            }
+            if (posted) {
+                SetEvent(posted);
             }
         });
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
@@ -552,6 +592,9 @@ STDMETHODIMP TextService::Deactivate() {
     session_.reset();
     host_.reset();
     backend_.reset(); // no more results are posted after this
+    if (resultEvent_) {
+        CloseHandle(std::exchange(resultEvent_, nullptr));
+    }
     destroyMessageWindow();
     candidateWindow_.reset();
 
@@ -581,6 +624,13 @@ STDMETHODIMP TextService::Deactivate() {
         }
         keySinkAdvised_ = false;
     }
+    if (providerAdvised_) {
+        ComPtr<ITfSourceSingle> single;
+        if (SUCCEEDED(threadMgr_.as(single))) {
+            single->UnadviseSingleSink(clientId_, __uuidof(ITfFunctionProvider));
+        }
+        providerAdvised_ = false;
+    }
     if (threadMgrCookie_ != TF_INVALID_COOKIE) {
         ComPtr<ITfSource> source;
         if (SUCCEEDED(threadMgr_.as(source))) {
@@ -591,6 +641,7 @@ STDMETHODIMP TextService::Deactivate() {
     composition_.reset();
     compositionContext_.reset();
     focusContext_.reset();
+    askedContext_.reset();
     ops_.clear();
     threadMgr_.reset();
     clientId_ = TF_CLIENTID_NULL;
@@ -800,6 +851,18 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
         }
         return 0;
     }
+    if (message == kArrivedMessage || message == kCaretMessage) {
+        auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self && message == kArrivedMessage) {
+            self->arriving_ = false;
+            if (self->session_ && !self->returning_ && self->session_->keyArrived()) {
+                self->requestEdit();
+            }
+        } else if (self && self->session_ && self->ops_.empty() && self->session_->checkOffer()) {
+            self->requestEdit();
+        }
+        return 0;
+    }
     if (message == WM_TIMER && wParam == kReturnTimer) { // the key did not come (or go up)
         if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
             self->keyReturned();
@@ -834,7 +897,8 @@ void TextService::hideNotice() {
     }
 }
 
-void TextService::watchCaret(ITfContext *context) {
+void TextService::watchCaret(ITfContext *context, bool elsewhere) {
+    watchedElsewhere_ = elsewhere;
     if (watchedContext_.get() == context) {
         return;
     }
@@ -859,8 +923,13 @@ void TextService::watchCaret(ITfContext *context) {
 
 STDMETHODIMP TextService::OnEndEdit(ITfContext *, TfEditCookie, ITfEditRecord *record) {
     BOOL moved = FALSE;
-    if (record && SUCCEEDED(record->GetSelectionStatus(&moved)) && moved && session_ &&
-        ops_.empty() && session_->dismissOffer()) {
+    if (!record || FAILED(record->GetSelectionStatus(&moved)) || !moved || !session_ ||
+        !ops_.empty()) {
+        return S_OK;
+    }
+    if (watchedElsewhere_ && messageWindow_) { // (it may tell of what was committed only now)
+        PostMessageW(messageWindow_, kCaretMessage, 0, 0);
+    } else if (session_->dismissOffer()) {
         requestEdit();
     }
     return S_OK;
@@ -984,7 +1053,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
         return E_INVALIDARG;
     }
     *eaten = FALSE;
-    if (!session_) {
+    if (!session_ || keyboardDisabled(context)) {
         return S_OK;
     }
     preserveKeysOfLayout();
@@ -996,6 +1065,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
     } else if (open_) {
         if (!composition_ && context) {
             focusContext_ = ComPtr<ITfContext>(context); // wantsKey may read it
+            askedContext_.reset();
         }
         if (auto key = translateKey(wParam, lParam)) {
             const bool returning = returns(*key);
@@ -1015,7 +1085,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
         return E_INVALIDARG;
     }
     *eaten = FALSE;
-    if (!session_) {
+    if (!session_ || keyboardDisabled(context)) {
         return S_OK;
     }
     switch (toggleKey(wParam)) {
@@ -1049,6 +1119,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     }
     if (!composition_ && context) {
         focusContext_ = ComPtr<ITfContext>(context);
+        askedContext_.reset();
     }
     if (noticeShown_) { // (not a list, which may take the key without a change)
         hideNotice();
@@ -1130,13 +1201,15 @@ Key TextService::releasedKey(WPARAM vk, LPARAM lParam) const {
     return key;
 }
 
-STDMETHODIMP TextService::OnTestKeyUp(ITfContext *, WPARAM wParam, LPARAM lParam, BOOL *eaten) {
+STDMETHODIMP TextService::OnTestKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam,
+                                      BOOL *eaten) {
     if (!eaten) {
         return E_INVALIDARG;
     }
     wentUp(wParam);
-    *eaten = toggleKey(wParam) != Toggle::None ||
-                     (session_ && open_ && session_->wantsRelease(releasedKey(wParam, lParam)))
+    *eaten = !keyboardDisabled(context) &&
+                     (toggleKey(wParam) != Toggle::None ||
+                      (session_ && open_ && session_->wantsRelease(releasedKey(wParam, lParam))))
                  ? TRUE
                  : FALSE;
     return S_OK;
@@ -1147,6 +1220,10 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext *context, WPARAM wParam, LPARAM lPa
         return E_INVALIDARG;
     }
     wentUp(wParam);
+    *eaten = FALSE;
+    if (keyboardDisabled(context)) {
+        return S_OK;
+    }
     *eaten = toggleKey(wParam) != Toggle::None ? TRUE : FALSE;
     if (*eaten || !session_ || !open_) {
         return S_OK;
@@ -1429,6 +1506,8 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     watchCaret(nullptr);
     selectedText_.clear();
     focusContext_.reset();
+    askedContext_.reset();
+    arriving_ = false;
     if (focus) {
         focus->GetTop(focusContext_.put());
     }
@@ -1482,6 +1561,20 @@ void TextService::requestEdit() {
         return;
     }
     ComPtr<TextService> self(this);
+    if (const ComPtr<ITfContext> text = textContext(context.get()); !(text == context)) {
+        // An old field: what is deleted goes before anything is composed again, and
+        // while that is there its text cannot be read.
+        readAround();
+        while (text && !ops_.empty() && ops_.front().erase) {
+            const Op op = std::move(ops_.front());
+            ops_.erase(ops_.begin());
+            editNow(text.get(), TF_ES_READWRITE,
+                    [&](TfEditCookie ec) { erase(ec, text.get(), op); });
+        }
+        if (ops_.empty()) {
+            return;
+        }
+    }
     auto *session = new (std::nothrow) EditSession(
         [self, context](TfEditCookie ec) { return self->applyOps(ec, context.get()); });
     if (!session) {
@@ -1501,20 +1594,24 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
     if (ops.empty()) {
         return S_OK;
     }
+    const ComPtr<ITfContext> text = textContext(context);
+    const bool whole = text.get() == context;
     for (const auto &op : ops) {
-        if (op.erase) {
-            if (!op.right.empty()) {
-                eraseAfterCaret(ec, context, widen(op.right));
+        if (op.erase && whole) {
+            erase(ec, context, op);
+        } else if (op.erase) {
+            if (text) {
+                editNow(text.get(), TF_ES_READWRITE,
+                        [&](TfEditCookie cookie) { erase(cookie, text.get(), op); });
             }
-            eraseBeforeCaret(ec, context, widen(op.text));
         } else if (op.commit) {
-            std::wstring text = widen(op.text);
+            std::wstring written = widen(op.text);
             const std::wstring lineBreak = this->lineBreak(); // (of a phrase, or several lines)
-            for (size_t at = 0; (at = text.find(L'\n', at)) != std::wstring::npos;
+            for (size_t at = 0; (at = written.find(L'\n', at)) != std::wstring::npos;
                  at += lineBreak.size()) {
-                text.replace(at, 1, lineBreak);
+                written.replace(at, 1, lineBreak);
             }
-            commitText(ec, context, text, widen(op.right));
+            commitText(ec, context, written, widen(op.right));
         } else if (op.moveRight) {
             moveCaretRight(ec, context);
         } else {
@@ -1524,20 +1621,78 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
             modeShown_ = op.mode;
         }
     }
-    readSurroundings(ec, context);
+    if (whole) {
+        readSurroundings(ec, context);
+    } else {
+        readInputScope(ec, context);
+        // (The field gets what was committed in messages, and this one after them.)
+        if (messageWindow_ &&
+            std::any_of(ops.begin(), ops.end(), [](const Op &op) { return op.commit; })) {
+            arriving_ = PostMessageW(messageWindow_, kArrivedMessage, 0, 0) != FALSE;
+        }
+    }
     updateCandidateWindow(ec, context);
-    watchCaret(session_ && session_->offering() ? context : nullptr);
+    if (session_ && session_->offering()) {
+        watchCaret(text ? text.get() : context, !whole);
+    } else {
+        watchCaret(nullptr);
+    }
     return S_OK;
 }
 
-bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> &read) {
-    ComPtr<ITfContext> context = focusContext_;
-    if (!context) {
-        return false;
+// Which text a field has ------------------------------------------------------
+
+bool TextService::keyboardDisabled(ITfContext *context) const {
+    const ComPtr<ITfContext> field(context);
+    return hasBits(field, kCompartmentKeyboardDisabled, ~0L) ||
+           hasBits(field, kCompartmentEmptyContext, ~0L);
+}
+
+ComPtr<ITfContext> TextService::textContext(ITfContext *context) const {
+    auto transitory = [](const ComPtr<ITfContext> &one) {
+        TF_STATUS status{};
+        return SUCCEEDED(one->GetStatus(&status)) &&
+               (status.dwStaticFlags & TF_SS_TRANSITORY) != 0;
+    };
+    const ComPtr<ITfContext> composed(context);
+    ComPtr<ITfDocumentMgr> document;
+    if (!composed || composed == askedContext_ || !transitory(composed) ||
+        FAILED(composed->GetDocumentMgr(document.put())) || !document) {
+        return composed;
     }
+    Variant value;
+    ComPtr<ITfDocumentMgr> parent;
+    if (readCompartment(document, kCompartmentTransitoryParent, value) &&
+        value->vt == VT_UNKNOWN && value->punkVal &&
+        SUCCEEDED(value->punkVal->QueryInterface(__uuidof(ITfDocumentMgr), parent.putVoid())) &&
+        parent && !(parent == document)) {
+        ComPtr<ITfContext> text;
+        if (FAILED(parent->GetTop(text.put())) || !text || transitory(text)) {
+            return nullptr;
+        }
+        return text;
+    }
+    // (Browsers have contexts of this kind as well, which do tell their text.)
+    if (hasBits(document, kCompartmentMadeUp, 1)) {
+        return nullptr;
+    }
+    return composed;
+}
+
+// Whether the text of an old field has yet to get what was committed.
+bool TextService::arriving() const {
+    const ComPtr<ITfContext> composed = composition_ ? compositionContext_ : focusContext_;
+    const ComPtr<ITfContext> text = textContext(composed.get());
+    return text && !(text == composed) &&
+           (arriving_ ||
+            std::any_of(ops_.begin(), ops_.end(), [](const Op &op) { return op.commit; }));
+}
+
+bool TextService::editNow(ITfContext *context, DWORD access,
+                          const std::function<void(TfEditCookie)> &edit) {
     bool done = false;
     auto *session = new (std::nothrow) EditSession([&](TfEditCookie ec) {
-        read(ec, context.get());
+        edit(ec);
         done = true;
         return S_OK;
     });
@@ -1545,9 +1700,50 @@ bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> 
         return false;
     }
     HRESULT result = E_FAIL;
-    context->RequestEditSession(clientId_, session, TF_ES_SYNC | TF_ES_READ, &result);
+    context->RequestEditSession(clientId_, session, TF_ES_SYNC | access, &result);
     session->Release();
     return done;
+}
+
+bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> &read) {
+    const ComPtr<ITfContext> field = focusContext_;
+    const ComPtr<ITfContext> text = textContext(field.get());
+    if (field && !(text == field)) { // (which tells what kind of field it is)
+        editNow(field.get(), TF_ES_READ,
+                [&](TfEditCookie ec) { readInputScope(ec, field.get()); });
+    }
+    return text &&
+           editNow(text.get(), TF_ES_READ, [&](TfEditCookie ec) { read(ec, text.get()); });
+}
+
+// The caret may have moved since what is around it was read. (Not while something
+// is composed, nor when what was done is not in the text yet.)
+void TextService::readAround() {
+    if (composition_ || arriving_ ||
+        std::any_of(ops_.begin(), ops_.end(), [](const Op &op) { return op.changesText(); })) {
+        return;
+    }
+    if (!readNow([this](TfEditCookie ec, ITfContext *context) { readSurroundings(ec, context); }) &&
+        !textContext(focusContext_.get())) {
+        leftContext_.reset(); // (nobody knows)
+        rightContext_.clear();
+    }
+}
+
+// Longer than anything that can be done with: the text is longer still (a character
+// is two units at most, and so is a line break).
+std::string TextService::readRange(TfEditCookie ec, ITfRange *range) {
+    std::wstring text(kMaxSelection * 2 + 1, L'\0');
+    ULONG read = 0;
+    if (FAILED(range->GetText(ec, 0, text.data(), static_cast<ULONG>(text.size()), &read))) {
+        return {};
+    }
+    text.resize(read);
+    noteLineBreak(text);
+    // (A picture among it would be lost.)
+    return text.find(static_cast<wchar_t>(TS_CHAR_EMBEDDED)) == std::wstring::npos
+               ? narrow(withLineFeeds(text))
+               : std::string();
 }
 
 void TextService::noteLineBreak(std::wstring_view text) {
@@ -1560,6 +1756,13 @@ void TextService::noteLineBreak(std::wstring_view text) {
 // goes on telling the text from before then (SetText returns S_FALSE).
 std::wstring TextService::lineBreak() const {
     return !lineBreak_.empty() ? lineBreak_ : inRichEdit() ? L"\r" : L"\r\n";
+}
+
+void TextService::erase(TfEditCookie ec, ITfContext *context, const Op &op) {
+    if (!op.right.empty()) {
+        eraseAfterCaret(ec, context, widen(op.right));
+    }
+    eraseBeforeCaret(ec, context, widen(op.text));
 }
 
 void TextService::eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text) {
@@ -1832,19 +2035,24 @@ void TextService::updateCandidateWindow(TfEditCookie ec, ITfContext *context) {
     candidateWindow_->show(shownView_, anchor_, modeShown_);
 }
 
-void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
-    // Where the next text goes: the composition, or else the selection.
-    ComPtr<ITfRange> anchor;
+// Where the next text goes: the composition, or else the selection.
+ComPtr<ITfRange> TextService::placeIn(TfEditCookie ec, ITfContext *context) const {
+    ComPtr<ITfRange> place;
     if (composition_) {
-        composition_->GetRange(anchor.put());
+        composition_->GetRange(place.put());
     } else {
         TF_SELECTION selection{};
         ULONG fetched = 0;
         if (SUCCEEDED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
             fetched == 1) {
-            anchor.attach(selection.range);
+            place.attach(selection.range);
         }
     }
+    return place;
+}
+
+void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
+    const ComPtr<ITfRange> anchor = placeIn(ec, context);
     if (!anchor) {
         return;
     }
@@ -1885,7 +2093,17 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
             }
         }
     }
-    // Password fields: nothing is learned.
+    if (context == (composition_ ? compositionContext_ : focusContext_).get()) {
+        readInputScope(ec, context); // (else that is asked elsewhere: see readNow)
+    }
+}
+
+// Password fields: nothing is learned.
+void TextService::readInputScope(TfEditCookie ec, ITfContext *context) {
+    const ComPtr<ITfRange> anchor = placeIn(ec, context);
+    if (!anchor) {
+        return;
+    }
     sensitive_ = false;
     ComPtr<ITfReadOnlyProperty> property;
     if (SUCCEEDED(context->GetAppProperty(kPropInputScope, property.put())) && property) {
@@ -1919,6 +2137,138 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
             }
         }
         VariantClear(&value);
+    }
+}
+
+// Converting again what an application asks for -------------------------------
+
+STDMETHODIMP TextService::GetType(GUID *guid) {
+    if (!guid) {
+        return E_INVALIDARG;
+    }
+    *guid = kClsid;
+    return S_OK;
+}
+
+STDMETHODIMP TextService::GetDescription(BSTR *description) {
+    return GetDisplayName(description);
+}
+
+STDMETHODIMP TextService::GetFunction(REFGUID, REFIID riid, IUnknown **out) {
+    if (!out) {
+        return E_INVALIDARG;
+    }
+    *out = nullptr;
+    if (!IsEqualIID(riid, __uuidof(ITfFnReconversion))) {
+        return E_NOINTERFACE;
+    }
+    *out = static_cast<ITfFnReconversion *>(this);
+    AddRef();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::GetDisplayName(BSTR *name) {
+    if (!name) {
+        return E_INVALIDARG;
+    }
+    *name = SysAllocString(kDisplayName);
+    return *name ? S_OK : E_OUTOFMEMORY;
+}
+
+ComPtr<ITfContext> TextService::reconvertibleIn(ITfRange *range) {
+    ComPtr<ITfContext> context;
+    if (!session_ || session_->composing() || session_->busy() ||
+        FAILED(range->GetContext(context.put())) || !context || keyboardDisabled(context.get()) ||
+        keyboardDisabled(focusContext_.get())) { // (which the text of an old field is not in)
+        return nullptr;
+    }
+    std::string text;
+    editNow(context.get(), TF_ES_READ, [&](TfEditCookie ec) { text = readRange(ec, range); });
+    if (!session_->canReconvert(text)) {
+        return nullptr;
+    }
+    return context;
+}
+
+STDMETHODIMP TextService::QueryRange(ITfRange *range, ITfRange **newRange, BOOL *convertible) {
+    if (newRange) {
+        *newRange = nullptr;
+    }
+    if (convertible) {
+        *convertible = FALSE;
+    }
+    if (!range) {
+        return E_INVALIDARG;
+    }
+    if (!reconvertibleIn(range)) {
+        return S_OK;
+    }
+    if (newRange && FAILED(range->Clone(newRange))) {
+        return E_FAIL;
+    }
+    if (convertible) {
+        *convertible = TRUE;
+    }
+    return S_OK;
+}
+
+// (Candidates for the menu itself: it would have to wait until they are there.)
+STDMETHODIMP TextService::GetReconversion(ITfRange *, ITfCandidateList **candidates) {
+    if (!candidates) {
+        return E_INVALIDARG;
+    }
+    *candidates = nullptr;
+    return E_NOTIMPL;
+}
+
+STDMETHODIMP TextService::Reconvert(ITfRange *range) {
+    if (!range) {
+        return E_INVALIDARG;
+    }
+    ComPtr<TextService> self(this);
+    const ComPtr<ITfContext> context = reconvertibleIn(range);
+    bool selected = false;
+    if (context) { // what is composed takes the place of what is selected
+        editNow(context.get(), TF_ES_READWRITE, [&](TfEditCookie ec) {
+            TF_SELECTION selection{};
+            selection.range = range;
+            selection.style.ase = TF_AE_END;
+            selection.style.fInterimChar = FALSE;
+            selected = SUCCEEDED(context->SetSelection(ec, 1, &selection));
+        });
+    }
+    if (!selected) {
+        return E_FAIL;
+    }
+    if (!(textContext(focusContext_.get()) == context)) {
+        focusContext_ = askedContext_ = context;
+    }
+    if (!open_) {
+        setOpen(true); // (the keys choose from the candidates)
+    }
+    if (!session_ || !session_->reconvert()) {
+        return E_FAIL;
+    }
+    requestEdit();
+    waitForReading();
+    return S_OK;
+}
+
+// An application that knows nothing of TSF gives the text for this call only: what is
+// composed must be there when it returns, once it is known how the text reads.
+void TextService::waitForReading() {
+    const ULONGLONG until = GetTickCount64() + kReadingMs;
+    while (session_ && session_->busy() && !composition_ && messageWindow_) {
+        MSG message;
+        if (PeekMessageW(&message, messageWindow_, kResultMessage, kResultMessage, PM_REMOVE)) {
+            DispatchMessageW(&message);
+            continue;
+        }
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until || !resultEvent_ ||
+            WaitForSingleObject(resultEvent_, static_cast<DWORD>(until - now)) != WAIT_OBJECT_0) {
+            return; // (it comes later, as after a key)
+        }
     }
 }
 

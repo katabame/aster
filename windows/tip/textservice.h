@@ -33,7 +33,9 @@ class TextService final : public ITfTextInputProcessorEx,
                           public ITfCompositionSink,
                           public ITfDisplayAttributeProvider,
                           public ITfCompartmentEventSink,
-                          public ITfTextEditSink {
+                          public ITfTextEditSink,
+                          public ITfFunctionProvider,
+                          public ITfFnReconversion {
 public:
     TextService();
 
@@ -78,6 +80,16 @@ public:
 
     // ITfTextEditSink (only while something is offered after a commit)
     STDMETHODIMP OnEndEdit(ITfContext *context, TfEditCookie ec, ITfEditRecord *record) override;
+
+    // ITfFunctionProvider and ITfFnReconversion: an application asks to convert a
+    // text in it again (its menu has that).
+    STDMETHODIMP GetType(GUID *guid) override;
+    STDMETHODIMP GetDescription(BSTR *description) override;
+    STDMETHODIMP GetFunction(REFGUID guid, REFIID riid, IUnknown **out) override;
+    STDMETHODIMP GetDisplayName(BSTR *name) override;
+    STDMETHODIMP QueryRange(ITfRange *range, ITfRange **newRange, BOOL *convertible) override;
+    STDMETHODIMP GetReconversion(ITfRange *range, ITfCandidateList **candidates) override;
+    STDMETHODIMP Reconvert(ITfRange *range) override;
 
 private:
     class Host;
@@ -135,8 +147,9 @@ private:
     void onResult(ConversionResult &result);
     void onCandidateClicked(int index);
     void hideNotice();
-    // Watches the caret in the document, or stops to.
-    void watchCaret(ITfContext *context);
+    // Watches the caret in the document, or stops to. `elsewhere`: that has the text
+    // of an old field (textContext).
+    void watchCaret(ITfContext *context, bool elsewhere = false);
 
     // Applies the queued commits and composition updates in an edit session.
     void requestEdit();
@@ -149,12 +162,30 @@ private:
     void moveCaretRight(TfEditCookie ec, ITfContext *context);
     void showComposition(TfEditCookie ec, ITfContext *context, const SessionView &view);
     void updateCandidateWindow(TfEditCookie ec, ITfContext *context);
+    // Whether no input method is to be used there (a field for a password).
+    bool keyboardDisabled(ITfContext *context) const;
+    // Where the text is that is around what is composed in `context`. An old field,
+    // which knows nothing of TSF, has a context for what is composed and nothing
+    // else, and Windows tells its text in another one. None: it does not.
+    ComPtr<ITfContext> textContext(ITfContext *context) const;
+    bool arriving() const;
+    ComPtr<ITfRange> placeIn(TfEditCookie ec, ITfContext *context) const;
+    void readAround();
     void readSurroundings(TfEditCookie ec, ITfContext *context);
-    // Reads the document now (false when the application does not let us).
+    void readInputScope(TfEditCookie ec, ITfContext *context);
+    std::string readRange(TfEditCookie ec, ITfRange *range);
+    // Has something done in a context at once (false when the application does not
+    // let us).
+    bool editNow(ITfContext *context, DWORD access, const std::function<void(TfEditCookie)> &edit);
+    // Reads the text of the field now, with the context it is in.
     bool readNow(const std::function<void(TfEditCookie, ITfContext *)> &read);
+    // The context of a range whose text can be converted again now, or none.
+    ComPtr<ITfContext> reconvertibleIn(ITfRange *range);
+    void waitForReading();
     // Learns from the application's text how it has its line breaks.
     void noteLineBreak(std::wstring_view text);
     std::wstring lineBreak() const;
+    void erase(TfEditCookie ec, ITfContext *context, const Op &op);
     void eraseAfterCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
     void eraseBeforeCaret(TfEditCookie ec, ITfContext *context, const std::wstring &text);
 
@@ -168,16 +199,20 @@ private:
     DWORD threadMgrCookie_ = TF_INVALID_COOKIE;
     DWORD compartmentCookie_ = TF_INVALID_COOKIE;
     ComPtr<ITfContext> watchedContext_;
+    bool watchedElsewhere_ = false;
     DWORD editCookie_ = TF_INVALID_COOKIE;
     bool keySinkAdvised_ = false;
+    bool providerAdvised_ = false;
     TfGuidAtom inputAtom_ = TF_INVALID_GUIDATOM;
     TfGuidAtom convertedAtom_ = TF_INVALID_GUIDATOM;
 
     ComPtr<ITfComposition> composition_;
     ComPtr<ITfContext> compositionContext_;
     ComPtr<ITfContext> focusContext_;
+    ComPtr<ITfContext> askedContext_; // has the text of the last Reconvert, whatever it is
 
     HWND messageWindow_ = nullptr;
+    HANDLE resultEvent_ = nullptr; // set when a result was posted there
     std::unique_ptr<CandidateWindow> candidateWindow_;
     InputModeButton *modeButton_ = nullptr;
     RECT anchor_{};
@@ -244,6 +279,7 @@ private:
     bool modeShown_ = false;   // the one of showMode
     std::optional<std::string> leftContext_;
     std::string rightContext_; // the text right of the caret
+    bool arriving_ = false; // the application may not have got what was committed yet
     std::string selectedText_; // as read last
     std::wstring lineBreak_;   // of the document, once it has told one
     bool sensitive_ = false;

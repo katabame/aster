@@ -99,15 +99,17 @@ bool Session::changeSelection(KeyAction action) {
         replaceSelection(text, toU8(changed(action, chars)));
         return true;
     }
-    selectionChange_ = SelectionChange{action, text, {}};
-    ConversionRequest request;
-    request.id = newRequestId();
-    request.kind = RequestKind::Reading;
-    request.kana = chars;
-    request.length = request.kana.size();
-    request.useHistory = canLearn();
-    selectionId_ = pendingId_ = request.id; // keys typed meanwhile wait
-    submit(std::move(request));
+    askAbout(text, [this, action, text, chars] {
+        selectionChange_ = SelectionChange{action, text, {}};
+        ConversionRequest request;
+        request.id = newRequestId();
+        request.kind = RequestKind::Reading;
+        request.kana = chars;
+        request.length = request.kana.size();
+        request.useHistory = canLearn();
+        selectionId_ = pendingId_ = request.id; // keys typed meanwhile wait
+        submit(std::move(request));
+    });
     return true;
 }
 
@@ -229,15 +231,17 @@ bool Session::respellSelection() {
 
 // Has the backend write the selected text in another way.
 void Session::requestRewriting(RequestKind kind, const std::string &text) {
-    ConversionRequest request;
-    request.id = newRequestId();
-    request.kind = kind;
-    request.kana = toU32(text);
-    request.length = request.kana.size();
-    request.useHistory = false;
-    rewriting_ = {kind, text};
-    rewriteId_ = pendingId_ = request.id; // keys typed meanwhile wait
-    submit(std::move(request));
+    askAbout(text, [this, kind, text] {
+        ConversionRequest request;
+        request.id = newRequestId();
+        request.kind = kind;
+        request.kana = toU32(text);
+        request.length = request.kana.size();
+        request.useHistory = false;
+        rewriting_ = {kind, text};
+        rewriteId_ = pendingId_ = request.id; // keys typed meanwhile wait
+        submit(std::move(request));
+    });
 }
 
 void Session::onRewritten(const ConversionResult &result) {
@@ -580,10 +584,10 @@ void Session::viewMenu(SessionView &view) const {
 
 // Runs `then`, which replaces text in the application, once that is safe. Keys
 // typed meanwhile wait.
-void Session::whenSettled(std::function<void()> then) {
+void Session::whenSettled(const std::string &selected, std::function<void()> then) {
     const uint64_t id = newRequestId();
     settlingId_ = pendingId_ = id;
-    host_.settle([this, id, then = std::move(then)](bool safe) {
+    host_.settle(selected, [this, id, then = std::move(then)](bool safe) {
         if (settlingId_ != id) {
             return; // given up meanwhile
         }
@@ -597,9 +601,19 @@ void Session::whenSettled(std::function<void()> then) {
     });
 }
 
+// Asks for something about the selected text, which is replaced when the answer is there.
+void Session::askAbout(const std::string &selected, std::function<void()> ask) {
+    if (host_.settlesAtKeys()) {
+        whenSettled(selected, std::move(ask));
+    } else {
+        ask();
+    }
+}
+
 // Tells why a text in the application stays as it is. Keys typed ahead are not
 // for that: they would take its place.
 void Session::leaveText(const std::string &told) {
+    host_.unsettle();
     queuedKeys_.clear();
     host_.notify(told);
 }
@@ -608,7 +622,7 @@ void Session::leaveText(const std::string &told) {
 // `told`; Ctrl+BackSpace puts that back.
 void Session::replaceSelection(const std::string &before, const std::string &after,
                                const std::string &told) {
-    whenSettled([this, before, after, told] {
+    whenSettled(before, [this, before, after, told] {
         clear();
         pieces_.clear();
         host_.deleteSelection();

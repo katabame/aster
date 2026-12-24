@@ -353,14 +353,18 @@ public:
     bool terminal() const override;
     bool backspace(size_t count) override;
     bool canReplace() override { return surrounding() != nullptr; }
-    void settle(std::function<void(bool)> then) override;
+    void settle(const std::string &selected, std::function<void(bool)> then) override;
     void unsettle() override;
+    bool settlesAtKeys() override {
+        return ic_->frontendName() == "dbus" && supposed().has_value();
+    }
     void deleteAround(const std::string &left, const std::string &right) override;
     std::string selectedText() override;
     void deleteSelection() override;
     // The application (or the user in it) may have changed the text.
     void forgetExpected() {
         told_.clear();
+        untouched_.reset();
         seen_.reset();
         bare_ = Around();
         leaveOpen();
@@ -424,6 +428,9 @@ private:
     }
 
     const fcitx::SurroundingText *surrounding(); // null: not known
+    std::optional<Around> supposed();
+    void notePicked(const Around &now);
+    std::optional<Around> aroundSelected();
     void deleteSurrounding(int offset, unsigned int size);
     // `insert` puts the text at the caret, which goes between the two.
     void insertInto(const std::string &left, const std::string &right,
@@ -442,12 +449,14 @@ private:
     void settleIn(uint64_t microseconds);
     void pressArrow();
     static Around moved(Around place);
+    std::optional<unsigned int> arrivedAt(const Around &now) const;
     static std::string selectedIn(const Around &around);
     void takeOutComposed(const Around &now);
     bool toldOfProbe() const;
     bool toldLate(const Around &now) const;
     void askAgain();
     bool firefox() const;
+    bool libreOffice() const;
     void press(const fcitx::Key &key);
     void keyIn(uint64_t microseconds);
     void noteReleased();
@@ -481,6 +490,13 @@ private:
     std::function<void(bool)> then_;
     Around before_; // what was told before that key
     Around place_;  // where the caret, or the selection, was
+    bool supposed_ = false; // it did not tell of that selection
+    // Where there is a caret for sure (Firefox), as text was put there; and what
+    // LibreOffice told last of the sentence that the caret is in, and then of a part
+    // of it, which is selected, with where that is.
+    std::optional<Around> untouched_;
+    Around sentence_;
+    std::optional<std::pair<Around, Around>> picked_;
     // What was told last, if there is something else for the Session, and where
     // the caret is in that.
     struct Seen {
@@ -548,6 +564,8 @@ public:
 
     AsterState *state(fcitx::InputContext *ic);
     Backend &backend() { return *backend_; }
+    // What was selected last, in any application (as far as Fcitx knows).
+    std::string lastSelected(const fcitx::InputContext *ic);
     // Those of an application, which stay where they are when they change.
     const SessionConfig &sessionConfig(const std::string &program);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);
@@ -599,6 +617,7 @@ private:
     void notifyUnknownSettings();
     void notifyAssistantElsewhere();
 
+    FCITX_ADDON_DEPENDENCY_LOADER(clipboard, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(emoji, instance_->addonManager());
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
 

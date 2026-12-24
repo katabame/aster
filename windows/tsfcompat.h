@@ -1,11 +1,14 @@
 #pragma once
 
 // TSF declarations that MinGW's headers lack (values from the Windows SDK's
-// msctf.idl and ctfutb.idl). With the Windows SDK this adds nothing.
+// msctf.idl, ctfutb.idl and ctffunc.idl). With the Windows SDK this adds nothing.
 
 #include <windows.h>
 #include <ctfutb.h>
 #include <msctf.h>
+#if __has_include(<ctffunc.h>)
+#include <ctffunc.h>
+#endif
 
 #ifndef TF_CLIENTID_NULL
 #define TF_CLIENTID_NULL ((TfClientId)0)
@@ -83,5 +86,39 @@ public:
 #ifdef __CRT_UUID_DECL
 __CRT_UUID_DECL(ITfLangBarItemButton, 0x28c7f1d0, 0xde25, 0x11d2, 0xaf, 0xdd, 0x00, 0x10, 0x5a,
                 0x27, 0x99, 0xb5)
+#endif
+#endif
+
+#ifndef __ITfFunction_INTERFACE_DEFINED__
+#define __ITfFunction_INTERFACE_DEFINED__
+MIDL_INTERFACE("db593490-098f-11d3-8df0-00105a2799b5")
+ITfFunction : public IUnknown {
+public:
+    virtual HRESULT STDMETHODCALLTYPE GetDisplayName(BSTR *pbstrName) = 0;
+};
+#ifdef __CRT_UUID_DECL
+__CRT_UUID_DECL(ITfFunction, 0xdb593490, 0x098f, 0x11d3, 0x8d, 0xf0, 0x00, 0x10, 0x5a, 0x27, 0x99,
+                0xb5)
+#endif
+#endif
+
+#ifndef __ITfFnReconversion_INTERFACE_DEFINED__
+#define __ITfFnReconversion_INTERFACE_DEFINED__
+#ifndef __ITfCandidateList_FWD_DEFINED__
+#define __ITfCandidateList_FWD_DEFINED__
+typedef interface ITfCandidateList ITfCandidateList;
+#endif
+MIDL_INTERFACE("4cea93c0-0a58-11d3-8df0-00105a2799b5")
+ITfFnReconversion : public ITfFunction {
+public:
+    virtual HRESULT STDMETHODCALLTYPE QueryRange(ITfRange *pRange, ITfRange **ppNewRange,
+                                                 BOOL *pfConvertable) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetReconversion(ITfRange *pRange,
+                                                      ITfCandidateList **ppCandList) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Reconvert(ITfRange *pRange) = 0;
+};
+#ifdef __CRT_UUID_DECL
+__CRT_UUID_DECL(ITfFnReconversion, 0x4cea93c0, 0x0a58, 0x11d3, 0x8d, 0xf0, 0x00, 0x10, 0x5a, 0x27,
+                0x99, 0xb5)
 #endif
 #endif

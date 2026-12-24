@@ -7,9 +7,11 @@
 
 #include "apps.h"
 #include "common.h"
+#include "tip/comptr.h"
 
 #include <windows.h>
 #include "tsfcompat.h"
+#include <imm.h>
 #include <richedit.h>
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 #include <filesystem>
 #include <iterator>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <string>
@@ -289,11 +292,10 @@ bool windowShown(bool want, DWORD ms, SIZE *size = nullptr) {
     }
 }
 
-// What TSF tells is left of the caret, in UTF-16 units: an application may
-// keep line breaks in a way of its own.
-class LeftOfCaret final : public ITfEditSession {
+// Has something done with what is in a context, at once.
+class Within final : public ITfEditSession {
 public:
-    explicit LeftOfCaret(ITfContext *context) : context_(context) {}
+    explicit Within(std::function<void(TfEditCookie)> what) : what_(std::move(what)) {}
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override {
         if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ITfEditSession))) {
             *ppv = this;
@@ -305,21 +307,46 @@ public:
     STDMETHODIMP_(ULONG) AddRef() override { return 2; } // lives on the stack
     STDMETHODIMP_(ULONG) Release() override { return 1; }
     STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        what_(ec);
+        return S_OK;
+    }
+
+private:
+    std::function<void(TfEditCookie)> what_;
+};
+
+// What is selected in a context, and `read` of it.
+ComPtr<ITfRange> selectionIn(ITfContext *context, TfClientId clientId,
+                             const std::function<void(TfEditCookie, ITfRange *)> &read = {}) {
+    ComPtr<ITfRange> range;
+    Within look([&](TfEditCookie ec) {
         TF_SELECTION selection{};
         ULONG fetched = 0;
-        if (FAILED(context_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
-            fetched != 1) {
-            found = "no selection";
-            return S_OK;
+        if (SUCCEEDED(context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
+            fetched == 1) {
+            range.attach(selection.range);
+            if (read) {
+                read(ec, range.get());
+            }
         }
+    });
+    HRESULT result = E_FAIL;
+    context->RequestEditSession(clientId, &look, TF_ES_SYNC | TF_ES_READ, &result);
+    return range;
+}
+
+// What TSF tells is left of the caret, in UTF-16 units: an application may
+// keep line breaks in a way of its own.
+std::string leftOfCaret(ITfContext *context, TfClientId clientId) {
+    std::string found = "no selection";
+    selectionIn(context, clientId, [&](TfEditCookie ec, ITfRange *range) {
         BOOL empty = FALSE;
-        selection.range->IsEmpty(ec, &empty);
+        range->IsEmpty(ec, &empty);
         LONG moved = 0;
-        const HRESULT shifted = selection.range->ShiftStart(ec, -20, &moved, nullptr);
+        const HRESULT shifted = range->ShiftStart(ec, -20, &moved, nullptr);
         wchar_t buffer[32] = {};
         ULONG read = 0;
-        const HRESULT got = selection.range->GetText(ec, 0, buffer, 32, &read);
-        selection.range->Release();
+        const HRESULT got = range->GetText(ec, 0, buffer, 32, &read);
         char text[96];
         std::snprintf(text, sizeof(text), "empty %d, shift 0x%08lx by %ld, text 0x%08lx:", empty,
                       static_cast<unsigned long>(shifted), static_cast<long>(moved),
@@ -329,33 +356,93 @@ public:
             std::snprintf(text, sizeof(text), " %04x", static_cast<unsigned>(buffer[i]));
             found += text;
         }
-        return S_OK;
-    }
-    std::string found = "no edit session";
+    });
+    return found;
+}
 
-private:
-    ITfContext *context_;
-};
+ComPtr<ITfDocumentMgr> focusedDocument(ITfThreadMgr *threadMgr) {
+    ComPtr<ITfDocumentMgr> document;
+    threadMgr->GetFocus(document.put());
+    return document;
+}
+
+ComPtr<ITfContext> topOf(const ComPtr<ITfDocumentMgr> &document) {
+    ComPtr<ITfContext> context;
+    if (document) {
+        document->GetTop(context.put());
+    }
+    return context;
+}
+
+template <class T>
+ComPtr<ITfCompartment> compartmentOf(const ComPtr<T> &of, const GUID &guid) {
+    ComPtr<ITfCompartmentMgr> manager;
+    ComPtr<ITfCompartment> compartment;
+    if (of && SUCCEEDED(of.as(manager))) {
+        manager->GetCompartment(guid, compartment.put());
+    }
+    return compartment;
+}
+
+// The document in which Windows tells the text of an old field.
+ComPtr<ITfDocumentMgr> parentOf(const ComPtr<ITfDocumentMgr> &document) {
+    ComPtr<ITfDocumentMgr> parent;
+    VARIANT value;
+    VariantInit(&value);
+    const auto compartment = compartmentOf(document, kCompartmentTransitoryParent);
+    if (compartment && SUCCEEDED(compartment->GetValue(&value)) && value.vt == VT_UNKNOWN &&
+        value.punkVal) {
+        value.punkVal->QueryInterface(__uuidof(ITfDocumentMgr), parent.putVoid());
+    }
+    VariantClear(&value);
+    return parent;
+}
 
 void tellLeftOfCaret(ITfThreadMgr *threadMgr, TfClientId clientId, HWND edit) {
     DWORD start = 0, end = 0;
     SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
     std::cout << "     selection " << start << "-" << end;
-    ITfDocumentMgr *document = nullptr;
-    ITfContext *context = nullptr;
-    if (SUCCEEDED(threadMgr->GetFocus(&document)) && document &&
-        SUCCEEDED(document->GetTop(&context)) && context) {
-        LeftOfCaret read(context);
-        HRESULT result = E_FAIL;
-        context->RequestEditSession(clientId, &read, TF_ES_SYNC | TF_ES_READ, &result);
-        std::cout << "; " << read.found;
-        context->Release();
-    }
-    if (document) {
-        document->Release();
+    const auto document = focusedDocument(threadMgr);
+    for (const auto &one : {document, parentOf(document)}) {
+        if (const auto context = topOf(one)) {
+            TF_STATUS status{};
+            context->GetStatus(&status);
+            std::cout << "; flags 0x" << std::hex << status.dwStaticFlags << std::dec << ", "
+                      << leftOfCaret(context.get(), clientId);
+        }
     }
     std::cout << std::endl;
 }
+
+// Has the selected text converted again through TSF, as the menu of an application
+// does. Returns what went wrong.
+std::string convertAgain(ITfThreadMgr *threadMgr, TfClientId clientId, const GUID &whose) {
+    ComPtr<ITfFunctionProvider> provider;
+    ComPtr<IUnknown> function;
+    ComPtr<ITfFnReconversion> reconversion;
+    if (FAILED(threadMgr->GetFunctionProvider(whose, provider.put())) || !provider) {
+        return "nobody provides functions";
+    }
+    if (FAILED(provider->GetFunction(GUID{}, __uuidof(ITfFnReconversion), function.put())) ||
+        !function || FAILED(function.as(reconversion))) {
+        return "no such function";
+    }
+    const auto context = topOf(focusedDocument(threadMgr));
+    const auto range = context ? selectionIn(context.get(), clientId) : ComPtr<ITfRange>();
+    if (!range) {
+        return "nothing is selected";
+    }
+    ComPtr<ITfRange> found;
+    BOOL can = FALSE;
+    if (FAILED(reconversion->QueryRange(range.get(), found.put(), &can)) || !found || !can) {
+        return "it cannot be converted";
+    }
+    return FAILED(reconversion->Reconvert(found.get())) ? "it was not converted" : "";
+}
+
+// The function of what is active, whatever that is.
+constexpr GUID kSystemFunctions = {
+    0x9a698bb0, 0x0f21, 0x11d3, {0x8d, 0xf1, 0x00, 0x10, 0x5a, 0x27, 0x99, 0xb5}};
 
 // Why no key may arrive: what has the focus, and whether the text service is
 // in this process.
@@ -426,6 +513,87 @@ void terminalTests(HWND edit) {
     pressTogether({VK_HOME});
     pressTogether({VK_CONTROL, VK_BACK});
     check("terminal: too late", edit, L"アイ", 1000);
+}
+
+// A text box that knows nothing of TSF: Windows tells its text in a document of its own,
+// and it gets what is composed in messages.
+void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, Typist &typist, HWND window) {
+    const HWND old = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10,
+                                     135, 560, 22, window, nullptr, nullptr, nullptr);
+    SetFocus(old);
+    pump(300);
+    auto set = [old](const wchar_t *all, int start, int end) {
+        SetWindowTextW(old, all);
+        SendMessageW(old, EM_SETSEL, static_cast<WPARAM>(start), end);
+        pump(100);
+    };
+    set(L"前に嘔吐した", 2, 4);
+    tellLeftOfCaret(threadMgr, clientId, old); // (for when something fails)
+
+    bool taken = typist.send(VK_CONVERT);
+    typist.key(VK_F7);
+    typist.key(VK_RETURN);
+    check("old field: reconvert", old, L"前にオウトした", 10000);
+    set(L"前のkyouhaの後", 8, 8);
+    taken = typist.send(VK_CONVERT) && taken;
+    typist.key(VK_F7);
+    typist.key(VK_RETURN);
+    check("old field: letters left of the caret", old, L"前のキョウハの後", 10000);
+    set(L"前にひらがなした", 2, 6);
+    taken = typist.altSemicolon() && taken;
+    typist.key('2');
+    check("old field: katakana", old, L"前にヒラガナした", 10000);
+    taken = typist.control(VK_BACK) && taken;
+    check("old field: back", old, L"前にひらがなした", 10000);
+
+    clear(old);
+    typist.type("aiu");
+    typist.key(VK_RETURN);
+    check("old field: commit", old, L"あいう", 5000);
+    typist.type("e");
+    typist.key(VK_RETURN);
+    check("old field: another", old, L"あいうえ", 5000);
+    for (int i = 0; i < 2; ++i) {
+        taken = typist.control(VK_BACK) && taken;
+        pump(500);
+    }
+    typist.key(VK_F7);
+    typist.key(VK_RETURN);
+    check("old field: undo twice", old, L"アイウエ", 10000);
+    // Typed ahead.
+    clear(old);
+    pressKeys({{'A'}, {VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+    check("old field: undone ahead", old, L"ア", 10000);
+    if (!taken) {
+        std::cerr << "FAIL old field: a key was not taken\n";
+        ++failures;
+    }
+
+    // Its menu has the text converted again through IMM32.
+    set(L"前に嘔吐した", 2, 4);
+    struct {
+        RECONVERTSTRING head;
+        wchar_t text[7];
+    } again{};
+    std::copy_n(L"前に嘔吐した", 6, again.text);
+    again.head.dwSize = sizeof(again);
+    again.head.dwStrLen = 6;
+    again.head.dwStrOffset = sizeof(again.head);
+    again.head.dwCompStrLen = again.head.dwTargetStrLen = 2;
+    again.head.dwCompStrOffset = again.head.dwTargetStrOffset = 2 * sizeof(wchar_t);
+    const HIMC imm = ImmGetContext(old);
+    const BOOL asked =
+        ImmSetCompositionStringW(imm, SCS_QUERYRECONVERTSTRING, &again, sizeof(again), nullptr, 0);
+    const BOOL done = ImmSetCompositionStringW(imm, SCS_SETRECONVERTSTRING, &again, sizeof(again),
+                                               nullptr, 0);
+    ImmReleaseContext(old, imm);
+    pump(1000);
+    typist.key(VK_F7);
+    typist.key(VK_RETURN);
+    pump(500);
+    std::cout << "     through IMM32: can " << asked << ", done " << done << ": "
+              << narrow(text(old)) << std::endl;
+    DestroyWindow(old);
 }
 
 int main() {
@@ -783,6 +951,65 @@ int main() {
         }
     }
 
+    // And so when the application asks for it.
+    {
+        auto again = [&](const std::function<std::string()> &ask) {
+            SetWindowTextW(edit, L"前に嘔吐した");
+            SendMessageW(edit, EM_SETSEL, 2, 4);
+            pump(50);
+            const std::string wrong = ask();
+            pump(1000);
+            typist.key(VK_F7);
+            typist.key(VK_RETURN);
+            return wrong;
+        };
+        const std::string wrong = again([&] { return convertAgain(threadMgr, clientId, kClsid); });
+        check("reconvert, asked for", edit, L"前にオウトした");
+        clear(edit);
+        if (!wrong.empty() || convertAgain(threadMgr, clientId, kClsid).empty()) {
+            std::cerr << "FAIL reconvert, asked for: " << wrong << "\n";
+            ++failures;
+        }
+        // How Windows and RichEdit do it is up to them.
+        const std::string system =
+            again([&] { return convertAgain(threadMgr, clientId, kSystemFunctions); });
+        pump(500);
+        std::cout << "     asked of TSF: " << system << " " << narrow(text(edit)) << std::endl;
+        again([&] {
+            SendMessageW(edit, EM_RECONVERSION, 0, 0);
+            return std::string();
+        });
+        pump(500);
+        std::cout << "     asked of RichEdit: " << narrow(text(edit)) << std::endl;
+        clear(edit);
+    }
+
+    // A field may want no input method: its keys are left alone.
+    {
+        clear(edit);
+        const auto context = topOf(focusedDocument(threadMgr));
+        const auto compartment = compartmentOf(context, kCompartmentKeyboardDisabled);
+        auto disable = [&](LONG disabled) {
+            VARIANT value;
+            VariantInit(&value);
+            value.vt = VT_I4;
+            value.lVal = disabled;
+            return compartment && SUCCEEDED(compartment->SetValue(clientId, &value));
+        };
+        const bool set = disable(1);
+        const bool letter = typist.send('A'), toggle = typist.send(VK_KANJI);
+        disable(0);
+        pump(200);
+        typist.type("a");
+        typist.key(VK_RETURN);
+        check("no input method: over", edit, L"あ", 5000);
+        if (!set || letter || toggle) {
+            std::cerr << "FAIL no input method: told " << set << ", a letter taken " << letter
+                      << ", the toggle key taken " << toggle << "\n";
+            ++failures;
+        }
+    }
+
     // With nothing selected it is what is left of the caret: the letters typed
     // with Aster off, or the last segment; and so with Alt+;. (There may be no
     // dictionary here but the user's, and nothing to take a text apart with.)
@@ -1135,6 +1362,10 @@ int main() {
             std::cout << "ok   pause learning\n";
         }
     }
+
+    oldFieldTests(threadMgr, clientId, typist, window);
+    SetFocus(edit);
+    pump(300);
 
     // config.ini changed (the settings window): read again when the text box
     // gets the focus. Kana input goes by the key.

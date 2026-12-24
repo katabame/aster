@@ -92,6 +92,7 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
 - 変換はバックグラウンドで行います。変換中も入力を受け付け、先に打ったキーは結果が届いてから処理します。
 - 入力の状態遷移（キー操作・変換・予測・学習）は `src/session.cpp` にあり、Fcitx5 アドオン（`src/engine.cpp`）と Windows の TSF テキストサービス（`windows/tip/`）が共有します。
 - Windows では、常駐する `aster-server.exe` が変換します。モデルを 1 回だけ読み込み、各アプリの IME から名前付きパイプで依頼を受けます。ログオン時に起動し、止まっていれば IME が起動し直します。IME は、64bit と 32bit の両方のアプリで使えます（ARM 版の Windows では、ARM、x64、x86 のアプリ）。
+- Windows の IME のテストは 2 つあります。`aster-tip-test` は、IME を本物の TSF に登録して入力欄に打ちます（Windows だけ。GitHub Actions で実行します）。`aster-tip-fake-test` は、TSF をまねた環境（`windows/faketsf.h`）で IME の DLL を動かすので、登録も画面もいらず、Wine でも動きます。
 
 ### モデルの扱い
 

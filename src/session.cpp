@@ -777,15 +777,23 @@ void Session::giveBackQueued() {
 // The keys after one that the host pressed wait until that got to the
 // application: what they type could be there first, and a Return commit that.
 void Session::waitForKey() {
-    if (pendingId_ == 0 && host_.pressing()) {
+    if (pendingId_ == 0 &&
+        (queuedKeys_.empty() ? host_.pressing() : mustWait(queuedKeys_.front()))) {
         arrivingId_ = pendingId_ = newRequestId();
     }
 }
 
+// Whether the next key does. One that looks at the text of the application (nothing is
+// composed) waits for what was committed as well.
+bool Session::mustWait(const Key &key) const {
+    return host_.pressing() || (mode_ == Mode::Input && composer_.empty() && idleAction(key) &&
+                                host_.arriving());
+}
+
 // The same for a key that committed something and goes on from there: whether the
-// caret has yet to get over a bracket. It is done once it did.
+// caret has yet to get over a bracket, say. It is done once it did.
 bool Session::waits(const Key &key) {
-    if (!host_.pressing()) {
+    if (!mustWait(key)) {
         return false;
     }
     queuedKeys_.push_front(key);

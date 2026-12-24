@@ -1,7 +1,9 @@
 // Integration test: loads the aster addon into an in-process Fcitx5 instance
 // with the test frontend and feeds key events.
 #include "testserver.h"
+#include "utf8.h"
 
+#include <clipboard_public.h>
 #include <testfrontend_public.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/log.h>
@@ -74,8 +76,9 @@ std::string noticeOf(const Panel &panel) {
 // a while. (What is sent at the same time as that goes through.)
 class WaylandContext : public InputContext {
 public:
-    WaylandContext(Instance *instance, EventDispatcher &dispatcher)
-        : InputContext(instance->inputContextManager(), "wayland-app"), instance_(instance),
+    WaylandContext(Instance *instance, EventDispatcher &dispatcher,
+                   const char *program = "wayland-app")
+        : InputContext(instance->inputContextManager(), program), instance_(instance),
           dispatcher_(dispatcher), loop_(instance->eventLoop()) {
         created();
         setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::SurroundingText});
@@ -101,10 +104,17 @@ public:
         shift_ = held;
         instance_->updateXkbStateMask(display(), held ? 1 : 0, 0, 0);
     }
-    void start(const std::string &with) { // with the caret at the end
+    // With so many characters behind the caret.
+    void start(const std::string &with, size_t behind = 0) {
         text = with;
-        behind_ = 0;
+        behind_ = behind;
+        selected_ = 0;
         given.clear();
+    }
+    // The characters behind the caret: as Firefox does, it tells of a caret only.
+    void select(size_t length) {
+        selected_ = length;
+        tell();
     }
     // It tells nothing from now on.
     void becomeTerminal() {
@@ -150,8 +160,14 @@ private:
             ++lost;
             return;
         }
+        loseSelected();
         text.insert(utf8::ncharByteLength(text.begin(), caret()), committed);
         tell();
+    }
+    void loseSelected() { // (to what is typed)
+        const auto begin = utf8::ncharByteLength(text.begin(), caret());
+        text.erase(begin, utf8::ncharByteLength(text.begin(), caret() + selected_) - begin);
+        behind_ -= std::exchange(selected_, 0);
     }
     // (Before it is done with what is composed, it would delete something else.)
     void deleteSurroundingTextImpl(int offset, unsigned int size) override {
@@ -160,7 +176,7 @@ private:
             return;
         }
         const auto from = static_cast<int>(caret()) + offset;
-        FCITX_ASSERT(composed.empty() && offset <= 0 && from >= 0 &&
+        FCITX_ASSERT(composed.empty() && selected_ == 0 && offset <= 0 && from >= 0 &&
                      static_cast<int>(size) == -offset)
             << text << "|" << composed << " " << offset << " " << size;
         const auto begin = utf8::ncharByteLength(text.begin(), from);
@@ -168,21 +184,25 @@ private:
         tell();
     }
     void forwardKeyImpl(const ForwardKeyEvent &event) override {
-        if (!event.isRelease()) {
+        const auto sym = event.rawKey().sym();
+        if (!event.isRelease() && sym != FcitxKey_Control_L) { // (that hides Alt)
             // (It gets it along with the modifier keys that are held.)
             given += (shift_ ? "Shift+" : "") + event.rawKey().toString() +
                      (composed.empty() ? " " : "! ");
-            if (event.rawKey().sym() == FcitxKey_Left && behind_ < utf8::length(text)) {
-                ++behind_;
+            if (sym == FcitxKey_Left && (selected_ != 0 || behind_ < utf8::length(text))) {
+                behind_ += std::exchange(selected_, 0) == 0 ? 1 : 0;
                 tell();
-            } else if (event.rawKey().sym() == FcitxKey_Right && behind_ > 0) {
-                --behind_;
+            } else if (sym == FcitxKey_Right && behind_ > 0) {
+                behind_ -= std::max<size_t>(std::exchange(selected_, 0), 1);
                 tell();
             }
         }
     }
     void updatePreeditImpl() override {
         if (const auto now = inputPanel().clientPreedit().toString(); now != composed) {
+            if (!now.empty()) {
+                loseSelected();
+            }
             composed = now;
             tell();
         }
@@ -191,11 +211,74 @@ private:
     Instance *instance_;
     EventDispatcher &dispatcher_;
     EventLoop &loop_;
-    size_t behind_ = 0; // characters right of the caret
+    size_t behind_ = 0;   // characters right of the caret
+    size_t selected_ = 0; // of these
     std::deque<std::pair<std::string, size_t>> onTheirWay_;
     std::vector<std::unique_ptr<EventSourceTime>> timers_;
     int busy_ = 0, told_ = 0, known_ = 0;
     bool terminal_ = false, shift_ = false;
+};
+
+// LibreOffice with the module for GTK 3. It tells at its next key, of the sentence that
+// the caret is in, or of what is selected alone. An arrow key goes on from there.
+class OfficeContext : public InputContext {
+public:
+    explicit OfficeContext(Instance *instance)
+        : InputContext(instance->inputContextManager(), "soffice.bin") {
+        created();
+        setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::SurroundingText,
+                            CapabilityFlag::ReportKeyRepeat, CapabilityFlag::KeyEventOrderFix});
+    }
+    ~OfficeContext() override { destroy(); }
+    const char *frontend() const override { return "dbus"; }
+    void press(const Key &key, bool release = false) {
+        tell();
+        KeyEvent event(this, key, release);
+        keyEvent(event);
+    }
+    void select(size_t from, size_t to) { // (a caret is at the latter)
+        anchor_ = from;
+        caret_ = to;
+    }
+    std::u32string text;
+    std::string given;
+
+private:
+    void tell() {
+        const auto [begin, end] = std::minmax(anchor_, caret_);
+        std::u32string told = text.substr(begin, end - begin);
+        size_t at = 0;
+        if (told.empty()) {
+            const size_t before = begin == 0 ? std::u32string::npos : text.rfind(U'。', begin - 1);
+            const size_t from = before == std::u32string::npos ? 0 : before + 1;
+            const size_t to = std::min(text.find(U'。', begin), text.size() - 1) + 1;
+            told = text.substr(from, to - from);
+            at = begin - from;
+        }
+        surroundingText().setText(aster::toU8(told), at, at);
+        updateSurroundingText();
+    }
+    void replace(size_t begin, size_t end, const std::u32string &with) {
+        text.replace(begin, end - begin, with);
+        anchor_ = caret_ = begin + with.size();
+    }
+    void commitStringImpl(const std::string &committed) override {
+        replace(std::min(anchor_, caret_), std::max(anchor_, caret_), aster::toU32(committed));
+    }
+    void deleteSurroundingTextImpl(int offset, unsigned int size) override {
+        FCITX_ASSERT(anchor_ == caret_ && static_cast<int>(caret_) + offset >= 0) << offset;
+        replace(caret_ + offset, caret_ + offset + size, U"");
+    }
+    void forwardKeyImpl(const ForwardKeyEvent &event) override {
+        const auto sym = event.rawKey().sym();
+        if (!event.isRelease() && (sym == FcitxKey_Left || sym == FcitxKey_Right)) {
+            given += event.rawKey().toString() + " ";
+            caret_ += sym == FcitxKey_Right ? 1 : -1;
+            anchor_ = caret_;
+        }
+    }
+    void updatePreeditImpl() override {}
+    size_t anchor_ = 0, caret_ = 0;
 };
 
 struct TestRunner {
@@ -1786,8 +1869,180 @@ void setup(TestRunner &t) {
             (*app)->press(Key("Escape"));
         }));
     }
+    // 36. Firefox tells of a caret where something is selected: what that is comes from
+    //     the primary selection, and an arrow key shows whether it is still selected.
+    const auto select = [=](const std::string &text, size_t behind, size_t length) {
+        (*app)->start(text, behind);
+        (*app)->select(length);
+    };
+    const auto opens = [=](const std::string &selected) { // (empty: there is no list)
+        (*app)->press(Key("Alt+semicolon"));
+        const std::string shown = (*app)->inputPanel().auxUp().toString(), of = "選択した文字列を: ";
+        FCITX_ASSERT(selected.empty() ? shown.find(of) == std::string::npos : shown == of + selected)
+            << shown;
+    };
     t.steps.push_back(step([=, &t] {
+        *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "firefox");
+        (*app)->focusIn();
+        instance->setCurrentInputMethod(app->get(), "aster", false);
+        instance->addonManager().addon("clipboard", true)->call<IClipboard::setPrimary>(
+            "", "ひらがな");
+        select("前のひらがなの後", 6, 4);
+    }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] {
+        opens("ひらがな");
+        (*app)->press(Key("2"));
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000 && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given << (*app)->inputPanel().auxUp().toString();
+        return (*app)->text == "前のヒラガナの後" && (*app)->given == "Right ";
+    });
+    //     Given up before the application told of the arrow key: the caret goes back.
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] { select("いろは", 0, 0); }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] {
+        opens("");
+        (*app)->press(Key("Alt+Alt_L"), true);
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000);
+        if ((*app)->given.empty()) {
+            return false;
+        }
+        (*app)->press(Key("Escape"));
+        return true;
+    });
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->text == "いろは" && (*app)->given == "Left Right " &&
+                     (*app)->composed.empty() && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
+    }));
+    //     It is not any more: the text stays, and the caret goes back. The next time it
+    //     is known (what is left of the caret is meant then).
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] { select("前のひらがなの後", 6, 0); }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] {
+        opens("ひらがな");
+        (*app)->press(Key("2"));
+    }));
+    t.steps.push_back(arrive(700000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->text == "前のひらがなの後" && (*app)->given == "Right Left " &&
+                     (*app)->composed.empty() && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given;
+        opens("");
+    }));
+    t.steps.push_back(arrive(700000));
+    t.steps.push_back(step([=] { (*app)->press(Key("Escape")); }));
+    //     Neither is it where something was just committed before it, or where it has
+    //     more than one line.
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] { select("前のひらがなの後", 6, 0); }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] { (*app)->type("n e k o Return"); }));
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->text == "前のねこひらがなの後") << (*app)->text;
+        opens("");
+    }));
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=, &t] {
+        FCITX_ASSERT((*app)->text == "前のひらがなの後" && !(*app)->composed.empty() &&
+                     (*app)->lost == 0) // (ねこ, or 猫)
+            << (*app)->text << "|" << (*app)->composed;
         app->reset();
+        *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "firefox");
+        (*app)->focusIn();
+        instance->setCurrentInputMethod(app->get(), "aster", false);
+        instance->addonManager().addon("clipboard", true)->call<IClipboard::setPrimary>(
+            "", "ひら\nがな");
+        select("前のひら\nがなの後", 7, 5);
+    }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] { opens(""); }));
+    t.steps.push_back(arrive(700000));
+    t.steps.push_back(step([=, &t] {
+        FCITX_ASSERT((*app)->text == "前のひら\nがなの後") << (*app)->text;
+        app->reset();
+    }));
+    //     (What was selected follows the caret there: it is no place where it goes on.)
+    t.steps.push_back(step([=, &t] {
+        *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "firefox");
+        (*app)->focusIn();
+        instance->setCurrentInputMethod(app->get(), "aster", false);
+        instance->addonManager().addon("clipboard", true)->call<IClipboard::setPrimary>(
+            "", "」と");
+        set("AutoCloseBrackets", true);
+        (*app)->start("「」と", 2);
+        (*app)->type("n e k o Return");
+    }));
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=] { (*app)->press(Key("bracketright")); }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=, &t] {
+        FCITX_ASSERT((*app)->text == "「ねこ」と" && (*app)->given == "Right " &&
+                     (*app)->composed.empty() && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
+        set("AutoCloseBrackets", false);
+        app->reset();
+    }));
+    //     LibreOffice tells of the selected text alone: it is a part of the sentence that
+    //     it told of before. An arrow key into it shows whether it is.
+    auto office = std::make_shared<std::unique_ptr<OfficeContext>>();
+    const Key arrow("Shift+Right");
+    for (const bool backwards : {false, true}) {
+        const size_t from = backwards ? 10 : 7, to = backwards ? 6 : 11;
+        t.steps.push_back(step([=] {
+            *office = std::make_unique<OfficeContext>(instance);
+            (*office)->focusIn();
+            instance->setCurrentInputMethod(office->get(), "aster", false);
+            (*office)->text = backwards ? U"前の文です。ひらがなの文。後の文。"
+                                        : U"前の文。これはひらがなの文。後の文。";
+            (*office)->select(from, from);
+            (*office)->press(arrow);
+            (*office)->select(from, to);
+            (*office)->press(arrow, true);
+            (*office)->press(Key("Alt+semicolon"));
+            const std::string shown = (*office)->inputPanel().auxUp().toString();
+            FCITX_ASSERT(shown == "選択した文字列を: ひらがな") << shown;
+            (*office)->press(Key("2"));
+        }));
+        t.steps.push_back(arrive(50000));
+        t.steps.push_back(step([=] { (*office)->press(Key("2"), true); }));
+        t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+            FCITX_ASSERT(++*tries < 4000 && (*office)->given == (backwards ? "Right " : "Left "))
+                << aster::toU8((*office)->text) << (*office)->given;
+            return (*office)->text == (backwards ? U"前の文です。ヒラガナの文。後の文。"
+                                                 : U"前の文。これはヒラガナの文。後の文。");
+        });
+        //     The same words are selected in another sentence, which it did not tell of
+        //     (a double click): they stay, and so do these.
+        t.steps.push_back(step([=] {
+            (*office)->text = U"次もひらがなの文。後のひらがなの文。";
+            (*office)->select(2, 2);
+            (*office)->press(arrow);
+            (*office)->select(backwards ? 15 : 11, backwards ? 11 : 15);
+            (*office)->press(arrow, true);
+            (*office)->given.clear();
+            (*office)->press(Key("Alt+semicolon"));
+            (*office)->press(Key("2"));
+        }));
+        t.steps.push_back(arrive(50000));
+        t.steps.push_back(step([=] { (*office)->press(Key("2"), true); }));
+        t.steps.push_back(arrive(400000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*office)->text == U"次もひらがなの文。後のひらがなの文。" &&
+                         (*office)->given == "Left ")
+                << aster::toU8((*office)->text) << " " << (*office)->given;
+        }));
+    }
+    t.steps.push_back(step([=, &t] {
+        office->reset();
         t.ic->focusIn();
     }));
 }
@@ -1858,7 +2113,7 @@ int main() {
                                 {"test", StandardPaths::fcitxPath("pkgdatadir")});
     char arg0[] = "aster-fcitx-test";
     char arg1[] = "--disable=all";
-    char arg2[] = "--enable=testim,testfrontend,testui,emoji,aster";
+    char arg2[] = "--enable=testim,testfrontend,testui,emoji,clipboard,aster";
     char *argv[] = {arg0, arg1, arg2};
     fcitx::Log::setLogRule("default=4");
     Instance instance(FCITX_ARRAY_SIZE(argv), argv);

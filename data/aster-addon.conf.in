@@ -11,3 +11,4 @@ Configurable=True
 [Addon/OptionalDependencies]
 0=emoji
 1=notifications
+2=clipboard

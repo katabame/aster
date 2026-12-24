@@ -279,7 +279,14 @@ if(ASTER_BUILD_WINDOWS)
   # regsvr32 aster.dll and an interactive desktop: run explicitly).
   if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_executable(aster-tip-test windows/tiptest.cpp)
-    target_link_libraries(aster-tip-test PRIVATE aster-win)
+    target_link_libraries(aster-tip-test PRIVATE aster-win imm32)
+    # The same service in an imitation of TSF (needs nothing).
+    add_executable(aster-tip-fake-test windows/tipfaketest.cpp)
+    target_link_libraries(aster-tip-fake-test PRIVATE aster-win)
+    target_compile_options(aster-tip-fake-test PRIVATE ${ASTER_WARNINGS})
+    add_test(NAME aster-tip-fake-test
+             COMMAND aster-tip-fake-test $<TARGET_FILE:aster-tip>)
+    set_tests_properties(aster-tip-fake-test PROPERTIES TIMEOUT 300)
   endif()
 
   if(NOT ASTER_TIP_ONLY)
@@ -326,12 +333,13 @@ endif()
 # Fcitx5 addon ---------------------------------------------------------------
 if(ASTER_BUILD_FCITX)
   find_package(Fcitx5Core REQUIRED)
+  find_package(Fcitx5ModuleClipboard REQUIRED)
   find_package(Fcitx5ModuleEmoji REQUIRED)
   find_package(Fcitx5ModuleNotifications REQUIRED)
 
   add_library(aster MODULE src/engine.cpp)
-  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Emoji
-                                      Fcitx5::Module::Notifications)
+  target_link_libraries(aster PRIVATE aster-core Fcitx5::Core Fcitx5::Module::Clipboard
+                                      Fcitx5::Module::Emoji Fcitx5::Module::Notifications)
   target_compile_options(aster PRIVATE ${ASTER_WARNINGS})
   set_target_properties(aster PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/addon-lib)
@@ -354,8 +362,8 @@ if(ASTER_BUILD_FCITX)
   find_package(Fcitx5ModuleTestFrontend QUIET)
   if(Fcitx5ModuleTestFrontend_FOUND)
     add_executable(aster-fcitx-test src/fcitxtest.cpp)
-    target_link_libraries(aster-fcitx-test PRIVATE Fcitx5::Core Fcitx5::Module::TestFrontend
-                          aster-testserver)
+    target_link_libraries(aster-fcitx-test PRIVATE Fcitx5::Core Fcitx5::Module::Clipboard
+                          Fcitx5::Module::TestFrontend aster-input aster-testserver)
     target_compile_definitions(aster-fcitx-test PRIVATE
       ASTER_TEST_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
     add_dependencies(aster-fcitx-test aster)

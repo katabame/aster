@@ -131,6 +131,18 @@ bool Session::reconvertCommit() {
     });
 }
 
+bool Session::reconvert() {
+    if (composing() || busy()) {
+        return false;
+    }
+    if (dismissAfterCommit()) {
+        updateUI();
+    }
+    keepFormer(); // (as after any other key)
+    added_.reset();
+    return reconvertSelected();
+}
+
 // Converts the selected text again. False: there is none, or it is nothing to
 // convert.
 bool Session::reconvertSelected() {
@@ -141,7 +153,7 @@ bool Session::reconvertSelected() {
     if (const std::u32string kana = kanaOfLetters(text); !kana.empty()) {
         convertAgain(text, kana, false);
     } else {
-        requestReading(std::move(text), false);
+        askAbout(text, [this, text] { requestReading(text, false); });
     }
     return true;
 }
@@ -153,7 +165,7 @@ bool Session::reconvertLeft() {
         return false;
     }
     // (First of all: GTK 3 tells where the caret is when the key goes up.)
-    whenSettled([this, left] {
+    whenSettled({}, [this, left] {
         if (!left.kana.empty()) {
             convertAgain(left.text, left.kana, true);
         } else {
@@ -199,7 +211,6 @@ void Session::onReading(const ConversionResult &result) {
     if (!same) {
         // (nothing)
     } else if (reading.empty()) {
-        host_.unsettle();
         leaveText("読みが分かりません");
     } else if (!text.left) {
         convertAgain(text.text, reading, false);
@@ -241,7 +252,7 @@ void Session::convertLast(const Reread &text, const ConversionResult &result) {
 // caret (settled already).
 void Session::convertAgain(const std::string &text, const std::u32string &kana, bool left) {
     if (!left) {
-        whenSettled([this, text, kana] {
+        whenSettled(text, [this, text, kana] {
             host_.deleteSelection();
             forgetRow();
             startAgain(text, kana);

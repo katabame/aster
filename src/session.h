@@ -168,6 +168,9 @@ public:
     // the caret) has yet to get to the application, where what is committed or
     // composed now may be before it. Session::keyArrived is called once it did.
     virtual bool pressing() const { return false; }
+    // Whether what was committed has yet to get there, so that its text cannot be
+    // looked at yet (an old field on Windows). Session::keyArrived is called then, too.
+    virtual bool arriving() const { return false; }
     // Puts what was done so far into the text, where that waits until a key is
     // done with (Windows): the next one is about to be handled.
     virtual void flush() {}
@@ -208,12 +211,18 @@ public:
     virtual bool backspace(size_t /*count*/) { return false; }
     // Whether these two work in this field, as far as is known.
     virtual bool canReplace() { return true; }
-    // Before a selected text, or what is left of the caret, is replaced: some
-    // applications do not tell that something (more) is selected, and all of
-    // that would go. Calls `then`, now or later, with whether the text is what
-    // was told. After that it is replaced, or left alone (unsettle).
-    virtual void settle(std::function<void(bool)> then) { then(true); }
+    // Before `selected` (selectedText), or what is left of the caret (if it is
+    // empty), is replaced: some applications do not tell that something (more)
+    // is selected, and all of that would go. Calls `then`, now or later, with
+    // whether the text is what was told. After that it is replaced, or left
+    // alone (unsettle).
+    virtual void settle(const std::string & /*selected*/, std::function<void(bool)> then) {
+        then(true);
+    }
     virtual void unsettle() {}
+    // Whether that is known at a key only: soon, while the one that was pressed just
+    // now has yet to go up, but maybe not once an answer is there.
+    virtual bool settlesAtKeys() { return false; }
     // Deletes `left` and `right`, which are on the two sides of the caret.
     virtual void deleteAround(const std::string & /*left*/, const std::string & /*right*/) {}
     // The text selected in the application (empty: none, or it does not
@@ -320,8 +329,9 @@ public:
     // A key that wantsKey did not want went to the application: what is offered
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);
-    // The application has got the key that the host pressed (pressing), or never
-    // will: the keys typed since go on. True: there is something to redraw.
+    // The application has got the key that the host pressed (pressing) or what was
+    // committed (arriving), or never will: the keys typed since go on. True: there is
+    // something to redraw.
     bool keyArrived();
     // The host turns the input method off because of an Escape: what was typed
     // after that, ahead of a conversion, is for the application as well.
@@ -331,6 +341,11 @@ public:
         return nextSelected_ < 0 &&
                (!next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_);
     }
+    // The application asks to convert the text that is selected in it again (a menu
+    // of it has that), as the key does. False: that is nothing to convert, or
+    // something is composed already.
+    bool reconvert();
+    bool canReconvert(const std::string &text) const { return !reconvertible(text).empty(); }
     // Takes it away, e.g. because the caret moved. True: there was something.
     bool dismissOffer();
     // The same, if the application tells that the caret is elsewhere by now.
@@ -375,6 +390,7 @@ private:
     void giveBack(const Key &key);
     void waitForKey();
     bool waits(const Key &key);
+    bool mustWait(const Key &key) const;
     bool commitQueued() const;
     void cancelPending();
     void requestPrediction();
@@ -668,7 +684,8 @@ private:
     std::string restylable(const std::string &text) const;
     bool changeSelection(KeyAction action);
     void onSelectionChange(const ConversionResult &result);
-    void whenSettled(std::function<void()> then);
+    void whenSettled(const std::string &selected, std::function<void()> then);
+    void askAbout(const std::string &selected, std::function<void()> ask);
     void leaveText(const std::string &told);
     void replaceSelection(const std::string &before, const std::string &after,
                           const std::string &told = {});

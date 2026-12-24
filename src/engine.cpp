@@ -3,6 +3,7 @@
 #include "apps.h"
 #include "utf8.h"
 
+#include <clipboard_public.h>
 #include <emoji_public.h>
 #include <cctype>
 #include <notifications_public.h>
@@ -174,6 +175,7 @@ constexpr std::string_view kChromiums =
 constexpr std::string_view kFirefoxes =
     "firefox, firefox-esr, firefox-nightly, firefox-developer-edition, librewolf, waterfox, "
     "floorp, zen, zen-browser, icecat, thunderbird, betterbird, tor browser, mullvad browser";
+constexpr std::string_view kLibreOffices = "soffice, soffice.bin, libreoffice";
 constexpr size_t kLongText = 3000;
 constexpr size_t kLongSelection = 1800; // half of that is told left of a caret
 constexpr size_t kSameText = 8;         // characters that tell where a caret is
@@ -382,10 +384,10 @@ void FcitxHost::told() {
     }
     if (cached.isValid() && told_.empty()) {
         takeOutComposed(now);
+        notePicked(now);
     }
     if ((settle_ == Settle::Arrow || settle_ == Settle::Told) && cached.isValid()) {
-        const std::u32string selected = toU32(selectedIn(place_));
-        if (samePlace(now, moved(place_)) && leftOf(now).ends_with(selected)) {
+        if (arrivedAt(now)) {
             // (Not at once: what is asked for before the compositor is done with
             // telling it does not pass on.)
             settle_ = Settle::Told;
@@ -465,6 +467,72 @@ void FcitxHost::takeOutComposed(const Around &now) {
 
 bool FcitxHost::firefox() const { return listsApp(kFirefoxes, ic_->program()); }
 
+bool FcitxHost::libreOffice() const { return listsApp(kLibreOffices, ic_->program()); }
+
+// LibreOffice tells of the sentence that the caret is in or, if some text in one
+// paragraph is selected, of that alone, with a caret before it. If that is a part of the
+// sentence that it told of before, at the caret, it is where it was selected.
+void FcitxHost::notePicked(const Around &now) {
+    if (!libreOffice() || (picked_ && now == picked_->first)) {
+        return;
+    }
+    picked_.reset();
+    const std::u32string text = toU32(now.text), all = toU32(sentence_.text);
+    const size_t caret = sentence_.cursor;
+    if (composition_[0].text.empty() && now.cursor == 0 && now.anchor == 0 && !text.empty() &&
+        text.size() < all.size() && caret <= all.size()) {
+        // (Made from there, or up to there; or around it, by a double click.)
+        const size_t first = caret - std::min(caret, text.size());
+        size_t begin = all.compare(caret, text.size(), text) == 0
+                           ? caret
+                           : all.find(text, first);
+        if (begin <= caret) {
+            const auto from = static_cast<unsigned int>(begin);
+            const auto to = static_cast<unsigned int>(begin + text.size());
+            // (The caret is at the end that was moved: the left one if it was up to there.)
+            picked_.emplace(now, to == caret ? Around{sentence_.text, from, to}
+                                             : Around{sentence_.text, to, from});
+            return;
+        }
+    }
+    sentence_ = now;
+}
+
+// The text around the caret with what is selected where the application tells of a caret
+// only: that is not sure before an arrow key was pressed (settle).
+//
+// Firefox has the caret where the selection begins. What was selected last is known to
+// Fcitx, whatever application that was in: it is that if the text goes on with it.
+std::optional<FcitxHost::Around> FcitxHost::supposed() {
+    const auto *around = surrounding();
+    if (!around || waiting() || around->cursor() != around->anchor()) {
+        return std::nullopt;
+    }
+    const Around now = aroundOf(*around);
+    if (picked_ && now == picked_->first) {
+        return picked_->second;
+    }
+    if (!firefox() || (untouched_ && samePlace(now, *untouched_))) {
+        return std::nullopt;
+    }
+    const std::u32string selected = toU32(engine_->lastSelected(ic_)), text = toU32(now.text);
+    if (selected.empty() || now.cursor > text.size() ||
+        text.compare(now.cursor, selected.size(), selected) != 0 ||
+        selected.find(U'\n') != std::u32string::npos) { // (it deletes in one line only)
+        return std::nullopt;
+    }
+    return Around{now.text, now.cursor, now.cursor + static_cast<unsigned int>(selected.size())};
+}
+
+// The same, or as it was told.
+std::optional<FcitxHost::Around> FcitxHost::aroundSelected() {
+    if (auto place = supposed()) {
+        return place;
+    }
+    const auto *around = surrounding();
+    return around ? std::optional(aroundOf(*around)) : std::nullopt;
+}
+
 // Firefox (162) composes what follows a deletion as if the caret were still where
 // it was before it. What it tells until the commit, and on Wayland after that, is
 // that much too far to the right; or, if that is behind the end of the text, it
@@ -498,11 +566,14 @@ void FcitxHost::askAgain() {
 // end. Only if just that is told the text may be replaced. The Session does not
 // see it: the caret or the selection is where it was for it (surrounding), and
 // what it deletes counts from where the caret is (deleteSurrounding).
-void FcitxHost::settle(std::function<void(bool)> then) {
+//
+// What is only supposed to be selected (supposed) has to be so by then: a caret alone would
+// go one character to the right.
+void FcitxHost::settle(const std::string &selected, std::function<void(bool)> then) {
     endSettling(false);
     if (terminal()) { // (nothing is told, but BackSpaces follow)
         if (wait_ == Wait::Passing) { // (what they are to delete is not there yet)
-            waiting_.push_back([this, then = std::move(then)] { settle(then); });
+            waiting_.push_back([this, then = std::move(then)] { settle({}, then); });
             return;
         }
         if (down_.empty() || !onWayland()) {
@@ -515,12 +586,18 @@ void FcitxHost::settle(std::function<void(bool)> then) {
         return;
     }
     const auto *around = surrounding();
-    if (!around || tellsAll(aroundOf(*around))) {
+    if (seen_ && !selected.empty() && selectedIn(seen_->right) == selected) {
+        then(true); // (it was asked about since)
+        return;
+    }
+    const auto place = supposed();
+    supposed_ = place && !selected.empty() && selectedIn(*place) == selected;
+    if (!around || (!supposed_ && tellsAll(aroundOf(*around)))) {
         then(true);
         return;
     }
     then_ = std::move(then);
-    place_ = aroundOf(*around);
+    place_ = supposed_ ? *place : aroundOf(*around);
     if (down_.empty() || ic_->frontendName() == "dbus") { // (gets the key without them)
         pressArrow();
         return;
@@ -573,12 +650,17 @@ void FcitxHost::settleIn(uint64_t microseconds) {
             } else if (settle_ == Settle::Keys && down_.empty()) {
                 pressArrow();
             } else if (settle_ == Settle::Told) {
-                seen_ = Seen{aroundOf(ic_->surroundingText()), place_, moved(place_).cursor};
+                const Around now = aroundOf(ic_->surroundingText());
+                seen_ = Seen{now, place_, arrivedAt(now).value_or(0)};
                 endSettling(true);
             } else { // nothing was told, or something else
-                if (settle_ == Settle::Arrow && place_.cursor == place_.anchor &&
-                    aroundOf(ic_->surroundingText()) == before_) {
+                const Around now = aroundOf(ic_->surroundingText());
+                if (settle_ == Settle::Arrow && place_.cursor == place_.anchor && now == before_) {
                     press(kRightKey);
+                } else if (settle_ == Settle::Arrow && supposed_ && firefox() &&
+                           samePlace(now, {place_.text, place_.cursor + 1, place_.cursor + 1})) {
+                    untouched_ = before_; // it was a caret: back there
+                    press(kLeftKey);
                 }
                 endSettling(false);
             }
@@ -590,7 +672,11 @@ void FcitxHost::pressArrow() {
     before_ = aroundOf(ic_->surroundingText());
     settle_ = Settle::Arrow;
     settleIn(ic_->frontendName() == "dbus" ? kNextKey : kMaxMove);
-    press(place_.cursor == place_.anchor ? kLeftKey : kRightKey);
+    // (LibreOffice goes on from the end that the caret is at, and tells of the sentence
+    // where that is: so it goes into what is selected.)
+    const bool right = libreOffice() ? place_.cursor < place_.anchor
+                                     : place_.cursor != place_.anchor;
+    press(right ? kRightKey : kLeftKey);
 }
 
 // Where the caret is after that, in the same text.
@@ -601,6 +687,24 @@ FcitxHost::Around FcitxHost::moved(Around place) {
         place.anchor = --place.cursor;
     }
     return place;
+}
+
+// Where the caret is in that text, if it tells of the place where the arrow key takes it.
+std::optional<unsigned int> FcitxHost::arrivedAt(const Around &now) const {
+    if (supposed_ && libreOffice()) {
+        // (It may have been the other end after all.)
+        const auto next = [right = place_.cursor < place_.anchor](unsigned int end) {
+            return right ? end + 1 : std::max(end, 1U) - 1;
+        };
+        return now.text == place_.text && now.cursor == now.anchor &&
+                       (now.cursor == next(place_.cursor) || now.cursor == next(place_.anchor))
+                   ? std::optional(now.cursor)
+                   : std::nullopt;
+    }
+    const Around there = moved(place_);
+    return samePlace(now, there) && leftOf(now).ends_with(toU32(selectedIn(place_)))
+               ? std::optional(there.cursor)
+               : std::nullopt;
 }
 
 std::string FcitxHost::selectedIn(const Around &around) {
@@ -616,11 +720,23 @@ void FcitxHost::endSettling(bool safe) {
     }
 }
 
-// Nothing was replaced after all.
+// Nothing was replaced after all: the caret goes back to where it was (or to an end of
+// what was selected).
 void FcitxHost::unsettle() {
-    if (surrounding() && seen_ && seen_->right.cursor == seen_->right.anchor &&
-        seen_->caret < seen_->right.cursor) {
-        press(kRightKey);
+    if (settle_ == Settle::Keys) { // (no arrow key was pressed)
+        endSettling(false);
+    } else if (settling()) { // (once it is told of where the caret is)
+        then_ = [this](bool safe) {
+            if (safe) {
+                unsettle();
+            }
+        };
+    } else if (surrounding() && seen_) {
+        const unsigned int now = seen_->caret, one = seen_->right.cursor,
+                           other = seen_->right.anchor;
+        if (now != one && now != other) {
+            press(now + 1 == one || now + 1 == other ? kRightKey : kLeftKey);
+        }
         seen_.reset();
     }
 }
@@ -783,6 +899,7 @@ void FcitxHost::expect(const Around &before, Around after) {
     const Around now = aroundOf(cached);
     const bool same = now == before || (seen_ && now == seen_->told) ||
                       (composed_ && now == composed_->told);
+    untouched_ = after;
     seen_.reset();
     if (!cached.isValid() || !same) {
         told_.clear(); // it told already
@@ -865,28 +982,24 @@ void FcitxHost::passOn(const Key &key) {
 bool FcitxHost::escapeTurnsOff() const { return engine_->escapeTurnsOff(ic_->program()); }
 
 std::optional<std::string> FcitxHost::surroundingText() {
-    const auto *around = surrounding();
+    const auto around = aroundSelected();
     if (!around) {
         return std::nullopt;
     }
-    const auto &surrounding = *around;
-    const auto text = toU32(surrounding.text());
+    const auto text = toU32(around->text);
     // (What is typed takes the place of a selection, so its text is no context.)
-    const size_t cursor = std::min<size_t>(std::min(surrounding.cursor(), surrounding.anchor()),
-                                           text.size());
+    const size_t cursor = std::min<size_t>(std::min(around->cursor, around->anchor), text.size());
     const size_t begin = cursor > kContextLength ? cursor - kContextLength : 0;
     return toU8(text.substr(begin, cursor - begin));
 }
 
 std::string FcitxHost::textAfterCaret() {
-    const auto *around = surrounding();
+    const auto around = aroundSelected();
     if (!around) {
         return closeLater_;
     }
-    const auto &surrounding = *around;
-    const auto text = toU32(surrounding.text());
-    const size_t end = std::min<size_t>(std::max(surrounding.cursor(), surrounding.anchor()),
-                                        text.size());
+    const auto text = toU32(around->text);
+    const size_t end = std::min<size_t>(std::max(around->cursor, around->anchor), text.size());
     return closeLater_ + toU8(text.substr(end, kContextLength));
 }
 
@@ -1028,8 +1141,8 @@ void FcitxHost::deleteAround(const std::string &left, const std::string &right) 
 }
 
 std::string FcitxHost::selectedText() {
-    const auto *around = surrounding();
-    return around ? around->selectedText() : std::string();
+    const auto around = aroundSelected();
+    return around ? selectedIn(*around) : std::string();
 }
 
 void FcitxHost::deleteSelection() {
@@ -2019,6 +2132,11 @@ void AsterEngine::onResult(ConversionResult result) {
         AsterState &its = *state(ic);
         return !its.host.inEvent([&] { return its.session.onResult(result); });
     });
+}
+
+std::string AsterEngine::lastSelected(const fcitx::InputContext *ic) {
+    auto *addon = clipboard();
+    return addon ? addon->call<fcitx::IClipboard::primary>(ic) : std::string();
 }
 
 std::vector<std::string> AsterEngine::lookupEmoji(const std::vector<std::string> &keys) {
