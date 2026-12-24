@@ -52,7 +52,7 @@ build_ubuntu() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends \
-        git ca-certificates cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
+        git ca-certificates curl cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
         libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
         qt6-base-dev
     make_tarball "$work"

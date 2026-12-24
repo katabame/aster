@@ -2953,6 +2953,24 @@ void rephraseVerbTests() {
 
 // Having a language model on this computer write a text in another way: what is
 // sent and what is made of the answer, with a server that only stands in for one.
+// What sends something over the network does so with curl (on Windows, with WinHTTP).
+bool haveCurl() {
+#ifdef _WIN32
+    return true;
+#else
+    std::string_view path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    while (!path.empty()) {
+        const size_t end = path.find(':');
+        if (const std::string directory(path.substr(0, end));
+            !directory.empty() && access((directory + "/curl").c_str(), X_OK) == 0) {
+            return true;
+        }
+        path.remove_prefix(end == std::string_view::npos ? path.size() : end + 1);
+    }
+    return false;
+#endif
+}
+
 void assistantTests() {
     using aster::Assistant;
     using aster::TestServer;
@@ -3090,6 +3108,10 @@ void assistantTests() {
                "検当会議 → 検討会議、確忍作業 → 確認作業、ほか 2 か所");
         expect("assistant-changes-anew", changes(U"遅れるから先に始めといて。", U"遅れますので、先に始めてください。"), "");
     }
+    if (!haveCurl()) {
+        std::cout << "no curl: what is sent to a language model is not tested\n";
+        return;
+    }
     {
         // Sending it.
         std::string content = "直した。", finish = "stop";
@@ -3127,7 +3149,10 @@ void assistantTests() {
         auto requests = server.requests();
         expect("assistant-asked", requests.size() == 2 ? requests[0].line + "|" + requests[1].line : "",
                "GET /v1/models HTTP/1.1|POST /v1/chat/completions HTTP/1.1");
-        const auto sent = json::parse(requests.empty() ? "" : requests.back().body);
+        if (requests.size() != 2) {
+            return; // (nothing below would work)
+        }
+        const auto sent = json::parse(requests.back().body);
         expect("assistant-sent", sent ? "y" : "n", "y");
         if (sent) {
             const auto &messages = (*sent)["messages"];

@@ -15,6 +15,7 @@ BuildRequires:  fcitx5-devel
 BuildRequires:  llama-cpp-devel
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  desktop-file-utils
+BuildRequires:  curl
 Requires:       fcitx5
 Requires:       curl
 # Until 0.18.0 the settings window was a package of its own.
