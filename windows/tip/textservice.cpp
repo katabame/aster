@@ -21,7 +21,7 @@ namespace {
 
 constexpr UINT kResultMessage = WM_APP + 1;
 constexpr UINT kActivatedMessage = WM_APP + 2;
-constexpr UINT kArrivedMessage = WM_APP + 3; // comes after what an old field gets
+constexpr UINT kArrivedMessage = WM_APP + 3; // an old field may have got what was committed
 constexpr UINT kCaretMessage = WM_APP + 4;   // the caret of an old field may have moved
 constexpr wchar_t kMessageClass[] = L"AsterMessageWindow";
 constexpr LONG kContextLength = 40;
@@ -34,6 +34,10 @@ constexpr UINT kEraseMs = 2000; // (what is composed next must not get them)
 constexpr UINT_PTR kHeldTimer = 3; // looks whether Alt is still held
 constexpr UINT kHeldMs = 15;
 constexpr ULONGLONG kMaxHeldMs = 2000;
+constexpr int kLooksAtOnce = 10; // whether it has: after the messages there are by then
+constexpr UINT_PTR kArrivedTimer = 4; // and after that from time to time
+constexpr UINT kArrivedMs = 10;
+constexpr ULONGLONG kMaxArrivingMs = 500; // (it never does if it only takes digits, say)
 constexpr ULONGLONG kReadingMs = 700; // an application waits for the reading of a text
 
 // Conversion mode reported to the system while the input method is on
@@ -221,6 +225,13 @@ public:
     std::optional<std::string> textBeforeCaret(size_t length) override {
         std::optional<std::string> before;
         if (service_->terminal_) { // (it has none that could be changed)
+            return before;
+        }
+        if (service_->arriving()) { // (as it is about to be)
+            if (const auto &left = service_->leftContext_) {
+                const auto text = toU32(narrow(withLineFeeds(widen(*left))));
+                before = toU8(text.substr(text.size() - std::min(text.size(), length)));
+            }
             return before;
         }
         service_->readNow([&](TfEditCookie ec, ITfContext *context) {
@@ -854,12 +865,16 @@ LRESULT CALLBACK TextService::messageProc(HWND hwnd, UINT message, WPARAM wParam
     if (message == kArrivedMessage || message == kCaretMessage) {
         auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self && message == kArrivedMessage) {
-            self->arriving_ = false;
-            if (self->session_ && !self->returning_ && self->session_->keyArrived()) {
-                self->requestEdit();
-            }
+            self->lookWhetherArrived();
         } else if (self && self->session_ && self->ops_.empty() && self->session_->checkOffer()) {
             self->requestEdit();
+        }
+        return 0;
+    }
+    if (message == WM_TIMER && wParam == kArrivedTimer) {
+        KillTimer(hwnd, kArrivedTimer);
+        if (auto *self = reinterpret_cast<TextService *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            self->lookWhetherArrived();
         }
         return 0;
     }
@@ -1625,10 +1640,12 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
         readSurroundings(ec, context);
     } else {
         readInputScope(ec, context);
-        // (The field gets what was committed in messages, and this one after them.)
+        // (The field gets what was committed in messages, once this edit is over.)
         if (messageWindow_ &&
             std::any_of(ops.begin(), ops.end(), [](const Op &op) { return op.commit; })) {
             arriving_ = PostMessageW(messageWindow_, kArrivedMessage, 0, 0) != FALSE;
+            arriveUntil_ = GetTickCount64() + kMaxArrivingMs;
+            looks_ = 0;
         }
     }
     updateCandidateWindow(ec, context);
@@ -1680,12 +1697,66 @@ ComPtr<ITfContext> TextService::textContext(ITfContext *context) const {
 }
 
 // Whether the text of an old field has yet to get what was committed.
-bool TextService::arriving() const {
+bool TextService::arriving() {
     const ComPtr<ITfContext> composed = composition_ ? compositionContext_ : focusContext_;
     const ComPtr<ITfContext> text = textContext(composed.get());
-    return text && !(text == composed) &&
-           (arriving_ ||
-            std::any_of(ops_.begin(), ops_.end(), [](const Op &op) { return op.commit; }));
+    if (!text || text == composed) {
+        return false;
+    }
+    if (arriving_ && hasArrived(text.get())) {
+        arriving_ = false;
+    }
+    return arriving_ ||
+           std::any_of(ops_.begin(), ops_.end(), [](const Op &op) { return op.commit; });
+}
+
+// Whether what is left of the caret is what should be there by now (leftContext_).
+bool TextService::hasArrived(ITfContext *text) {
+    if (!leftContext_) {
+        return true; // (nobody knows)
+    }
+    std::optional<std::wstring> left;
+    editNow(text, TF_ES_READ, [&](TfEditCookie ec) {
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (SUCCEEDED(text->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
+            fetched == 1) {
+            ComPtr<ITfRange> caret;
+            caret.attach(selection.range);
+            left = textLeftOf(ec, caret.get());
+        }
+    });
+    if (!left) {
+        return false;
+    }
+    // (No more than so much of either is known.)
+    const bool all = left->size() < static_cast<size_t>(kContextLength) - 1;
+    const std::wstring now = withLineFeeds(*left), want = withLineFeeds(widen(*leftContext_));
+    const size_t length = all ? want.size() : std::min(want.size(), now.size());
+    return now.size() >= length &&
+           now.compare(now.size() - length, length, want, want.size() - length, length) == 0;
+}
+
+// Goes on with the keys that wait for it.
+void TextService::lookWhetherArrived() {
+    if (arriving()) {
+        if (!arriving_) {
+            return; // (it is still to be committed)
+        }
+        if (GetTickCount64() < arriveUntil_) {
+            if (++looks_ >= kLooksAtOnce || !PostMessageW(messageWindow_, kArrivedMessage, 0, 0)) {
+                SetTimer(messageWindow_, kArrivedTimer, kArrivedMs, nullptr);
+            }
+            return;
+        }
+        if (session_ && session_->commitLost()) {
+            requestEdit();
+        }
+    }
+    arriving_ = false; // (nobody looks any more)
+    if (session_ && !returning_ && session_->keyArrived()) {
+        requestEdit();
+    }
 }
 
 bool TextService::editNow(ITfContext *context, DWORD access,
@@ -1719,7 +1790,7 @@ bool TextService::readNow(const std::function<void(TfEditCookie, ITfContext *)> 
 // The caret may have moved since what is around it was read. (Not while something
 // is composed, nor when what was done is not in the text yet.)
 void TextService::readAround() {
-    if (composition_ || arriving_ ||
+    if (composition_ || arriving() ||
         std::any_of(ops_.begin(), ops_.end(), [](const Op &op) { return op.changesText(); })) {
         return;
     }
@@ -2051,28 +2122,33 @@ ComPtr<ITfRange> TextService::placeIn(TfEditCookie ec, ITfContext *context) cons
     return place;
 }
 
+// The end of the text left of a range.
+std::optional<std::wstring> TextService::textLeftOf(TfEditCookie ec, ITfRange *range) {
+    ComPtr<ITfRange> left;
+    LONG moved = 0;
+    wchar_t buffer[kContextLength + 1] = {};
+    ULONG length = 0;
+    if (FAILED(range->Clone(left.put())) || FAILED(left->Collapse(ec, TF_ANCHOR_START)) ||
+        FAILED(left->ShiftStart(ec, -kContextLength, &moved, nullptr)) ||
+        FAILED(left->GetText(ec, 0, buffer, kContextLength, &length))) {
+        return std::nullopt;
+    }
+    std::wstring_view text(buffer, length);
+    noteLineBreak(text);
+    if (!text.empty() && text[0] >= 0xDC00 && text[0] < 0xE000) {
+        text.remove_prefix(1); // half a character
+    }
+    return std::wstring(text);
+}
+
 void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
     const ComPtr<ITfRange> anchor = placeIn(ec, context);
     if (!anchor) {
         return;
     }
     // Text left of it: the context for zenz.
-    ComPtr<ITfRange> left;
-    if (SUCCEEDED(anchor->Clone(left.put()))) {
-        LONG moved = 0;
-        left->Collapse(ec, TF_ANCHOR_START);
-        if (SUCCEEDED(left->ShiftStart(ec, -kContextLength, &moved, nullptr))) {
-            wchar_t buffer[kContextLength + 1] = {};
-            ULONG length = 0;
-            if (SUCCEEDED(left->GetText(ec, 0, buffer, kContextLength, &length))) {
-                std::wstring_view text(buffer, length);
-                noteLineBreak(text);
-                if (!text.empty() && text[0] >= 0xDC00 && text[0] < 0xE000) {
-                    text.remove_prefix(1); // half a character
-                }
-                leftContext_ = narrow(text);
-            }
-        }
+    if (const auto left = textLeftOf(ec, anchor.get())) {
+        leftContext_ = narrow(*left);
     }
     // And right of it (typing in the middle of a sentence).
     ComPtr<ITfRange> right;

@@ -246,6 +246,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         (*what)();
         return 0;
     }
+    if (message == WM_TIMER) {
+        KillTimer(hwnd, wParam);
+        const std::unique_ptr<std::function<void()>> what(
+            reinterpret_cast<std::function<void()> *>(wParam));
+        (*what)();
+        return 0;
+    }
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
@@ -253,6 +260,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 void later(std::function<void()> what) {
     PostMessageW(window, kDo, 0,
                  reinterpret_cast<LPARAM>(new std::function<void()>(std::move(what))));
+}
+void after(DWORD ms, std::function<void()> what) {
+    SetTimer(window, reinterpret_cast<UINT_PTR>(new std::function<void()>(std::move(what))), ms,
+             nullptr);
 }
 
 // Handles what there is by now. Whether there was something.
@@ -309,6 +320,7 @@ struct Field {
     // Where text is composed, and where the text is.
     ComPtr<fake::Context> composed, whole;
     int shortcuts = 0; // keys with Ctrl or Alt that it got
+    DWORD delay = 0;   // before an old one gets what was composed (INFINITE: never)
 
     explicit Field(Kind kindOfIt) : kind(kindOfIt) {
         document.attach(new fake::Document(kind == Kind::Aware ? 0 : TF_SS_TRANSITORY));
@@ -324,8 +336,18 @@ struct Field {
             document->compartments->setObject(kCompartmentTransitoryParent,
                                               static_cast<ITfDocumentMgr *>(parent.get()));
         }
+        // (Not at once: Windows turns it into messages when the edit is over, one for
+        // each character.)
         composed->onComposed = [this](const std::wstring &text) {
-            later([this, text] { put(text); });
+            if (delay == INFINITE) {
+                return;
+            }
+            const auto get = [this, text] {
+                for (const wchar_t c : text) {
+                    later([this, c] { put(std::wstring(1, c)); });
+                }
+            };
+            delay ? after(delay, get) : later(get);
         };
         if (kind == Kind::OldDeletes) {
             composed->onComposing = [this] {
@@ -848,6 +870,38 @@ void usageTests(App &app) {
     app.focus(nullptr);
 }
 
+// An old field that gets what was committed late, or not at all (one that only takes
+// digits): a key that looks at its text waits for it, but not for ever.
+void lateTests(App &app) {
+    Field field(Kind::Old);
+    app.configure("", &field);
+    for (const DWORD delay : {DWORD{150}, DWORD{INFINITE}}) {
+        const std::string name = delay == INFINITE ? "never: " : "late: ";
+        field.set(L"前か", 2, 2);
+        field.delay = delay;
+        field.shortcuts = 0;
+        app.type("ka");
+        App::send(VK_RETURN);
+        App::send(VK_BACK, Ctrl);
+        pump(60);
+        expect(name + "nothing yet", field, "前か");
+        check(name + "the key waits", field.shortcuts == 0);
+        pump(700);
+        if (delay == INFINITE) {
+            expect(name + "nothing was undone", field, "前か");
+            check(name + "the key is for the field", field.shortcuts == 1);
+        } else {
+            check(name + "undone", field.shown() == "前か" && field.composing() == "か",
+                  field.shown() + "', composing '" + field.composing());
+            check(name + "the key was taken", field.shortcuts == 0);
+            field.delay = 0;
+            commitKatakana(app);
+            expect(name + "committed again", field, "前かカ");
+        }
+    }
+    app.focus(nullptr);
+}
+
 // The text service goes while something is on its way.
 void stoppingTests(App &app) {
     for (const Kind kind : {Kind::Aware, Kind::Old}) {
@@ -930,6 +984,8 @@ int main(int argc, char **argv) {
         }
         group = "refuses";
         refusingTests(app);
+        group = "old, slow";
+        lateTests(app);
         group = "usage";
         usageTests(app);
         group = "stops";

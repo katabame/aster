@@ -168,9 +168,13 @@ private:
     // which knows nothing of TSF, has a context for what is composed and nothing
     // else, and Windows tells its text in another one. None: it does not.
     ComPtr<ITfContext> textContext(ITfContext *context) const;
-    bool arriving() const;
+    // What was committed gets into it after a while: see lookWhetherArrived.
+    bool arriving();
+    bool hasArrived(ITfContext *text);
+    void lookWhetherArrived();
     ComPtr<ITfRange> placeIn(TfEditCookie ec, ITfContext *context) const;
     void readAround();
+    std::optional<std::wstring> textLeftOf(TfEditCookie ec, ITfRange *range);
     void readSurroundings(TfEditCookie ec, ITfContext *context);
     void readInputScope(TfEditCookie ec, ITfContext *context);
     std::string readRange(TfEditCookie ec, ITfRange *range);
@@ -280,6 +284,8 @@ private:
     std::optional<std::string> leftContext_;
     std::string rightContext_; // the text right of the caret
     bool arriving_ = false; // the application may not have got what was committed yet
+    ULONGLONG arriveUntil_ = 0;
+    int looks_ = 0; // so far, whether it has
     std::string selectedText_; // as read last
     std::wstring lineBreak_;   // of the document, once it has told one
     bool sensitive_ = false;

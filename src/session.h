@@ -326,6 +326,9 @@ public:
         pieces_.clear();
         dismissAfterCommit();
     }
+    // The application did not take what was committed last: that cannot be taken back,
+    // even where the same text was there before. True when there is something to redraw.
+    bool commitLost();
     // A key that wantsKey did not want went to the application: what is offered
     // after a commit goes. True when there is something to redraw.
     bool keyPassed(const Key &key);

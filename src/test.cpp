@@ -461,6 +461,24 @@ void typedAheadTests() {
         c.answer({"胃"});
         c.press("//u");
         expect("late-return", c.state(), "亜胃|う|0");
+        // The key that comes next waits as well, but not for what is never taken: the same
+        // text that was there before stays.
+        for (const bool taken : {true, false}) {
+            Case d(config);
+            d.host.committed = d.host.arrived = "前あ";
+            d.host.late = true;
+            d.press("a/");
+            d.session.processKey(undo);
+            const std::string name = taken ? "late-taken" : "late-lost";
+            expect(name + "-waits", d.state() + (d.session.busy() ? "busy" : ""), "前ああ||0busy");
+            if (!taken) {
+                d.host.committed = d.host.arrived;
+                d.session.commitLost();
+            }
+            d.host.arrived = d.host.committed;
+            d.session.keyArrived();
+            expect(name, d.state(), taken ? "前あ|あ|0" : "前あ||1");
+        }
         // After a word that was offered, and with nothing on its way.
         aster::SessionConfig next = config;
         next.predictNext = true;

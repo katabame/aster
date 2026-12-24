@@ -446,7 +446,8 @@ bool Session::feedKey(const Key &key) {
         }
         return true;
     }
-    return dispatchKey(key);
+    // (What was committed may have yet to get into the text that the key looks at.)
+    return (!host_.pressing() && waits(key)) || dispatchKey(key);
 }
 
 // Whether what is composed is committed as soon as it is converted.

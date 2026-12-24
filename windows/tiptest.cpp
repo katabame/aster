@@ -515,59 +515,132 @@ void terminalTests(HWND edit) {
     check("terminal: too late", edit, L"アイ", 1000);
 }
 
+// What an old field gets, to be told when something fails.
+std::string oldFieldGot;
+WNDPROC oldFieldProc = nullptr;
+
+LRESULT CALLBACK noteMessages(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    static const std::pair<UINT, const char *> noted[] = {
+        {WM_KEYDOWN, "key"},
+        {WM_SYSKEYDOWN, "syskey"},
+        {WM_CHAR, "char"},
+        {WM_IME_CHAR, "imechar"},
+        {WM_IME_STARTCOMPOSITION, "start"},
+        {WM_IME_COMPOSITION, "composition"},
+        {WM_IME_ENDCOMPOSITION, "end"},
+        {WM_IME_REQUEST, "request"},
+        {EM_SETSEL, "select"},
+        {EM_REPLACESEL, "replace"},
+    };
+    for (const auto &[which, name] : noted) {
+        if (message == which) {
+            char text[64];
+            std::snprintf(text, sizeof(text), " %s %llx %llx,", name,
+                          static_cast<unsigned long long>(wParam),
+                          static_cast<unsigned long long>(lParam));
+            oldFieldGot += text;
+        }
+    }
+    return CallWindowProcW(oldFieldProc, window, message, wParam, lParam);
+}
+
 // A text box that knows nothing of TSF: Windows tells its text in a document of its own,
-// and it gets what is composed in messages.
-void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, Typist &typist, HWND window) {
-    const HWND old = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10,
-                                     135, 560, 22, window, nullptr, nullptr, nullptr);
+// and it gets what is composed in messages. (All keys are pressed as on a keyboard: such a
+// field gets none of those that an application hands to TSF itself.) `counts`: else what
+// goes wrong is only told.
+void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, ITfKeystrokeMgr *keystrokes,
+                   HWND window, const wchar_t *type, const std::string &name, bool counts) {
+    const HWND old = CreateWindowExW(0, type, L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 135,
+                                     560, 22, window, nullptr, nullptr, nullptr);
+    oldFieldProc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(old, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(noteMessages)));
     SetFocus(old);
     pump(300);
+    auto press = [](std::initializer_list<std::initializer_list<WORD>> keys) {
+        pressKeys(keys);
+        pump(60);
+    };
+    auto expect = [&](const std::string &what, const std::wstring &want) {
+        const bool there = waitForText(old, want, 5000);
+        std::string passed; // keys that it got itself
+        for (const auto &[message, key] : keysGot) {
+            if (key != VK_PROCESSKEY && key != VK_CONTROL && key != VK_MENU) {
+                char text[24];
+                std::snprintf(text, sizeof(text), " %02llx", static_cast<unsigned long long>(key));
+                passed += text;
+            }
+        }
+        if (there && passed.empty()) {
+            std::cout << "ok   " << name << ": " << what << ": " << narrow(want) << std::endl;
+        } else {
+            std::cout << (counts ? "FAIL " : "     ") << name << ": " << what << ": got '"
+                      << narrow(text(old)) << "' want '" << narrow(want) << "', keys for itself:"
+                      << passed << ", messages:" << oldFieldGot << std::endl;
+            tellLeftOfCaret(threadMgr, clientId, old);
+            failures += counts ? 1 : 0;
+        }
+        keysGot.clear();
+        oldFieldGot.clear();
+    };
     auto set = [old](const wchar_t *all, int start, int end) {
         SetWindowTextW(old, all);
         SendMessageW(old, EM_SETSEL, static_cast<WPARAM>(start), end);
         pump(100);
+        keysGot.clear();
+        oldFieldGot.clear();
     };
     set(L"前に嘔吐した", 2, 4);
-    tellLeftOfCaret(threadMgr, clientId, old); // (for when something fails)
+    tellLeftOfCaret(threadMgr, clientId, old);
+    if (const auto compartment =
+            compartmentOf(ComPtr<ITfThreadMgr>(threadMgr), kCompartmentOpenClose)) {
+        VARIANT open;
+        VariantInit(&open);
+        compartment->GetValue(&open);
+        const LONG on = open.vt == VT_I4 ? open.lVal : -1;
+        BOOL wanted = FALSE;
+        const HRESULT asked = keystrokes->TestKeyDown('A', 0x1E0001, &wanted);
+        std::cout << "     " << name << ": on " << on << ", a key handed to TSF: 0x" << std::hex
+                  << asked << std::dec << ", wanted " << wanted << std::endl;
+        if (on != 1) { // (up to Windows: such a field may have a state of its own)
+            open.vt = VT_I4;
+            open.lVal = 1;
+            compartment->SetValue(clientId, &open);
+            pump(200);
+        }
+    }
 
-    bool taken = typist.send(VK_CONVERT);
-    typist.key(VK_F7);
-    typist.key(VK_RETURN);
-    check("old field: reconvert", old, L"前にオウトした", 10000);
+    press({{VK_CONVERT}});
+    press({{VK_F7}, {VK_RETURN}});
+    expect("reconvert", L"前にオウトした");
     set(L"前のkyouhaの後", 8, 8);
-    taken = typist.send(VK_CONVERT) && taken;
-    typist.key(VK_F7);
-    typist.key(VK_RETURN);
-    check("old field: letters left of the caret", old, L"前のキョウハの後", 10000);
+    press({{VK_CONVERT}});
+    press({{VK_F7}, {VK_RETURN}});
+    expect("letters left of the caret", L"前のキョウハの後");
     set(L"前にひらがなした", 2, 6);
-    taken = typist.altSemicolon() && taken;
-    typist.key('2');
-    check("old field: katakana", old, L"前にヒラガナした", 10000);
-    taken = typist.control(VK_BACK) && taken;
-    check("old field: back", old, L"前にひらがなした", 10000);
+    press({{VK_MENU, static_cast<WORD>(LOBYTE(VkKeyScanW(L';')))}});
+    press({{'2'}});
+    expect("katakana", L"前にヒラガナした");
+    press({{VK_CONTROL, VK_BACK}});
+    expect("back", L"前にひらがなした");
 
-    clear(old);
-    typist.type("aiu");
-    typist.key(VK_RETURN);
-    check("old field: commit", old, L"あいう", 5000);
-    typist.type("e");
-    typist.key(VK_RETURN);
-    check("old field: another", old, L"あいうえ", 5000);
-    for (int i = 0; i < 2; ++i) {
-        taken = typist.control(VK_BACK) && taken;
-        pump(500);
-    }
-    typist.key(VK_F7);
-    typist.key(VK_RETURN);
-    check("old field: undo twice", old, L"アイウエ", 10000);
-    // Typed ahead.
-    clear(old);
-    pressKeys({{'A'}, {VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
-    check("old field: undone ahead", old, L"ア", 10000);
-    if (!taken) {
-        std::cerr << "FAIL old field: a key was not taken\n";
-        ++failures;
-    }
+    set(L"", 0, 0);
+    press({{'A'}, {'I'}, {'U'}, {VK_RETURN}});
+    expect("commit", L"あいう");
+    press({{'E'}, {VK_RETURN}});
+    expect("another", L"あいうえ");
+    press({{VK_CONTROL, VK_BACK}});
+    pump(300);
+    press({{VK_CONTROL, VK_BACK}});
+    pump(300);
+    press({{VK_F7}, {VK_RETURN}});
+    expect("undo twice", L"アイウエ");
+    // Typed ahead: before it is converted, and right after a commit.
+    set(L"", 0, 0);
+    press({{'A'}, {VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+    expect("undone ahead", L"ア");
+    set(L"前か", 2, 2);
+    press({{'K'}, {'A'}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+    expect("undone at once", L"前かカ");
 
     // Its menu has the text converted again through IMM32.
     set(L"前に嘔吐した", 2, 4);
@@ -588,11 +661,10 @@ void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, Typist &typist,
                                                nullptr, 0);
     ImmReleaseContext(old, imm);
     pump(1000);
-    typist.key(VK_F7);
-    typist.key(VK_RETURN);
+    press({{VK_F7}, {VK_RETURN}});
     pump(500);
-    std::cout << "     through IMM32: can " << asked << ", done " << done << ": "
-              << narrow(text(old)) << std::endl;
+    std::cout << "     " << name << ": through IMM32: can " << asked << ", done " << done << ": "
+              << narrow(text(old)) << ", messages:" << oldFieldGot << std::endl;
     DestroyWindow(old);
 }
 
@@ -1363,7 +1435,9 @@ int main() {
         }
     }
 
-    oldFieldTests(threadMgr, clientId, typist, window);
+    oldFieldTests(threadMgr, clientId, keystrokes, window, L"EDIT", "old field", true);
+    oldFieldTests(threadMgr, clientId, keystrokes, window, MSFTEDIT_CLASS, "RichEdit without TSF",
+                  false);
     SetFocus(edit);
     pump(300);
 

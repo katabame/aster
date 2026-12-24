@@ -279,6 +279,12 @@ Session::Former Session::formerOf(const Undo &undo) {
     return former;
 }
 
+bool Session::commitLost() {
+    undo_.reset();
+    former_.clear();
+    return checkOffer();
+}
+
 // The last commit is one of those before the next from now on.
 void Session::keepFormer() {
     if (!undo_) {
