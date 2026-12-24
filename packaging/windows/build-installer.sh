@@ -5,11 +5,12 @@
 #   packaging/windows/build-installer.sh <version> <outdir>
 #
 # for the processor it runs on: x64, or ARM (which applications for x64 run
-# on, too). Builds the 64-bit text service, conversion server and tests, the 32-bit
-# text service (for 32-bit applications), runs the tests, then packs them
-# with the model and the dictionaries. $ASTER_MODEL_CACHE: a directory to keep
-# the downloaded model in. It builds in build/ and build32/, as CI does: with
-# ccache, what CI compiled is used again (see build.ps1).
+# on, too). Builds the 64-bit text service and conversion server and the 32-bit
+# text service (for 32-bit applications), then packs them with the model and the
+# dictionaries. It runs no tests: CI does, on the same sources.
+# $ASTER_MODEL_CACHE: a directory to keep the downloaded model in. It builds in
+# build/ and build32/, as CI does: with ccache, what CI compiled is used again
+# (see build.ps1).
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -49,12 +50,9 @@ echo "$model_sha256  $model" | sha256sum -c
 
 echo "Building ($arch)..."
 build=$(cygpath -w "$src/packaging/windows/build.ps1")
-pwsh -NoProfile -File "$build" -Arch "$arch" -BuildDir "$build_dir" -Version "$version"
+pwsh -NoProfile -File "$build" -Arch "$arch" -BuildDir "$build_dir" -Version "$version" -NoTests
 echo "Building the text service (32-bit)..."
-pwsh -NoProfile -File "$build" -Arch x86 -BuildDir build32 -Version "$version"
-
-echo "Testing..."
-ASTER_MODEL=$(cygpath -w "$model") ctest --test-dir "$src/$build_dir" --output-on-failure
+pwsh -NoProfile -File "$build" -Arch x86 -BuildDir build32 -Version "$version" -NoTests
 
 echo "Staging..."
 rm -rf "$stage"

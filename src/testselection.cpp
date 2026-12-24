@@ -1,0 +1,2301 @@
+// Unit tests: what changes text that is there already.
+#include "tests.h"
+
+void selectionTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+        }
+        std::string asked() const {
+            if (backend.submitted.empty()) {
+                return "none";
+            }
+            const auto &r = backend.submitted.back();
+            return std::string(r.kind == RequestKind::Reading ? "reading " : "other ") +
+                   aster::toU8(r.kana);
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> readings = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(readings));
+            session.onResult(result);
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+        std::string menu() const {
+            std::string names;
+            for (const auto &candidate : host.view.candidates) {
+                names += (names.empty() ? "" : " ") + candidate.text;
+            }
+            return names;
+        }
+        // Chooses it in the list (false: it is not there).
+        bool choose(const std::string &name, const Key &edit) {
+            if (!session.wantsKey(edit) || !session.processKey(edit)) {
+                return false;
+            }
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                if (host.view.candidates[i].text.rfind(name, 0) == 0) {
+                    session.processKey(Key::character(static_cast<char>('1' + i)));
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+    // Without kanji: at once.
+    for (const auto &[name, text, after] :
+         std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"ひらがな", "カタカナとｶﾀｶﾅﾞ", "かたかなとかたかなﾞ"},
+             {"ひらがな", "ｶﾞｯｺｳ", "がっこう"},
+             {"カタカナ", "ひらがなです。", "ヒラガナデス。"},
+             {"半角カナ", "カナとＡＢＣ", "ｶﾅﾄABC"},
+             {"全角英数", "ABC 123", "ＡＢＣ　１２３"},
+             {"半角英数", "ＡＢＣ　かな", "ABC かな"}}) {
+        Case c(config, text);
+        expect("selection-wants " + text, c.choose(name, edit) ? "y" : "n", "y");
+        expect("selection-changed " + text, c.state(), "前。" + after + "|");
+        expect("selection-undo-wants " + text, c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("selection-undone " + text, c.state(), "前。" + text + "|");
+    }
+    // The same with other ways of typing.
+    for (int i = 0; i < 6; ++i) {
+        aster::SessionConfig other = config;
+        other.thumbShift = i == 0;
+        other.chordInput = i == 1;
+        other.kanaInput = i == 2;
+        other.liveConversion = i == 3;
+        other.autoCloseBrackets = i == 4;
+        other.checkHomophones = other.predictNext = i == 5;
+        Case c(other, "ひらがな");
+        c.session.processKey(edit);
+        c.session.releaseKey(edit);
+        c.session.processKey(Key::character('2')); // (カタカナ: ひらがな would not change it)
+        c.session.releaseKey(Key::character('2'));
+        expect("selection-config " + std::to_string(i), c.state(), "前。ヒラガナ|");
+        c.session.processKey(undo);
+        expect("selection-config-undo " + std::to_string(i), c.state(), "前。ひらがな|");
+    }
+    // Only what would change it is offered, and nothing if nothing would.
+    for (const auto &[text, offered] : std::vector<std::pair<std::string, std::string>>{
+             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
+             {"ABC", "全角英数"},
+             {"kyouha", "再変換 全角英数"},
+             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である）"},
+             {"", ""},
+             {"二\n行", ""}}) {
+        Case c(config, text);
+        c.session.processKey(edit);
+        expect("selection-menu " + text, c.menu(), offered);
+    }
+    {
+        Case c(config, "かな");
+        c.host.isSensitive = true;
+        expect("selection-sensitive", c.session.wantsKey(edit) ? "y" : "n", "n");
+        // F6-F10 are left to the application when nothing is composed.
+        Case d(config, "かな");
+        expect("selection-f7", d.session.wantsKey(Key::special(S::F7)) ? "y" : "n", "n");
+    }
+    {
+        // Moving in the list, and leaving it.
+        Case c(config, "ひらがな");
+        c.session.processKey(edit);
+        expect("selection-menu-aux", c.host.view.aux + " " + c.host.view.candidates[1].comment,
+               "選択した文字列を: ひらがな ヒラガナ");
+        c.session.processKey(Key::special(S::Down));
+        c.session.processKey(Key::special(S::Down));
+        c.session.processKey(Key::special(S::Return));
+        expect("selection-menu-moved", c.state(), "前。ﾋﾗｶﾞﾅ|");
+        Case d(config, "ひらがな");
+        d.session.processKey(edit);
+        expect("selection-menu-typed", d.session.processKey(Key::character('a')) ? "y" : "n", "y");
+        d.session.processKey(Key::special(S::Escape));
+        expect("selection-menu-left", d.state() + " " + d.menu(), "前。|ひらがな ");
+        Case e(config, "ひらがな");
+        e.session.processKey(edit);
+        expect("selection-menu-other-key", e.session.wantsKey(Key::special(S::Left)) ? "y" : "n", "n");
+        e.session.processKey(Key::special(S::Left));
+        expect("selection-menu-gone", e.menu(), "");
+        Case f(config, "ひらがな");
+        f.session.processKey(edit);
+        expect("selection-menu-again", f.session.wantsKey(edit) ? "y" : "n", "y");
+        f.session.processKey(edit);
+        expect("selection-menu-closed", f.state() + " " + f.menu(), "前。|ひらがな ");
+        // Alt may be held still when the digit is typed. No other character is
+        // one of them.
+        Case g(config, "ひらがな");
+        g.session.processKey(edit);
+        g.session.processKey(Key::character(':'));
+        g.session.processKey(Key::character('0'));
+        expect("selection-menu-no-digit", g.state(), "前。|ひらがな");
+        Key two = Key::character('2');
+        two.alt = true;
+        expect("selection-menu-alt-wants", g.session.wantsKey(two) ? "y" : "n", "y");
+        g.session.processKey(two);
+        expect("selection-menu-alt", g.state(), "前。ヒラガナ|");
+        // The first of them: converting it again.
+        Case h(config, "汽車");
+        h.session.processKey(edit);
+        h.session.processKey(Key::special(S::Return));
+        expect("selection-again-asked", h.asked(), "reading 汽車");
+        h.answer({"きしゃ"});
+        h.answer({"記者", "汽車"});
+        h.session.processKey(Key::special(S::Return));
+        expect("selection-again", h.state(), "前。記者|");
+        Case i(config, "kyouha");
+        i.session.processKey(edit);
+        expect("selection-again-letters", i.host.view.candidates[0].comment, "きょうは");
+        // Super+; is another key.
+        Case j(config, "ひらがな");
+        Key super = Key::character(';');
+        super.super = true;
+        expect("selection-super", j.session.wantsKey(super) ? "y" : "n", "n");
+    }
+    {
+        // With kanji: its reading first.
+        Case c(config, "東京タワー");
+        c.choose("カタカナ", edit);
+        expect("selection-reading", c.asked(), "reading 東京タワー");
+        expect("selection-waits", c.state(), "前。|東京タワー");
+        c.answer({"とうきょうたわー"});
+        expect("selection-kanji", c.state(), "前。トウキョウタワー|");
+        // (Not a word to register.)
+        Key add = Key::character('D');
+        add.ctrl = add.shift = true;
+        c.session.processKey(add);
+        expect("selection-no-word", c.host.notified.substr(0, 9), "置き換");
+    }
+    {
+        Case c(config, "東京");
+        c.choose("ひらがな", edit);
+        c.host.selected = "別";
+        c.answer({"とうきょう"});
+        expect("selection-moved", c.state(), "前。|別");
+        Case d(config, "東京");
+        d.choose("ひらがな", edit);
+        d.answer({});
+        expect("selection-unknown", d.state() + " " + d.host.notified, "前。|東京 読みが分かりません");
+    }
+    {
+        Case c(config, "学校に行く");
+        expect("selection-furigana-wants", c.choose("ふりがな", edit) ? "y" : "n", "y");
+        c.answer({"がっこうにいく"});
+        expect("selection-segments", c.asked(), "other がっこうにいく\uEE01学校に行く");
+        c.answer({"学校に", "行く"}, {"がっこうに", "いく"});
+        expect("selection-furigana", c.state(), "前。学校（がっこう）に行（い）く|");
+        c.session.processKey(undo);
+        expect("selection-furigana-undone", c.state(), "前。学校に行く|");
+        // An old server: the whole has the reading.
+        c.host.selected = "学校";
+        c.choose("ふりがな", edit);
+        c.answer({"がっこう"});
+        auto old = resultFor(c.backend.submitted.back(), {"がっこう"});
+        old.kind = RequestKind::Conversion;
+        c.session.onResult(old);
+        expect("selection-furigana-old", c.state(), "前。学校に行く学校（がっこう）|");
+    }
+    // The style of the sentences (Restyle has no key by default).
+    {
+        Case c(config, "本だ。\n本だ。");
+        expect("restyle-wants", c.choose("文体", edit) ? "y" : "n", "y");
+        expect("restyle-asked", c.backend.submitted.back().kind == RequestKind::Restyle ? "y" : "n", "y");
+        expect("restyle-text", aster::toU8(c.backend.submitted.back().kana), "本だ。\n本だ。");
+        c.answer({"本です。\n本です。"}, {"polite", "2", "1"});
+        expect("restyle-done", c.state(), "前。本です。\n本です。|");
+        expect("restyle-told", c.host.notified,
+               "2 文を です・ます に書き換えました（Ctrl+BackSpace で戻せます）。1 文は書き換えられませんでした");
+        c.session.processKey(undo);
+        expect("restyle-undone", c.state(), "前。本だ。\n本だ。|");
+    }
+    {
+        // The sign ⏎ in a text is not a line break. A selection that is too
+        // long (a host may cut it) is left alone.
+        Case c(config, "⏎を押す。");
+        c.choose("文体", edit);
+        expect("restyle-sign", aster::toU8(c.backend.submitted.back().kana), "⏎を押す。");
+        for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
+            Case d(config, aster::toU8(std::u32string(length, U'の')));
+            expect("restyle-length " + std::to_string(length), d.session.wantsKey(edit) ? "y" : "n",
+                   length > aster::kMaxSelection ? "n" : "y");
+        }
+    }
+    for (const char *how : {"none", "nothing", "old", "no data", "moved"}) {
+        const std::string what = how;
+        Case c(config, "本だ。");
+        c.choose("文体", edit);
+        auto result = resultFor(c.backend.submitted.back(),
+                                what == "none" ? std::vector<std::string>{} : std::vector<std::string>{"本です。"},
+                                what == "nothing" ? std::vector<std::string>{"polite", "0", "1"}
+                                                  : std::vector<std::string>{"polite", "1", "0"});
+        result.kind = what == "old" ? RequestKind::Conversion : RequestKind::Restyle;
+        result.modelAvailable = what != "no data";
+        if (what == "moved") {
+            c.host.selected = "別";
+        }
+        c.session.onResult(result);
+        expect("restyle-stays " + what, c.state() + " " + c.host.notified.substr(0, 9),
+               std::string(what == "moved" ? "前。|別 " : "前。|本だ。 ") +
+                   (what == "none" ? "です・" : what == "nothing" ? "書き換" : what == "old" ? "文体を"
+                                                                 : what == "no data" ? "辞書の" : ""));
+    }
+    {
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Restyle, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key restyle = Key::character('T');
+        restyle.ctrl = restyle.shift = true;
+        for (const char *text : {"", "abc", "ＡＢＣ"}) {
+            Case c(own, text);
+            expect(std::string("restyle-not-wanted ") + text, c.session.wantsKey(restyle) ? "y" : "n", "n");
+        }
+        Case c(own, "本だ。");
+        expect("restyle-own-key", c.session.wantsKey(restyle) ? "y" : "n", "y");
+        c.host.isSensitive = true;
+        expect("restyle-sensitive", c.session.wantsKey(restyle) ? "y" : "n", "n");
+    }
+    // As the settings have it: the marks at once.
+    {
+        Case c(config, "これは，１つ目．\nこれは，２つ目．\n");
+        c.session.processKey(edit);
+        // (windows/tiptest.cpp chooses the second.)
+        expect("respell-list", c.menu(),
+               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに）");
+        const auto &last = c.host.view.candidates.back();
+        expect("respell-listed", last.text + " " + last.comment,
+               "表記をそろえる（設定のとおりに） 4 か所");
+        c.session.processKey(edit);
+        c.choose("表記", edit);
+        expect("respell-done", c.state(), "前。これは、１つ目。\nこれは、２つ目。\n|");
+        expect("respell-told", c.host.notified,
+               "4 か所を設定のとおりに書き換えました（Ctrl+BackSpace で戻せます）");
+        c.session.processKey(undo);
+        expect("respell-undone", c.state(), "前。これは，１つ目．\nこれは，２つ目．\n|");
+        Case d(config, "これは、１つ目。");
+        expect("respell-not-listed", d.choose("表記", edit) ? "y" : "n", "n");
+        for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
+            Case e(config, aster::toU8(std::u32string(length, U'，')));
+            expect("respell-length " + std::to_string(length), e.session.wantsKey(edit) ? "y" : "n",
+                   length > aster::kMaxSelection ? "n" : "y");
+        }
+    }
+    // The words: by the backend, before the marks.
+    for (const char *how : {"words", "none", "old", "no data", "moved"}) {
+        const std::string what = how;
+        aster::SessionConfig own = config;
+        own.notation = true;
+        Case c(own, what == "none" ? "来て。" : "来て下さい，今．");
+        expect("respell-wants " + what, c.choose("表記", edit) ? "y" : "n", "y");
+        expect("respell-asked " + what,
+               std::string(c.backend.submitted.back().kind == RequestKind::Respell ? "y " : "n ") +
+                   c.asked(), what == "none" ? "y other 来て。" : "y other 来て下さい，今．");
+        auto result = resultFor(c.backend.submitted.back(),
+                                {what == "none" ? "来て。" : what == "old" ? "来て下さい、今。" : "来てください，今．"},
+                                {what == "none" ? "0" : "1"});
+        result.kind = what == "old" ? RequestKind::Conversion : RequestKind::Respell;
+        if (what == "no data") {
+            result.modelAvailable = false;
+            result.candidates.clear();
+            result.learned.clear();
+        }
+        if (what == "moved") {
+            c.host.selected = "別";
+        }
+        c.session.onResult(result);
+        expect("respell-words " + what,
+               c.state() + " " + aster::toU8(aster::toU32(c.host.notified).substr(0, 4)),
+               what == "words"   ? "前。来てください、今。| 3 か所"
+               : what == "none"  ? "前。|来て。 設定と違"
+               : what == "moved" ? "前。|別 "
+                                 : "前。来て下さい、今。| 2 か所");
+    }
+    {
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Respell, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key respell = Key::character('T');
+        respell.ctrl = respell.shift = true;
+        Case c(own, "これは．");
+        expect("respell-own-key", c.session.wantsKey(respell) ? "y" : "n", "y");
+        c.session.processKey(respell);
+        expect("respell-own-key-done", c.state(), "前。これは。|");
+        c.host.selected = "これは。";
+        expect("respell-own-key-nothing", c.session.wantsKey(respell) ? "y" : "n", "n");
+        c.host.selected = "これは．";
+        c.host.isSensitive = true;
+        expect("respell-sensitive", c.session.wantsKey(respell) ? "y" : "n", "n");
+    }
+}
+
+// Text in an application is replaced only once the host says that it is what
+// the application told, which may take a moment.
+void settlingTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key edit = Key::character(';');
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    const Key henkan = Key::special(S::Henkan), enter = Key::special(S::Return),
+              escape = Key::special(S::Escape);
+    const std::string refused = "選択されている文字を正しく受け取れないので、変えませんでした";
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &text,
+             const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.settlesAtOnce = false;
+            host.committed = text;
+            host.selected = selected;
+        }
+        void settle(bool safe) {
+            if (const auto then = std::exchange(host.settling, nullptr)) {
+                then(safe);
+            }
+        }
+        std::string waits() const {
+            return std::string(host.settling ? "waits" : "-") + (session.busy() ? " busy" : "");
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> readings = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(readings));
+            session.onResult(result);
+        }
+        std::string state() const {
+            return host.committed + "|" + host.selected + "|" + host.view.preeditText();
+        }
+        std::string passed() const { // to the application
+            return std::to_string(host.forwarded.size());
+        }
+    };
+    {
+        // A selection that is changed; what is typed meanwhile comes after it.
+        Case c(config, "前。", "ひらがな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2')); // カタカナ
+        expect("settle-waits", c.waits() + c.state(), "waits busy前。|ひらがな|");
+        expect("settle-wants", c.session.wantsKey(Key::character('a')) ? "y" : "n", "y");
+        typeKeys(c.session, "ame");
+        expect("settle-untouched", c.state(), "前。|ひらがな|");
+        c.settle(true);
+        expect("settle-changed", c.waits() + c.state(), "-前。ヒラガナ||あめ");
+        // Refused: it stays, and what was typed ahead goes nowhere.
+        Case d(config, "前。", "ひらがな");
+        d.session.processKey(edit);
+        d.session.processKey(Key::character('2'));
+        typeKeys(d.session, "ame");
+        d.session.processKey(enter);
+        d.settle(false);
+        expect("settle-refused", d.waits() + d.state() + d.host.notified + d.passed(),
+               "-前。|ひらがな|" + refused + "0");
+        expect("settle-refused-undo", d.session.wantsKey(undo) ? "y" : "n", "n");
+        typeKeys(d.session, "a");
+        expect("settle-refused-then", d.host.view.preeditText(), "あ");
+    }
+    for (const int how : {0, 1, 2}) {
+        // Given up before that: an answer that comes later changes nothing.
+        Case c(config, "前。", "ひらがな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2'));
+        if (how == 0) {
+            c.session.processKey(escape);
+            expect("settle-escape-tells", std::to_string(c.host.unsettled), "1");
+        } else if (how == 1) {
+            c.session.reset();
+        } else {
+            c.session.abandon();
+        }
+        expect("settle-given-up " + std::to_string(how), c.session.busy() ? "y" : "n", "n");
+        c.settle(how != 1);
+        expect("settle-too-late " + std::to_string(how), c.state() + c.host.notified,
+               "前。|ひらがな|");
+    }
+    {
+        // Converted again: the selection goes once its reading is known.
+        Case c(config, "前の", "記者");
+        c.session.processKey(henkan);
+        c.session.processKey(Key::special(S::Space));
+        expect("settle-reading", c.waits(), "- busy");
+        c.answer({"きしゃ"});
+        expect("settle-again-waits", c.waits() + c.state(), "waits busy前の|記者|");
+        c.settle(true);
+        expect("settle-again", c.state(), "前の||きしゃ");
+        c.answer({"記者", "汽車"});
+        expect("settle-again-ahead", c.state(), "前の||汽車");
+        Case d(config, "前の", "記者");
+        d.session.processKey(henkan);
+        d.session.processKey(enter); // (it would replace the selection)
+        d.answer({"きしゃ"});
+        d.settle(false);
+        expect("settle-again-refused", d.waits() + d.state() + d.host.notified + d.passed(),
+               "-前の|記者|" + refused + "0");
+        Case e(config, "前の", "記者");
+        e.session.processKey(henkan);
+        e.session.processKey(enter);
+        e.answer({});
+        expect("settle-no-reading", e.waits() + e.state() + e.host.notified + e.passed(),
+               "-前の|記者|読みが分かりません0");
+    }
+    for (const char number : {'1', '2', '9'}) {
+        // Where that is known at a key only (this one goes up soon), it comes before
+        // anything is asked: converted again, in hiragana, or refused.
+        Case c(config, "前の", "記者");
+        c.host.atKeys = true;
+        c.session.processKey(edit);
+        c.session.processKey(Key::character(number == '9' ? '2' : number));
+        const std::string name = std::string("settle-at-keys ") + number;
+        expect(name, c.waits() + c.state() + std::to_string(c.backend.submitted.size()),
+               "waits busy前の|記者|0");
+        c.settle(number != '9');
+        if (number == '9') {
+            expect(name + " refused",
+                   c.waits() + c.state() + c.host.notified +
+                       std::to_string(c.backend.submitted.size()),
+                   "-前の|記者|" + refused + "0");
+            continue;
+        }
+        expect(name + " asks", c.waits() + std::to_string(c.backend.submitted.size()), "- busy1");
+        c.answer({"きしゃ"});
+        expect(name + " again", c.waits() + c.state(), "waits busy前の|記者|");
+        c.settle(true);
+        expect(name + " done", c.state(), number == '1' ? "前の||きしゃ" : "前のきしゃ||");
+    }
+    {
+        // The same with another style; the caret goes back if there is none.
+        auto styles = config;
+        styles.keymap.set(aster::KeyAction::Restyle, {*aster::parseKeyBinding("F8")});
+        for (const bool finds : {true, false}) {
+            Case c(styles, "", "行く。");
+            c.host.atKeys = true;
+            c.session.processKey(Key::special(S::F8));
+            expect("settle-at-keys restyle", c.waits() + std::to_string(c.backend.submitted.size()),
+                   "waits busy0");
+            c.settle(true);
+            expect("settle-at-keys restyle asks", std::to_string(c.backend.submitted.size()), "1");
+            const int before = c.host.unsettled;
+            if (finds) {
+                c.answer({"行きます。"}, {"polite", "1", "0"});
+                c.settle(true);
+            } else {
+                c.answer({});
+            }
+            expect("settle-at-keys restyle done",
+                   c.state() + std::to_string(c.host.unsettled - before),
+                   finds ? "行きます。||0" : "|行く。|1");
+        }
+    }
+    {
+        // Left of the caret: that is made sure of before anything is asked.
+        Case c(config, "東京", "");
+        c.session.processKey(edit);
+        expect("settle-left-first", c.waits() + std::to_string(c.backend.submitted.size()),
+               "waits busy0");
+        c.settle(true);
+        expect("settle-left-asks", c.waits() + std::to_string(c.backend.submitted.size()),
+               "- busy1");
+        c.answer({"とうきょう"});
+        c.answer({});
+        expect("settle-left", c.waits() + c.state(), "- busy||とうきょう");
+        c.session.processKey(escape);
+        expect("settle-left-escape", c.state(), "東京||");
+        Case d(config, "東京", "");
+        d.session.processKey(edit);
+        d.settle(false);
+        expect("settle-left-refused",
+               d.waits() + d.state() + d.host.notified + std::to_string(d.backend.submitted.size()),
+               "-東京||" + refused + "0");
+        // It cannot be read, or is given up: the host is told that it stays.
+        for (const bool gives : {false, true}) {
+            Case e(config, "東京", "");
+            e.session.processKey(edit);
+            e.settle(true);
+            if (gives) {
+                e.session.processKey(escape);
+            } else {
+                e.answer({});
+            }
+            expect(std::string("settle-left-stays") + (gives ? "-escape" : ""),
+                   e.waits() + e.state() + std::to_string(e.host.unsettled), "-東京||1");
+        }
+        // Letters, for which nothing is asked.
+        Case f(config, "I am kyouha", "");
+        f.session.processKey(edit);
+        expect("settle-letters-waits", f.waits() + f.state(), "waits busyI am kyouha||");
+        f.settle(true);
+        expect("settle-letters", f.state(), "I am ||きょうは");
+    }
+    {
+        // Proofread text.
+        Key fix = Key::character('H');
+        fix.ctrl = fix.shift = true;
+        for (const bool safe : {true, false}) {
+            Case c(config, "前。", "以外と簡単だ。");
+            c.session.processKey(fix);
+            c.answer({"意外"}, {"0 2"});
+            c.session.processKey(enter);
+            expect("settle-proof-waits", c.waits() + c.host.committed + c.host.selected,
+                   "waits busy前。以外と簡単だ。");
+            c.settle(safe);
+            expect("settle-proof", c.waits() + c.state() + c.host.notified,
+                   safe ? "-前。意外と簡単だ。||1 か所を直しました（Ctrl+BackSpace で戻せます）"
+                        : "-前。|以外と簡単だ。|" + refused);
+        }
+    }
+    {
+        // The application tells no more than the end of a long text: it cannot
+        // be taken back, and the key deletes nothing. The next one is as ever.
+        Case c(config, "前。", "ひらがなとかな");
+        c.session.processKey(edit);
+        c.session.processKey(Key::character('2'));
+        c.settle(true);
+        c.host.tellsUpTo = 3;
+        expect("undo-end-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        expect("undo-end-takes", c.session.processKey(undo) ? "y" : "n", "y");
+        expect("undo-end", c.state() + c.host.notified,
+               "前。ヒラガナトカナ||ここでは戻せません。アプリの「元に戻す」（Ctrl+Z など）を使ってください");
+        expect("undo-end-again", c.session.wantsKey(undo) ? "y" : "n", "n");
+        // Something else is there: the key is the application's.
+        Case d(config, "前。", "ひらがなとかな");
+        d.session.processKey(edit);
+        d.session.processKey(Key::character('2'));
+        d.settle(true);
+        d.host.committed = "前。ヒラガナ";
+        expect("undo-other", d.session.wantsKey(undo) ? "y" : "n", "n");
+        d.host.committed.clear();
+        expect("undo-empty", d.session.wantsKey(undo) ? "y" : "n", "n");
+    }
+}
+
+// Other words for a selected one (言い換え).
+void rephraseTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const std::map<std::string, std::vector<std::string>> words = {
+        {"重要", {"大切", "必要"}},
+        {"重要な", {"大切な", "必要な", "意義深い"}},
+        {"危険", {"危機", "深刻"}},
+        {"危険な", {"危ない", "深刻な"}},
+        {"難しい", {"苦しい", "困難な"}},
+        {"美しい", {"愛らしい", "きれいな", "格好いい"}},
+        {"検討", {"考慮", "検査"}},
+        {"検討する", {"検査する", "調べる"}},
+        {"使う", {"用いる", "使用する"}},
+        {"考え", {"意見", "思い"}},
+        {"上", {"頂上"}},
+        {"楽", {"簡単"}},
+        {"楽しい", {"面白い"}},
+        {"問題", {"課題"}},
+        {"ま", {"間"}},
+        {"とても", {"非常に"}},
+        {"手伝", {"支援"}},
+        {"優しい", {"優しい", "親しい"}},
+        {"荒い", {"荒い"}},
+    };
+    auto said = [&](const char *text, const char *after = "") {
+        std::string out;
+        for (const auto &found : aster::rephrase(aster::toU32(text), aster::toU32(after),
+                                                 [&](const std::string &word) {
+                                                     return FakeHost::synonymsIn(words, word);
+                                                 })) {
+            out += (out.empty() ? "" : " ") + found.text +
+                   (found.word == found.text ? "" : "=" + found.word);
+        }
+        return out;
+    };
+    // What stands behind the word stays, and decides which words there are.
+    expect("rephrase-noun", said("危険", "が迫る"), "危機 深刻");
+    expect("rephrase-na", said("危険", "な場所"), "深刻");
+    expect("rephrase-na-all", said("危険な", "場所"), "危ない 深刻な=深刻");
+    expect("rephrase-not-na", said("問題", "ない") + "|" + said("問題", "なら") + "|" + said("問題なら"),
+           "課題|課題|課題なら=課題");
+    expect("rephrase-behind", said("重要なのは"), "大切なのは=大切 必要なのは=必要 意義深いのは=意義深い");
+    expect("rephrase-suru", said("検討", "する") + "|" + said("検討した") + "|" + said("検討", "が要る"),
+           "検査|検査した=検査|考慮 検査");
+    expect("rephrase-suru-verb", said("検討する"), "検査する 調べる");
+    expect("rephrase-verb", said("使うのは"), "用いるのは=用いる 使用するのは=使用する");
+    // An adjective, and what is one with な.
+    expect("rephrase-adjective", said("難しい", "問題") + "|" + said("難しい", "。") + "|" +
+                                     said("難しい", "です") + "|" + said("難しい", "ところ") + "|" +
+                                     said("難しい", "と思う") + "|" + said("難しい"),
+           "苦しい 困難な=困難|苦しい 困難だ=困難|苦しい 困難|苦しい 困難な=困難|"
+           "苦しい 困難だ=困難|苦しい 困難だ=困難");
+    expect("rephrase-adjective-forms", said("美しく", "咲く") + "|" + said("美しかった"),
+           "愛らしく=愛らしい|愛らしかった=愛らしい");
+    // (A word is none for itself.)
+    expect("rephrase-itself", said("優しく", "笑う") + "|" + said("優しい") + "|" + said("荒く"),
+           "親しく=親しい|親しい|");
+    // 上がる is not 上 and がる, 考えた not 考え and た.
+    expect("rephrase-other-word",
+           said("上がる") + said("上がって") + said("考えた") + said("まだ") + said("手伝って") + "|" +
+               said("楽しかった") + "|" + said("考えが"),
+           "|面白かった=面白い|意見が=意見 思いが=思い");
+    expect("rephrase-more", said("重要な問題") + said("abc") + said("、") + said(""), "");
+    expect("rephrase-long",
+           said(aster::toU8(U"検討" + std::u32string(aster::kMaxRephrased - 2, U'し')).c_str()) + "|" +
+               said(aster::toU8(U"検討" + std::u32string(aster::kMaxRephrased - 1, U'し')).c_str()),
+           "|");
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected,
+             const std::map<std::string, std::vector<std::string>> &words)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+            host.synonyms = words;
+            host.meanings = {{"大切", "たいせつなこと"}, {"使用", "つかうこと"}};
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+        std::string menu() const {
+            std::string names;
+            for (const auto &candidate : host.view.candidates) {
+                names += (names.empty() ? "" : " ") + candidate.text;
+            }
+            return names;
+        }
+        void digit(size_t number) {
+            session.processKey(Key::character(static_cast<char>('0' + number)));
+        }
+    };
+    {
+        Case c(config, "重要な", words);
+        c.host.after = "点";
+        expect("rephrase-wants", c.session.wantsKey(edit) ? "y" : "n", "y");
+        c.session.processKey(edit);
+        const std::string first = c.menu();
+        const size_t count = c.host.view.candidates.size();
+        expect("rephrase-listed", c.host.view.candidates.back().text + " " +
+                                      c.host.view.candidates.back().comment,
+               "言い換え 大切な、必要な、意義深い");
+        c.digit(count);
+        expect("rephrase-words", c.menu(), "大切な 必要な 意義深い");
+        expect("rephrase-aux", c.host.view.aux + " " + c.host.view.description,
+               "「重要な」の言い換え たいせつなこと");
+        expect("rephrase-nothing-yet", c.state(), "前。|重要な");
+        // Back to what may be done, and then out of it.
+        c.session.processKey(Key::special(S::Escape));
+        expect("rephrase-back", c.menu() + " " + std::to_string(c.host.view.selected),
+               first + " " + std::to_string(count - 1));
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-again", c.menu(), "大切な 必要な 意義深い");
+        c.session.processKey(Key::special(S::BackSpace));
+        c.session.processKey(Key::special(S::Escape));
+        expect("rephrase-closed", c.menu() + c.state(), "前。|重要な");
+        // Alt+; closes both.
+        c.session.processKey(edit);
+        c.digit(count);
+        c.session.processKey(edit);
+        expect("rephrase-closed-both", c.menu() + c.state(), "前。|重要な");
+        c.session.processKey(edit);
+        c.digit(count);
+        expect("rephrase-letter", c.session.processKey(Key::character('a')) ? c.state() : "passed",
+               "前。|重要な");
+        c.digit(4); // (there are three)
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-next", std::to_string(c.host.view.selected) + c.host.view.description, "1");
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-done", c.state() + c.menu(), "前。必要な|");
+        expect("rephrase-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("rephrase-undone", c.state(), "前。重要な|");
+        expect("rephrase-learned", std::to_string(c.backend.recorded.size()), "0");
+    }
+    {
+        // By the mouse, and with another text selected by then.
+        Case c(config, "使う", words);
+        c.host.synonyms["使う"] = {"用いる", "使用する", "役立てたりする"};
+        c.session.processKey(edit);
+        expect("rephrase-listed-some", c.host.view.candidates.back().comment, "用いる、使用する…");
+        c.session.processKey(edit);
+        c.host.synonyms = words;
+        c.session.processKey(edit);
+        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        expect("rephrase-clicked", c.menu(), "用いる 使用する");
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-suru-meaning", c.host.view.description, "つかうこと");
+        c.session.selectCandidate(2);
+        expect("rephrase-no-third", c.menu(), "用いる 使用する");
+        c.host.selected = "別";
+        c.session.selectCandidate(1);
+        expect("rephrase-moved", c.state() + c.menu(), "前。|別");
+    }
+    {
+        // More words than a page has: the digits are those of the page shown.
+        Case c(config, "使う", words);
+        c.host.synonyms["使う"] = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "壱", "弐"};
+        c.session.processKey(edit);
+        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        auto shown = [&] {
+            return std::to_string(c.host.view.candidates.size()) + " " +
+                   std::to_string(c.host.view.pageSize) + " " + std::to_string(c.host.view.selected) +
+                   " " + c.host.view.aux;
+        };
+        expect("rephrase-pages", shown(), "12 10 0 「使う」の言い換え  [1/2]");
+        c.session.processKey(Key::special(S::PageDown));
+        expect("rephrase-second-page", shown(), "12 10 10 「使う」の言い換え  [2/2]");
+        c.digit(3); // (there are two)
+        expect("rephrase-second-page-third", c.state(), "前。|使う");
+        c.digit(2);
+        expect("rephrase-second-page-digit", c.state() + c.menu(), "前。弐|");
+    }
+    {
+        // Not listed: no other word is known, or it is a password.
+        for (const char *text : {"未知", "重要な問題", ""}) {
+            Case c(config, text, words);
+            if (c.session.wantsKey(edit)) {
+                c.session.processKey(edit);
+            }
+            expect(std::string("rephrase-not-listed ") + text,
+                   c.menu().find("言い換え") == std::string::npos ? "y" : "n", "y");
+        }
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Rephrase, {*aster::parseKeyBinding("Control+Shift+t")});
+        Key rephrase = Key::character('T');
+        rephrase.ctrl = rephrase.shift = true;
+        Case c(own, "使う", words);
+        expect("rephrase-own-key", c.session.wantsKey(rephrase) ? "y" : "n", "y");
+        c.session.processKey(rephrase);
+        expect("rephrase-own-key-words", c.menu(), "用いる 使用する");
+        c.session.processKey(Key::special(S::Escape)); // (there is no list behind)
+        expect("rephrase-own-key-closed", c.menu() + c.state(), "前。|使う");
+        c.session.processKey(rephrase);
+        c.digit(2);
+        expect("rephrase-own-key-done", c.state(), "前。使用する|");
+        c.host.selected = "未知";
+        expect("rephrase-own-key-nothing", c.session.wantsKey(rephrase) ? "y" : "n", "n");
+        c.host.selected = "使う";
+        c.host.isSensitive = true;
+        expect("rephrase-sensitive", c.session.wantsKey(rephrase) ? "y" : "n", "n");
+    }
+    {
+        // A verb in the form it is in, whatever stands behind the selection.
+        Case c(config, "使っ", words);
+        c.host.synonyms = {{"使う", {"用いる w1", "使用する wS", "働かせる w1"}}};
+        c.host.after = "ている";
+        c.session.processKey(edit);
+        c.digit(c.host.view.candidates.size());
+        expect("rephrase-verb-form", c.menu(), "用い 使用し 働かせ");
+        c.session.processKey(Key::special(S::Down));
+        expect("rephrase-verb-meaning", c.host.view.description, "つかうこと");
+        c.session.processKey(Key::special(S::Return));
+        expect("rephrase-verb-done", c.state(), "前。使用し|");
+        c.session.processKey(undo);
+        expect("rephrase-verb-undone", c.state(), "前。使っ|");
+    }
+    aster::Dictionary data;
+    expect("rephrase-data", data.load(std::string(ASTER_SOURCE_DIR) + "/data/synonyms.tsv") ? "y" : "n",
+           "y");
+    auto has = [&](const char *word, const char *other) {
+        const auto found = data.lookup(word, 20);
+        return std::any_of(found.begin(), found.end(),
+                           [&](const auto &entry) { return entry.word == other; });
+    };
+    for (const auto &[word, other] : std::vector<std::pair<const char *, const char *>>{
+             {"重要", "大切"}, {"重要な", "大切な"}, {"難しい", "困難な"}, {"使う", "使用する"},
+             {"検討", "考慮"}, {"調べる", "調査する"}, {"とても", "非常に"}}) {
+        expect(std::string("rephrase-data ") + word, has(word, other) ? "y" : "n", "y");
+    }
+    size_t many = 0;
+    std::string last;
+    size_t of = 0;
+    data.forEach([&](std::string_view word, std::string_view, std::string_view) {
+        of = word == last ? of + 1 : 1;
+        last = word;
+        many = std::max(many, of);
+    });
+    expect("rephrase-data-many", std::to_string(many), "10"); // (as many as there are digits)
+    // The letters of verbs are those that src/conjugation.h has, and of how they end.
+    auto fits = [](std::string_view verb, char type) {
+        const auto ending = aster::verbEnding(type, aster::VerbForm::Base);
+        return type == '-' || (ending && aster::toU32(verb).ends_with(*ending));
+    };
+    size_t verbs = 0;
+    std::string wrong;
+    data.forEach([&](std::string_view word, std::string_view other, std::string_view rest) {
+        const size_t tab = rest.find('\t');
+        if (tab == std::string_view::npos) {
+            return;
+        }
+        ++verbs;
+        const std::string_view letters = rest.substr(tab + 1);
+        if (letters.size() != 2 || !fits(word, letters[0]) || !fits(other, letters[1])) {
+            wrong += std::string(word) + " " + std::string(other) + " " + std::string(letters) + "\n";
+        }
+    });
+    expect("rephrase-data-verbs", std::string(verbs > 60000 ? "many" : "few") + wrong, "many");
+    const aster::SynonymsOf inData = [&](const std::string &word) {
+        std::vector<aster::Synonym> found;
+        for (const auto &entry : data.lookup(word, 20)) {
+            found.push_back({entry.word, entry.extra});
+        }
+        return found;
+    };
+    for (const auto &[text, after, want] :
+         std::vector<std::tuple<const char *, const char *, const char *>>{
+             {"考えた", "", "考慮した"},
+             {"使って", "", "用いて"},
+             {"使えない", "", "利用できない"},
+             {"行われた", "", "実施された"},
+             {"買い", "に行く", "購入し"},
+             {"読んだ", "", "読み上げた"},
+             {"見せ", "た", "示し"},
+             {"調べている", "", "調査している"}}) {
+        const auto found = aster::rephrase(aster::toU32(text), aster::toU32(after), inData);
+        expect("rephrase-data-form " + std::string(text),
+               std::any_of(found.begin(), found.end(),
+                           [&](const auto &other) { return other.text == want; })
+                   ? "y"
+                   : found.empty() ? "nothing" : found.front().text + " ...",
+               "y");
+    }
+}
+
+// How verbs are conjugated.
+void conjugationTests() {
+    using aster::VerbForm;
+    // In the order of VerbForm; what is also written behind a "/".
+    auto forms = [](const char *stem, char type) {
+        std::string out;
+        for (size_t i = 0; i < aster::kVerbForms; ++i) {
+            const auto form = static_cast<VerbForm>(i);
+            const auto ending = aster::verbEnding(type, form);
+            out += (i ? " " : "") + (ending ? stem + aster::toU8(*ending) : std::string("-"));
+            for (const auto other : aster::otherVerbEndings(type, form)) {
+                out += "/" + std::string(stem) + aster::toU8(other);
+            }
+        }
+        return out + (aster::isVoiced(type) ? " (だ)" : "");
+    };
+    const std::vector<std::tuple<const char *, char, const char *>> verbs = {
+        {"見", '1', "見る 見 見 見 見 見られ 見させ 見られ 見れ 見よう 見る"},
+        {"書", 'k', "書く 書き 書い 書か 書か 書かれ 書かせ 書け 書け 書こう 書く"},
+        {"行", 'q', "行く 行き 行っ 行か 行か 行かれ 行かせ 行け 行け 行こう 行く"},
+        {"泳", 'g', "泳ぐ 泳ぎ 泳い 泳が 泳が 泳がれ 泳がせ 泳げ 泳げ 泳ごう 泳ぐ (だ)"},
+        {"話", 's', "話す 話し 話し 話さ 話さ 話され 話させ 話せ 話せ 話そう 話す"},
+        {"打", 't', "打つ 打ち 打っ 打た 打た 打たれ 打たせ 打て 打て 打とう 打つ"},
+        {"死", 'n', "死ぬ 死に 死ん 死な 死な 死なれ 死なせ 死ね 死ね 死のう 死ぬ (だ)"},
+        {"飛", 'b', "飛ぶ 飛び 飛ん 飛ば 飛ば 飛ばれ 飛ばせ 飛べ 飛べ 飛ぼう 飛ぶ (だ)"},
+        {"読", 'm', "読む 読み 読ん 読ま 読ま 読まれ 読ませ 読め 読め 読もう 読む (だ)"},
+        {"取", 'r', "取る 取り 取っ 取ら 取ら 取られ 取らせ 取れ 取れ 取ろう 取る"},
+        {"いらっしゃ", 'l',
+         "いらっしゃる いらっしゃい/いらっしゃり いらっしゃっ いらっしゃら いらっしゃら - - - いらっしゃれ "
+         "- いらっしゃる"},
+        {"買", 'w', "買う 買い 買っ 買わ 買わ 買われ 買わせ 買え 買え 買おう 買う"},
+        {"問", 'u', "問う 問い 問う 問わ 問わ 問われ 問わせ 問え 問え 問おう 問う"},
+        {"", 'C', "くる き き こ こ こられ こさせ こられ くれ こよう くる"},
+        {"検討", 'S',
+         "検討する 検討し 検討し 検討し 検討せ 検討され 検討させ 検討でき/検討出来 検討すれ 検討しよう "
+         "検討す/検討する"},
+        {"愛", 'a',
+         "愛する 愛し 愛し 愛さ/愛し 愛さ/愛せ 愛され/愛せられ 愛させ 愛せ 愛すれ/愛せ 愛そう 愛す/愛する"},
+        {"達", 'd',
+         "達する 達し 達し 達し/達さ 達せ/達さ 達せられ/達され 達させ - 達すれ 達しよう 達す/達する"},
+        {"反", 'e',
+         "反する 反し 反し 反し/反さ 反せ/反さ 反され/反せられ 反させ - 反すれ 反しよう 反す/反する"},
+        {"信", 'Z',
+         "信ずる 信じ 信じ 信じ 信じ/信ぜ 信じられ/信ぜられ 信じさせ 信じられ 信じれ/信ずれ 信じよう "
+         "信ず/信ずる"},
+        // 叶える is another verb.
+        {"叶", 'W', "叶う 叶い 叶っ 叶わ 叶わ 叶われ 叶わせ - 叶え 叶おう 叶う"},
+        {"進", 'M', "進む 進み 進ん 進ま 進ま 進まれ 進ませ - 進め 進もう 進む (だ)"},
+        {"?", '?', "- - - - - - - - - - -"},
+    };
+    for (const auto &[stem, type, want] : verbs) {
+        expect(std::string("conjugate ") + type, forms(stem, type), want);
+    }
+    for (const char type : aster::kVerbTypes) {
+        expect(std::string("conjugate-known ") + type,
+               aster::verbEnding(type, VerbForm::Base) ? "y" : "n", "y");
+    }
+}
+
+// Verbs in the form that is there, said in other words.
+void rephraseVerbTests() {
+    const std::map<std::string, std::vector<std::string>> words = {
+        {"考える", {"思う 1w", "考慮する 1S", "見る 11"}},
+        {"考え", {"意見", "案"}},
+        {"使う", {"用いる w1", "使用する wS"}},
+        {"読む", {"目を通す ms", "学ぶ mb"}},
+        {"飛ぶ", {"舞う bw", "泳ぐ bg"}},
+        {"行く", {"向かう qw", "赴く qk"}},
+        {"行う", {"実施する wS", "やる wr"}},
+        {"検討する", {"考える S1", "吟味する SS", "練る Sr"}},
+        {"検討", {"考慮", "吟味"}},
+        {"買う", {"購入する wS", "求める w1"}},
+        {"言う", {"おっしゃる wl", "述べる w1", "話す ws"}},
+        {"ある", {"存在する rS", "いる r1", "御座る rl"}},
+        {"いる", {"ある 1r"}},
+        {"到達する", {"届く SK", "着く Sk", "達する Sd"}},
+        {"叶う", {"実現する WS"}},
+        {"生む", {"産む mm"}},
+        {"生まれる", {"誕生する 1S"}},
+        {"愛する", {"好む am", "慕う aw"}},
+        {"応じる", {"応ずる 1Z", "答える 11"}},
+        {"改める", {"変える 11", "直す 1s"}},
+        {"改めて", {"新たに", "また"}},
+        {"よく", {"十分に"}},
+        {"いたる", {"着く rk"}},
+        {"いたって", {"とても"}},
+        {"見る", {"眺める 11", "目にする 1S"}},
+        {"見直し", {"再検討", "再考"}},
+        {"好く", {"愛する ka"}},
+        {"好き", {"好み"}},
+        {"好きな", {"お気に入りな"}},
+        {"引越する", {"移る Sr"}},
+        {"引越し", {"転居"}},
+        {"よむ", {"読書する -S"}},
+        {"なる", {"変わる rr"}},
+        {"立てる", {"打ち立てる 11"}},
+        {"わかる", {"理解する rS"}},
+        {"理解する", {"わかる Sr"}},
+        {"掛け合う", {"交渉する wS"}},
+        {"求める", {"欲する 1d"}},
+    };
+    auto said = [&](const std::string &text, const std::string &after) {
+        std::string out;
+        for (const auto &found : aster::rephrase(aster::toU32(text), aster::toU32(after),
+                                                 [&](const std::string &word) {
+                                                     return FakeHost::synonymsIn(words, word);
+                                                 })) {
+            out += (out.empty() ? "" : " ") + found.text;
+        }
+        return out;
+    };
+    const std::vector<std::tuple<const char *, const char *, const char *>> cases = {
+        // With all that goes with it, with some, and with none of it.
+        {"考えた", "。", "思った 考慮した 見た"},
+        {"考え", "た。", "思っ 考慮し 見"},
+        {"考えていました", "。", "思っていました 考慮していました 見ていました"},
+        {"考えて", "いました。", "思って 考慮して 見て"},
+        {"考えたので", "", "思ったので 考慮したので 見たので"},
+        {"考えて下さい", "", "思って下さい 考慮して下さい 見て下さい"},
+        {"考えちゃった", "", "思っちゃった 考慮しちゃった 見ちゃった"},
+        {"考えとく", "", "思っとく 考慮しとく 見とく"},
+        // Every form.
+        {"考えます", "", "思います 考慮します 見ます"},
+        {"考えたい", "", "思いたい 考慮したい 見たい"},
+        {"考えながら", "", "思いながら 考慮しながら 見ながら"},
+        {"考え直す", "", "思い直す 考慮し直す 見直す"},
+        {"考えやすい", "", "思いやすい 考慮しやすい 見やすい"},
+        {"考えない", "", "思わない 考慮しない 見ない"},
+        {"考えずに", "", "思わずに 考慮せずに 見ずに"},
+        {"考えぬまま", "", "思わぬまま 考慮せぬまま 見ぬまま"},
+        {"考えられた", "", "思われた 考慮された 見られた"},
+        {"考えられない", "", "思えない 考慮できない 見られない"},
+        {"考えさせられた", "", "思わせられた 考慮させられた 見させられた"},
+        {"考えさせる", "", "思わせる 考慮させる 見させる"},
+        {"考えれば", "", "思えば 考慮すれば 見れば"},
+        {"考えよう", "", "思おう 考慮しよう 見よう"},
+        {"考えるべき", "", "思うべき 考慮すべき 見るべき"},
+        {"使って", "", "用いて 使用して"},
+        {"使われて", "", "用いられて 使用されて"},
+        {"使えない", "", "用いられない 使用できない"},
+        {"使えば", "", "用いれば 使用すれば"},
+        {"使おうと", "する", "用いようと 使用しようと"},
+        {"使わ", "ない", "用い 使用し"},
+        {"検討した", "", "考えた 吟味した 練った"},
+        {"検討したほうが", "いい", "考えたほうが 吟味したほうが 練ったほうが"},
+        {"検討できる", "", "考えられる 吟味できる 練れる"},
+        {"検討出来る", "", "考えられる 吟味できる 練れる"},
+        {"検討すべき", "", "考えるべき 吟味すべき 練るべき"},
+        {"検討するべき", "", "考えるべき 吟味すべき 練るべき"},
+        {"検討せず", "", "考えず 吟味せず 練らず"},
+        // Of what is not selected nothing changes.
+        {"検討し", "た", "考え 吟味し 練っ"},
+        {"検討", "した", "吟味"},
+        {"読んだ", "", "目を通した 学んだ"},
+        {"読ん", "だ", "学ん"},
+        {"飛んで", "いく", "舞って 泳いで"},
+        // Two verbs that are written so.
+        {"行った", "", "向かった 実施した 赴いた やった"},
+        {"行かない", "", "向かわない 赴かない"},
+        {"行わない", "", "実施しない やらない"},
+        // As other verbs are not: いらっしゃいます, 有さない, 応ぜず.
+        {"言います", "", "おっしゃいます 述べます 話します"},
+        {"言いたい", "", "おっしゃりたい 述べたい 話したい"},
+        {"言われた", "", "述べられた 話された"},
+        {"愛さない", "", "好まない 慕わない"},
+        {"愛しない", "", "好まない 慕わない"},
+        {"応じず", "", "答えず"}, // (応じず itself)
+        {"応じた", "", "答えた"},
+        // 届けない, 着けない: only what is said.
+        {"到達した", "", "届いた 着いた 達した"},
+        {"到達できない", "", "着けない"},
+        {"叶った", "", "実現した"},
+        {"叶えた", "", ""},
+        {"掛け合わせた", "", ""},
+        {"あった", "", "存在した いた"},
+        {"あります", "", "存在します います 御座います"},
+        {"あって", "", "存在して いて"},
+        {"あり", "、", "存在し"},
+        {"いた", "", "あった"},
+        {"いない", "", ""},
+        {"いている", "", ""},
+        {"理解できない", "", ""},
+        {"わからない", "", "理解しない"},
+        // The longest verb, and one of its own.
+        {"生まれた", "", "誕生した"},
+        {"生んだ", "", "産んだ"},
+        // Before a comma it may be a noun, too, and then only that.
+        {"考え", "、", "思い 考慮し 見 意見 案"},
+        {"考え", "が", "意見 案"},
+        {"考え", "に行く", "思い 考慮し 見 意見 案"},
+        {"検討し", "、", "考え 吟味し 練り"},
+        {"検討し", "決める", "考え 吟味し 練り"},
+        {"使わせ", "、", "用いさせ 使用させ"},
+        {"使われ", "、", "用いられ 使用され"},
+        {"使え", "、", ""},
+        // (考え and よう, みたい of a noun)
+        {"考えよう", "がない", ""},
+        {"考えたそうだ", "", ""},
+        {"使ったそうだ", "", "用いたそうだ 使用したそうだ"},
+        // Words of their own.
+        {"改めて", "考える", "新たに また 変えて 直して"},
+        {"改めた", "", "変えた 直した"},
+        {"いたって", "元気", "とても"},
+        {"見直し", "が要る", "再検討 再考"},
+        {"見直した", "", "眺め直した 目にし直した"},
+        {"好き", "、", "好み 愛し"},
+        {"好いた", "", "愛した"},
+        {"引越し", "。", "転居 移り"},
+        {"立て続けに", "", ""},
+        {"なるほど", "、", ""},
+        {"なるべく", "早く", ""},
+        {"なる", "ほど", "変わる"},
+        // In kana it may be another verb: only as it is in a dictionary.
+        {"よむ", "", "読書する"},
+        {"よんだ", "", ""},
+        // No verb: other words behind it.
+        {"考えたつ", "", ""},
+        {"使い道", "", ""},
+        {"買いた", "たく", ""},
+        {"求め", "", ""},
+        {"求めた", "", "欲した"},
+    };
+    for (const auto &[text, after, want] : cases) {
+        expect("rephrase-form " + std::string(text) + "|" + after, said(text, after), want);
+    }
+}
+
+// Having a language model on this computer write a text in another way: what is
+// sent and what is made of the answer, with a server that only stands in for one.
+// What sends something over the network does so with curl (on Windows, with WinHTTP).
+static bool haveCurl() {
+#ifdef _WIN32
+    return true;
+#else
+    std::string_view path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    while (!path.empty()) {
+        const size_t end = path.find(':');
+        if (const std::string directory(path.substr(0, end));
+            !directory.empty() && access((directory + "/curl").c_str(), X_OK) == 0) {
+            return true;
+        }
+        path.remove_prefix(end == std::string_view::npos ? path.size() : end + 1);
+    }
+    return false;
+#endif
+}
+
+void assistantTests() {
+    using aster::Assistant;
+    using aster::TestServer;
+    namespace json = aster::json;
+    {
+        const auto value = json::parse(
+            R"( {"a": [1, -2.5e3, true, null, "x\n\"\\\/\u3042\ud83d\ude00\ud83d"], "b": {"c": "d"}, "": {}} )");
+        expect("json-parse", value ? "y" : "n", "y");
+        if (value) {
+            const auto &list = (*value)["a"];
+            expect("json-values", std::to_string(list.items.size()) + list.at(0).text + list.at(1).text +
+                                      list.at(2).text + list.at(3).text + list.at(4).string(),
+                   "51-2.5e3truenullx\n\"\\/あ😀\uFFFD");
+            expect("json-members", (*value)["b"]["c"].string() + (*value)["b"]["c"]["d"].string() +
+                                       (*value)["z"].at(3)["y"].string() + list.at(0).string() +
+                                       (list.at(9) ? "y" : "n"),
+                   "dn");
+        }
+        for (const char *bad : {"", "{", "[1,", "[1 2]", "{\"a\"}", "{\"a\":}", "\"a", "\"\\x\"", "\"\\u12\"",
+                                "tru", "1 2", "{\"a\":1,}", "nothing"}) {
+            expect(std::string("json-bad ") + bad, json::parse(bad) ? "y" : "n", "n");
+        }
+        expect("json-deep", std::string(json::parse(std::string(60, '[') + std::string(60, ']')) ? "y" : "n") +
+                                (json::parse(std::string(100000, '[')) ? "y" : "n"),
+               "yn");
+        const std::string text = "「\"\\」\n\t\x01終";
+        expect("json-quote", json::quote(text), "\"「\\\"\\\\」\\n\\u0009\\u0001終\"");
+        expect("json-quote-back", json::parse(json::quote(text))->string(), text);
+    }
+    {
+        // Only this computer is written to.
+        const std::pair<const char *, const char *> addresses[] = {
+            {"http://localhost:11434", "http://localhost:11434/v1"},
+            {" localhost:8080/ ", "http://localhost:8080/v1"},
+            {"HTTP://LocalHost", "http://localhost/v1"},
+            {"http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1"},
+            {"http://127.8.9.1/v1/", "http://127.8.9.1/v1"},
+            {"http://[::1]:8080", "http://[::1]:8080/v1"},
+            {"http://[::1]", "http://[::1]/v1"},
+            {"http://localhost:8080/v1/chat/completions", "http://localhost:8080/v1"},
+            {"http://localhost:8080/Llm/", "http://localhost:8080/Llm/v1"},
+            {"", ""},
+            {"https://localhost:8080", ""},
+            {"http://example.com", ""},
+            {"http://localhost.example.com:80", ""},
+            {"http://localhost@example.com", ""},
+            {"http://example.com/localhost", ""},
+            {"http://192.168.0.2:8080", ""},
+            {"http://127.0.0.1.example.com", ""},
+            {"http://127.0.0", ""},
+            {"http://1127.0.0.1", ""},
+            {"http://127.0.0.256", ""},
+            {"http://0.0.0.0:8080", ""},
+            {"http://localhost:99999", ""},
+            {"http://localhost:", ""},
+            {"http://localhost:80 --output x", ""},
+            {"http://localhost/v1?x=\"y\"", ""},
+            {"file://localhost/etc/passwd", ""},
+        };
+        for (const auto &[url, want] : addresses) {
+            expect(std::string("assistant-address ") + url, aster::assistantAddress(url).value_or(""), want);
+        }
+        // ollama has models that do not run on this computer.
+        std::string elsewhere;
+        for (const char *model : {"gpt-oss:120b-cloud", "glm-4.6:cloud", " Kimi:1T-Cloud ", "qwen3.6",
+                                  "qwen3.6:latest", "cloud", "my-cloud", "cloud:7b", "my-cloud:latest", ""}) {
+            elsewhere += aster::runsElsewhere(model) ? "y" : "n";
+        }
+        expect("assistant-elsewhere", elsewhere, "yyynnnnnnn");
+        auto names = [](const char *own) {
+            std::string out;
+            const auto commands = aster::assistantCommands(own);
+            for (size_t i = 0; i < commands.size(); ++i) {
+                out += (i > 0 ? "|" : "") + commands[i].name +
+                       (i < 4 ? "" : "=" + commands[i].instruction);
+            }
+            return out;
+        };
+        const std::string always = "誤字を直す|丁寧にする|短くする|英語にする";
+        expect("assistant-commands", names(""), always);
+        expect("assistant-commands-own", names(" 敬語 = 取引先への敬語にする。;; 関西弁にする ;=x; y= ; z＝a=b；w"),
+               always + "|敬語=取引先への敬語にする。|関西弁にする=関西弁にする|z=a=b|w=w");
+        expect("assistant-commands-many",
+               std::to_string(aster::assistantCommands("a;b;c;d;e;f;g;h").size()), "10");
+    }
+    {
+        // What a model may put around what it was asked for.
+        const std::pair<std::pair<const char *, const char *>, const char *> answers[] = {
+            {{"直した。", "治した。"}, "直した。"},
+            {{"\n 直した。\n\n", "治した。"}, "直した。"},
+            {{"直した。", "　治した。\n"}, "　直した。\n"},
+            {{"<think>\nえっと\n</think>\n\n直した。", "治した。"}, "直した。"},
+            {{"えっと</think>直した。", "治した。"}, "直した。"},
+            {{"<think>えっと", "治した。"}, ""},
+            {{"```\n直した。\n```", "治した。"}, "直した。"},
+            {{"```text\n直\nした。\n```\n", "治\nした。"}, "直\nした。"},
+            {{"<文章>\n直した。\n</文章>", "治した。"}, "直した。"},
+            {{"「直した。」", "治した。"}, "直した。"},
+            {{"「直した。」", "「治した。」"}, "「直した。」"},
+            {{"「直」と「した」", "治とした"}, "「直」と「した」"},
+            {{"\"Fixed.\"", "治した。"}, "Fixed."},
+            {{"直\nした。", "治\r\nした。"}, "直\r\nした。"},
+            {{"直\r\nした。", "治\rした。"}, "直\rした。"},
+            {{"直\x1b[31mし\x07た\u202e。\ufeff", "治した。"}, "直[31mした。"},
+            {{"", "治した。"}, ""},
+            {{" \n", "治した。"}, ""},
+            {{"👨\u200d👩\u200d👧です", "家族"}, "👨\u200d👩\u200d👧です"},
+        };
+        for (const auto &[texts, want] : answers) {
+            expect(std::string("assistant-tidy ") + texts.first + " " + texts.second,
+                   aster::tidyAnswer(texts.first, texts.second), want);
+        }
+        auto changes = [](const char32_t *before, const char32_t *after) {
+            return aster::changesBetween(before, after);
+        };
+        expect("assistant-changes",
+               changes(U"検当した結果を、月用日に本読む。", U"検討した結果を、月曜日に本を読む。"),
+               "検当 → 検討、月用日 → 月曜日、本読 → 本を読");
+        expect("assistant-changes-one", changes(U"この機能わ便利", U"この機能は便利") + "|" +
+                                            changes(U"同じ", U"同じ") + "|" + changes(U"が", U"は") + "|" +
+                                            changes(U"これはこれは", U"これは") + "|" + changes(U"", U"あ") +
+                                            changes(U"あ", U""),
+               "機能わ → 機能は||||"); // (one that is written anew is not listed)
+        expect("assistant-changes-ends", changes(U"一緒に行くく", U"一緒に行く") + "|" +
+                                             changes(U"緒に行きましょう", U"一緒に行きましょう") + "|" +
+                                             changes(U"明日は一緒\nに東京へ行こ", U"明日は一緒に東京へ行こう"),
+               "行くく → 行く|緒 → 一緒|緒 に → 緒に、行こ → 行こう");
+        expect("assistant-changes-many",
+               changes(U"あの山え登る。その川え行く。この町え帰る。どの店え入る。",
+                       U"あの山へ登る。その川へ行く。この町へ帰る。どの店へ入る。"),
+               "山え → 山へ、川え → 川へ、町え → 町へ、店え → 店へ");
+        expect("assistant-changes-more",
+               changes(U"大きな検当会議の後で、確忍作業を行い、東京国祭空港へ迎かう。",
+                       U"大きな検討会議の後で、確認作業を行い、東京国際空港へ向かう。"),
+               "検当会議 → 検討会議、確忍作業 → 確認作業、ほか 2 か所");
+        expect("assistant-changes-anew", changes(U"遅れるから先に始めといて。", U"遅れますので、先に始めてください。"), "");
+    }
+    if (!haveCurl()) {
+        std::cout << "no curl: what is sent to a language model is not tested\n";
+        return;
+    }
+    {
+        // Sending it.
+        std::string content = "直した。", finish = "stop";
+        int status = 200, refusals = 0;
+        std::string failure;
+        std::string models =
+            R"({"object":"list","data":[{"id":"nomic-embed-text"},{"id":"big:1t-cloud"},{"id":"small:1b"},{"id":"b"}]})";
+        std::mutex mutex; // (the server answers on a thread of its own)
+        auto set = [&](auto &what, const auto &to) {
+            std::lock_guard lock(mutex);
+            what = to;
+        };
+        TestServer server([&](const TestServer::Request &request) -> TestServer::Reply {
+            std::lock_guard lock(mutex);
+            if (request.line.starts_with("GET /v1/models ")) {
+                return {200, models, ""};
+            }
+            if (refusals > 0) {
+                --refusals;
+                return {400, R"({"error":{"message":"unknown field"}})", ""};
+            }
+            if (status != 200) {
+                return {status, failure, "Location: http://127.0.0.1:1/v1/x\r\n"};
+            }
+            return {200, "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" +
+                             json::quote(content) + "},\"finish_reason\":" + json::quote(finish) + "}]}", ""};
+        });
+        aster::Http http;
+        aster::AssistantOptions options{server.address(), ""};
+        auto ask = [&](const char *text = "治\nした。") {
+            const auto answer = Assistant::rewrite(options, "誤りを直す", text, http);
+            return answer.text + "|" + answer.error;
+        };
+        expect("assistant-answer", ask(), "直した。|");
+        auto requests = server.requests();
+        expect("assistant-asked", requests.size() == 2 ? requests[0].line + "|" + requests[1].line : "",
+               "GET /v1/models HTTP/1.1|POST /v1/chat/completions HTTP/1.1");
+        if (requests.size() != 2) {
+            return; // (nothing below would work)
+        }
+        const auto sent = json::parse(requests.back().body);
+        expect("assistant-sent", sent ? "y" : "n", "y");
+        if (sent) {
+            const auto &messages = (*sent)["messages"];
+            expect("assistant-sent-fields",
+                   (*sent)["model"].string() + " " + (*sent)["stream"].text + " " +
+                       (*sent)["reasoning_effort"].string() + " " +
+                       (*sent)["chat_template_kwargs"]["enable_thinking"].text + " " +
+                       messages.at(0)["role"].string() + " " + messages.at(1)["role"].string(),
+                   "small:1b false none false system user");
+            expect("assistant-sent-text", messages.at(1)["content"].string(),
+                   "指示: 誤りを直す\n\n<文章>\n治\nした。\n</文章>");
+        }
+        expect("assistant-sent-type",
+               requests.back().headers.find("content-type: application/json") != std::string::npos ? "y" : "n", "y");
+        // None but those that do not run here: nothing is sent.
+        const size_t before = server.requests().size();
+        set(models, R"({"data":[{"id":"big:1t-cloud"},{"id":"glm:cloud"}]})");
+        expect("assistant-no-model", ask(), "|LLM のサーバーに、このパソコンで動くモデルがありません");
+        options.model = "big:1t-cloud";
+        expect("assistant-cloud", ask(),
+               "|「big:1t-cloud」は使えません（ollama が、文章をこのパソコンの外に送るモデルです）");
+        expect("assistant-cloud-asked", std::to_string(server.requests().size() - before), "1"); // (the list)
+        options.model.clear();
+        set(models, "404 page not found");
+        expect("assistant-no-list", ask(), "直した。|");
+        options.model = "mine";
+        const size_t asked = server.requests().size();
+        expect("assistant-model", ask(), "直した。|");
+        expect("assistant-model-once", std::to_string(server.requests().size() - asked), "1");
+        expect("assistant-model-sent", (*json::parse(server.requests().back().body))["model"].string(), "mine");
+        // A server that does not know how to be told not to think.
+        set(refusals, 1);
+        expect("assistant-again", ask(), "直した。|");
+        const auto again = json::parse(server.requests().back().body);
+        expect("assistant-again-plain", (*again)["reasoning_effort"] || (*again)["chat_template_kwargs"] ? "y" : "n",
+               "n");
+        set(refusals, 2);
+        expect("assistant-refused", ask(), "|LLM のサーバーがエラーを返しました（400）: unknown field");
+        set(finish, "length");
+        expect("assistant-cut", ask(), "|LLM の答えが長すぎて、途中で切れました");
+        set(finish, "stop");
+        set(content, "<think>");
+        expect("assistant-empty", ask(), "|LLM の答えが空でした");
+        set(content, "直した。");
+        set(status, 404);
+        set(failure, R"({"error":"model 'mine' not\nfound"})");
+        expect("assistant-error", ask(), "|LLM のサーバーがエラーを返しました（404）: model 'mine' not found");
+        set(failure, "<html>");
+        expect("assistant-error-other", ask(), "|LLM のサーバーがエラーを返しました（404）");
+        // Not to where the answer may send one.
+        set(status, 302);
+        expect("assistant-redirect", ask(), "|LLM のサーバーがエラーを返しました（302）");
+        set(status, 200);
+#ifndef _WIN32
+        // Nor through a proxy.
+        for (const char *name : {"http_proxy", "HTTP_PROXY", "ALL_PROXY"}) {
+            setenv(name, "http://127.0.0.1:1", 1);
+        }
+        expect("assistant-proxy", ask(), "直した。|");
+        for (const char *name : {"http_proxy", "HTTP_PROXY", "ALL_PROXY"}) {
+            unsetenv(name);
+        }
+#endif
+        options.url = "http://127.0.0.1:1";
+        expect("assistant-unreachable", ask(), "|LLM のサーバーにつながりません（http://127.0.0.1:1/v1）");
+        options.url = "http://example.com";
+        expect("assistant-elsewhere", ask(),
+               "|LLM のサーバーの設定（AssistantUrl）が、このパソコンの中のものではありません");
+        // (A long one: as much as may be selected, in quotes to be escaped.)
+        std::string longest;
+        for (size_t i = 0; i < 500; ++i) {
+            longest += "\"文";
+        }
+        set(content, longest);
+        options.url = server.address();
+        expect("assistant-long", ask("短い") == longest + "|" ? "y" : "n", "y");
+        const auto lengthy = Assistant::rewrite(options, "x", longest, http);
+        expect("assistant-long-sent",
+               (*json::parse(server.requests().back().body))["messages"].at(1)["content"].string() ==
+                       "指示: x\n\n<文章>\n" + longest + "\n</文章>" ? "y" : "n",
+               "y");
+        http.cancel();
+        expect("assistant-cancelled", ask(), "|LLM のサーバーにつながりません（" + server.address() + "/v1）");
+    }
+    {
+        // On a thread of its own: the last thing asked for is answered, and what is
+        // not waited for any more is not worked at.
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<std::string> events;
+        auto note = [&](const std::string &event) {
+            std::lock_guard lock(mutex);
+            events.push_back(event);
+            changed.notify_all();
+        };
+        auto wait = [&](size_t count) {
+            std::unique_lock lock(mutex);
+            changed.wait_for(lock, std::chrono::seconds(10), [&] { return events.size() >= count; });
+            std::string out;
+            for (const auto &event : events) out += event + ";";
+            return out;
+        };
+        TestServer server([&](const TestServer::Request &request) -> TestServer::Reply {
+            if (request.body.find("slow") != std::string::npos) {
+                note("asked");
+                note(request.gone(8000) ? "gone" : "still there");
+            }
+            return {200, R"({"choices":[{"message":{"content":"ok"}}]})", ""};
+        });
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::string told;
+                for (const auto *list : {&r.candidates, &r.learned}) {
+                    for (const auto &text : *list) told += text + ",";
+                }
+                note(std::to_string(r.id) + (r.kind == aster::RequestKind::Assist ? "" : " other") + "=" +
+                     told);
+            },
+            [](const std::string &) {});
+        backend.setAssistant({server.address(), "m"});
+        auto ask = [&](uint64_t id, const std::u32string &kana) {
+            aster::ConversionRequest request;
+            request.id = id;
+            request.kind = aster::RequestKind::Assist;
+            request.kana = kana;
+            request.length = kana.size();
+            backend.submit(request);
+        };
+        const std::u32string mark(1, aster::kSegmentsSeparator);
+        ask(1, U"する" + mark + U"文");
+        expect("assistant-backend", wait(1), "1=ok,;");
+        if (aster::underWine()) {
+            return;
+        }
+        ask(2, U"slow" + mark + U"文");
+        expect("assistant-backend-asked", wait(2), "1=ok,;asked;");
+        // (A conversion meanwhile is as quick as ever.)
+        aster::ConversionRequest conversion;
+        conversion.id = 3;
+        conversion.kana = U"あ";
+        conversion.length = 1;
+        backend.submit(conversion);
+        expect("assistant-backend-beside", wait(3), "1=ok,;asked;3 other=;");
+        ask(4, {}); // (not waited for)
+        expect("assistant-backend-stopped", wait(4), "1=ok,;asked;3 other=;gone;");
+        ask(5, U"slow" + mark + U"文");
+        wait(5);
+        ask(6, U"する" + mark + U"文");
+        expect("assistant-backend-last", wait(7), "1=ok,;asked;3 other=;gone;asked;gone;6=ok,;");
+        ask(7, U"slow" + mark + U"文"); // (still running at the end)
+        wait(8);
+    }
+}
+
+// The same from the keys: a text is selected, what is to be done is chosen from the
+// list, the answer is shown, and put in the place of the text.
+void assistTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.assistantCommands = {{"直す", "誤りを直す。"}, {"英語にする", "英語に翻訳する。"}};
+    Key edit = Key::character(';'); // EditSelection
+    edit.alt = true;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    Key copy = Key::character('c');
+    copy.ctrl = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前。";
+            host.selected = selected;
+        }
+        std::string state() const { return host.committed + "|" + host.selected; }
+        std::string lines() const {
+            std::string all;
+            for (const auto &candidate : host.view.candidates) {
+                all += (all.empty() ? "" : "/") + candidate.text;
+            }
+            return all;
+        }
+        void key(const Key &key) {
+            if (session.wantsKey(key)) {
+                session.processKey(key);
+            } else {
+                session.keyPassed(key);
+            }
+        }
+        // From the list to what is asked.
+        void choose(const Key &edit, char number) {
+            key(edit);
+            key(Key::special(S::Up)); // (the last one)
+            key(Key::special(S::Return));
+            key(Key::character(number));
+        }
+        // "id is waited for: instruction|text"
+        std::string asked() const {
+            if (backend.submitted.empty() || backend.submitted.back().kind != RequestKind::Assist) {
+                return "no";
+            }
+            std::u32string kana = backend.submitted.back().kana;
+            std::replace(kana.begin(), kana.end(), aster::kSegmentsSeparator, U'|');
+            return aster::toU8(kana);
+        }
+        void answer(std::vector<std::string> texts, std::vector<std::string> told = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(texts), std::move(told));
+            session.onResult(result);
+        }
+    };
+    {
+        Case c(config, "検当した。");
+        c.key(edit);
+        expect("assist-listed", c.host.view.candidates.back().text, "LLM で書き換える");
+        const size_t count = c.host.view.candidates.size();
+        const std::string first = c.lines();
+        c.key(Key::special(S::Up));
+        c.key(Key::special(S::Return));
+        expect("assist-commands", c.lines() + " " + c.host.view.aux,
+               "直す/英語にする LLM で書き換える: 検当した。");
+        c.key(Key::special(S::Escape));
+        expect("assist-back", c.lines() + std::to_string(c.host.view.selected),
+               first + std::to_string(count - 1));
+        c.key(Key::special(S::Return));
+        c.key(Key::special(S::Space));
+        expect("assist-second", std::to_string(c.host.view.selected), "1");
+        c.key(Key::character('1'));
+        expect("assist-asked", c.asked(), "誤りを直す。|検当した。");
+        expect("assist-waiting", c.lines() + c.host.view.aux + (c.session.offering() ? "" : "?"),
+               "LLM が書き換えています（直す）…  Esc でやめる");
+        // Nothing takes the place of the selected text meanwhile.
+        for (const Key &key : {Key::character('a'), Key::special(S::Space), Key::special(S::Return),
+                               Key::special(S::Down)}) {
+            expect("assist-waiting-key", c.session.processKey(key) ? c.state() : "passed", "前。|検当した。");
+        }
+        c.answer({"検討した。"});
+        expect("assist-shown", c.lines() + " " + c.host.view.aux + " " + c.host.view.description + " " +
+                                   std::to_string(c.host.view.selected) +
+                                   (c.host.view.conversion ? " numbers" : ""),
+               "検討した。 直す: Enter で置き換え  Esc でやめる 変わるところ: 検当 → 検討 -1");
+        expect("assist-nothing-yet", c.state(), "前。|検当した。");
+        c.key(Key::character('1')); // (there are no numbers)
+        c.key(Key::special(S::Down));
+        expect("assist-one-page", c.lines() + c.state(), "検討した。前。|検当した。");
+        c.key(Key::special(S::Return));
+        expect("assist-done", c.state() + c.lines() + c.host.view.aux, "前。検討した。|");
+        expect("assist-told", c.host.telling, "書き換えました（Ctrl+BackSpace で戻せます）");
+        expect("assist-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.key(undo);
+        expect("assist-undone", c.state(), "前。検当した。|");
+        expect("assist-learned", std::to_string(c.backend.recorded.size()), "0");
+        expect("assist-asked-once", std::to_string(c.backend.submitted.size()), "1");
+    }
+    {
+        // Given up, before and after the answer.
+        for (const Key &key : {Key::special(S::Escape), Key::special(S::BackSpace), edit}) {
+            Case c(config, "検当した。");
+            c.choose(edit, '1');
+            const auto id = c.backend.submitted.back().id;
+            c.key(key);
+            expect("assist-stopped", c.host.view.aux + c.state(), "前。|検当した。");
+            expect("assist-stopped-told", std::to_string(c.backend.submitted.size()) + c.asked(), "2");
+            auto late = resultFor(c.backend.submitted.front(), {"検討した。"});
+            expect("assist-late", std::to_string(late.id == id), "1");
+            c.session.onResult(late);
+            expect("assist-late-shown", c.lines() + c.host.view.aux + c.state(), "前。|検当した。");
+            c.choose(edit, '1');
+            c.answer({"検討した。"});
+            c.key(key);
+            expect("assist-refused", c.lines() + c.host.view.aux + c.state(), "前。|検当した。");
+            // (It has answered: there is nothing to be stopped.)
+            expect("assist-refused-told", std::to_string(c.backend.submitted.size()), "3");
+        }
+        // A key for the application ends it as well, and does its work there.
+        Case c(config, "検当した。");
+        c.choose(edit, '1');
+        expect("assist-copy", c.session.wantsKey(copy) ? "y" : "n", "n");
+        c.key(copy);
+        expect("assist-copy-stopped", c.host.view.aux + std::to_string(c.backend.submitted.size()) + c.asked(),
+               "2");
+        c.choose(edit, '2');
+        expect("assist-english", c.asked(), "英語に翻訳する。|検当した。");
+        c.answer({"I examined it."});
+        expect("assist-anew", c.lines() + c.host.view.description, "I examined it.");
+        c.session.selectCandidate(0); // by the mouse
+        expect("assist-clicked", c.state(), "前。I examined it.|");
+        // The caret goes elsewhere.
+        c.host.selected = "検当した。";
+        c.choose(edit, '1');
+        c.session.dismissOffer();
+        expect("assist-dismissed", c.host.view.aux + c.asked(), "");
+    }
+    {
+        // What it cannot do is told.
+        const std::tuple<std::vector<std::string>, std::vector<std::string>, const char *> answers[] = {
+            {{"検当した。"}, {}, "「直す」で変わるところはありません"},
+            {{}, {"LLM のサーバーにつながりません"}, "LLM のサーバーにつながりません"},
+            {{}, {}, "LLM の答えが届きませんでした"},
+        };
+        for (const auto &[texts, told, want] : answers) {
+            Case c(config, "検当した。");
+            c.choose(edit, '1');
+            c.answer(texts, told);
+            expect("assist-failed", c.host.telling + c.lines() + c.host.view.aux + c.state(),
+                   std::string(want) + "前。|検当した。");
+            expect("assist-failed-passes", c.session.wantsKey(Key::special(S::Escape)) ? "y" : "n", "n");
+        }
+        // A server from before there was this takes it for a conversion.
+        Case c(config, "検当した。");
+        c.choose(edit, '1');
+        auto other = resultFor(c.backend.submitted.back(), {"誤りを直す"});
+        other.kind = RequestKind::Conversion;
+        c.session.onResult(other);
+        expect("assist-old-server", c.host.telling + c.lines() + c.state(),
+               "LLM で書き換えられません（変換サーバーが古い版です）前。|検当した。");
+        // Another text is selected by now: it is left alone.
+        c.choose(edit, '1');
+        c.host.selected = "別の文";
+        c.answer({"検討した。"});
+        expect("assist-elsewhere", c.lines() + c.host.view.aux + c.state(), "前。|別の文");
+        c.host.selected = "検当した。";
+        c.choose(edit, '1');
+        c.answer({"検討した。"});
+        c.host.selected = "別の文";
+        c.key(Key::special(S::Return));
+        expect("assist-elsewhere-taken", c.lines() + c.host.view.aux + c.state(), "前。|別の文");
+    }
+    {
+        // With all that may be done there are more than ten: the eleventh is on
+        // another page.
+        Case c(config, "Ａb書く");
+        c.host.synonyms["Ａb書く"] = {"記す"};
+        c.host.committed = "";
+        auto notation = config;
+        notation.spaceAroundAlnum = true; // (something to respell)
+        aster::Session session(c.backend, c.host, notation);
+        session.processKey(edit);
+        auto shown = [&] {
+            const auto &view = c.host.view;
+            return std::to_string(view.candidates.size()) + "/" + std::to_string(view.pageSize) + " " +
+                   view.candidates[static_cast<size_t>(std::max(view.selected, 0))].text;
+        };
+        expect("menu-eleven", shown(), "11/10 再変換");
+        const Key down = Key::special(S::PageDown), up = Key::special(S::PageUp);
+        expect("menu-page-wants", session.wantsKey(down) && session.wantsKey(up) ? "y" : "n", "y");
+        session.processKey(down);
+        expect("menu-page", shown(), "11/10 LLM で書き換える");
+        session.processKey(down);
+        expect("menu-page-last", shown(), "11/10 LLM で書き換える");
+        session.processKey(Key::character('2')); // (there is no twelfth)
+        expect("menu-page-none", shown(), "11/10 LLM で書き換える");
+        session.processKey(up);
+        expect("menu-page-first", shown(), "11/10 再変換");
+        session.processKey(up);
+        expect("menu-page-stays", shown(), "11/10 再変換");
+        session.processKey(down);
+        session.processKey(Key::character('1'));
+        expect("menu-page-digit", c.lines() + c.host.view.aux, "直す/英語にするLLM で書き換える: Ａb書く");
+    }
+    {
+        // A long one is shown in lines and pages.
+        std::string text, want;
+        for (size_t i = 0; i < 12; ++i) {
+            text += "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九。";
+        }
+        Case c(config, "短い");
+        c.choose(edit, '1');
+        c.answer({"初め\n\n  " + text + "\r\nThis is a long line of words that goes on and on until it is as long "
+                  "as can be shown."});
+        const auto &shown = c.host.view.candidates;
+        expect("assist-lines", std::to_string(shown.size()) + shown[0].text + "|" + shown[1].text + "|" +
+                                   shown[2].text + "|" + shown[3].text.substr(0, 12),
+               "10初め|　|  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五|六七八九");
+        expect("assist-pages", c.host.view.aux,
+               "直す: Enter で置き換え  Esc でやめる  [1/2] PageDown で次へ");
+        const std::string first = c.lines();
+        c.key(Key::special(S::Space));
+        expect("assist-next-page", c.host.view.aux.substr(c.host.view.aux.find('['), 5) + " " +
+                                       shown[shown.size() - 2].text + "|" + shown.back().text,
+               "[2/2] This is a long line of words that goes on and on until it is as long as|can be shown.");
+        c.key(Key::special(S::Space));
+        expect("assist-first-page", c.lines() == first ? "y" : "n", "y");
+        c.key(Key::special(S::Up));
+        expect("assist-last-page", c.lines() == first ? "y" : "n", "n");
+        c.key(Key::special(S::Return));
+        expect("assist-long-done", c.host.committed.size() > 1500 && c.host.selected.empty() ? "y" : "n", "y");
+    }
+    {
+        // Where it cannot be asked, it is not in the list.
+        aster::SessionConfig without = config;
+        without.assistantCommands.clear();
+        const std::pair<const aster::SessionConfig *, std::string> cases[] = {
+            {&without, "検当した。"},
+            {&config, " 　\n"},
+            {&config, [] {
+                 std::string s;
+                 for (int i = 0; i < 1001; ++i) s += "あ";
+                 return s;
+             }()},
+        };
+        for (const auto &[used, text] : cases) {
+            Case c(*used, text);
+            if (c.session.wantsKey(edit)) {
+                c.session.processKey(edit);
+            }
+            expect("assist-not-listed", c.lines().find("LLM") == std::string::npos ? "y" : "n", "y");
+        }
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::Assist, {*aster::parseKeyBinding("Control+Shift+g")});
+        Key key = Key::character('G');
+        key.ctrl = key.shift = true;
+        Case c(own, "検当した。");
+        expect("assist-own-key", c.session.wantsKey(key) ? "y" : "n", "y");
+        c.key(key);
+        expect("assist-own-key-commands", c.lines(), "直す/英語にする");
+        c.key(Key::special(S::Escape)); // (there is no list behind)
+        expect("assist-own-key-closed", c.lines() + c.state(), "前。|検当した。");
+        c.key(key);
+        c.key(Key::character('1'));
+        c.key(key);
+        expect("assist-own-key-stops", c.host.view.aux + std::to_string(c.backend.submitted.size()), "2");
+        c.host.isSensitive = true;
+        expect("assist-sensitive", c.session.wantsKey(key) ? "y" : "n", "n");
+        c.host.isSensitive = false;
+        c.host.selected.clear();
+        expect("assist-nothing-selected", c.session.wantsKey(key) ? "y" : "n", "n");
+    }
+    {
+        // While the application is asked what is selected, and when that goes away.
+        Case c(config, "検当した。");
+        c.host.settlesAtOnce = false;
+        c.choose(edit, '1');
+        c.answer({"検討した。"});
+        c.key(Key::special(S::Return));
+        expect("assist-settling", c.state(), "前。|検当した。");
+        c.host.settling(true);
+        expect("assist-settled", c.state(), "前。検討した。|");
+        FakeBackend backend;
+        {
+            FakeHost host;
+            host.tells = true;
+            host.selected = "検当した。";
+            aster::Session session(backend, host, config);
+            session.processKey(edit);
+            session.processKey(Key::special(S::Up));
+            session.processKey(Key::special(S::Return));
+            session.processKey(Key::character('1'));
+        }
+        expect("assist-closed", std::to_string(backend.submitted.size()) +
+                                    aster::toU8(backend.submitted.back().kana), "2");
+    }
+}
+
+void proofreadTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    Key fix = Key::character('H');
+    fix.ctrl = fix.shift = true;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session;
+        Case(const aster::SessionConfig &config, const std::string &selected)
+            : session(backend, host, config) {
+            host.tells = true;
+            host.committed = "前の文。";
+            host.selected = selected;
+        }
+        std::string asked() const {
+            return backend.submitted.empty() ||
+                           backend.submitted.back().kind != RequestKind::Proofread
+                       ? "no" : backend.submitted.back().condition.leftContext + "|" +
+                                    aster::toU8(backend.submitted.back().kana);
+        }
+        void answer(std::vector<std::string> words, std::vector<std::string> places) {
+            auto result = resultFor(backend.submitted.back(), std::move(words), std::move(places));
+            result.modelAvailable = true;
+            session.onResult(result);
+        }
+        std::string state() const {
+            return host.committed + "|" + host.selected + "|" + candidateTexts(host.view);
+        }
+    };
+    const std::string text = "以外と簡単だ。　そうだ。確立は五分だ！";
+    {
+        Case c(config, text);
+        expect("proof-wants", c.session.wantsKey(fix) ? "y" : "n", "y");
+        c.session.processKey(fix);
+        expect("proof-first", c.asked(), "|以外と簡単だ。");
+        expect("proof-progress", c.host.view.aux, "見直しています… 1/2 文");
+        c.answer({"意外"}, {"0 2"});
+        expect("proof-second", c.asked(), "以外と簡単だ。　そうだ。|確立は五分だ！");
+        expect("proof-shown", c.host.view.aux + " " + candidateTexts(c.host.view),
+               "見直し 1: 【以外】と簡単だ。　そう… 意外,以外,");
+        c.answer({"確率"}, {"0 2"});
+        expect("proof-number", c.host.view.aux.substr(0, 13), "見直し 1/2");
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-next", c.host.view.aux, "見直し 2/2: …単だ。　そうだ。【確立】は五分だ！");
+        expect("proof-nothing-yet", c.state(), "前の文。|" + text + "|確率,確立,");
+        c.session.processKey(Key::special(S::Space));
+        expect("proof-other", std::to_string(c.host.view.selected), "1");
+        c.session.processKey(Key::special(S::Space));
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-done", c.state(), "前の文。意外と簡単だ。　そうだ。確率は五分だ！||");
+        expect("proof-over", c.session.offering() ? "y" : "n", "n");
+        expect("proof-told", c.host.telling, "2 か所を直しました（Ctrl+BackSpace で戻せます）");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        expect("proof-undo-wants", c.session.wantsKey(undo) ? "y" : "n", "y");
+        c.session.processKey(undo);
+        expect("proof-undo", c.state(), "前の文。" + text + "||");
+    }
+    {
+        // Only some of them, by number; before the rest was looked at.
+        Case c(config, text);
+        c.session.processKey(fix);
+        c.answer({"意外"}, {"0 2"});
+        c.session.processKey(Key::character('2'));
+        expect("proof-waits", c.host.view.aux, "見直しています… 2/2 文");
+        c.answer({"確率"}, {"0 2"});
+        c.session.selectCandidate(0);
+        expect("proof-some", c.state(), "前の文。以外と簡単だ。　そうだ。確率は五分だ！||");
+        expect("proof-some-told", c.host.telling.substr(0, 2), "1 ");
+    }
+    for (const char *end : {"escape", "keep", "letter", "moved", "none", "old", "no model"}) {
+        // The text stays as it is.
+        Case c(config, "以外と簡単だ");
+        c.session.processKey(fix);
+        const std::string how = end;
+        if (how == "none") {
+            c.answer({}, {});
+            expect("proof-none-told", c.host.notified, "誤変換らしい所は見つかりませんでした");
+        } else if (how == "old" || how == "no model") {
+            auto result = resultFor(c.backend.submitted.back(), {"意外"}, {"0 2"});
+            result.modelAvailable = how == "old";
+            result.kind = how == "old" ? RequestKind::Conversion : RequestKind::Proofread;
+            c.session.onResult(result);
+            expect("proof-told " + how, c.host.notified.substr(0, 6) + (c.host.notified.empty() ? "n" : "y"),
+                   how == "old" ? "見直y" : "モデy");
+        } else {
+            c.answer({"意外"}, {"0 2"});
+            if (how == "escape") {
+                c.session.processKey(Key::special(S::Escape));
+            } else if (how == "keep") {
+                c.session.processKey(Key::special(S::Down));
+                c.session.processKey(Key::special(S::Return));
+            } else if (how == "letter") {
+                // (It would take the place of the text.)
+                typeKeys(c.session, "a");
+                expect("proof-letter", c.state(), "前の文。|以外と簡単だ|意外,以外,");
+                Key copy = Key::character('c');
+                copy.ctrl = true;
+                expect("proof-copy", c.session.wantsKey(copy) ? "y" : "n", "n");
+                c.session.keyPassed(copy);
+            } else {
+                c.host.selected = "別の文";
+                c.session.checkOffer();
+            }
+        }
+        expect("proof-stays " + how, c.host.committed + (c.session.offering() ? " offering" : ""),
+               "前の文。");
+    }
+    {
+        Case c(config, "以外と\n簡単");
+        c.session.processKey(fix);
+        expect("proof-lines", c.asked() + (c.host.notified.empty() ? "" : " told"), "no told");
+        for (const char *other : {"", "かな", "abc"}) {
+            c.host.selected = other;
+            expect("proof-not-wanted", c.session.wantsKey(fix) ? "y" : "n", "n");
+        }
+        c.host.selected = "以外と";
+        c.host.isSensitive = true;
+        expect("proof-sensitive", c.session.wantsKey(fix) ? "y" : "n", "n");
+    }
+    {
+        // Places that are none do no harm.
+        Case c(config, "以外と簡単だ");
+        c.session.processKey(fix);
+        c.answer({"意", "外", "x", "y"}, {"9 1", "0 99", "", "a b"});
+        expect("proof-bad-places", c.state(), "前の文。|以外と簡単だ|");
+    }
+}
+
+void restyleTests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-restyle";
+    fs::create_directories(dir);
+    const std::string path = aster::toU8Path(dir / "dictionary.tsv");
+    const char *pos[] = {
+        "BOS/EOS,*,*,*,*,*,*",                          // 0
+        "名詞,一般,*,*,*,*,*",                          // 1
+        "助詞,格助詞,一般,*,*,*,を",                    // 2
+        "動詞,自立,*,*,五段・カ行イ音便,基本形,*",      // 3
+        "動詞,自立,*,*,五段・カ行イ音便,連用形,*",      // 4
+        "動詞,自立,*,*,五段・カ行イ音便,連用タ接続,*",  // 5
+        "動詞,自立,*,*,五段・カ行イ音便,未然形,*",      // 6
+        "助動詞,*,*,*,特殊・マス,基本形,ます",          // 7
+        "助動詞,*,*,*,特殊・マス,連用形,ます",          // 8
+        "助動詞,*,*,*,特殊・タ,基本形,た",              // 9
+        "助動詞,*,*,*,特殊・ダ,基本形,だ",              // 10
+        "助動詞,*,*,*,特殊・デス,基本形,です",          // 11
+        "記号,句点,*,*,*,*,。",                         // 12
+        "助動詞,*,*,*,特殊・ナイ,基本形,ない",          // 13
+        "助動詞,*,*,*,特殊・マス,未然形,ます",          // 14
+        "助動詞,*,*,*,不変化型,基本形,ん",              // 15
+        "形容詞,自立,*,*,形容詞・アウオ段,基本形,*",    // 16
+        "動詞,自立,*,*,一段,基本形,*",                  // 17
+        "動詞,自立,*,*,一段,連用形,*",                  // 18
+        "助詞,係助詞,*,*,*,*,は",                       // 19
+        "形容詞,自立,*,*,形容詞・アウオ段,基本形,ない", // 20
+        "副詞,助詞類接続,*,*,*,*,*",                    // 21
+        "動詞,自立,*,*,五段・カ行イ音便,未然ウ接続,*",  // 22
+        "助動詞,*,*,*,不変化型,基本形,う",              // 23
+        "名詞,サ変接続,*,*,*,*,*",                      // 24
+        "動詞,自立,*,*,サ変・スル,基本形,*",            // 25
+        "動詞,自立,*,*,サ変・スル,連用形,*",            // 26
+        "動詞,接尾,*,*,五段・サ行,基本形,す",           // 27
+        "動詞,接尾,*,*,五段・サ行,連用形,す",           // 28
+        "動詞,非自立,*,*,五段・カ行促音便,基本形,でく", // 29
+        "動詞,非自立,*,*,五段・カ行促音便,連用形,でく", // 30
+        "動詞,自立,*,*,サ変,基本形,*",                  // 31
+        "動詞,自立,*,*,サ変,未然形,*",                  // 32
+        "動詞,自立,*,*,五段動詞,基本形,*",              // 33
+        "動詞,自立,*,*,五段動詞,連用形,*",              // 34
+        "動詞,自立,*,*,五段動詞,未然形,*",              // 35
+        "動詞,自立,*,*,五段・ワ行促音便,基本形,いう",   // 36
+        "動詞,自立,*,*,五段・ワ行促音便,連用形,いう",   // 37
+        "助動詞,*,*,*,特殊・ダ,連用タ接続,だ",          // 38
+        "動詞,自立,*,*,一段,未然形,*",                  // 39
+        "動詞,自立,*,*,五段動詞,連用タ接続,*",          // 40
+        "助動詞,*,*,*,特殊・タ,基本形,だ",              // 41
+        "感動詞,*,*,*,*,*,*",                           // 42
+        "助動詞,*,*,*,特殊・デス,連用形,です",          // 43
+        "動詞,自立,*,*,五段動詞,未然ウ接続,*",          // 44
+        "動詞,自立,*,*,五段・ワ行促音便,基本形,*",      // 45
+        "動詞,自立,*,*,五段・カ行促音便,連用タ接続,*",  // 46
+        "助詞,格助詞,一般,*,*,*,に",                    // 47
+        "助詞,接続助詞,*,*,*,*,て",                     // 48
+        "名詞,接尾,助数詞,*,*,*,年",                    // 49
+    };
+    std::string posText, connectionText = std::to_string(std::size(pos)) + "\n";
+    for (size_t i = 0; i < std::size(pos); ++i) {
+        posText += std::to_string(i) + " " + pos[i] + "\n";
+    }
+    for (size_t i = 0; i < std::size(pos); ++i) {
+        for (size_t j = 0; j < std::size(pos); ++j) {
+            // (読ん and つい are not before 本だ's だ.)
+            connectionText += (i == 5 || i == 40) && j == 10 ? "5000\n" : "0\n";
+        }
+    }
+    {
+        std::vector<std::string> lines = {
+            "かく\t書く\t1000\t3\t3", "かき\t書き\t1000\t4\t4", "かい\t書い\t1000\t5\t5",
+            "かか\t書か\t1000\t6\t6", "ます\tます\t1000\t7\t7", "まし\tまし\t1000\t8\t8",
+            "た\tた\t1000\t9\t9", "だ\tだ\t1000\t10\t10", "です\tです\t1000\t11\t11",
+            "。\t。\t1000\t12\t12", "ない\tない\t1000\t13\t13", "ませ\tませ\t1000\t14\t14",
+            "ん\tん\t1000\t15\t15", "たかい\t高い\t1000\t16\t16", "てがみ\t手紙\t1000\t1\t1",
+            "ほん\t本\t1000\t1\t1", "を\tを\t1000\t2\t2", "みる\t見る\t1000\t17\t17",
+            "み\t見\t1000\t18\t18", "おく\tおく\t1000\t3\t3", "おき\tおき\t1000\t4\t4",
+            "おき\tおき\t1001\t18\t18", "おきる\tおきる\t1000\t17\t17", "は\tは\t1000\t19\t19",
+            "ない\tない\t1001\t20\t20", "で\tで\t1000\t2\t2",
+            // Several words as one.
+            "へん\t変\t1000\t1\t1", "へんだ\t変だ\t1000\t1\t10",
+            "へんだっ\t変だっ\t1000\t1\t38", "だっ\tだっ\t1000\t38\t38", "とても\tとても\t1000\t21\t21",
+            "とてもたかい\tとても高い\t1000\t21\t16", "ほんをかく\t本を書く\t1000\t1\t3",
+            // ましょう is a word of its own.
+            "ましょう\tましょう\t1000\t7\t7", "かこ\t書こ\t1000\t22\t22", "う\tう\t1000\t23\t23",
+            // し, でき: also of what is never written so (書かす, 〜でく).
+            "しよう\t使用\t1000\t24\t24", "する\tする\t1000\t25\t25", "し\tし\t1000\t26\t26",
+            "す\tす\t1000\t27\t27", "し\tし\t1000\t28\t28", "できる\tできる\t1000\t17\t17",
+            "でき\tでき\t1000\t18\t18", "でく\tでく\t1000\t29\t29", "でき\tでき\t1000\t30\t30",
+            "でき\tでき\t1001\t39\t39",
+            // 達し is of 達する, and of 達す.
+            "たっする\t達する\t1000\t31\t31", "たっし\t達し\t1000\t32\t32",
+            "たっす\t達す\t3000\t33\t33", "たっし\t達し\t900\t34\t34", "たっさ\t達さ\t3000\t35\t35",
+            "ゆうする\t有する\t1000\t31\t31", "ゆうし\t有し\t1000\t32\t32",
+            "やくする\t訳する\t3000\t31\t31", "やくし\t訳し\t1000\t32\t32",
+            "やくす\t訳す\t1000\t33\t33", "やくし\t訳し\t900\t34\t34", "やくさ\t訳さ\t1000\t35\t35",
+            "こする\tこする\t1000\t31\t31", "こし\tこし\t1000\t32\t32",
+            // いい, taken for that of いいます.
+            "いう\tいう\t1000\t36\t36", "いい\tいい\t1000\t37\t37",
+            // わかっ is of わかる, and of わかつ; よん of よむ, and of よぶ.
+            "わかっ\tわかっ\t1000\t40\t40", "わかる\tわかる\t2000\t33\t33",
+            "わかり\tわかり\t2000\t34\t34", "わかつ\tわかつ\t5000\t33\t33",
+            "わかち\tわかち\t5000\t34\t34", "よん\tよん\t1000\t40\t40",
+            "よむ\tよむ\t4000\t33\t33", "よみ\tよみ\t4000\t34\t34", "よぶ\tよぶ\t4100\t33\t33",
+            "よび\tよび\t4100\t34\t34", "だ\tだ\t1001\t41\t41", "つい\tつい\t1000\t5\t5",
+            "つく\tつく\t1000\t3\t3", "つき\tつき\t1000\t4\t4",
+            // ひろう is a verb, and ひろ|う of another.
+            "ひろ\tひろ\t100\t44\t44", "ひる\tひる\t5000\t33\t33", "ひり\tひり\t5000\t34\t34",
+            "ひろう\tひろう\t4000\t45\t45",
+            "すみません\tすみません\t100\t42\t42", "でし\tでし\t1000\t43\t43",
+            // 噴出し: ふきだし, or ふんしゅつ and し. 目指 is hardly a noun.
+            "ふきだす\t噴出す\t1000\t33\t33", "ふきだし\t噴出し\t1000\t34\t34",
+            "ふんしゅつ\t噴出\t1500\t24\t24", "めざす\t目指す\t1000\t33\t33",
+            "めざし\t目指し\t1000\t34\t34", "もくし\t目指\t6000\t24\t24",
+            // 行った: いった, or おこなった.
+            "いっ\t行っ\t1000\t46\t46", "に\tに\t1000\t47\t47", "て\tて\t1000\t48\t48",
+            "ねん\t年\t1000\t49\t49", "いえ\t家\t1000\t1\t1"};
+        std::sort(lines.begin(), lines.end());
+        std::ofstream out(path, std::ios::binary);
+        for (const auto &line : lines) {
+            out << line << "\n";
+        }
+    }
+    {
+        aster::Dictionary dictionary;
+        dictionary.load(path);
+        aster::Connection connection;
+        expect("restyle-data", connection.assign(connectionText, posText) ? "y" : "n", "y");
+        const aster::ReadingData data{&dictionary, &connection, nullptr, nullptr};
+        auto restyle = [&](const std::u32string &text) {
+            const auto out = aster::restyle(text, data);
+            if (!out) {
+                return std::string("-");
+            }
+            return aster::toU8(out->text) + " " +
+                   (out->style == aster::TextStyle::Polite ? "polite" : "plain") + " " +
+                   std::to_string(out->changed) + " " + std::to_string(out->left);
+        };
+        for (const auto &[text, want] : std::vector<std::pair<std::u32string, std::string>>{
+                 {U"手紙を書く。", "手紙を書きます。 polite 1 0"},
+                 {U"本だ。手紙を書いた。", "本です。手紙を書きました。 polite 2 0"},
+                 {U"手紙を書かない。", "手紙を書きません。 polite 1 0"},
+                 {U"本は高い。", "本は高いです。 polite 1 0"},
+                 {U"本を見る。本を見た。", "本を見ます。本を見ました。 polite 2 0"},
+                 {U"本ではない。", "本ではありません。 polite 1 0"},
+                 {U"本です。手紙を書きます。", "本だ。手紙を書く。 plain 2 0"},
+                 {U"手紙を書きました。手紙を書きません。", "手紙を書いた。手紙を書かない。 plain 2 0"},
+                 {U"本は高いです。本を見ました。", "本は高い。本を見た。 plain 2 0"},
+                 // Mixed: as most are; as many: です・ます.
+                 {U"本だ。手紙を書く。本です。", "本だ。手紙を書く。本だ。 plain 1 0"},
+                 {U"本だ。本です。", "本です。本です。 polite 1 0"},
+                 // At the end of the text, and of a line.
+                 {U"本だ\n本だ", "本です\n本です polite 2 0"},
+                 // Windows' line breaks, and spaces after the end.
+                 {U"本だ\r\n本だ\r\n", "本です\r\n本です\r\n polite 2 0"},
+                 {U"本だ　\n本だ ", "本です　\n本です  polite 2 0"},
+                 // What is quoted stays, and an ending without a style.
+                 {U"「本だ。」を見た。", "「本だ。」を見ました。 polite 1 0"},
+                 {U"「本だ。」", "-"},
+                 {U"手紙。", "-"},
+                 // おき may be of おく or of おきる.
+                 {U"おきました。", "おきました。 plain 0 1"},
+                 {U"おく。", "おきます。 polite 1 0"},
+                 // Words that are several.
+                 {U"変だ。", "変です。 polite 1 0"},
+                 {U"変だった。", "変でした。 polite 1 0"},
+                 {U"変です。", "変だ。 plain 1 0"},
+                 {U"本はとても高い。", "本はとても高いです。 polite 1 0"},
+                 {U"本はとても高いです。", "本はとても高い。 plain 1 0"},
+                 {U"本を書く。", "本を書きます。 polite 1 0"},
+                 {U"とてもいいです。", "とてもいい。 plain 1 0"},
+                 {U"手紙を書きましょう。", "手紙を書こう。 plain 1 0"},
+                 {U"手紙を書こう。", "手紙を書きましょう。 polite 1 0"},
+                 {U"使用します。", "使用する。 plain 1 0"},
+                 {U"できます。できません。", "できる。できない。 plain 2 0"},
+                 // 達する: as it is written more.
+                 {U"達する。有する。有しない。", "達します。有します。有しません。 polite 3 0"},
+                 {U"有します。有しません。", "有する。有しない。 plain 2 0"},
+                 {U"達します。達しました。", "達する。達した。 plain 2 0"},
+                 {U"達しません。訳しません。", "達しない。訳さない。 plain 2 0"},
+                 {U"訳します。", "訳す。 plain 1 0"},
+                 {U"こする。", "こする。 polite 0 1"}, // (may be 擦る)
+                 // Of two verbs, the one that is written much more, or none.
+                 {U"わかった。", "わかりました。 polite 1 0"},
+                 {U"本をよんだ。", "本をよんだ。 polite 0 1"},
+                 {U"手紙をついだ。", "手紙をついだ。 polite 0 1"},
+                 {U"本をひろう。", "本をひろう。 polite 0 1"},
+                 {U"噴出します。目指します。", "噴出します。目指す。 plain 1 1"},
+                 {U"すみませんでした。", "すみませんでした。 plain 0 1"},
+                 {U"本を行った。", "本を行いました。 polite 1 0"},
+                 {U"家に行った。", "家に行きました。 polite 1 0"},
+                 {U"書いて行った。", "書いて行きました。 polite 1 0"},
+                 {U"年に行った。", "年に行った。 polite 0 1"},
+                 {U"家で行った。", "家で行った。 polite 0 1"},
+                 {U"", "-"}}) {
+            expect("restyle " + aster::toU8(text), restyle(text), want);
+        }
+        expect("restyle-no-data", aster::restyle(U"本だ。", {&dictionary, nullptr, nullptr, nullptr}) ? "y" : "n", "n");
+    }
+    fs::remove_all(dir);
+}
+
+// Texts that are there already, as the settings have them.
+void respellTests() {
+    using Width = aster::SessionConfig::AlnumWidth;
+    aster::SessionConfig plain, jis, half, full, space, symbols, brackets, wave, narrow, all;
+    aster::parsePunctuation("，．", jis);
+    half.alnumWidth = Width::Half;
+    full.alnumWidth = Width::Full;
+    space.spaceAroundAlnum = true;
+    aster::setSymbols("（）：!?", false, false, symbols);
+    aster::setSymbols("（）［］！？", false, false, brackets);
+    aster::setSymbols("", false, true, wave);
+    aster::setSymbols("", true, false, narrow);
+    aster::setSymbols("（）", false, true, all);
+    all.alnumWidth = Width::Half;
+    all.spaceAroundAlnum = true;
+    struct Item {
+        const aster::SessionConfig &config;
+        const char *text;
+        const char *want; // (and how many places)
+    };
+    for (const auto &[config, text, want] : std::vector<Item>{
+             {plain, "これは，テストです．", "これは、テストです。 2"},
+             {plain, "これは、テストです。", "これは、テストです。 0"},
+             {plain, "１つ目，\n\n２つ目．\n", "１つ目、\n\n２つ目。\n 2"},
+             // Not punctuation: in a number, of a heading, of a figure, …
+             {plain, "１，０００円と３．１４", "１，０００円と３．１４ 0"},
+             {plain, "１．はじめに", "１．はじめに 0"},
+             {plain, "　Ａ．概要", "　Ａ．概要 0"},
+             {plain, "図２．構成", "図２．構成 0"},
+             {plain, "そして．．．", "そして．．． 0"},
+             {plain, "約３０００．", "約３０００。 1"},
+             {plain, "（約３０００．）と", "（約３０００。）と 1"},
+             {plain, "ＯＳはＬｉｎｕｘ．次に", "ＯＳはＬｉｎｕｘ。次に 1"},
+             {plain, "a, b. c", "a, b. c 0"},
+             {jis, "前、後。", "前，後． 2"},
+             {jis, "前，後．", "前，後． 0"},
+             {plain, "Ａ４！（1）～", "Ａ４！（1）～ 0"},
+             {half, "Ａ４を１０枚", "A4を10枚 2"},
+             {half, "１２：３０に１，０００円", "12:30に1,000円 2"},
+             {half, "２０２６／１２／２２（火）", "2026/12/22（火） 1"},
+             {half, "３、４。", "3、4。 2"},
+             {full, "A4を10枚、100%", "Ａ４を１０枚、１００% 3"},
+             {full, "12:30にC++とa@b.jpとfoo_barへ", "12:30にC++とa@b.jpとfoo_barへ 0"},
+             {full, "Hello World", "Hello World 0"},
+             {full, "New Yorkの (IBM 701) とCPU", "New Yorkの (IBM 701) とＣＰＵ 1"},
+             {full, "第 3 回と 10 個", "第 ３ 回と １０ 個 2"},
+             {full, "(Linux)の", "(Ｌｉｎｕｘ)の 1"},
+             {space, "第3回Linux入門", "第 3 回 Linux 入門 4"},
+             {space, "第 3 回、Linux。", "第 3 回、Linux。 0"},
+             {space, "https://example.com/を見る", "https://example.com/を見る 0"},
+             {symbols, "例(れい):これ！", "例（れい）：これ! 3"},
+             {symbols, "Linux(リナックス)と関数(f)", "Linux（リナックス）と関数（f） 4"},
+             {symbols, "(f)です", "（f）です 2"},
+             {symbols, "例、(a (1))", "例、（a （1）） 3"},
+             {symbols, "f(x)とif (a) { b(c); }", "f(x)とif (a) { b(c); } 0"},
+             {symbols, "時刻:12:30から", "時刻：12:30から 1"},
+             {symbols, "すごい！？", "すごい!? 1"},
+             {symbols, "1)はじめ", "1）はじめ 1"},
+             {symbols, "詳細(https://example.com/a_(b))を", "詳細（https://example.com/a_(b)）を 2"},
+             {symbols, "見て:https://example.com:80/", "見て：https://example.com:80/ 1"},
+             {symbols, "絵文字は:smile:です", "絵文字は:smile:です 0"},
+             {brackets, "[例](https://example.com)と[例]", "[例](https://example.com)と［例］ 2"},
+             {brackets, "すごい!? Hello! です", "すごい！？ Hello! です 1"},
+             {wave, "あ～い〜う~え", "あ〜い〜う〜え 2"},
+             {narrow, "あ～い！", "あ~い! 2"},
+             {all, "Ａ４(紙)を１～３枚．", "A4（紙）を 1〜3 枚。 6"}}) {
+        const auto out = aster::respellMarks(aster::toU32(text), config);
+        expect(std::string("respell ") + text, aster::toU8(out.text) + " " + std::to_string(out.changed), want);
+        const auto again = aster::respellMarks(out.text, config);
+        expect(std::string("respell-again ") + text,
+               aster::toU8(again.text) + " " + std::to_string(again.changed),
+               aster::toU8(out.text) + " 0");
+    }
+    // The words.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-respell";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                            "2 名詞,非自立,一般,*,*,*,*\n3 助詞,格助詞,一般,*,*,*,を\n"
+                            "4 動詞,自立,*,*,一段,基本形,*\n5 動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる\n"
+                            "6 動詞,自立,*,*,五段動詞,未然形,*\n7 形容詞,自立,*,*,形容詞・アウオ段,ガル接続,*\n"
+                            "8 副詞,助詞類接続,*,*,*,*,*\n9 名詞,接尾,一般,*,*,*,*\n";
+    std::string costs = "10\n";
+    for (int i = 0; i < 100; ++i) {
+        costs += "0\n";
+    }
+    std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << costs;
+    std::ofstream(dir / "mozc-pos.txt", std::ios::binary) << pos;
+    std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+        << "いい\tいい\t1000\t7\t7\nいい\t良い\t1200\t7\t7\nいいかげん\tいい加減\t1000\t7\t1\n"
+           "いいかげん\t良い加減\t1000\t7\t1\nいいほん\t良い本\t1100\t7\t1\nおなじ\t同じ\t1000\t3\t3\n"
+           "おなじこと\t同じ事\t1000\t3\t2\nおまち\tお待ち\t1000\t1\t1\nおまちください\tお待ちください\t1000\t1\t5\n"
+           "おまちください\tお待ち下さい\t1000\t1\t5\nかげん\t加減\t1000\t1\t1\nきて\t来て\t1000\t4\t4\n"
+           "くださ\tくださ\t2800\t6\t6\nくださ\t下さ\t3500\t6\t6\nください\tください\t1000\t5\t5\n"
+           "ください\t下さい\t1200\t5\t5\nこと\tこと\t1000\t2\t2\nこと\t事\t1500\t2\t2\n"
+           "こども\t子ども\t1000\t1\t1\nこども\t子供\t1000\t1\t1\nこどもたち\t子供達\t1000\t1\t9\n"
+           "こどものほん\tこどもの本\t1000\t1\t1\nこどものほん\t子供の本\t1000\t1\t1\n"
+           "それほど\tそれほど\t1000\t8\t8\nそれほど\tそれ程\t1000\t8\t8\nそれほどたかく\tそれ程高く\t1000\t8\t7\n"
+           "たかく\t高く\t1000\t7\t7\nたち\tたち\t1000\t9\t9\nたち\t達\t1000\t9\t9\n"
+           "できごと\t出来事\t2000\t1\t1\nできる\tできる\t1000\t4\t4\nできる\t出来る\t1500\t4\t4\n"
+           "ない\tない\t1000\t7\t7\nない\t無い\t1000\t7\t7\nなさけない\t情けない\t1000\t7\t7\n"
+           "なさけない\t情け無い\t1000\t7\t7\nなんでも\t何でも\t1000\t1\t1\nなんでもない\t何でもない\t1000\t1\t7\n"
+           "の\tの\t100\t3\t3\nほん\t本\t1000\t1\t1\nまだ\tまだ\t1000\t8\t8\nまだない\tまだない\t1000\t8\t7\n"
+           "みる\t見る\t1000\t4\t4\nよ\tよ\t1000\t7\t7\nよ\t良\t1000\t7\t7\nよい\t良い\t1000\t7\t7\n"
+           "よいほん\t良い本\t1000\t7\t1\nわすれもの\t忘れもの\t1000\t1\t1\nわすれもの\t忘れ物\t1000\t1\t1\n"
+           "わたしたち\t私たち\t1000\t1\t1\nわたしたち\t私達\t1000\t1\t1\nを\tを\t100\t3\t3\n";
+    {
+        aster::Dictionary dictionary;
+        aster::Connection connection;
+        aster::Notation notation;
+        aster::UserDictionary user;
+        dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+        connection.assign(costs, pos);
+        notation.load(ASTER_SOURCE_DIR "/data/notation.tsv");
+        auto respell = [&](const char *setting, const char *text, bool data = true) {
+            notation.prefer(setting);
+            const auto out = aster::respellWords(
+                aster::toU32(text), notation,
+                data ? aster::ReadingData{&dictionary, &connection, nullptr, &user}
+                     : aster::ReadingData{});
+            return aster::toU8(out.text) + " " + std::to_string(out.changed);
+        };
+        const char *text = "来て下さい，\n出来事を見る事を出来る。";
+        expect("respell-words", respell("ください, こと, できる", text),
+               "来てください，\n出来事を見ることをできる。 3");
+        expect("respell-words-kanji", respell("下さい", "来てください"), "来て下さい 1");
+        // Of another word, part of one, or the end of one.
+        expect("respell-words-other", respell("ください, よい", "評価が下され、良化した良さ。"),
+               "評価が下され、良化したよさ。 1");
+        expect("respell-words-ending", respell("無い", "本ではない。高くない。本はない。"),
+               "本ではない。高くない。本は無い。 1");
+        // In the words of the dictionary that are several, not in those that are one.
+        expect("respell-words-in", respell("ください, こと, ほど, もの, たち, 子ども",
+                                           "お待ち下さい。同じ事。それ程高く。子供達。忘れ物。"),
+               "お待ちください。同じこと。それほど高く。子どもたち。忘れ物。 4");
+        expect("respell-words-in-kanji",
+               respell("下さい, 無い", "お待ちください。まだない。情けない。何でもない。"),
+               "お待ち下さい。まだ無い。情けない。何でもない。 2");
+        expect("respell-words-names", respell("子ども", "こどもの本。子供の本。"),
+               "こどもの本。子どもの本。 1");
+        // (良い reads いい and よい.)
+        expect("respell-words-good", respell("いい", "良い本。良い。"), "いい本。いい。 2");
+        expect("respell-words-phrase", respell("良い", "いい。いい加減。"), "良い。いい加減。 1");
+        // One word, but of those that change at their end, too.
+        expect("respell-words-at-end", respell("たち", "私達"), "私たち 1");
+        // A kanji that nothing reads: the others are still found.
+        expect("respell-words-unread", respell("ください", "說を下さい。"), "說をください。 1");
+        expect("respell-words-off", respell("", text), std::string(text) + " 0");
+        expect("respell-words-no-data", respell("ください", text, false), std::string(text) + " 0");
+        user.assign("ください\t下さい\t名詞\n");
+        expect("respell-words-user", respell("ください, こと", text),
+               "来て下さい，\n出来事を見ることを出来る。 1");
+    }
+    {
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::optional<aster::ConversionResult> answer;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                answer = std::move(r);
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        aster::ZenzOptions options;
+        options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+        backend.setOptions(options);
+        backend.setNotation(ASTER_SOURCE_DIR "/data/notation.tsv", "ください");
+        aster::ConversionRequest request;
+        request.id = 1;
+        request.kind = aster::RequestKind::Respell;
+        request.kana = U"来て下さい。";
+        request.length = request.kana.size();
+        backend.submit(std::move(request));
+        std::unique_lock lock(mutex);
+        arrived.wait_for(lock, std::chrono::seconds(10), [&] { return answer.has_value(); });
+        expect("respell-backend",
+               answer && answer->candidates.size() == 1 && answer->learned.size() == 1
+                   ? answer->candidates[0] + " " + answer->learned[0]
+                   : "none",
+               "来てください。 1");
+    }
+    fs::remove_all(dir);
+}
+
+void notationDataTests() {
+    aster::Notation notation;
+    expect("notation-data", notation.load(ASTER_SOURCE_DIR "/data/notation.tsv") ? "y" : "n", "y");
+    auto preferred = [&](const char *setting) {
+        notation.prefer(setting);
+        std::string out;
+        for (const auto &group : notation.groups()) {
+            if (group.preferred) {
+                out += group.reading + "=" + group.forms[*group.preferred].stem + ";";
+            }
+        }
+        return out;
+    };
+    expect("notation-prefer", preferred("子ども、出来る"), "でき=出来;こども=子ども;");
+    expect("notation-shared", preferred("いい, 良い") + preferred("良い"), "いい=いい;よ=良;いい=良い;よ=良;");
+    const std::string none = preferred(" ");
+    expect("notation-off", none + (notation.active() ? "y" : "n"), "n");
+}

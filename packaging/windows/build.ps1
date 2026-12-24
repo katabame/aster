@@ -10,13 +10,16 @@
 # it is built twice more (windows/arm64x.cmake) and put in the place of the one
 # for ARM alone. aster-tip-test-x64.exe tests it as an x64 application.
 #
+# -NoTests: only what the installer has in it.
+#
 # CI and build-installer.sh both build with it, with the same directories:
 # what ccache kept of one is then good for the other (it goes by the command
 # line, paths included). Without ccache it builds all the same.
 param(
     [Parameter(Mandatory)] [ValidateSet('x64', 'arm64', 'x86')] [string] $Arch,
     [Parameter(Mandatory)] [string] $BuildDir,
-    [string] $Version = ''
+    [string] $Version = '',
+    [switch] $NoTests
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path "$PSScriptRoot\..\..")
@@ -75,7 +78,16 @@ function ShowCcache {
 }
 cmake -S . -B $BuildDir @options
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-cmake --build $BuildDir
+$targets = @()
+if ($NoTests) {
+    $targets = switch ($Arch) {
+        'x64' { 'aster-tip', 'aster-server', 'aster-settings' }
+        'arm64' { 'aster-server', 'aster-settings' } # (the text service: below)
+        'x86' { 'aster-tip' }
+    }
+    $targets = @('--target') + $targets
+}
+cmake --build $BuildDir @targets
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 ShowCcache
 
@@ -111,8 +123,10 @@ if ($Arch -eq 'arm64') {
     if (-not (dumpbin /nologo /headers "$BuildDir\aster.dll" | Select-String 'ARM64X')) {
         throw 'aster.dll is not for both ARM and x64 applications'
     }
-    $x64 = BuildTip 'x64' 'aster-tip-test' @()
-    Copy-Item -Force "$x64\aster-tip-test.exe" "$BuildDir\aster-tip-test-x64.exe"
+    if (-not $NoTests) {
+        $x64 = BuildTip 'x64' 'aster-tip-test' @()
+        Copy-Item -Force "$x64\aster-tip-test.exe" "$BuildDir\aster-tip-test-x64.exe"
+    }
     ShowCcache
 }
 exit 0

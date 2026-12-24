@@ -95,6 +95,9 @@ jobs:
             suffix: "-26.10-arm64"
             runner: ubuntu-24.04-arm
             image: docker.io/library/ubuntu:26.10
+    env:
+      CCACHE_DIR: /tmp/ccache
+      CCACHE_MAXSIZE: 100M
     steps:
       # A mirror that stalls mid-download would hold the job until GitHub's
       # six-hour limit: drop a mirror slower than 100 KiB/s for the next one.
@@ -104,7 +107,17 @@ jobs:
             fedora)
               printf 'minrate=102400\ntimeout=30\nmax_parallel_downloads=10\n' >> /etc/dnf/dnf.conf
               dnf install -y git ;;
-            ubuntu) apt-get update && apt-get install -y --no-install-recommends git ca-certificates ;;
+            ubuntu)
+              # The mirrors near the runners first: Ubuntu's own sometimes give
+              # a few hundred KB/s. (Any mirror does: apt checks signatures.)
+              case "$(dpkg --print-architecture)" in
+                arm64) set -- azure.ports.ubuntu.com/ubuntu-ports ports.ubuntu.com/ubuntu-ports ;;
+                *) set -- azure.archive.ubuntu.com/ubuntu archive.ubuntu.com/ubuntu ;;
+              esac
+              printf 'http://%s/\tpriority:1\nhttp://%s/\tpriority:2\n' "$@" > /etc/apt/mirrors.txt
+              sed -i 's|^URIs: .*|URIs: mirror+file:/etc/apt/mirrors.txt|' /etc/apt/sources.list.d/ubuntu.sources
+              printf 'Acquire::http::Timeout "20";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/99-mirrors
+              apt-get update && apt-get install -y --no-install-recommends git ca-certificates ;;
             arch) pacman -Syu --noconfirm --needed git ;;
           esac
 
@@ -134,8 +147,29 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Packaging version $version"
 
+      # Most of all llama.cpp, which Ubuntu and Arch build in.
+      - name: Restore compiled objects
+        id: ccache
+        if: matrix.distro != 'fedora'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
+          restore-keys: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-
+
       - name: Build package
         run: sh packaging/build-package.sh "${{ matrix.distro }}" "${{ steps.version.outputs.version }}" dist
+
+      # (Of main only: what the run of a release saves belongs to its tag, and
+      # no other run gets to see it.)
+      - name: Save compiled objects
+        if: >-
+          matrix.distro != 'fedora' && github.ref == 'refs/heads/main' &&
+          steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

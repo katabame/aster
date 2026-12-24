@@ -5,6 +5,9 @@
 #
 # Run it from a git checkout of Aster as root (it installs build
 # dependencies). The source tarball is made with `git archive HEAD`.
+#
+# $CCACHE_DIR: where to keep what the compiler made (most of all llama.cpp,
+# for Ubuntu and Arch), to be used again by a later run.
 set -eu
 
 distro=$1
@@ -17,9 +20,16 @@ esac
 
 src=$(pwd)
 cd /
-work=$(mktemp -d)
-chmod 755 "$work"
-mkdir -p "$out"
+# (Always the same directory: ccache goes by the command line, paths included.)
+work=/var/tmp/aster-package
+rm -rf "$work"
+mkdir -p "$work" "$out"
+ccache=
+if [ -n "${CCACHE_DIR:-}" ] && [ "$distro" != fedora ]; then
+    ccache=ccache
+    mkdir -p "$CCACHE_DIR"
+    export CCACHE_DIR CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
 tarball="aster-${version}.tar.gz"
 
 # Source tarball of HEAD. The checkout may belong to another user than the
@@ -54,7 +64,7 @@ build_ubuntu() {
     apt-get install -y --no-install-recommends \
         git ca-certificates curl cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
         libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
-        qt6-base-dev
+        qt6-base-dev $ccache
     make_tarball "$work"
     tar -xzf "$work/$tarball" -C "$work"
     cmake -S "$work/aster-${version}" -B "$work/build" \
@@ -73,12 +83,12 @@ build_ubuntu() {
 }
 
 build_arch() {
-    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl qt6-base
+    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl qt6-base $ccache
     id builder >/dev/null 2>&1 || useradd -m builder
     mkdir -p "$work/pkg"
     make_tarball "$work/pkg"
     sed "s/^pkgver=.*/pkgver=${version}/" "$src/packaging/arch/PKGBUILD" > "$work/pkg/PKGBUILD"
-    chown -R builder "$work/pkg"
+    chown -R builder "$work/pkg" ${ccache:+"$CCACHE_DIR"}
     (cd "$work/pkg" && su builder -c "MAKEFLAGS=-j$(nproc) makepkg --noconfirm")
     cp "$work"/pkg/*.pkg.tar.zst "$out/"
 }
@@ -90,4 +100,5 @@ arch) build_arch ;;
 *) echo "unknown distro: $distro" >&2; exit 2 ;;
 esac
 
+[ -z "$ccache" ] || ccache --show-stats
 ls -l "$out"

@@ -1,3 +1,6 @@
+# LTO took minutes to link the tests and gains little: the conversion itself
+# runs in the llama.cpp of Fedora.
+%global _lto_cflags %{nil}
 %global aster_version %{?version_override}%{!?version_override:0.24.0}
 
 Name:           fcitx5-aster
@@ -32,7 +35,9 @@ settings window.
 %autosetup -n aster-%{version}
 
 %build
-%cmake -DASTER_VERSION=%{version} -DASTER_BUILD_SETTINGS=ON
+# (Without the integration test, which needs a model and is not run here.)
+%cmake -DASTER_VERSION=%{version} -DASTER_BUILD_SETTINGS=ON \
+    -DCMAKE_DISABLE_FIND_PACKAGE_Fcitx5ModuleTestFrontend=ON
 %cmake_build
 
 %install

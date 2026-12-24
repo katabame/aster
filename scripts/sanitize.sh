@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 mkdir -p "$out"
 out=$(realpath "$out")
 sources="$(sed -n '/add_library(aster-input/,/)/p; /add_library(aster-core/,/)/p' CMakeLists.txt |
-    grep -o 'src/[a-z0-9]*\.cpp') src/testserver.cpp src/test.cpp"
+    grep -o 'src/[a-z0-9]*\.cpp') $(echo src/test*.cpp)"
 kinds="address,undefined thread"
 flags() { echo "-std=c++20 -g -O1 -fsanitize=$1 -fno-sanitize-recover=undefined"; }
 
