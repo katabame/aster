@@ -556,7 +556,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     translationsPath_ = narrow(installDir + L"\\data\\translations.tsv");
     synonymsPath_ = narrow(installDir + L"\\data\\synonyms.tsv");
     host_ = std::make_unique<Host>(this);
-    backend_->setUsageEnabled(discordPresence_);
+    backend_->setUsageEnabled(tellUsage_);
     session_ = std::make_unique<Session>(*backend_, *host_, config_);
 
     modeButton_ = new (std::nothrow) InputModeButton([this] { toggleOpen(); },
@@ -662,7 +662,7 @@ void TextService::refreshConfig() {
     }
     loadConfig();
     preserveKeys();
-    backend_->setUsageEnabled(discordPresence_);
+    backend_->setUsageEnabled(tellUsage_);
 }
 
 bool TextService::openSettings(const std::wstring &arguments) {
@@ -760,7 +760,7 @@ void TextService::loadConfig() {
     config_.assistantCommands = assistantAddress(s.get("AssistantUrl"))
                                     ? assistantCommands(s.get("AssistantCommands"))
                                     : std::vector<AssistantCommand>{};
-    discordPresence_ = s.getBool("DiscordPresence", false);
+    tellUsage_ = s.getBool("DiscordPresence", false) || s.getBool("KeepUsage", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);
     program_ = narrow(program);

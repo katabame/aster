@@ -19,8 +19,9 @@ enum class Type : uint8_t {
     Record = 4,  // client → server: reading, text
     Result = 5,  // server → client: ConversionResult
     Usage = 6,   // client → server: characters, conversions committed (for the
-                 // Discord presence; sent only when it is on, since servers
-                 // before 0.7.0 close the connection on an unknown message)
+                 // Discord presence and the numbers of each day; sent only when
+                 // one of them is wanted, since servers before 0.7.0 close the
+                 // connection on an unknown message)
     Forget = 7,  // client → server: reading, text (servers before 0.8.0 close
                  // the connection; the client connects again)
     ClearHistory = 8, // client → server (the settings window, which comes

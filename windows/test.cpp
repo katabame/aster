@@ -448,6 +448,9 @@ void serverTests(const std::wstring &server) {
     const auto gpuState = words.parent_path() / "aster-win-test-gpu.txt";
     std::filesystem::remove(gpuState);
     SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpuState.wstring().c_str());
+    const auto usage = words.parent_path() / "aster-win-test-usage.tsv";
+    std::filesystem::remove(usage);
+    SetEnvironmentVariableW(L"ASTER_USAGE", usage.wstring().c_str());
 
     Results results;
     {
@@ -613,6 +616,51 @@ void serverTests(const std::wstring &server) {
             backend.preload();
         }
 
+        // How much was written on a day is kept while that is wanted.
+        {
+            auto contents = [](const std::filesystem::path &path) {
+                std::ifstream in(path, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), {});
+            };
+            const std::string before = contents(config);
+            uint64_t asked = 50;
+            auto keep = [&](bool wanted) {
+                std::ofstream(config, std::ios::binary)
+                    << before << (wanted ? "KeepUsage=true\r\n" : "");
+                backend.preload();
+                backend.submit(request(++asked, U"にほんご")); // (answered: it has read them)
+                expect("server-usage-" + std::to_string(asked), results.waitFor(asked, result, 60));
+            };
+            auto kept = [&](const std::string &wanted) { // (without the date)
+                std::string text;
+                for (int i = 0; i < 100 && text != wanted; ++i) {
+                    Sleep(50);
+                    text = contents(usage);
+                    text.erase(0, 10);
+                }
+                expect("server-usage-kept", text == wanted, text);
+            };
+            backend.setUsageEnabled(true);
+            backend.noteUsage(100, 10);
+            keep(true);
+            backend.noteUsage(5, 1);
+            backend.noteUsage(2, 0);
+            keep(false); // (writes it at once)
+            kept("\t7\t1\n");
+            backend.noteUsage(100, 10);
+            keep(true);
+            backend.noteUsage(3, 1);
+            // The server ends before it wrote that.
+            backend.submit(request(++asked, U"にほんご"));
+            expect("server-usage-result", results.waitFor(asked, result, 30));
+            runServerCommand(server, L"--shutdown");
+            kept("\t10\t2\n");
+            backend.setUsageEnabled(false);
+            Sleep(500);
+            keep(false);
+            expect("server-usage-restart", result.modelAvailable);
+        }
+
         // All that was learned goes (the settings window asks).
         backend.record("きしゃ", "喜捨");
         {
@@ -709,6 +757,8 @@ void serverTests(const std::wstring &server) {
     std::filesystem::remove(history);
     std::filesystem::remove(words);
     std::filesystem::remove(gpuState);
+    std::filesystem::remove(usage);
+    SetEnvironmentVariableW(L"ASTER_USAGE", nullptr);
     SetEnvironmentVariableW(L"ASTER_GPU_STATE", nullptr);
     SetEnvironmentVariableW(L"ASTER_CONFIG", nullptr);
     std::filesystem::remove(config);
@@ -754,9 +804,11 @@ void discordTests() {
         WriteFile(pipe, frame.data(), static_cast<DWORD>(frame.size()), &written, nullptr);
     };
 
-    aster::discord::Presence presence("9.9.9");
+    aster::UsageLog usage;
+    aster::discord::Presence presence("9.9.9", usage);
     presence.configure(true, "123456");
-    presence.note(10, 2);
+    usage.note(10, 2);
+    presence.note();
     const bool connected = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
     expect("discord-connects", connected);
     if (connected) {

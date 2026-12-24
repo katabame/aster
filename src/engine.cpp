@@ -1418,9 +1418,10 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         [this](const std::string &error) {
             dispatcher_.schedule([error]() { FCITX_ERROR() << "aster: " << error; });
         });
-    presence_ = std::make_unique<discord::Presence>(update::currentVersion());
+    presence_ = std::make_unique<discord::Presence>(update::currentVersion(), usage_);
     backend_->setUsageCallback([this](size_t characters, size_t conversions) {
-        presence_->note(characters, conversions);
+        usage_.note(characters, conversions);
+        presence_->note();
     });
     learningAction_.setShortText("学習を止める");
     learningAction_.setLongText("Aster の学習を一時的に止めます");
@@ -1447,13 +1448,15 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             state(ic)->host.noteModifiers(held);
         }
     });
-    reloadConfig();
-
     const char *xdg = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
-    if (const std::string data = xdg && *xdg ? xdg
-                                 : home      ? std::string(home) + "/.local/share"
-                                             : std::string();
-        !data.empty()) {
+    const std::string data = xdg && *xdg ? xdg
+                             : home      ? std::string(home) + "/.local/share"
+                                         : std::string();
+    if (!data.empty()) {
+        usagePath_ = data + "/aster/usage.tsv";
+    }
+    reloadConfig();
+    if (!data.empty()) {
         backend_->setUserDictionaryPath(data + "/aster/user-dictionary.tsv");
         backend_->setHistoryPath(data + "/aster/history.tsv");
         blockList_.setPath(data + "/aster/blocked.tsv");
@@ -1794,6 +1797,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
     checkForUpdates_ = *config_.checkForUpdates;
+    usage_.setPath(*config_.keepUsage ? usagePath_ : std::string());
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,
                              *config_.discordAlways);

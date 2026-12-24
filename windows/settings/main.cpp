@@ -22,8 +22,10 @@
 #include "romajiwindow.h"
 #include "search.h"
 #include "resource.h"
+#include "sharedfile.h"
 #include "textwordswindow.h"
 #include "update.h"
+#include "usagegraph.h"
 #include "userdictionary.h"
 #include "utf8.h"
 
@@ -49,11 +51,11 @@ namespace {
 // (As docs/settings.md has them. The last is what a search found, not in the list.)
 enum Page {
     kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
-    kLearning, kAssistant, kOther, kFound, kPageCount
+    kLearning, kAssistant, kUsage, kOther, kFound, kPageCount
 };
 constexpr const wchar_t *kPageNames[kFound] = {
     L"入力", L"変換", L"候補", L"文字の書き方", L"表記", L"候補ウィンドウ", L"キー",
-    L"ユーザー辞書", L"候補に出さない語", L"学習", L"LLM で書き換え", L"その他"};
+    L"ユーザー辞書", L"候補に出さない語", L"学習", L"LLM で書き換え", L"入力の記録", L"その他"};
 
 enum class Kind {
     Check,
@@ -160,6 +162,8 @@ constexpr Field kFields[] = {
     {kAssistant, Kind::Text, "AssistantUrl", L"LLM のサーバー（このパソコンのもの。例: http://localhost:11434。空なら使わない）", ""},
     {kAssistant, Kind::Text, "AssistantModel", L"モデルの名前（例: qwen3.6。空ならサーバーの一覧の最初のもの）", ""},
     {kAssistant, Kind::Text, "AssistantCommands", L"自分の指示（例: 敬語 = 取引先への敬語にする; 要約 = 1 文に要約する）", ""},
+
+    {kUsage, Kind::Check, "KeepUsage", L"入力した文字数と変換の回数を日ごとに記録する（文章は記録しない）", "false"},
 
     {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
     {kOther, Kind::Text, "EscapeOffApps", L"Esc でオフにするアプリ（例: gvim.exe, WindowsTerminal.exe）", ""},
@@ -392,10 +396,15 @@ int screenDpi() {
     return dpi;
 }
 
-HFONT messageFont() {
+// (`large`: for a number that is to be seen first.)
+HFONT messageFont(bool large = false) {
     NONCLIENTMETRICSW metrics{};
     metrics.cbSize = sizeof(metrics);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+    if (large) {
+        metrics.lfMessageFont.lfHeight = metrics.lfMessageFont.lfHeight * 8 / 5;
+        metrics.lfMessageFont.lfWeight = FW_SEMIBOLD;
+    }
     return CreateFontIndirectW(&metrics.lfMessageFont);
 }
 
@@ -425,6 +434,7 @@ public:
     bool create() {
         dpi_ = screenDpi();
         font_ = messageFont();
+        largeFont_ = messageFont(true);
 
         const HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{sizeof(wc)};
@@ -456,6 +466,7 @@ public:
 
     ~SettingsWindow() {
         DeleteObject(font_);
+        DeleteObject(largeFont_);
     }
 
     HWND hwnd() const { return hwnd_; }
@@ -804,6 +815,35 @@ private:
                          y[kLearning] + 162, kInner, kHeight - 72 - (y[kLearning] + 162), kIdStatsList);
         addColumns(stats, {{L"語", 240}, {L"読み", 240}, {L"回数", 75}});
 
+        // How much was written.
+        const int usage = y[kUsage] + 8;
+        for (const auto &[left, title, number, conversions] :
+             {std::tuple(0, L"今日", kIdUsageToday, kIdUsageTodayConversions),
+              std::tuple(200, L"この 30 日", kIdUsageTotal, kIdUsageTotalConversions)}) {
+            add(kUsage, L"STATIC", title, 0, kLeft + left, usage, 190, 20, -1);
+            SendMessageW(add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 20, 190, 30, number),
+                         WM_SETFONT, reinterpret_cast<WPARAM>(largeFont_), TRUE);
+            add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 50, 190, 20, conversions);
+        }
+        add(kUsage, L"STATIC", L"1 日に入力した文字数", 0, kLeft, usage + 82, kInner, 20, -1);
+        registerUsageGraph();
+        add(kUsage, kUsageGraphClass, L"1 日に入力した文字数のグラフ。数は下の表にあります", 0, kLeft,
+            usage + 104, kInner, 200, kIdUsageGraph);
+        HWND days = add(kUsage, WC_LISTVIEWW, L"",
+                        WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SHOWSELALWAYS, kLeft,
+                        usage + 314, kInner, kHeight - 104 - (usage + 314), kIdUsageList);
+        addColumns(days, {{L"日付", 220}, {L"文字数", 120}, {L"変換の回数", 120}});
+        for (const WPARAM numbers : {WPARAM{1}, WPARAM{2}}) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_FMT;
+            column.fmt = LVCFMT_RIGHT;
+            SendMessageW(days, LVM_SETCOLUMNW, numbers, reinterpret_cast<LPARAM>(&column));
+        }
+        add(kUsage, L"BUTTON", L"記録を消す...", WS_TABSTOP, kLeft, kHeight - 94, 140, 28,
+            kIdUsageClear);
+        add(kUsage, L"STATIC", L"数だけを、このパソコンに残します。", SS_CENTERIMAGE, kLeft + 152,
+            kHeight - 94, kInner - 152, 28, -1);
+
         // Other.
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
@@ -916,6 +956,8 @@ private:
             loadBlocked(); // (blocked while the window was open)
         } else if (page == kLearning) {
             showHistory(); // (learned meanwhile)
+        } else if (page == kUsage) {
+            loadUsage();
         }
         if (page != kFound) {
             page_ = page;
@@ -954,6 +996,7 @@ private:
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
               {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
+              {L"入力の記録を消す", kUsage, kIdUsageClear},
               {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
               {L"バックアップをファイルに保存する", kOther, kIdBackup},
               {L"バックアップをファイルから戻す", kOther, kIdRestore}}) {
@@ -1902,6 +1945,52 @@ private:
         }
     }
 
+    // How much was written on each day ---------------------------------------------
+
+    void loadUsage() {
+        constexpr int kDays = 30;
+        const auto days =
+            parseUsage(fileContents(std::filesystem::path(usagePath())).value_or(std::string()));
+        const auto shown = lastDays(days, localToday(), kDays);
+        UsageDay sum;
+        for (const auto &day : shown) {
+            sum.characters += day.characters;
+            sum.conversions += day.conversions;
+        }
+        for (const auto &[of, number, conversions] :
+             {std::tuple(&shown.back(), kIdUsageToday, kIdUsageTodayConversions),
+              std::tuple(static_cast<const UsageDay *>(&sum), kIdUsageTotal, kIdUsageTotalConversions)}) {
+            SetWindowTextW(item(number), (widen(groupDigits(of->characters)) + L" 文字").c_str());
+            SetWindowTextW(item(conversions),
+                           (L"変換 " + widen(groupDigits(of->conversions)) + L" 回").c_str());
+        }
+        showUsage(item(kIdUsageGraph), shown);
+        HWND list = item(kIdUsageList);
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        int row = 0;
+        for (auto day = days.rbegin(); day != days.rend(); ++day) { // (the last one first)
+            addRow(list, row++, {widen(longDate(day->day)), widen(groupDigits(day->characters)),
+                                 widen(groupDigits(day->conversions))});
+        }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        EnableWindow(item(kIdUsageClear), !days.empty());
+    }
+
+    void clearUsage() {
+        if (MessageBoxW(hwnd_, L"すべての日の文字数と変換の回数を消しますか？元に戻せません。",
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
+            return;
+        }
+        SharedFile file; // (the server reads it again before it writes)
+        file.setPath(narrow(usagePath()));
+        if (!file.write("")) {
+            MessageBoxW(hwnd_, (L"保存できません。\n" + usagePath()).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+        }
+        loadUsage();
+    }
+
     // Learning --------------------------------------------------------------------
 
     void showHistory() {
@@ -2199,6 +2288,7 @@ private:
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
         case kIdLearnFrom: learnFromTexts(); break;
+        case kIdUsageClear: clearUsage(); break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdNotationForm:
@@ -2310,6 +2400,7 @@ private:
 
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
+    HFONT largeFont_ = nullptr;
     int dpi_ = 96;
     int page_ = 0; // shown, or shown before the search
     std::vector<Place> found_;

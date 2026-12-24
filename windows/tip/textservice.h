@@ -234,7 +234,7 @@ private:
     unsigned preservedCount_ = 0;             // so far
     HKL preservedLayout_ = nullptr;
     std::unique_ptr<PipeBackend> backend_;
-    bool discordPresence_ = false; // tell the server what was committed
+    bool tellUsage_ = false; // tell the server how much was committed
     std::unique_ptr<Host> host_;
     std::unique_ptr<Session> session_;
     // English words for completion, read on first use (most applications

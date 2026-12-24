@@ -52,6 +52,9 @@ constexpr wchar_t kCandidateFont[] = L"Yu Gothic UI";
 constexpr int kCandidatePoints = 12, kMinCandidatePoints = 8, kMaxCandidatePoints = 32;
 constexpr int smallPoints(int points) { return points * 3 / 4; }
 
+// Whether Windows shows everything in the few colors the user chose for that.
+bool highContrast();
+
 // `systemDark`: what ColorScheme::System stands for.
 CandidateColors resolveColors(const ColorSettings &settings, bool systemDark);
 // The same for the mode Windows is in now (dark, high contrast).

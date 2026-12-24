@@ -2041,9 +2041,34 @@ void setup(TestRunner &t) {
                 << aster::toU8((*office)->text) << " " << (*office)->given;
         }));
     }
+    //     How much is written is kept in a file while that is wanted (some seconds later,
+    //     and when it is switched off): the numbers of the day.
     t.steps.push_back(step([=, &t] {
         office->reset();
         t.ic->focusIn();
+        const auto file = std::filesystem::path(getenv("XDG_DATA_HOME")) / "aster" / "usage.tsv";
+        auto type = [=](const char *keys, const char *committed) {
+            expect(committed);
+            typeString(f, u, keys);
+            key(f, u, "F7");
+            key(f, u, "Return");
+        };
+        auto kept = [=] {
+            std::ifstream in(file);
+            const std::string text{std::istreambuf_iterator<char>(in), {}};
+            return text.substr(std::min<size_t>(text.size(), 10)); // (without the date)
+        };
+        FCITX_ASSERT(!std::filesystem::exists(file));
+        set("KeepUsage", true);
+        type("aiueo", "アイウエオ");
+        type("neko", "ネコ");
+        set("KeepUsage", false);
+        FCITX_ASSERT(kept() == "\t7\t2\n") << kept();
+        type("inu", "イヌ");
+        set("KeepUsage", true);
+        type("hato", "ハト");
+        set("KeepUsage", false);
+        FCITX_ASSERT(kept() == "\t9\t3\n") << kept();
     }));
 }
 

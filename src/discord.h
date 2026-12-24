@@ -5,6 +5,8 @@
 // sent, only the counts. Talks to the Discord desktop app over its local IPC
 // socket (Linux) or named pipe (Windows).
 
+#include "usage.h"
+
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -36,8 +38,8 @@ System currentSystem();
 // What the profile shows.
 struct Activity {
     std::string version;       // "0.6.0"
-    size_t characters = 0;     // committed today
-    size_t conversions = 0;    // conversions committed today
+    uint64_t characters = 0;   // committed today
+    uint64_t conversions = 0;  // conversions committed today
     int64_t start = 0;         // when this stretch of typing began (Unix time)
     bool typing = true;        // typed lately (or idle, when always shown)
     System system;
@@ -45,13 +47,12 @@ struct Activity {
 
 // The JSON of a SET_ACTIVITY command.
 std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t nonce);
-// 1234567 → "1,234,567".
-std::string groupDigits(size_t n);
 
 // Shows the presence while text is being typed, on a thread of its own.
 class Presence {
 public:
-    explicit Presence(std::string version);
+    // The numbers are those of `usage`, which is to live longer.
+    Presence(std::string version, UsageLog &usage);
     ~Presence();
     Presence(const Presence &) = delete;
     Presence &operator=(const Presence &) = delete;
@@ -59,17 +60,17 @@ public:
     // Off by default. An empty client id means kDefaultClientId. `always`:
     // shown while Aster runs, not only while typing.
     void configure(bool enabled, const std::string &clientId, bool always = false);
-    // Text was committed (any thread).
-    void note(size_t characters, size_t conversions);
+    // Text was committed, and is in the numbers (any thread).
+    void note();
 
     // How long the presence stays after the last typing.
     static constexpr std::chrono::minutes kIdle{5};
 
 private:
     void run();
-    void rollDay(); // with mutex_ held
 
     const std::string version_;
+    UsageLog &usage_;
     const System system_;
     std::mutex mutex_;
     std::condition_variable wake_;
@@ -81,9 +82,6 @@ private:
     std::chrono::steady_clock::time_point lastTyped_{};
     bool typed_ = false;
     int64_t activeSince_ = 0;
-    int day_ = 0;
-    size_t characters_ = 0;
-    size_t conversions_ = 0;
     std::thread thread_; // last
 };
 

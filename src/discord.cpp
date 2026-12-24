@@ -33,17 +33,6 @@ constexpr uint32_t kHandshake = 0;
 constexpr uint32_t kFrame = 1;
 constexpr uint32_t kClose = 2;
 
-int localDay() {
-    const std::time_t now = std::time(nullptr);
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &now);
-#else
-    localtime_r(&now, &tm);
-#endif
-    return (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
-}
-
 uint64_t processId() {
 #ifdef _WIN32
     return GetCurrentProcessId();
@@ -53,18 +42,6 @@ uint64_t processId() {
 }
 
 } // namespace
-
-std::string groupDigits(size_t n) {
-    std::string digits = std::to_string(n);
-    std::string out;
-    for (size_t i = 0; i < digits.size(); ++i) {
-        if (i > 0 && (digits.size() - i) % 3 == 0) {
-            out += ',';
-        }
-        out += digits[i];
-    }
-    return out;
-}
 
 System systemFromOsRelease(std::string_view text) {
     std::string_view id;
@@ -326,8 +303,9 @@ private:
 #endif
 };
 
-Presence::Presence(std::string version)
-    : version_(std::move(version)), system_(currentSystem()), day_(localDay()), thread_([this] { run(); }) {}
+Presence::Presence(std::string version, UsageLog &usage)
+    : version_(std::move(version)), usage_(usage), system_(currentSystem()),
+      thread_([this] { run(); }) {}
 
 Presence::~Presence() {
     {
@@ -349,22 +327,10 @@ void Presence::configure(bool enabled, const std::string &clientId, bool always)
     wake_.notify_all();
 }
 
-void Presence::rollDay() {
-    const int today = localDay();
-    if (today != day_) {
-        day_ = today;
-        characters_ = 0;
-        conversions_ = 0;
-    }
-}
-
-void Presence::note(size_t characters, size_t conversions) {
+void Presence::note() {
     bool started = false;
     {
         std::lock_guard lock(mutex_);
-        rollDay();
-        characters_ += characters;
-        conversions_ += conversions;
         const auto now = std::chrono::steady_clock::now();
         if (!typed_ || now - lastTyped_ > kIdle) {
             activeSince_ = static_cast<int64_t>(std::time(nullptr));
@@ -389,7 +355,6 @@ void Presence::run() {
     uint64_t nonce = 0;
     std::unique_lock lock(mutex_);
     while (!stop_) {
-        rollDay();
         const bool typing = typed_ && std::chrono::steady_clock::now() - lastTyped_ <= kIdle;
         const bool active = enabled_ && !clientId_.empty() && (typing || always_);
         if (!active || clientId_ != connectedId || !connection.alive()) {
@@ -402,10 +367,12 @@ void Presence::run() {
             if (!connection.isOpen()) {
                 shownSince = static_cast<int64_t>(std::time(nullptr));
             }
-            Activity activity{version_, characters_, conversions_,
-                              always_ ? shownSince : activeSince_, typing, system_};
+            Activity activity{version_, 0, 0, always_ ? shownSince : activeSince_, typing, system_};
             const std::string clientId = clientId_;
             lock.unlock();
+            const UsageDay today = usage_.today();
+            activity.characters = today.characters;
+            activity.conversions = today.conversions;
             if (!connection.isOpen() && connection.open()) {
                 if (connection.exchange(kHandshake,
                                         "{\"v\":1,\"client_id\":" + json::quote(clientId) + "}")) {

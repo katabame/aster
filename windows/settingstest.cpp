@@ -9,6 +9,7 @@
 #include "history.h"
 #include "settings/ids.h"
 #include "textwords.h"
+#include "usage.h"
 #include "userdictionary.h"
 
 #include <windows.h>
@@ -244,6 +245,17 @@ int wmain(int argc, wchar_t **argv) {
     write(words, "# mine\nあすた\tAster\t固有名詞\tIME\nとうきょう\t東京\t地名\nやめる\t辞める\t抑制単語\n");
     write(history, "にほんご\t日本語\nきょう\t今日\n");
     write(blocked, "ねこ\t🐈\n\t嘔吐\n");
+    const auto usage = dir / "usage.tsv";
+    SetEnvironmentVariableW(L"ASTER_USAGE", usage.wstring().c_str());
+    std::vector<UsageDay> days; // (some without anything)
+    for (int ago = 40; ago >= 0; --ago) {
+        if (ago % 7 != 3) {
+            days.push_back({localToday() - std::chrono::days(ago),
+                            static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000),
+                            static_cast<uint64_t>(20 + ago)});
+        }
+    }
+    write(usage, usageText(days));
 
     const std::wstring program = moduleDirectory(reinterpret_cast<const void *>(&expect)) +
                                  L"\\aster-settings.exe";
@@ -532,6 +544,83 @@ int wmain(int argc, wchar_t **argv) {
                "0");
         press(run.window, IDCANCEL);
         expect("cancel-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // How much was written on each day.
+        Run run(program);
+        auto textOf = [&](int id) {
+            wchar_t text[200] = {};
+            SendMessageW(GetDlgItem(run.window, id), WM_GETTEXT, 200, reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        auto numbers = [&] {
+            return textOf(kIdUsageToday) + "/" + textOf(kIdUsageTodayConversions) + "/" +
+                   textOf(kIdUsageTotal) + "/" + textOf(kIdUsageTotalConversions) + "/" +
+                   std::to_string(SendMessageW(GetDlgItem(run.window, kIdUsageList), LVM_GETITEMCOUNT, 0, 0));
+        };
+        showPage(run.window, L"入力の記録");
+        uint64_t characters = 0, conversions = 0;
+        for (const auto &day : lastDays(days, localToday(), 30)) {
+            characters += day.characters;
+            conversions += day.conversions;
+        }
+        expect("usage", numbers(),
+               "400 文字/変換 20 回/" + groupDigits(characters) + " 文字/変換 " + groupDigits(conversions) +
+                   " 回/" + std::to_string(days.size()));
+        // Its columns are there, and each day tells its numbers under the mouse.
+        HWND graph = GetDlgItem(run.window, kIdUsageGraph);
+        UpdateWindow(graph);
+        Sleep(500);
+        RECT rc{};
+        GetClientRect(graph, &rc);
+        HDC dc = GetDC(graph);
+        int columns = 0;
+        bool before = false;
+        for (LONG x = 0; x < rc.right; ++x) { // (just above where they stand)
+            const bool now = GetPixel(dc, x, rc.bottom * 3 / 4) == RGB(0x25, 0x7d, 0xe0);
+            columns += now && !before;
+            before = now;
+        }
+        ReleaseDC(graph, dc);
+        expect("usage-columns", columns > 10 && columns <= 30 ? "y" : std::to_string(columns), "y");
+        int tips = 0; // (lists may have some of their own)
+        for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, TOOLTIPS_CLASSW, nullptr)) != nullptr;) {
+            DWORD owner = 0;
+            GetWindowThreadProcessId(w, &owner);
+            tips += owner == run.process.dwProcessId && SendMessageW(w, TTM_GETTOOLCOUNT, 0, 0) == 30;
+        }
+        expect("usage-tips", std::to_string(tips), "1");
+        // It is kept from now on.
+        SendMessageW(field(run.window, L"入力した文字数と変換の回数を"), BM_CLICK, 0, 0);
+        press(run.window, kIdApply);
+        waitFor([&] {
+            return contents(config).find("KeepUsage=true") != std::string::npos ? run.window : nullptr;
+        });
+        expect("usage-kept", contents(config).find("KeepUsage=true") != std::string::npos ? "y" : "n", "y");
+        // Deleted only when that is wanted.
+        press(run.window, kIdUsageClear);
+        HWND box = run.dialog();
+        if (box) {
+            press(box, IDCANCEL);
+        }
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        Sleep(300);
+        expect("usage-clear-not", contents(usage), usageText(days));
+        press(run.window, kIdUsageClear);
+        box = run.dialog();
+        if (box) {
+            press(box, IDOK);
+        }
+        waitFor([&] { return contents(usage).empty() ? run.window : nullptr; });
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        Sleep(300);
+        expect("usage-cleared", contents(usage) + numbers(), "0 文字/変換 0 回/0 文字/変換 0 回/0");
+        expect("usage-nothing-to-clear", IsWindowEnabled(GetDlgItem(run.window, kIdUsageClear)) ? "y" : "n", "n");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-usage-none.bmp");
+        }
+        press(run.window, IDCANCEL);
+        expect("usage-closes", run.ended() ? "y" : "n", "y");
     }
     {
         // The romaji table, from AZIK to one of the user's own.

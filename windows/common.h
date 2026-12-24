@@ -75,6 +75,7 @@ std::wstring historyPath();
 std::wstring userDictionaryPath();
 std::wstring blockedPath(); // candidates not to show
 std::wstring formsPath();   // how dates and numbers were written
+std::wstring usagePath();   // how much was written on each day (KeepUsage)
 // The spellings to choose from (data\\notation.tsv next to the programs).
 std::wstring notationPath();
 // The file of a romaji table, by its name in the settings: "azik", that of the

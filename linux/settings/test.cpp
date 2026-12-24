@@ -6,12 +6,14 @@
 #include "datapage.h"
 #include "history.h"
 #include "textwordsdialog.h"
+#include "usagepage.h"
 #include "window.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QCheckBox>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QTableWidget>
@@ -21,6 +23,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -490,6 +493,104 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     qputenv("PATH", before.c_str());
 }
 
+// How much was written on each day.
+void usageTests(const std::string &pictures) {
+    using std::chrono::days;
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString();
+    const std::string file = dir + "/usage.tsv", settings = dir + "/aster.conf";
+    const auto today = aster::localToday();
+    aster::UsagePage page(file, settings);
+    page.resize(720, 510);
+    auto text = [&](const char *name) { return child<QLabel>(page, name)->text().toStdString(); };
+    auto numbers = [&] {
+        return text("usageToday") + "/" + text("usageTodayConversions") + "/" + text("usageTotal") + "/" +
+               text("usageTotalConversions");
+    };
+    auto *graph = child<QWidget>(page, "usageGraph");
+    auto *table = child<QTableWidget>(page, "usageDays");
+    auto *clear = child<QPushButton>(page, "usageClear");
+    page.show();
+    QApplication::processEvents();
+    expect("usage-off", child<QLabel>(page, "usageStatus")->isVisible() ? "told" : "", "told");
+    expect("usage-none", numbers() + (clear->isEnabled() ? "?" : ""),
+           "0 文字/変換 0 回/0 文字/変換 0 回");
+    if (!pictures.empty()) {
+        page.grab().save(QString::fromStdString(pictures + "/usage-none.png"));
+    }
+
+    // The last 30 days are in the graph and the sum; the table has all.
+    std::ofstream(settings) << "KeepUsage=True\n";
+    std::vector<aster::UsageDay> kept;
+    for (int ago = 40; ago >= 0; --ago) {
+        if (ago % 7 != 3) { // (nothing was written on some days)
+            kept.push_back({today - days(ago), static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000),
+                            static_cast<uint64_t>(20 + ago)});
+        }
+    }
+    std::ofstream(file) << aster::usageText(kept);
+    page.load();
+    QApplication::processEvents();
+    uint64_t characters = 0, conversions = 0;
+    for (const auto &day : aster::lastDays(kept, today, 30)) {
+        characters += day.characters;
+        conversions += day.conversions;
+    }
+    expect("usage-on", child<QLabel>(page, "usageStatus")->isVisible() ? "told" : "", "");
+    expect("usage-numbers", numbers(),
+           "400 文字/変換 20 回/" + aster::groupDigits(characters) + " 文字/変換 " +
+               aster::groupDigits(conversions) + " 回");
+    expect("usage-table", std::to_string(table->rowCount()) + " " + table->item(0, 0)->text().toStdString() + " " +
+                              table->item(0, 1)->text().toStdString() + " " + table->item(1, 2)->text().toStdString(),
+           std::to_string(kept.size()) + " " + aster::longDate(today) + " 400 21");
+    auto *bars = static_cast<aster::UsageGraph *>(graph);
+    auto tip = [&](int fromRight) { return bars->tipAt({graph->width() - fromRight, 20}).toStdString(); };
+    expect("usage-tip", tip(16), "<b>400 文字</b><br>変換 20 回<br>" + aster::longDate(today));
+    expect("usage-tip-outside", tip(5) + bars->tipAt({3, 20}).toStdString(), "");
+    std::string seen;
+    for (int x = 0; x < graph->width(); ++x) { // (each of the days has a place)
+        if (const auto now = bars->tipAt({x, 90}).toStdString(); !now.empty() && seen.find(now) == std::string::npos) {
+            seen += now + "\n";
+        }
+    }
+    expect("usage-tips", std::to_string(std::count(seen.begin(), seen.end(), '\n')), "30");
+    if (!pictures.empty()) {
+        page.grab().save(QString::fromStdString(pictures + "/usage.png"));
+        QPalette dark;
+        for (const auto &[role, color] :
+             {std::pair(QPalette::Window, 0x202020), std::pair(QPalette::Base, 0x191919),
+              std::pair(QPalette::AlternateBase, 0x242424), std::pair(QPalette::Button, 0x303030),
+              std::pair(QPalette::WindowText, 0xefefef), std::pair(QPalette::Text, 0xefefef),
+              std::pair(QPalette::ButtonText, 0xefefef)}) {
+            dark.setColor(role, QColor::fromRgb(static_cast<QRgb>(color)));
+        }
+        page.setPalette(dark);
+        QMouseEvent move(QEvent::MouseMove, QPointF(graph->width() / 2.0, 60),
+                         graph->mapToGlobal(QPointF(graph->width() / 2.0, 60)), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QApplication::sendEvent(graph, &move);
+        page.grab().save(QString::fromStdString(pictures + "/usage-dark.png"));
+        // (Few and small numbers, in a narrow window.)
+        std::ofstream(file) << aster::usageText({{today - days(1), 3, 1}, {today, 7, 2}});
+        page.load();
+        page.resize(420, 420);
+        QApplication::processEvents();
+        page.grab().save(QString::fromStdString(pictures + "/usage-few.png"));
+        std::ofstream(file) << aster::usageText(kept);
+        page.load();
+    }
+
+    // Deleted only when that is wanted.
+    withDialog([](QDialog *dialog) { dialog->reject(); });
+    clear->click();
+    expect("usage-clear-not", read(file), aster::usageText(kept));
+    withDialog(answerOk);
+    clear->click();
+    expect("usage-clear", read(file) + numbers() + std::to_string(table->rowCount()) +
+                              (clear->isEnabled() ? "?" : ""),
+           "0 文字/変換 0 回/0 文字/変換 0 回0");
+}
+
 int main(int argc, char **argv) {
     // (It takes a second. A window that nobody closes is a failure, too.)
     ::alarm(120);
@@ -504,6 +605,7 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(pictures);
     }
     textWordTests(dir, pictures);
+    usageTests(pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt"};
@@ -511,6 +613,7 @@ int main(int argc, char **argv) {
     std::ofstream(paths.userDictionary) << "# mine\nあすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\nあした\t明日\t90\t2\n";
     std::ofstream(paths.blocked) << "きょう\t凶\n\t狂\n";
+    std::ofstream(dir + "/usage.tsv") << aster::usageText({{aster::localToday(), 1234, 56}});
 
     aster::SettingsWindow window(
         paths, {QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"),
@@ -525,6 +628,7 @@ int main(int argc, char **argv) {
     expect("words", rows(words), "2");
     expect("learned", rows(learned), "2");
     expect("blocked", rows(blocked), "2");
+    expect("usage", child<QLabel>(window, "usageToday")->text().toStdString(), "1,234 文字");
 
     // Add, change and remove a word.
     withDialog([](QDialog *dialog) {

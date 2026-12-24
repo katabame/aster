@@ -5982,12 +5982,235 @@ void liveConversionTests() {
     }
 }
 
+// How much is written on each day.
+void usageTests() {
+    using namespace std::chrono_literals;
+    using aster::UsageDay;
+    using aster::UsageLog;
+    namespace fs = std::filesystem;
+    using std::chrono::sys_days;
+    const sys_days christmas = 2026y / 12 / 24;
+    auto told = [](const std::vector<UsageDay> &days) {
+        std::string out;
+        for (const auto &day : days) {
+            out += aster::shortDate(day.day) + "=" + std::to_string(day.characters) + "/" +
+                   std::to_string(day.conversions) + " ";
+        }
+        return out;
+    };
+    {
+        const std::string text = "2026-02-28\t12\t3\n2026-12-24\t1234\t56\n";
+        const auto days = aster::parseUsage(text);
+        expect("usage-parse", told(days), "2/28=12/3 12/24=1234/56 ");
+        expect("usage-text", aster::usageText(days), text);
+        expect("usage-parse-order", told(aster::parseUsage("2026-12-24\t1\t1\n2025-01-02\t2\t2\n"
+                                                           "2026-12-24\t10\t5\n2026-01-01\t3\t0")),
+               "1/2=2/2 1/1=3/0 12/24=11/6 ");
+        std::string bad;
+        for (const char *line :
+             {"", "x", "2026-12-24", "2026-12-24\t5", "2026-12-24\t5\t", "2026-12-24\t-5\t1", "2026-12-24\t5 \t1",
+              "2026-12-24\t5\t1x", "2026-13-24\t5\t1", "2026-02-30\t5\t1", "2026/12/24\t5\t1", "26-12-24\t5\t1",
+              "+026-12-24\t5\t1", "2026-12-24\t99999999999999999999\t1", "2026-12-24\t5\t2000000000"}) {
+            bad += told(aster::parseUsage(line));
+        }
+        expect("usage-parse-bad", bad, "");
+        // (Written by hand on Windows, or by a later version.)
+        expect("usage-parse-lenient", told(aster::parseUsage("2026-12-24\t5\t1\r\n2026-12-25\t6\t2\t7\r\n")),
+               "12/24=5/1 12/25=6/2 ");
+        const auto last = aster::lastDays(aster::parseUsage("2026-11-24\t9\t9\n2026-11-25\t5\t1\n2026-12-24\t7\t2\n"
+                                                            "2026-12-25\t8\t8\n"),
+                                          christmas, 30);
+        expect("usage-last-days", std::to_string(last.size()) + " " + told({last[0], last[1], last[28], last[29]}),
+               "30 11/25=5/1 11/26=0/0 12/23=0/0 12/24=7/2 ");
+    }
+    {
+        std::string steps;
+        for (const uint64_t most : {0u, 1u, 3u, 4u, 5u, 8u, 9u, 40u, 41u, 1234u, 2000u, 2001u, 20000u, 99999u}) {
+            steps += std::to_string(aster::gridStep(most, 4)) + " ";
+        }
+        expect("usage-grid", steps, "1 1 1 1 2 2 5 10 20 500 500 1000 5000 50000 ");
+        expect("usage-grid-most", std::to_string(aster::gridStep(UINT64_MAX, 4) > 0), "1");
+        expect("usage-dates", aster::shortDate(2026y / 1 / 2) + " " + aster::longDate(christmas) + " " +
+                                  aster::longDate(2028y / 2 / 29),
+               "1/2 2026年12月24日（木） 2028年2月29日（火）");
+        const auto now = std::time(nullptr);
+        const std::chrono::sys_days utc = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::from_time_t(now));
+        expect("usage-today", std::chrono::abs(aster::localToday() - utc) <= std::chrono::days(1) ? "y" : "n", "y");
+    }
+
+    const fs::path dir = fs::temp_directory_path() / ("aster-usage-" + std::to_string(std::random_device{}()));
+    fs::remove_all(dir);
+    const std::string path = aster::toU8Path(dir / "sub" / "usage.tsv");
+    auto file = [&] {
+        std::ifstream in(aster::pathFromUtf8(path), std::ios::binary);
+        return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string("<none>");
+    };
+    auto put = [&](const std::string &text) {
+        std::ofstream(aster::pathFromUtf8(path), std::ios::binary | std::ios::trunc) << text;
+    };
+    // (The writer has a thread of its own.)
+    auto becomes = [&](const std::string &want) {
+        for (int i = 0; i < 1000 && file() != want; ++i) {
+            std::this_thread::sleep_for(5ms);
+        }
+        return file();
+    };
+    std::atomic<sys_days> clock{christmas}; // (the writer never looks at it, but others may)
+    const auto now = [&clock] { return clock.load(); };
+    auto today = [](UsageLog &log) {
+        const UsageDay day = log.today();
+        return aster::shortDate(day.day) + "=" + std::to_string(day.characters) + "/" +
+               std::to_string(day.conversions);
+    };
+    {
+        // Without a file: today's numbers, as long as the program runs.
+        UsageLog log(now, 1ms);
+        expect("usage-memory-none", today(log), "12/24=0/0");
+        log.note(10, 2);
+        log.note(5, 0);
+        expect("usage-memory", today(log), "12/24=15/2");
+        clock = christmas + std::chrono::days(1);
+        expect("usage-memory-tomorrow", today(log), "12/25=0/0");
+        log.note(1, 1);
+        expect("usage-memory-day", today(log), "12/25=1/1");
+        clock = christmas;
+    }
+    expect("usage-memory-file", file(), "<none>");
+    {
+        // Kept: what was counted before never gets into the file.
+        UsageLog log(now, 1ms);
+        log.note(100, 10);
+        log.setPath(path);
+        expect("usage-kept-before", today(log) + " " + file(), "12/24=100/10 <none>");
+        log.note(10, 2);
+        expect("usage-kept", becomes("2026-12-24\t10\t2\n"), "2026-12-24\t10\t2\n");
+        expect("usage-kept-today", today(log), "12/24=110/12");
+        log.note(5, 1);
+        expect("usage-kept-more", becomes("2026-12-24\t15\t3\n"), "2026-12-24\t15\t3\n");
+        clock = christmas + std::chrono::days(1);
+        log.note(7, 0);
+        expect("usage-kept-tomorrow", becomes("2026-12-24\t15\t3\n2026-12-25\t7\t0\n"),
+               "2026-12-24\t15\t3\n2026-12-25\t7\t0\n");
+        expect("usage-kept-day", today(log), "12/25=7/0");
+        // Another program has written meanwhile, or deleted it.
+        put("2026-12-20\t1\t1\n2026-12-25\t1000\t100\n");
+        expect("usage-kept-other", today(log), "12/25=1000/100");
+        log.note(1, 1);
+        expect("usage-kept-together", becomes("2026-12-20\t1\t1\n2026-12-25\t1001\t101\n"),
+               "2026-12-20\t1\t1\n2026-12-25\t1001\t101\n");
+        fs::remove(aster::pathFromUtf8(path));
+        expect("usage-kept-deleted", today(log), "12/25=0/0");
+        log.note(2, 1);
+        expect("usage-kept-anew", becomes("2026-12-25\t2\t1\n"), "2026-12-25\t2\t1\n");
+        // No longer kept: the numbers of today go on, the file stays as it is.
+        log.setPath("");
+        log.note(3, 1);
+        expect("usage-kept-off", today(log), "12/25=5/2");
+        log.setPath(path);
+        expect("usage-kept-on-again", today(log), "12/25=5/2");
+        log.note(1, 0);
+        expect("usage-kept-on-file", becomes("2026-12-25\t3\t1\n"), "2026-12-25\t3\t1\n");
+        expect("usage-kept-on-today", today(log), "12/25=6/2");
+        clock = christmas;
+    }
+    {
+        // Written at the end, and when it is turned off, without waiting. The next program goes on.
+        put("2026-12-24\t40\t4\n");
+        {
+            UsageLog log(now, 1h);
+            log.setPath(path);
+            log.note(2, 1);
+            expect("usage-end-waits", today(log) + " " + file(), "12/24=42/5 2026-12-24\t40\t4\n");
+        }
+        expect("usage-end", file(), "2026-12-24\t42\t5\n");
+        UsageLog log(now, 1h);
+        log.setPath(path);
+        expect("usage-restarted", today(log), "12/24=42/5");
+        log.note(1, 1);
+        log.setPath("");
+        expect("usage-off-writes", file() + today(log), "2026-12-24\t43\t6\n12/24=43/6");
+        // Two at the same time add up.
+        {
+            UsageLog one(now, 1h), two(now, 1h);
+            one.setPath(path);
+            two.setPath(path);
+            one.note(10, 1);
+            two.note(100, 1);
+            one.setPath("");
+            two.setPath("");
+            expect("usage-two", file(), "2026-12-24\t153\t8\n");
+        }
+        // Nothing was written: no line for the day.
+        put("");
+        UsageLog nothing(now, 1ms);
+        nothing.setPath(path);
+        nothing.note(0, 0);
+        nothing.setPath("");
+        expect("usage-nothing", file(), "");
+    }
+    {
+        // The file cannot be read or written (a directory has its name): nothing is lost, and it
+        // is there once that is over.
+        fs::remove(aster::pathFromUtf8(path));
+        fs::create_directories(aster::pathFromUtf8(path) / "x");
+        UsageLog log(now, 1ms);
+        log.setPath(path);
+        log.note(8, 2);
+        std::this_thread::sleep_for(40ms);
+        expect("usage-cannot", today(log), "12/24=8/2");
+        fs::remove_all(aster::pathFromUtf8(path));
+        expect("usage-can-again", becomes("2026-12-24\t8\t2\n"), "2026-12-24\t8\t2\n");
+    }
+    // It is a link to a file that can be read, but not written: with its name, that of the
+    // temporary file is too long. (Windows does not allow all of that.)
+    fs::remove(aster::pathFromUtf8(path));
+    std::ofstream(dir / std::string(250, 'u'), std::ios::binary) << "2026-12-24\t1\t1\n";
+    std::error_code noLink;
+    fs::create_symlink(dir / std::string(250, 'u'), aster::pathFromUtf8(path), noLink);
+    if (file() != "<none>") {
+        UsageLog log(now, 1ms);
+        log.setPath(path);
+        log.note(9, 3);
+        std::this_thread::sleep_for(40ms);
+        expect("usage-cannot-write", file() + today(log), "2026-12-24\t1\t1\n12/24=10/4");
+        fs::remove(aster::pathFromUtf8(path));
+        expect("usage-can-write", becomes("2026-12-24\t9\t3\n"), "2026-12-24\t9\t3\n");
+    }
+    {
+        // From several threads at once.
+        fs::remove(aster::pathFromUtf8(path));
+        {
+            UsageLog log(now, 0ms);
+            log.setPath(path);
+            std::vector<std::thread> threads;
+            for (int i = 0; i < 4; ++i) {
+                threads.emplace_back([&log, i] {
+                    for (int j = 0; j < 200; ++j) {
+                        log.note(3, 1);
+                        if (j % 50 == i) {
+                            log.today();
+                        }
+                    }
+                });
+            }
+            for (auto &thread : threads) {
+                thread.join();
+            }
+            expect("usage-threads-today", today(log), "12/24=2400/800");
+        }
+        expect("usage-threads", file(), "2026-12-24\t2400\t800\n");
+    }
+    fs::remove_all(dir);
+}
+
 void discordTests() {
     using aster::Key;
     using S = aster::Key::Sym;
-    expect("discord-digits", aster::discord::groupDigits(1234567), "1,234,567");
-    expect("discord-digits-small", aster::discord::groupDigits(12), "12");
-    expect("discord-digits-zero", aster::discord::groupDigits(0), "0");
+    expect("discord-digits", aster::groupDigits(1234567), "1,234,567");
+    expect("discord-digits-small", aster::groupDigits(12) + " " + aster::groupDigits(999) + " " +
+                                       aster::groupDigits(1000) + " " + aster::groupDigits(123456),
+           "12 999 1,000 123,456");
+    expect("discord-digits-zero", aster::groupDigits(0), "0");
     aster::discord::Activity activity{"0.7.0", 1234, 56, 1700000000};
     aster::discord::Activity idle = activity;
     idle.typing = false;
@@ -6097,9 +6320,11 @@ void discordTests() {
             send(fd, frame.data(), frame.size(), MSG_NOSIGNAL);
         };
 
-        aster::discord::Presence presence("9.9.9");
+        aster::UsageLog usage;
+        aster::discord::Presence presence("9.9.9", usage);
         presence.configure(true, "123456");
-        presence.note(10, 2); // typing starts: shown right away
+        usage.note(10, 2);
+        presence.note(); // typing starts: shown right away
         pollfd p{server, POLLIN, 0};
         const bool connected = poll(&p, 1, 5000) > 0;
         expect("discord-connects", connected ? "y" : "n", "y");
@@ -6124,7 +6349,7 @@ void discordTests() {
         }
         {
             // Shown always: up without typing, waiting.
-            aster::discord::Presence always("9.9.9");
+            aster::discord::Presence always("9.9.9", usage);
             always.configure(true, "123456", true);
             pollfd q{server, POLLIN, 0};
             const bool up = poll(&q, 1, 5000) > 0;
@@ -14019,6 +14244,7 @@ int main() {
     bracketTests();
     chordTests();
     liveConversionTests();
+    usageTests();
     discordTests();
     sessionStateTests();
     userDictionaryTests();

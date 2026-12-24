@@ -271,6 +271,7 @@ private:
         }
         gpu_ = gpu;
         backend_.setOptions(optionsOf(settings));
+        usage_.setPath(settings.getBool("KeepUsage", false) ? narrow(usagePath()) : "");
         presence_.configure(settings.getBool("DiscordPresence", false),
                             settings.get("DiscordClientId"),
                             settings.getBool("DiscordAlways", false));
@@ -404,7 +405,8 @@ private:
                 backend_.clearHistory();
                 break;
             case protocol::Type::Usage:
-                presence_.note(message.characters, message.conversions);
+                usage_.note(message.characters, message.conversions);
+                presence_.note();
                 break;
             case protocol::Type::Hello: {
                 protocol::Message hello;
@@ -507,7 +509,8 @@ private:
     std::map<uint64_t, Route> routes_;
     std::map<uint64_t, Route> suggestRoutes_; // of RequestKind::Suggest: none supersedes another
     std::map<uint64_t, Route> assistRoutes_;  // of RequestKind::Assist: one at most
-    discord::Presence presence_{update::currentVersion()};
+    UsageLog usage_;
+    discord::Presence presence_{update::currentVersion(), usage_};
     LocalBackend backend_; // last: its worker calls deliver()
 };
 

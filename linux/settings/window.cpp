@@ -6,6 +6,7 @@
 #include "datapage.h"
 #include "romajidialog.h"
 #include "textwordsdialog.h"
+#include "usagepage.h"
 #include "utf8.h"
 
 #include <QAbstractItemView>
@@ -205,6 +206,9 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     data_ = new DataPage(qs(pathFromUtf8(paths_.userDictionary).parent_path().string()),
                          [] { reloadFcitx(); });
     pages_->addTab(data_, QStringLiteral("データ"));
+    usage_ = new UsagePage((pathFromUtf8(paths_.history).parent_path() / "usage.tsv").string(),
+                           paths_.settings);
+    pages_->addTab(usage_, QStringLiteral("入力の記録"));
     pages_->addTab(backupPage(), QStringLiteral("バックアップ"));
     setCentralWidget(pages_);
     resize(720, 560);
@@ -233,6 +237,7 @@ void SettingsWindow::load() {
     loadRomaji();
     loadChords();
     data_->load();
+    usage_->load();
 }
 
 void SettingsWindow::showData() { pages_->setCurrentWidget(data_); }

@@ -145,6 +145,7 @@ add_library(aster-input STATIC
   src/assistanttext.cpp
   src/assistant.cpp
   src/update.cpp
+  src/usage.cpp
   src/kanjiparts.cpp src/kanjireadings.cpp
   src/lattice.cpp
   src/keyshift.cpp
@@ -298,7 +299,7 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/textwordswindow.cpp)
+      windows/settings/textwordswindow.cpp windows/settings/usagegraph.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
     target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)
@@ -376,7 +377,7 @@ if(ASTER_BUILD_SETTINGS)
   find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/romajidialog.cpp
-    linux/settings/textwordsdialog.cpp linux/settings/window.cpp)
+    linux/settings/textwordsdialog.cpp linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
   target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)
   target_compile_options(aster-settings-window PRIVATE ${ASTER_WARNINGS})

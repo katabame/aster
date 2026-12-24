@@ -27,6 +27,7 @@
 namespace aster {
 
 class DataPage;
+class UsagePage;
 
 // Asks for a word: a new one, or what to change about one.
 class WordDialog : public QDialog {
@@ -65,7 +66,7 @@ private:
 
 // What is not in fcitx5-configtool: the user's words, what was learned, the
 // words never to offer, the ways to write words, the tables of romaji and of
-// chords, the data to convert with, and the backup.
+// chords, the data to convert with, how much was written, and the backup.
 class SettingsWindow : public QMainWindow {
 public:
     // Files that come with Aster.
@@ -128,6 +129,7 @@ private:
 
     QTabWidget *pages_;
     DataPage *data_;
+    UsagePage *usage_;
     Table *wordTable_, *learnedTable_, *blockedTable_;
     QLabel *wordStatus_, *learnedStatus_, *blockedStatus_;
     QPushButton *wordAdd_, *wordImport_, *wordEdit_, *wordRemove_, *forget_, *learnFrom_,

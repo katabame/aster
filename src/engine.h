@@ -270,6 +270,9 @@ FCITX_CONFIGURATION(
         this, "DiscordAlways", "入力していないときも Discord に表示する", false};
     fcitx::Option<std::string> discordClientId{
         this, "DiscordClientId", "Discord の Application ID（空なら Aster のもの）", ""};
+    fcitx::Option<bool> keepUsage{
+        this, "KeepUsage",
+        "入力した文字数と変換の回数を日ごとに記録する（文章は記録しない。「Aster の設定」で見られます）", false};
     fcitx::Option<bool> checkForUpdates{
         this, "CheckForUpdates", "新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", true};
     fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
@@ -651,6 +654,8 @@ private:
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
     fcitx::ScopedConnection modifiersWatch_;
     fcitx::EventDispatcher dispatcher_;
+    std::string usagePath_; // (empty: there is no home directory)
+    UsageLog usage_;
     std::unique_ptr<discord::Presence> presence_;
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;

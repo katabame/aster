@@ -9,6 +9,7 @@ constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
 constexpr wchar_t kRomajiClass[] = L"AsterSettingsRomaji";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
+constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
@@ -50,6 +51,13 @@ enum SettingsControl : int {
     kIdEditChords,
     kIdChordStatus,
     kIdLearnFrom,
+    kIdUsageToday,
+    kIdUsageTodayConversions,
+    kIdUsageTotal,
+    kIdUsageTotalConversions,
+    kIdUsageGraph,
+    kIdUsageList,
+    kIdUsageClear,
     // The window of one word.
     kIdReading = 200,
     kIdText,

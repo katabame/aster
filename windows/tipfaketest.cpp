@@ -111,6 +111,7 @@ public:
     }
     std::atomic<DWORD> delay{0}; // of each answer, in ms
     std::atomic<unsigned> received{0}, done{0};
+    std::atomic<unsigned> characters{0}, conversions{0}; // as it was told of them
     // The text on both sides of the caret, as the last conversion got it.
     std::string context() {
         std::lock_guard lock(mutex_);
@@ -157,6 +158,9 @@ private:
                     answer.type = protocol::Type::Result;
                     answer.result = answerTo(message.request);
                     connection.send(answer);
+                } else if (message.type == protocol::Type::Usage) {
+                    characters += message.characters;
+                    conversions += message.conversions;
                 }
             }
             connection_ = nullptr;
@@ -816,6 +820,34 @@ void refusingTests(App &app) {
     app.focus(nullptr);
 }
 
+// How much is written is told to the server while somebody wants to know that, but not of
+// passwords. (Servers before 0.7.0 do not know the message.)
+void usageTests(App &app) {
+    Field field(Kind::Aware);
+    auto written = [&] { // the characters and the conversions of か and of a converted word
+        server->characters = server->conversions = 0;
+        app.type("ka");
+        app.press(VK_RETURN);
+        app.type("kasa");
+        app.press(VK_SPACE);
+        app.press(VK_RETURN);
+        return std::to_string(server->characters) + "/" + std::to_string(server->conversions);
+    };
+    app.configure("", &field);
+    check("usage: nobody wants it", written() == "0/0");
+    app.configure("KeepUsage=true\r\n", &field);
+    std::string told = written();
+    check("usage: kept", told == "3/1", told);
+    field.composed->scopes = {IS_PASSWORD};
+    told = written();
+    check("usage: a password", told == "0/0", told);
+    field.composed->scopes.clear();
+    app.configure("DiscordPresence=true\r\n", &field);
+    told = written();
+    check("usage: for Discord", told == "3/1", told);
+    app.focus(nullptr);
+}
+
 // The text service goes while something is on its way.
 void stoppingTests(App &app) {
     for (const Kind kind : {Kind::Aware, Kind::Old}) {
@@ -898,6 +930,8 @@ int main(int argc, char **argv) {
         }
         group = "refuses";
         refusingTests(app);
+        group = "usage";
+        usageTests(app);
         group = "stops";
         stoppingTests(app);
         app.stop();

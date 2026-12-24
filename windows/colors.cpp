@@ -29,14 +29,14 @@ bool appsUseDarkMode() {
            light == 0;
 }
 
+} // namespace
+
 bool highContrast() {
     HIGHCONTRASTW contrast{};
     contrast.cbSize = sizeof(contrast);
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
            (contrast.dwFlags & HCF_HIGHCONTRASTON);
 }
-
-} // namespace
 
 std::optional<COLORREF> parseColor(std::string_view text) {
     if (!text.empty() && text.front() == '#') {
