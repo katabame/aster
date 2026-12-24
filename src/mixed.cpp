@@ -122,7 +122,7 @@ constexpr size_t kNone = static_cast<size_t>(-1);
 // The places among the keys, each before those that come after it.
 class Places {
 public:
-    Places(const std::string &romaji, const PressedKeys &pressed) : pressed_(pressed) {
+    Places(const std::string &romaji, const PressedKeys &pressed) {
         lines_.push_back({romaji, romaji.size() + 1, 0, {}});
         lines_[0].places.assign(romaji.size() + 1, kNone);
         auto chord = pressed.chords().begin();
@@ -198,7 +198,6 @@ private:
         return place.line == 0 ? chord.romajiEnd : lines_[place.line].own;
     }
 
-    const PressedKeys &pressed_;
     std::vector<Line> lines_;
     std::vector<Place> places_;
     std::vector<size_t> byKey_; // the place of each of the pressed keys

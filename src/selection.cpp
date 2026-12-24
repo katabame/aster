@@ -515,6 +515,10 @@ void Session::viewMenu(SessionView &view) const {
     view.conversion = true;
     view.pageSize = static_cast<int>(kMenuPage);
     view.selected = static_cast<int>(menu_->selected);
+    const size_t pages = (menu_->size() + kMenuPage - 1) / kMenuPage;
+    const std::string page = pages > 1 ? "  [" + std::to_string(menu_->selected / kMenuPage + 1) +
+                                             "/" + std::to_string(pages) + "]"
+                                       : "";
     if (!menu_->recent.empty()) {
         for (const auto &recent : menu_->recent) {
             view.candidates.push_back({inALine(recent, kRecentShown), ""});
@@ -523,18 +527,14 @@ void Session::viewMenu(SessionView &view) const {
         if (toU32(chosen).size() > kRecentShown) {
             view.description = inALine(chosen, kRecentDescribed);
         }
-        const size_t pages = (menu_->size() + kMenuPage - 1) / kMenuPage;
-        view.aux = "最近の確定" + hint(KeyAction::Forget, " で一覧から消す）", "（") +
-                   (pages > 1 ? "  [" + std::to_string(menu_->selected / kMenuPage + 1) + "/" +
-                                    std::to_string(pages) + "]"
-                              : "");
+        view.aux = "最近の確定" + hint(KeyAction::Forget, " で一覧から消す）", "（") + page;
         return;
     }
     if (!menu_->words.empty()) {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, ""});
         }
-        view.aux = "「" + cut(text) + "」の言い換え";
+        view.aux = "「" + cut(text) + "」の言い換え" + page;
         if (config_.showMeanings) {
             const std::string &word = menu_->words[menu_->selected].word;
             view.description = host_.describe(word);
@@ -549,7 +549,7 @@ void Session::viewMenu(SessionView &view) const {
         for (const auto &command : menu_->commands) {
             view.candidates.push_back({command.name, ""});
         }
-        view.aux = "LLM で書き換える: " + cut(text);
+        view.aux = "LLM で書き換える: " + cut(text) + page;
         return;
     }
     for (const KeyAction action : menu_->actions) {
@@ -579,7 +579,7 @@ void Session::viewMenu(SessionView &view) const {
         }
         view.candidates.push_back({name, becomes});
     }
-    view.aux = "選択した文字列を: " + cut(text);
+    view.aux = "選択した文字列を: " + cut(text) + page;
 }
 
 // Runs `then`, which replaces text in the application, once that is safe. Keys

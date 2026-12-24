@@ -898,7 +898,6 @@ void autoCommitTests() {
 // taken away at once.
 void noticeTests() {
     using aster::Key;
-    using S = aster::Key::Sym;
     std::string names;
     for (const char *key : {"Control+Shift+h", "Alt+Up", "Henkan", "Shift+Tab", "Control+comma", "Super+F7"}) {
         names += aster::nameOf(*aster::parseKeyBinding(key)) + " ";
@@ -2611,6 +2610,25 @@ void rephraseTests() {
         c.host.selected = "別";
         c.session.selectCandidate(1);
         expect("rephrase-moved", c.state() + c.menu(), "前。|別");
+    }
+    {
+        // More words than a page has: the digits are those of the page shown.
+        Case c(config, "使う", words);
+        c.host.synonyms["使う"] = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "壱", "弐"};
+        c.session.processKey(edit);
+        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        auto shown = [&] {
+            return std::to_string(c.host.view.candidates.size()) + " " +
+                   std::to_string(c.host.view.pageSize) + " " + std::to_string(c.host.view.selected) +
+                   " " + c.host.view.aux;
+        };
+        expect("rephrase-pages", shown(), "12 10 0 「使う」の言い換え  [1/2]");
+        c.session.processKey(Key::special(S::PageDown));
+        expect("rephrase-second-page", shown(), "12 10 10 「使う」の言い換え  [2/2]");
+        c.digit(3); // (there are two)
+        expect("rephrase-second-page-third", c.state(), "前。|使う");
+        c.digit(2);
+        expect("rephrase-second-page-digit", c.state() + c.menu(), "前。弐|");
     }
     {
         // Not listed: no other word is known, or it is a password.
