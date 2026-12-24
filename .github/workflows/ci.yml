@@ -250,6 +250,10 @@ jobs:
       - name: Test
         run: ctest --test-dir ${{ matrix.build }} --output-on-failure
 
+      # (In an imitation of TSF. Most old applications are 32-bit ones.)
+      - name: Test the text service (32-bit)
+        run: ctest --test-dir build32 --output-on-failure
+
       # The update check over WinHTTP (informational: the GitHub API limits
       # requests per IP, which runners share).
       - name: Check for updates

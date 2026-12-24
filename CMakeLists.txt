@@ -276,18 +276,19 @@ if(ASTER_BUILD_WINDOWS)
   set_target_properties(aster-tip PROPERTIES OUTPUT_NAME aster PREFIX "")
   include(windows/arm64x.cmake)
 
+  # The text service in an imitation of TSF (needs nothing).
+  add_executable(aster-tip-fake-test windows/tipfaketest.cpp)
+  target_link_libraries(aster-tip-fake-test PRIVATE aster-win)
+  target_compile_options(aster-tip-fake-test PRIVATE ${ASTER_WARNINGS})
+  add_test(NAME aster-tip-fake-test
+           COMMAND aster-tip-fake-test $<TARGET_FILE:aster-tip>)
+  set_tests_properties(aster-tip-fake-test PROPERTIES TIMEOUT 300)
+
   # Types into a window through the registered text service (needs
   # regsvr32 aster.dll and an interactive desktop: run explicitly).
   if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_executable(aster-tip-test windows/tiptest.cpp)
     target_link_libraries(aster-tip-test PRIVATE aster-win imm32)
-    # The same service in an imitation of TSF (needs nothing).
-    add_executable(aster-tip-fake-test windows/tipfaketest.cpp)
-    target_link_libraries(aster-tip-fake-test PRIVATE aster-win)
-    target_compile_options(aster-tip-fake-test PRIVATE ${ASTER_WARNINGS})
-    add_test(NAME aster-tip-fake-test
-             COMMAND aster-tip-fake-test $<TARGET_FILE:aster-tip>)
-    set_tests_properties(aster-tip-fake-test PROPERTIES TIMEOUT 300)
   endif()
 
   if(NOT ASTER_TIP_ONLY)
