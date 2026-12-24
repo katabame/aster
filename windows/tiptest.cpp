@@ -515,157 +515,227 @@ void terminalTests(HWND edit) {
     check("terminal: too late", edit, L"アイ", 1000);
 }
 
-// What an old field gets, to be told when something fails.
-std::string oldFieldGot;
-WNDPROC oldFieldProc = nullptr;
+// A text box that knows nothing of TSF. It gets what is composed in messages, and none of the
+// keys that an application hands to TSF itself: here they are pressed as on a keyboard.
+class OldField {
+public:
+    using Keys = std::initializer_list<std::initializer_list<WORD>>;
 
-LRESULT CALLBACK noteMessages(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
-    static const std::pair<UINT, const char *> noted[] = {
-        {WM_KEYDOWN, "key"},
-        {WM_SYSKEYDOWN, "syskey"},
-        {WM_CHAR, "char"},
-        {WM_IME_CHAR, "imechar"},
-        {WM_IME_STARTCOMPOSITION, "start"},
-        {WM_IME_COMPOSITION, "composition"},
-        {WM_IME_ENDCOMPOSITION, "end"},
-        {WM_IME_REQUEST, "request"},
-        {EM_SETSEL, "select"},
-        {EM_REPLACESEL, "replace"},
-    };
-    for (const auto &[which, name] : noted) {
-        if (message == which) {
-            char text[64];
-            std::snprintf(text, sizeof(text), " %s %llx %llx,", name,
-                          static_cast<unsigned long long>(wParam),
-                          static_cast<unsigned long long>(lParam));
-            oldFieldGot += text;
-        }
+    OldField(ITfThreadMgr *threadMgr, TfClientId clientId, HWND window, const wchar_t *type,
+             std::string name)
+        : threadMgr_(threadMgr), clientId_(clientId), name_(std::move(name)),
+          edit_(CreateWindowExW(0, type, L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 135, 560,
+                                22, window, nullptr, nullptr, nullptr)) {
+        proc = reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(edit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(note)));
+        SetFocus(edit_);
+        pump(300);
+        set(L"前に嘔吐した", 2, 4);
+        const auto document = focusedDocument(threadMgr);
+        std::cout << "     " << name_ << ": on " << number(threadMgr, kCompartmentOpenClose)
+                  << ", made up " << number(document.get(), kCompartmentMadeUp) << std::endl;
+        tellLeftOfCaret(threadMgr, clientId, edit_);
     }
-    return CallWindowProcW(oldFieldProc, window, message, wParam, lParam);
-}
+    ~OldField() { DestroyWindow(edit_); }
 
-// A text box that knows nothing of TSF: Windows tells its text in a document of its own,
-// and it gets what is composed in messages. (All keys are pressed as on a keyboard: such a
-// field gets none of those that an application hands to TSF itself.) `counts`: else what
-// goes wrong is only told.
-void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, ITfKeystrokeMgr *keystrokes,
-                   HWND window, const wchar_t *type, const std::string &name, bool counts) {
-    const HWND old = CreateWindowExW(0, type, L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 135,
-                                     560, 22, window, nullptr, nullptr, nullptr);
-    oldFieldProc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(old, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(noteMessages)));
-    SetFocus(old);
-    pump(300);
-    auto press = [](std::initializer_list<std::initializer_list<WORD>> keys) {
-        pressKeys(keys);
-        pump(60);
-    };
-    auto expect = [&](const std::string &what, const std::wstring &want) {
-        const bool there = waitForText(old, want, 5000);
-        std::string passed; // keys that it got itself
-        for (const auto &[message, key] : keysGot) {
-            if (key != VK_PROCESSKEY && key != VK_CONTROL && key != VK_MENU) {
-                char text[24];
-                std::snprintf(text, sizeof(text), " %02llx", static_cast<unsigned long long>(key));
-                passed += text;
-            }
-        }
-        if (there && passed.empty()) {
-            std::cout << "ok   " << name << ": " << what << ": " << narrow(want) << std::endl;
-        } else {
-            std::cout << (counts ? "FAIL " : "     ") << name << ": " << what << ": got '"
-                      << narrow(text(old)) << "' want '" << narrow(want) << "', keys for itself:"
-                      << passed << ", messages:" << oldFieldGot << std::endl;
-            tellLeftOfCaret(threadMgr, clientId, old);
-            failures += counts ? 1 : 0;
-        }
-        keysGot.clear();
-        oldFieldGot.clear();
-    };
-    auto set = [old](const wchar_t *all, int start, int end) {
-        SetWindowTextW(old, all);
-        SendMessageW(old, EM_SETSEL, static_cast<WPARAM>(start), end);
+    void set(const wchar_t *all, int start, int end) {
+        SetWindowTextW(edit_, all);
+        SendMessageW(edit_, EM_SETSEL, static_cast<WPARAM>(start), end);
         pump(100);
         keysGot.clear();
-        oldFieldGot.clear();
-    };
-    set(L"前に嘔吐した", 2, 4);
-    tellLeftOfCaret(threadMgr, clientId, old);
-    if (const auto compartment =
-            compartmentOf(ComPtr<ITfThreadMgr>(threadMgr), kCompartmentOpenClose)) {
-        VARIANT open;
-        VariantInit(&open);
-        compartment->GetValue(&open);
-        const LONG on = open.vt == VT_I4 ? open.lVal : -1;
-        BOOL wanted = FALSE;
-        const HRESULT asked = keystrokes->TestKeyDown('A', 0x1E0001, &wanted);
-        std::cout << "     " << name << ": on " << on << ", a key handed to TSF: 0x" << std::hex
-                  << asked << std::dec << ", wanted " << wanted << std::endl;
-        if (on != 1) { // (up to Windows: such a field may have a state of its own)
-            open.vt = VT_I4;
-            open.lVal = 1;
-            compartment->SetValue(clientId, &open);
-            pump(200);
+        messages.clear();
+    }
+
+    void press(Keys keys) const {
+        pressKeys(keys);
+        pump(60);
+    }
+
+    // Has what is selected converted again through IMM32, as a menu does.
+    void convertAgain() {
+        struct {
+            RECONVERTSTRING head;
+            wchar_t text[64];
+        } again{};
+        DWORD start = 0, end = 0;
+        SendMessageW(edit_, EM_GETSEL, reinterpret_cast<WPARAM>(&start),
+                     reinterpret_cast<LPARAM>(&end));
+        const std::wstring all = text(edit_).substr(0, 63);
+        std::copy(all.begin(), all.end(), again.text);
+        again.head.dwSize = sizeof(again);
+        again.head.dwStrLen = static_cast<DWORD>(all.size());
+        again.head.dwStrOffset = sizeof(again.head);
+        again.head.dwCompStrLen = again.head.dwTargetStrLen = end - start;
+        again.head.dwCompStrOffset = again.head.dwTargetStrOffset = start * sizeof(wchar_t);
+        const HIMC imm = ImmGetContext(edit_);
+        for (const DWORD what : {SCS_QUERYRECONVERTSTRING, SCS_SETRECONVERTSTRING}) {
+            if (!ImmSetCompositionStringW(imm, what, &again, sizeof(again), nullptr, 0)) {
+                std::cout << "FAIL " << name_ << ": IMM32 refused 0x" << std::hex << what
+                          << std::dec << std::endl;
+                ++failures;
+            }
+        }
+        ImmReleaseContext(edit_, imm);
+        for (int i = 0; i < 100 && messages.find(" start ") == std::string::npos; ++i) {
+            pump(50);
         }
     }
 
-    press({{VK_CONVERT}});
-    press({{VK_F7}, {VK_RETURN}});
-    expect("reconvert", L"前にオウトした");
-    set(L"前のkyouhaの後", 8, 8);
-    press({{VK_CONVERT}});
-    press({{VK_F7}, {VK_RETURN}});
-    expect("letters left of the caret", L"前のキョウハの後");
-    set(L"前にひらがなした", 2, 6);
-    press({{VK_MENU, static_cast<WORD>(LOBYTE(VkKeyScanW(L';')))}});
-    press({{'2'}});
-    expect("katakana", L"前にヒラガナした");
-    press({{VK_CONTROL, VK_BACK}});
-    expect("back", L"前にひらがなした");
+    // `passed`: the keys that the field is to get itself.
+    void expect(const std::string &what, const std::wstring &want,
+                const std::vector<WPARAM> &passed = {}) {
+        std::vector<WPARAM> got;
+        auto good = [&] {
+            got.clear();
+            for (const auto &[message, key] : keysGot) {
+                if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && key != VK_PROCESSKEY &&
+                    key != VK_CONTROL && key != VK_MENU) {
+                    got.push_back(key);
+                }
+            }
+            return text(edit_) == want && got == passed;
+        };
+        for (const ULONGLONG end = GetTickCount64() + 5000; !good() && GetTickCount64() < end;) {
+            pump(50);
+        }
+        if (good()) {
+            std::cout << "ok   " << name_ << ": " << what << ": " << narrow(want) << std::endl;
+        } else {
+            std::cout << "FAIL " << name_ << ": " << what << ": got '" << narrow(text(edit_))
+                      << "' want '" << narrow(want) << "', keys for itself:" << std::hex;
+            for (const WPARAM key : got) {
+                std::cout << " " << key;
+            }
+            std::cout << std::dec << ", messages:" << messages << std::endl;
+            tellLeftOfCaret(threadMgr_, clientId_, edit_);
+            ++failures;
+        }
+        keysGot.clear();
+        messages.clear();
+    }
 
-    set(L"", 0, 0);
-    press({{'A'}, {'I'}, {'U'}, {VK_RETURN}});
-    expect("commit", L"あいう");
-    press({{'E'}, {VK_RETURN}});
-    expect("another", L"あいうえ");
-    press({{VK_CONTROL, VK_BACK}});
+private:
+    static LRESULT CALLBACK note(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+        static const std::pair<UINT, const char *> noted[] = {
+            {WM_KEYDOWN, "key"},
+            {WM_SYSKEYDOWN, "syskey"},
+            {WM_CHAR, "char"},
+            {WM_IME_CHAR, "imechar"},
+            {WM_IME_STARTCOMPOSITION, "start"},
+            {WM_IME_COMPOSITION, "composition"},
+            {WM_IME_ENDCOMPOSITION, "end"},
+            {WM_IME_REQUEST, "request"},
+            {EM_SETSEL, "select"},
+            {EM_REPLACESEL, "replace"},
+        };
+        for (const auto &[which, name] : noted) {
+            if (message == which) {
+                char text[64];
+                std::snprintf(text, sizeof(text), " %s %llx %llx,", name,
+                              static_cast<unsigned long long>(wParam),
+                              static_cast<unsigned long long>(lParam));
+                messages += text;
+            }
+        }
+        return CallWindowProcW(proc, window, message, wParam, lParam);
+    }
+
+    // The number that a compartment has; -1: none.
+    template <class T>
+    static LONG number(T *of, const GUID &guid) {
+        VARIANT value;
+        VariantInit(&value);
+        if (const auto compartment = compartmentOf(ComPtr<T>(of), guid)) {
+            compartment->GetValue(&value);
+        }
+        const LONG found = value.vt == VT_I4 ? value.lVal : -1;
+        VariantClear(&value);
+        return found;
+    }
+
+    static inline WNDPROC proc = nullptr;
+    static inline std::string messages; // to be told when something fails
+
+    ITfThreadMgr *threadMgr_;
+    TfClientId clientId_;
+    std::string name_;
+    HWND edit_;
+};
+
+// The key of a character that needs no modifier.
+WORD keyOf(wchar_t ch) {
+    return static_cast<WORD>(LOBYTE(VkKeyScanW(ch)));
+}
+
+// Windows tells the text of this one in a document of its own.
+void oldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, HWND window) {
+    OldField field(threadMgr, clientId, window, L"EDIT", "old field");
+    field.press({{VK_CONVERT}});
+    field.press({{VK_F7}, {VK_RETURN}});
+    field.expect("reconvert", L"前にオウトした");
+    field.set(L"前のkyouhaの後", 8, 8);
+    field.press({{VK_CONVERT}});
+    field.press({{VK_F7}, {VK_RETURN}});
+    field.expect("letters left of the caret", L"前のキョウハの後");
+    field.set(L"前にひらがなした", 2, 6);
+    field.press({{VK_MENU, keyOf(L';')}});
+    field.press({{'2'}});
+    field.expect("katakana", L"前にヒラガナした");
+    field.press({{VK_CONTROL, VK_BACK}});
+    field.expect("back", L"前にひらがなした");
+
+    field.set(L"", 0, 0);
+    field.press({{'A'}, {'I'}, {'U'}, {VK_RETURN}});
+    field.expect("commit", L"あいう");
+    field.press({{'E'}, {VK_RETURN}});
+    field.expect("another", L"あいうえ");
+    field.press({{VK_CONTROL, VK_BACK}});
     pump(300);
-    press({{VK_CONTROL, VK_BACK}});
+    field.press({{VK_CONTROL, VK_BACK}});
     pump(300);
-    press({{VK_F7}, {VK_RETURN}});
-    expect("undo twice", L"アイウエ");
+    field.press({{VK_F7}, {VK_RETURN}});
+    field.expect("undo twice", L"アイウエ");
     // Typed ahead: before it is converted, and right after a commit.
-    set(L"", 0, 0);
-    press({{'A'}, {VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
-    expect("undone ahead", L"ア");
-    set(L"前か", 2, 2);
-    press({{'K'}, {'A'}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
-    expect("undone at once", L"前かカ");
+    field.set(L"", 0, 0);
+    field.press({{'A'}, {VK_SPACE}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+    field.expect("undone ahead", L"ア");
+    field.set(L"前か", 2, 2);
+    field.press({{'K'}, {'A'}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {VK_F7}, {VK_RETURN}});
+    field.expect("undone at once", L"前かカ");
 
-    // Its menu has the text converted again through IMM32.
-    set(L"前に嘔吐した", 2, 4);
-    struct {
-        RECONVERTSTRING head;
-        wchar_t text[7];
-    } again{};
-    std::copy_n(L"前に嘔吐した", 6, again.text);
-    again.head.dwSize = sizeof(again);
-    again.head.dwStrLen = 6;
-    again.head.dwStrOffset = sizeof(again.head);
-    again.head.dwCompStrLen = again.head.dwTargetStrLen = 2;
-    again.head.dwCompStrOffset = again.head.dwTargetStrOffset = 2 * sizeof(wchar_t);
-    const HIMC imm = ImmGetContext(old);
-    const BOOL asked =
-        ImmSetCompositionStringW(imm, SCS_QUERYRECONVERTSTRING, &again, sizeof(again), nullptr, 0);
-    const BOOL done = ImmSetCompositionStringW(imm, SCS_SETRECONVERTSTRING, &again, sizeof(again),
-                                               nullptr, 0);
-    ImmReleaseContext(old, imm);
-    pump(1000);
-    press({{VK_F7}, {VK_RETURN}});
-    pump(500);
-    std::cout << "     " << name << ": through IMM32: can " << asked << ", done " << done << ": "
-              << narrow(text(old)) << ", messages:" << oldFieldGot << std::endl;
-    DestroyWindow(old);
+    field.set(L"前に嘔吐した", 2, 4);
+    field.convertAgain();
+    field.press({{VK_F7}, {VK_RETURN}});
+    field.expect("from a menu", L"前にオウトした");
+}
+
+// Nobody tells the text of this one: the keys that look at it are for the field.
+void untoldFieldTests(ITfThreadMgr *threadMgr, TfClientId clientId, HWND window) {
+    OldField field(threadMgr, clientId, window, MSFTEDIT_CLASS, "untold field");
+    field.press({{VK_CONVERT}});
+    field.expect("reconvert", L"前に嘔吐した", {VK_CONVERT});
+    field.set(L"前のkyouhaの後", 8, 8);
+    field.press({{VK_CONVERT}});
+    field.expect("letters left of the caret", L"前のkyouhaの後", {VK_CONVERT});
+    field.set(L"前にひらがなした", 2, 6);
+    field.press({{VK_MENU, keyOf(L';')}});
+    field.expect("the list", L"前にひらがなした", {keyOf(L';')});
+
+    field.set(L"", 0, 0);
+    field.press({{'A'}, {'I'}, {'U'}, {VK_RETURN}});
+    field.expect("commit", L"あいう");
+    field.press({{'E'}, {VK_RETURN}});
+    field.expect("another", L"あいうえ");
+    field.press({{VK_CONTROL, VK_BACK}});
+    field.expect("undo", L"", {VK_BACK}); // (which takes a word away in a RichEdit)
+    // Typed ahead: what is committed gets there before the key.
+    field.press({{'A'}, {VK_F7}, {VK_RETURN}, {VK_CONTROL, VK_BACK}, {'I'}, {VK_RETURN}});
+    field.expect("undo, ahead", L"い", {VK_BACK});
+
+    field.set(L"前に嘔吐した", 2, 4);
+    field.convertAgain();
+    field.press({{VK_F7}, {VK_RETURN}});
+    field.expect("from a menu", L"前にオウトした");
 }
 
 int main() {
@@ -1435,9 +1505,8 @@ int main() {
         }
     }
 
-    oldFieldTests(threadMgr, clientId, keystrokes, window, L"EDIT", "old field", true);
-    oldFieldTests(threadMgr, clientId, keystrokes, window, MSFTEDIT_CLASS, "RichEdit without TSF",
-                  false);
+    oldFieldTests(threadMgr, clientId, window);
+    untoldFieldTests(threadMgr, clientId, window);
     SetFocus(edit);
     pump(300);
 
@@ -1707,6 +1776,16 @@ int main() {
         typist.type("]");
         typist.key(VK_RETURN);
         check("settings: brackets, caret moved", edit, L"「」」", 5000);
+        // The caret of an old field cannot be put between them: there are no others.
+        for (const bool told : {true, false}) {
+            OldField field(threadMgr, clientId, window, told ? L"EDIT" : MSFTEDIT_CLASS,
+                           told ? "old field" : "untold field");
+            field.set(L"前後", 1, 1);
+            field.press({{keyOf(L'[')}, {'A'}, {VK_RETURN}});
+            field.expect("brackets", L"前「あ後");
+        }
+        SetFocus(edit);
+        pump(300);
         // A formula takes its bracket back.
         clear(edit);
         typist.typeShifted("(");
