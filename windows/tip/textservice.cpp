@@ -190,6 +190,7 @@ public:
     bool arriving() const override { return service_->arriving(); }
     void flush() override { service_->requestEdit(); }
     bool escapeTurnsOff() const override { return service_->escapeOff_; }
+    bool takesCommands() const override { return service_->takesCommands_; }
     std::optional<std::string> surroundingText() override {
         service_->readAround();
         return service_->leftContext_;
@@ -783,6 +784,7 @@ void TextService::loadConfig() {
     terminal_ = isTerminal(program_);
     startOff_ = listsApp(s.get("OffApps"), program_);
     escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
+    takesCommands_ = takesCommands(s.get("CommandApps", "terminal"), program_, terminal_);
     showMode_ = s.getBool("ShowMode", true);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);

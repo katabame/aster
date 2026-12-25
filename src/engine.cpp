@@ -990,6 +990,10 @@ void FcitxHost::passOn(const Key &key) {
 
 bool FcitxHost::escapeTurnsOff() const { return engine_->escapeTurnsOff(ic_->program()); }
 
+bool FcitxHost::takesCommands() const {
+    return engine_->takesCommands(ic_->program(), terminal());
+}
+
 std::optional<std::string> FcitxHost::surroundingText() {
     const auto around = aroundSelected();
     if (!around) {
@@ -2026,6 +2030,10 @@ void AsterEngine::turnOff(fcitx::InputContext *ic) {
 
 bool AsterEngine::escapeTurnsOff(const std::string &program) const {
     return listsApp(*config_.escapeOffApps, program);
+}
+
+bool AsterEngine::takesCommands(const std::string &program, bool terminal) const {
+    return aster::takesCommands(*config_.commandApps, program, terminal);
 }
 
 // (Fcitx keeps the key only while the input method is off.)

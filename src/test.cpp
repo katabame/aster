@@ -22,6 +22,7 @@ int main() {
     settlingTests();
     kanjiPartsTests();
     escapeTests();
+    directTests();
     appSettingTests();
     typedAheadTests();
     autoCommitTests();

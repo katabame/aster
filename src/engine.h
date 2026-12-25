@@ -264,6 +264,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<std::string> offApps{this, "OffApps", settingLabel("OffApps"), ""};
     fcitx::Option<std::string> escapeOffApps{
         this, "EscapeOffApps", settingLabel("EscapeOffApps"), ""};
+    fcitx::Option<std::string> commandApps{
+        this, "CommandApps", settingLabel("CommandApps"), "terminal"};
     fcitx::Option<std::string> noLearningApps{
         this, "NoLearningApps", settingLabel("NoLearningApps"), ""};
     fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> appSettings{
@@ -299,6 +301,7 @@ public:
                (!closeLater_.empty() && down_.empty());
     }
     bool escapeTurnsOff() const override;
+    bool takesCommands() const override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
     bool sensitive() const override;
@@ -550,6 +553,7 @@ public:
     fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
     bool escapeTurnsOff(const std::string &program) const;
+    bool takesCommands(const std::string &program, bool terminal) const;
     // Whether Fcitx turns the input method on with the key.
     bool turnsOn(const Key &key) const;
     // A key goes to the application.

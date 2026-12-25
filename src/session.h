@@ -177,6 +177,9 @@ public:
     // Whether Escape turns the input method off here when it goes to the
     // application (the user's setting).
     virtual bool escapeTurnsOff() const { return false; }
+    // Whether a / at the beginning of a message begins a command here, as it is typed (the
+    // user's setting).
+    virtual bool takesCommands() const { return false; }
     // Tells the user something while nothing is composed.
     virtual void notify(const std::string & /*text*/) {}
     // Opens a window to change a word of the user's dictionary that was just
@@ -324,6 +327,8 @@ public:
         thumbs_.clear();
         afterCommit_ = false;
         pieces_.clear();
+        direct_ = Direct::No;
+        line_ = {};
         dismissAfterCommit();
     }
     // The application did not take what was committed last: that cannot be taken back,
@@ -674,6 +679,16 @@ private:
     void putFixed(const Fix &fix);
     void viewAfterCommit(SessionView &view) const;
 
+    // What is typed as it is, with the input method on (direct.cpp).
+    enum class Place { Message, Line, Within }; // at the beginning of the one or the other
+    enum class Direct { No, Word, Line };       // until a space, or until Enter
+    Place place();
+    Direct commandOf(const Key &key);
+    bool goesDirect(const Key &key) const;
+    void notePassed(const Key &key);
+    void noteLine(char key);
+    bool commitLineMark();
+
     // Looking at a selected text (proofread.cpp).
     enum class ProofKey { Change, Keep, Other, Stop, Nothing };
     std::string selectedText();
@@ -863,6 +878,15 @@ private:
     // What was committed up to the caret, as long as nothing else can have changed
     // the text: no key went to the application meanwhile.
     std::u32string row_;
+    // What is known of the line of the caret without that: the characters since it began.
+    struct Line {
+        Place begins = Place::Message;
+        size_t length = 0;
+    };
+    Line line_;
+    Direct direct_ = Direct::No; // a command is typed,
+    size_t directKeys_ = 0;      // with so many keys so far
+    bool atLine_ = false;        // what is composed began with a line, maybe with a mark
     std::function<void()> afterKeys_; // once the BackSpaces are there (takeBack)
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made

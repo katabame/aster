@@ -126,6 +126,9 @@ bool Session::wantsKey(const Key &key) const {
         host_.pressing()) {
         return true; // everything goes to the input method while composing
     }
+    if (goesDirect(key)) {
+        return false;
+    }
     if (thumbs_.aloneSoFar() && key.sym != Key::Sym::Other) {
         return true; // what the thumb key does goes before this key
     }
@@ -365,7 +368,10 @@ void Session::typeChords(const std::vector<ChordKeys> &chords) {
 
 bool Session::processKey(const Key &key) {
     const bool nothing = idle();
-    const bool taken = takeKey(key);
+    const bool taken = !goesDirect(key) && takeKey(key);
+    if (!taken) {
+        notePassed(key);
+    }
     if (!taken && nothing && key.sym == Key::Sym::Return) {
         endSentence(); // (it went to the application)
     }
@@ -477,6 +483,10 @@ bool Session::dispatchKey(const Key &key) {
     const KeyState state = mode_ == Mode::Conversion ? KeyState::Conversion
                            : composer_.empty()       ? KeyState::Idle
                                                      : KeyState::Input;
+    if (state == KeyState::Idle && goesDirect(key)) { // (typed ahead)
+        dismissAfterCommit();
+        return false;
+    }
     const auto action =
         state == KeyState::Idle ? idleAction(key) : config_.keymap.lookup(key, state);
     // (Shift going down, say. A key without a character may type a kana: を.)
@@ -2353,6 +2363,9 @@ void Session::dropLastKey(bool pressed) {
 }
 
 void Session::insertChar(char ch) {
+    if (composer_.empty()) {
+        noteLine(ch);
+    }
     beginTyping();
     // (In a table of the user's ":" may be a kana, such as ー in AZIK, which
     // comes after another, or after keys still to make one.)
@@ -2781,7 +2794,9 @@ bool Session::handleInputKey(const Key &key) {
         convertTyped();
         return true;
     case A::Convert:
-        convertTyped();
+        if (key.sym != S::Space || !commitLineMark()) {
+            convertTyped();
+        }
         return true;
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;

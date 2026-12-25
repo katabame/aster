@@ -920,6 +920,31 @@ void setup(TestRunner &t) {
             return true;
         });
     }
+    // 24b. No key of a command at the beginning of a message is taken in a terminal: it is
+    //      typed as it is, and may be completed there.
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto taken = [&](const char *name) {
+            return f->call<ITestFrontend::sendKeyEvent>(u, Key(name), false);
+        };
+        ic->surroundingText().invalidate();
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Terminal);
+        FCITX_ASSERT(!taken("Return"));
+        for (const char *name : {"slash", "c", "l", "BackSpace", "space"}) {
+            FCITX_ASSERT(!taken(name)) << name;
+        }
+        FCITX_ASSERT(taken("a"));
+        expect("あ");
+        key(f, u, "Return");
+        FCITX_ASSERT(!taken("at") && !taken("a") && !taken("space") && !taken("Return"));
+        RawConfig config;
+        config.setValueByPath("CommandApps", "none");
+        aster->setConfig(config);
+        FCITX_ASSERT(taken("slash"));
+        key(f, u, "Escape");
+        config.setValueByPath("CommandApps", "terminal");
+        aster->setConfig(config);
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Terminal));
+    }));
     // 25. 変換 converts the selected text again.
     t.steps.push_back(step([=, ic = t.ic] {
         ic->surroundingText().setText("前に嘔吐した", 2, 4); // selected from right to left

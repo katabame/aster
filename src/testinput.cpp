@@ -692,6 +692,137 @@ void escapeTests() {
     }
 }
 
+// Commands that go to the application as they are typed, and the marks of lines.
+void directTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    struct App {
+        bool terminal = true, commands = true, tells = false, chords = false, live = false, keeps = true;
+    };
+    // What is in the application then, and what is composed. (Keys that go there do what they
+    // say; \r is Shift+Enter, ^c Ctrl+C.) On Windows a key that is not wanted is only told of.
+    auto type = [](const App &app, const std::string &keys) {
+        std::string both;
+        for (const bool windows : {false, true}) {
+            FakeBackend backend;
+            FakeHost host;
+            host.isTerminal = app.terminal;
+            host.commands = app.commands;
+            host.tells = app.tells;
+            aster::SessionConfig config;
+            config.enablePrediction = false;
+            config.chordInput = app.chords;
+            config.liveConversion = app.live;
+            config.keepTyped = app.keeps;
+            aster::Session session(backend, host, config);
+            for (size_t i = 0; i < keys.size(); ++i) {
+                const char c = keys[i];
+                Key key = c == '\n'   ? Key::special(S::Return)
+                          : c == '\r' ? Key::special(S::Return, true)
+                          : c == '\b' ? Key::special(S::BackSpace)
+                          : c == '\t' ? Key::special(S::Tab)
+                          : c == ' '  ? Key::special(S::Space)
+                                      : Key::character(c);
+                if (c == '^' && i + 1 < keys.size()) {
+                    key = Key::character(keys[++i]);
+                    key.ctrl = true;
+                }
+                bool taken = !windows || session.wantsKey(key);
+                if (!taken) {
+                    session.keyPassed(key);
+                } else {
+                    taken = session.processKey(key);
+                }
+                if (app.chords && key.sym == S::Char) {
+                    session.releaseKey(key);
+                }
+                if (!taken && key.sym == S::BackSpace && !host.committed.empty()) {
+                    host.committed.pop_back();
+                } else if (!taken && !key.ctrl && key.sym != S::Tab) {
+                    host.committed += c == '\r' ? '\n' : c;
+                }
+            }
+            const std::string now = host.committed + "|" + host.view.preeditText();
+            both = both.empty() || both == now ? now : both + " / " + now;
+        }
+        return both;
+    };
+    const App terminal;
+    expect("direct-command", type(terminal, "/clear\n"), "/clear\n|");
+    expect("direct-argument", type(terminal, "/effort max"), "/effort |まx");
+    expect("direct-capital", type(terminal, "/Clear"), "/Clear|");
+    expect("direct-deleted", type(terminal, "/cl\b\b\bka"), "|か");
+    expect("direct-deleted-again", type(terminal, "/cl\b\b\b/a"), "/a|");
+    expect("direct-within", type(terminal, "ka\n/a"), "か|・あ");
+    expect("direct-after-message", type(terminal, "ka\n\n/a"), "か\n/a|");
+    expect("direct-second-line", type(terminal, "ka\n\r/a"), "か\n|・あ");
+    expect("direct-undone", type(terminal, "ka\n^c/a"), "か/a|");
+    expect("direct-moved", type(terminal, "ka\n\t/a"), "か|・あ");
+    expect("direct-deleted-kana", type(terminal, "a\n") + type(terminal, "/a\b\b- "), "あ|- |");
+    expect("direct-name", type(terminal, "ka\n@src/a.cpp ni"), "か@src/a.cpp |に");
+    expect("direct-line", type(terminal, "!ls -l\nka"), "!ls -l\n|か");
+    expect("direct-line-within", type(terminal, "ka\n!a"), "か|！あ");
+    App chords;
+    chords.chords = true;
+    expect("direct-chords", type(chords, "/ka ka"), "/ka |か");
+    App chat; // that is in the list
+    chat.terminal = false;
+    chat.tells = true;
+    expect("direct-chat", type(chat, "/me ka"), "/me |か");
+    expect("direct-chat-signs", type(chat, "!a") + type(chat, "@a"), "|！あ|@あ");
+    expect("direct-chat-within", type(chat, "ka\n/a"), "か|・あ");
+    expect("direct-chat-second-line", type(chat, "ka\n\r/a"), "か\n|・あ");
+    App other; // that is not
+    other.commands = false;
+    expect("direct-elsewhere", type(other, "/a") + type(other, "@a") + type(other, "!a"), "|・あ|@あ|！あ");
+    // Its keys that were typed ahead of a conversion.
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.isTerminal = host.commands = true;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        aster::Session session(backend, host, config);
+        host.passed = [&](const Key &key) { session.keyPassed(key); };
+        typeKeys(session, "nihongo");
+        for (const Key &key : {Key::special(S::Space), Key::special(S::Return), Key::special(S::Return)}) {
+            session.processKey(key);
+        }
+        typeKeys(session, "/me");
+        session.processKey(Key::special(S::Space));
+        typeKeys(session, "a");
+        auto result = resultFor(backend.submitted.back(), {"日本語"});
+        session.onResult(result);
+        std::string forwarded;
+        for (const Key &key : host.forwarded) {
+            forwarded += key.sym == S::Return ? '\n' : key.sym == S::Space ? ' ' : key.ch;
+        }
+        expect("direct-ahead", host.committed + "|" + forwarded + "|" + host.view.preeditText(),
+               "日本語|\n/me |あ");
+    }
+
+    // Lists, headings and quotations.
+    for (const bool live : {false, true}) {
+        App app = live ? chat : other;
+        app.live = live;
+        const std::string name = live ? "line-mark-live" : "line-mark";
+        std::string all;
+        for (const char *mark : {"- ", "* ", "+ ", "> ", "# ", "###### ", "1. ", "12. ", "3) "}) {
+            const std::string now = type(app, mark);
+            all += now == std::string(mark) + "|" ? "" : mark + now + "; ";
+        }
+        expect(name, all, "");
+        expect(name + "-text", type(app, "- ka"), "- |か");
+        expect(name + "-next", type(app, "- ka\n\r- ki"), "- か\n- |き");
+        expect(name + "-within", type(app, "ka\n- ").substr(0, 4), "か|");
+        expect(name + "-kana", type(app, "-ka"), "|ーか");
+        expect(name + "-many", type(app, "####### ").substr(0, 1), "|");
+        expect(name + "-year", type(app, "2026. ").substr(0, 1), "|");
+        app.keeps = false;
+        expect(name + "-off", type(app, "- ").substr(0, 1), "|");
+    }
+}
+
 // The setting Symbols: symbols in the width they are listed in.
 void symbolTests() {
     using aster::Key;

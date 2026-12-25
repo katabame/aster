@@ -38,6 +38,10 @@ bool isPlainAscii(const std::string &text) {
 
 // What goes into the application left of the caret.
 void Session::noteAdded(const std::u32string &text) {
+    const size_t lines = text.find_last_of(U'\n');
+    line_ = lines == std::u32string::npos
+                ? Line{line_.begins, line_.length + text.size()}
+                : Line{Place::Line, text.size() - lines - 1};
     if (host_.sensitive()) { // (nothing of a password is kept)
         history_.clear();
         row_.clear();
@@ -53,6 +57,7 @@ void Session::noteAdded(const std::u32string &text) {
 
 // What is taken out of there.
 void Session::noteDeleted(const std::u32string &text) {
+    line_.length -= std::min(line_.length, text.size());
     const size_t length = std::min(history_.size(), text.size());
     if (history_.compare(history_.size() - length, length, text, text.size() - length, length) == 0) {
         history_.erase(history_.size() - length);

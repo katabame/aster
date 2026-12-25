@@ -157,6 +157,8 @@ struct FakeHost : aster::SessionHost {
     }
     bool escapes = false;
     bool escapeTurnsOff() const override { return escapes; }
+    bool commands = false;
+    bool takesCommands() const override { return commands; }
     bool turnsOnWith = false; // 変換 turns the input method on
     bool turnsOn(const aster::Key &key) const override {
         return turnsOnWith && key.sym == aster::Key::Sym::Henkan;
@@ -338,6 +340,7 @@ void typedAheadTests();
 void autoCommitTests();
 void noticeTests();
 void escapeTests();
+void directTests();
 void symbolTests();
 void bracketTests();
 void alnumTests();

@@ -295,6 +295,7 @@ private:
     bool terminal_ = false;         // which is a terminal
     bool startOff_ = false;         // in OffApps
     bool escapeOff_ = false;        // in EscapeOffApps
+    bool takesCommands_ = false;    // in CommandApps
     bool showMode_ = true;          // tell when it is turned on or off
     bool started_ = false;          // (not when it starts)
     std::optional<std::string> appProfile_; // in AppProfiles

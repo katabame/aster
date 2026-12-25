@@ -376,6 +376,7 @@ bool Session::wantsAfterCommit(const Key &key) const {
 }
 
 bool Session::keyPassed(const Key &key) {
+    notePassed(key);
     if (!key.modifier) {
         forgetRow();
     }
