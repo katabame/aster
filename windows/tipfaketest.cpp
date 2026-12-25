@@ -11,9 +11,12 @@
 #include "protocol.h"
 #include "request.h"
 #include "segments.h"
+#include "typedkeys.h"
+#include "usage.h"
 #include "utf8.h"
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string_view>
 #include <thread>
 
@@ -95,6 +99,23 @@ ConversionResult answerTo(const ConversionRequest &request) {
     } else if (request.kind == RequestKind::Next) {
         answer.candidates = {"ます"};
         answer.learned = {"ます"};
+    } else if (request.kind == RequestKind::English) {
+        // A few words with a space between them, or nothing. (Those before begin with a
+        // capital letter.)
+        const std::string keys = TypedKeys::ofRequest(request.kana).keys;
+        std::istringstream words(keys);
+        for (std::string word; words >> word;) {
+            const bool known = std::isupper(static_cast<unsigned char>(word[0])) != 0 ||
+                               word == "push" || word == "it" || word == "now";
+            if (!known) {
+                answer.candidates.clear();
+                break;
+            }
+            answer.candidates.push_back(word);
+        }
+        answer.learned = answer.candidates;
+        answer.kana = toU32(keys);
+        answer.length = keys.size();
     }
     return answer;
 }
@@ -112,6 +133,7 @@ public:
     std::atomic<DWORD> delay{0}; // of each answer, in ms
     std::atomic<unsigned> received{0}, done{0};
     std::atomic<unsigned> characters{0}, conversions{0}; // as it was told of them
+    std::atomic<unsigned> paced{0}; // characters that it knows the keys of
     // The text on both sides of the caret, as the last conversion got it.
     std::string context() {
         std::lock_guard lock(mutex_);
@@ -147,6 +169,10 @@ private:
                 ++received;
                 if (message.type == protocol::Type::Hello) {
                     connection.send(message);
+                } else if (message.type == protocol::Type::Submit &&
+                           message.request.kind == RequestKind::Pace) { // (nothing is answered)
+                    const auto pace = parsePace(toU8(message.request.kana));
+                    paced += pace ? static_cast<unsigned>(pace->characters) : 1000;
                 } else if (message.type == protocol::Type::Submit) {
                     if (message.request.kind == RequestKind::Conversion) {
                         const auto &around = message.request.condition;
@@ -796,6 +822,54 @@ void settingTests(App &app, Field &field) {
     app.configure("", &field);
 }
 
+// English that goes on from word to word: each space puts the word before the last one in,
+// while that one is composed again.
+void englishTests(App &app, Field &field) {
+    for (const bool live : {false, true}) {
+        const std::string name = live ? "english, live: " : "english: ";
+        app.configure(live ? "LiveConversion=true\r\n" : "", &field);
+        field.set(L"前後", 1, 1);
+        app.type("push");
+        app.press(VK_SPACE);
+        app.type("it");
+        check(name + "two words", field.composing() == "push it", field.composing());
+        app.press(VK_SPACE);
+        // (What is composed is in the text of some.)
+        const bool within = field.composed == field.whole;
+        check(name + "one put in",
+              field.shown() == (within ? "前push it 後" : "前push 後") && field.composing() == "it ",
+              field.shown() + "', composing '" + field.composing());
+        app.type("now");
+        app.press(VK_RETURN);
+        expect(name + "all put in", field, "前push it now後");
+        if (field.tells()) {
+            check(name + "taken back", app.press(VK_BACK, Ctrl) && field.composing() == "it now",
+                  field.composing());
+            app.press(VK_RETURN);
+            expect(name + "put in again", field, "前push it now後");
+        }
+        // All typed ahead.
+        field.set(L"", 0, 0);
+        server->delay = 20;
+        for (const char c : std::string("push it now")) {
+            App::send(c == ' ' ? VK_SPACE : static_cast<WPARAM>(c - 'a' + 'A'));
+        }
+        App::send(VK_RETURN);
+        settle();
+        server->delay = 0;
+        expect(name + "typed ahead", field, "push it now");
+        // Japanese after it: the space goes.
+        field.set(L"", 0, 0);
+        app.type("push");
+        app.press(VK_SPACE);
+        app.type("ka");
+        app.press(VK_RETURN);
+        const std::string word = live ? kanjiFor(U"か") : "か";
+        expect(name + "Japanese after it", field, "push" + word);
+    }
+    app.configure("", &field);
+}
+
 void focusTests(App &app, Field &field) {
     Field other(Kind::Aware);
     field.set(L"", 0, 0);
@@ -879,26 +953,27 @@ void refusingTests(App &app) {
 void usageTests(App &app) {
     Field field(Kind::Aware);
     auto written = [&] { // the characters and the conversions of か and of a converted word
-        server->characters = server->conversions = 0;
+        server->characters = server->conversions = server->paced = 0;
         app.type("ka");
         app.press(VK_RETURN);
         app.type("kasa");
         app.press(VK_SPACE);
         app.press(VK_RETURN);
-        return std::to_string(server->characters) + "/" + std::to_string(server->conversions);
+        return std::to_string(server->characters) + "/" + std::to_string(server->conversions) +
+               "/" + std::to_string(server->paced);
     };
     app.configure("", &field);
-    check("usage: nobody wants it", written() == "0/0");
+    check("usage: nobody wants it", written() == "0/0/0");
     app.configure("KeepUsage=true\r\n", &field);
     std::string told = written();
-    check("usage: kept", told == "3/1", told);
+    check("usage: kept", told == "3/1/3", told);
     field.composed->scopes = {IS_PASSWORD};
     told = written();
-    check("usage: a password", told == "0/0", told);
+    check("usage: a password", told == "0/0/0", told);
     field.composed->scopes.clear();
     app.configure("DiscordPresence=true\r\n", &field);
     told = written();
-    check("usage: for Discord", told == "3/1", told);
+    check("usage: for Discord", told == "3/1/3", told);
     app.focus(nullptr);
 }
 
@@ -1010,6 +1085,7 @@ int main(int argc, char **argv) {
                 untoldMenuTests(app, field);
             }
             settingTests(app, field);
+            englishTests(app, field);
             focusTests(app, field);
             passwordTests(app, field);
             app.focus(nullptr);
