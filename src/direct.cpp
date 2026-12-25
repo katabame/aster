@@ -80,6 +80,7 @@ void Session::notePassed(const Key &key) {
     if (key.modifier || key.sym == S::Other || key.sym == S::Sentence) {
         return;
     }
+    pressedLast_.reset(); // (what the application does with it is no typing)
     const bool plain = !hasModifier(key), space = key.sym == S::Space;
     if (plain && (space || key.sym == S::Char)) {
         if (direct_ == Direct::No) {

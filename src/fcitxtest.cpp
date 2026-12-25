@@ -2217,20 +2217,25 @@ void setup(TestRunner &t) {
         };
         auto kept = [=] {
             std::ifstream in(file);
-            const std::string text{std::istreambuf_iterator<char>(in), {}};
-            return text.substr(std::min<size_t>(text.size(), 10)); // (without the date)
+            std::string text{std::istreambuf_iterator<char>(in), {}};
+            text.erase(0, 10); // (without the date, and the time and keys that it took)
+            FCITX_ASSERT(std::count(text.begin(), text.end(), '\t') == 6) << text;
+            for (int i = 0; i < 3; ++i) {
+                text.erase(text.rfind('\t'));
+            }
+            return text;
         };
         FCITX_ASSERT(!std::filesystem::exists(file));
         set("KeepUsage", true);
         type("aiueo", "アイウエオ");
         type("neko", "ネコ");
         set("KeepUsage", false);
-        FCITX_ASSERT(kept() == "\t7\t2\n") << kept();
+        FCITX_ASSERT(kept() == "\t7\t2\t7") << kept();
         type("inu", "イヌ");
         set("KeepUsage", true);
         type("hato", "ハト");
         set("KeepUsage", false);
-        FCITX_ASSERT(kept() == "\t9\t3\n") << kept();
+        FCITX_ASSERT(kept() == "\t9\t3\t9") << kept();
     }));
 }
 

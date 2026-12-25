@@ -18,6 +18,7 @@
 #include "symbols.h"
 #include "typedkeys.h"
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -330,6 +331,7 @@ public:
         direct_ = Direct::No;
         line_ = {};
         run_ = {};
+        pressedLast_.reset();
         dismissAfterCommit();
     }
     // The application did not take what was committed last: that cannot be taken back,
@@ -372,6 +374,7 @@ private:
     enum class Mode { Input, Conversion };
     struct Live;
 
+    void notePressed(const Key &key);
     bool takeKey(const Key &key); // processKey, but for the end of a sentence
     bool feedKey(const Key &key);
     bool dispatchKey(const Key &key);
@@ -926,6 +929,10 @@ private:
     Direct direct_ = Direct::No; // a command is typed,
     size_t directKeys_ = 0;      // with so many keys so far
     bool atLine_ = false;        // what is composed began with a line, maybe with a mark
+    Pace pace_;                  // how it was typed since the last commit
+    std::optional<std::chrono::steady_clock::time_point> pressedLast_; // the last key, if it was
+                                 // for the session,
+    uint32_t pressedAt_ = 0;     // and its time (Key::time)
     std::function<void()> afterKeys_; // once the BackSpaces are there (takeBack)
     Undo committed_;                // pieces committed of the current reading
     std::vector<Learned> learning_; // learned with the commit being made

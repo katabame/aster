@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pace.h"
 #include "sharedfile.h"
 
 #include <chrono>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -22,6 +24,7 @@ struct UsageDay {
     std::chrono::sys_days day; // by the local clock
     uint64_t characters = 0;
     uint64_t conversions = 0;
+    Pace pace{}; // of those that this is known of (since 0.26.0)
     bool operator==(const UsageDay &) const = default;
 };
 
@@ -29,10 +32,20 @@ struct UsageDay {
 std::chrono::sys_days localToday();
 
 // The file of the setting KeepUsage (usage.tsv, next to history.tsv): a line for each day,
-// 2026-12-24<TAB>characters<TAB>conversions, the oldest first. Lines that cannot be read
-// are passed over; those of one day are added up.
+// 2026-12-24<TAB>characters<TAB>conversions, the oldest first, and if it is known the four
+// numbers of the pace. Lines that cannot be read are passed over; those of one day are added
+// up. (Versions before 0.26.0 read the first three, and write only these.)
 std::vector<UsageDay> parseUsage(std::string_view text);
 std::string usageText(const std::vector<UsageDay> &days);
+
+// The numbers of a pace, for RequestKind::Pace.
+std::string paceText(const Pace &pace);
+std::optional<Pace> parsePace(std::string_view text);
+
+// Characters a minute, as fast as they were typed; of a hundred keys, how many took something
+// away again. nullopt: too little was typed to tell.
+std::optional<uint64_t> speedOf(const Pace &pace);
+std::optional<uint64_t> erasedOf(const Pace &pace);
 
 // The `count` days until `last`, which is the last of them: nothing for those not in `days`.
 std::vector<UsageDay> lastDays(const std::vector<UsageDay> &days, std::chrono::sys_days last,
@@ -45,6 +58,14 @@ uint64_t gridStep(uint64_t most, int lines);
 std::string groupDigits(uint64_t n);
 std::string shortDate(std::chrono::sys_days day); // "12/24"
 std::string longDate(std::chrono::sys_days day);  // "2026年12月24日（木）"
+
+// What the graph shows of each day.
+enum class UsageMeasure { Characters, Speed };
+uint64_t valueOf(const UsageDay &day, UsageMeasure measure); // 0: none
+// What is told of a day there: that value first, and the date last.
+std::vector<std::string> usageLines(const UsageDay &day, UsageMeasure measure);
+// "毎分 98 文字・打ち直し 5%" (as far as it is known).
+std::string paceLine(const Pace &pace);
 
 // Counts what is put into applications. With a file to keep the days in, that is written a
 // few seconds later, by a thread of its own; without one, only the numbers of today are
@@ -62,6 +83,7 @@ public:
     // gets into one.
     void setPath(const std::string &path);
     void note(size_t characters, size_t conversions);
+    void note(const Pace &pace);
     // The numbers of today: those in the file (another program may have written or deleted
     // it), and what is not there yet.
     UsageDay today();
@@ -69,8 +91,11 @@ public:
 private:
     struct Counts {
         uint64_t characters = 0, conversions = 0;
+        Pace pace{};
+        bool operator==(const Counts &) const = default;
     };
 
+    void add(const Counts &counts);
     void run();
     bool read();  // with fileMutex_ held; false: the file is there, but cannot be read
     bool write(); // adds what is not in the file yet; false: try again later

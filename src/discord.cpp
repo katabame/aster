@@ -85,7 +85,10 @@ System currentSystem() {
 
 std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t nonce) {
     const std::string state = "今日 " + groupDigits(activity.characters) + " 文字・" +
-                              groupDigits(activity.conversions) + " 回変換";
+                              groupDigits(activity.conversions) + " 回変換" +
+                              (activity.speed > 0
+                                   ? "・毎分 " + groupDigits(activity.speed) + " 文字"
+                                   : "");
     std::string command = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + std::to_string(pid) +
                           ",\"activity\":{\"details\":" +
                           json::quote(activity.typing ? "日本語を入力中" : "待機中") +
@@ -314,11 +317,12 @@ Presence::~Presence() {
     thread_.join();
 }
 
-void Presence::configure(bool enabled, const std::string &clientId, bool always) {
+void Presence::configure(bool enabled, const std::string &clientId, bool always, bool speed) {
     {
         std::lock_guard lock(mutex_);
         enabled_ = enabled;
         always_ = always;
+        speed_ = speed;
         clientId_ = clientId.empty() ? kDefaultClientId : clientId;
         poked_ = true;
     }
@@ -365,12 +369,14 @@ void Presence::run() {
             if (!connection.isOpen()) {
                 shownSince = static_cast<int64_t>(std::time(nullptr));
             }
-            Activity activity{version_, 0, 0, always_ ? shownSince : activeSince_, typing, system_};
+            Activity activity{version_, 0, 0, always_ ? shownSince : activeSince_, typing, system_, 0};
             const std::string clientId = clientId_;
+            const bool speed = speed_;
             lock.unlock();
             const UsageDay today = usage_.today();
             activity.characters = today.characters;
             activity.conversions = today.conversions;
+            activity.speed = speed ? speedOf(today.pace).value_or(0) : 0;
             if (!connection.isOpen() && connection.open()) {
                 if (connection.exchange(kHandshake,
                                         "{\"v\":1,\"client_id\":" + json::quote(clientId) + "}")) {

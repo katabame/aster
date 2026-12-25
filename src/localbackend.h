@@ -47,6 +47,7 @@ public:
     using ErrorCallback = std::function<void(const std::string &)>;
     // Called on the caller's thread.
     using UsageCallback = std::function<void(size_t characters, size_t conversions)>;
+    using PaceCallback = std::function<void(const Pace &pace)>;
 
     LocalBackend(ResultCallback onResult, ErrorCallback onError);
     ~LocalBackend() override;
@@ -94,8 +95,12 @@ public:
     // Forgets all that was learned.
     void clearHistory();
     void noteUsage(size_t characters, size_t conversions) override;
-    // Where noteUsage goes (set before use).
-    void setUsageCallback(UsageCallback onUsage) { onUsage_ = std::move(onUsage); }
+    void notePace(const Pace &pace) override;
+    // Where these two go (set before use).
+    void setUsageCallback(UsageCallback onUsage, PaceCallback onPace = {}) {
+        onUsage_ = std::move(onUsage);
+        onPace_ = std::move(onPace);
+    }
 
 private:
     // With mutex_ held; the words are those for the program from then on.
@@ -112,6 +117,7 @@ private:
     ResultCallback onResult_;
     ErrorCallback onError_;
     UsageCallback onUsage_;
+    PaceCallback onPace_;
 
     std::mutex mutex_; // guards everything below
     UserHistory history_;

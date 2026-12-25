@@ -237,6 +237,7 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> discordPresence{
         this, "DiscordPresence", settingLabel("DiscordPresence"), false};
     fcitx::Option<bool> discordAlways{this, "DiscordAlways", settingLabel("DiscordAlways"), false};
+    fcitx::Option<bool> discordSpeed{this, "DiscordSpeed", settingLabel("DiscordSpeed"), false};
     fcitx::Option<std::string> discordClientId{
         this, "DiscordClientId", settingLabel("DiscordClientId"), ""};
     fcitx::Option<bool> keepUsage{

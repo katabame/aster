@@ -161,7 +161,7 @@ constexpr Row kRows[] = {
      "アプリごとの設定（例: foot = LiveConversion=false, Punctuation=，．）"},
 
     {{P::Usage, K::Check, "KeepUsage",
-      "入力した文字数と変換の回数を日ごとに記録する（文章は記録しない）", "false"}},
+      "入力した文字数、変換の回数、打つ速さを日ごとに記録する（文章は記録しない）", "false"}},
 
     {{P::Other, K::Check, "ShowMode",
       "オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
@@ -172,6 +172,7 @@ constexpr Row kRows[] = {
       "Discord のプロフィールに Aster を使っていることを表示する（今日の回数つき。文章は送らない）",
       "false"}},
     {{P::Other, K::Check, "DiscordAlways", "入力していないときも Discord に表示する", "false"}},
+    {{P::Other, K::Check, "DiscordSpeed", "Discord に打つ速さも表示する（毎分の文字数）", "false"}},
     {{P::Other, K::Text, "DiscordClientId", "Discord の Application ID（空なら Aster のもの）", ""}},
     {{P::Other, K::Text, "ModelPath", "Zenz のモデル（.gguf）のパス（空なら自動で探す）", ""}, On::Linux},
     {{P::Other, K::Text, "DictionaryPath", "辞書のパス（空なら自動で探す）", ""}, On::Linux},

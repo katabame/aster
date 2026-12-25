@@ -278,7 +278,8 @@ private:
         usage_.setPath(settings.getBool("KeepUsage", false) ? narrow(usagePath()) : "");
         presence_.configure(settings.getBool("DiscordPresence", false),
                             settings.get("DiscordClientId"),
-                            settings.getBool("DiscordAlways", false));
+                            settings.getBool("DiscordAlways", false),
+                            settings.getBool("DiscordSpeed", false));
         backend_.setUserDictionaryPath(narrow(userDictionaryPath()));
         backend_.setHistoryPath(narrow(historyPath()));
         backend_.setBlockedPath(narrow(blockedPath()));
@@ -326,6 +327,12 @@ private:
             case protocol::Type::Submit: {
                 // Ids are per client; the backend needs unique ones.
                 ConversionRequest request = std::move(message.request);
+                if (request.kind == RequestKind::Pace) { // (nothing is answered)
+                    if (const auto pace = parsePace(toU8(request.kana))) {
+                        usage_.note(*pace);
+                    }
+                    break;
+                }
                 request.program = program;
                 recent.add(request);
                 const uint64_t serverId = nextId_++;

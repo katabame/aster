@@ -367,8 +367,13 @@ void Session::typeChords(const std::vector<ChordKeys> &chords) {
 
 bool Session::processKey(const Key &key) {
     const bool nothing = idle();
+    const Pace before = pace_;
+    notePressed(key);
     const bool taken = !goesDirect(key) && takeKey(key);
     if (!taken) {
+        if (pace_.keys > 0) { // (else a commit has told it already)
+            pace_ = before;
+        }
         notePassed(key);
     }
     if (!taken && nothing && key.sym == Key::Sym::Return) {
@@ -378,6 +383,27 @@ bool Session::processKey(const Key &key) {
         forgetRow();
     }
     return taken;
+}
+
+// Counts the key, and the time since the last one if there was no pause.
+void Session::notePressed(const Key &key) {
+    if (key.modifier || host_.sensitive()) {
+        return;
+    }
+    constexpr int64_t kPause = 3000; // milliseconds: from there on something is read or thought of
+    const auto now = std::chrono::steady_clock::now();
+    if (pressedLast_) {
+        // (By the times of the keys, whatever else the application had to do.)
+        const int64_t passed =
+            key.time != 0 && pressedAt_ != 0 && key.time >= pressedAt_
+                ? static_cast<int64_t>(key.time - pressedAt_)
+                : std::chrono::duration_cast<std::chrono::milliseconds>(now - *pressedLast_).count();
+        pace_.milliseconds += static_cast<uint64_t>(passed <= kPause ? passed : 0);
+    }
+    pressedLast_ = now;
+    pressedAt_ = key.time;
+    ++pace_.keys;
+    pace_.erased += key.sym == Key::Sym::BackSpace && !hasModifier(key) && !idle();
 }
 
 bool Session::takeKey(const Key &key) {
@@ -4102,8 +4128,11 @@ void Session::commitText(const std::string &text, bool converted) {
     }
     passBrackets(chars.substr(chars.size() - closed));
     noteRun(text);
+    Pace pace = std::exchange(pace_, {});
     if (!host_.sensitive()) {
-        backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
+        backend_.noteUsage(chars.size(), converted ? 1 : 0);
+        pace.characters = chars.size();
+        backend_.notePace(pace);
     }
     noteAdded(chars);
 }

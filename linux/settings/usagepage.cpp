@@ -43,11 +43,12 @@ UsageGraph::UsageGraph(QWidget *parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
-void UsageGraph::show(std::vector<UsageDay> days) {
+void UsageGraph::show(std::vector<UsageDay> days, UsageMeasure measure) {
     days_ = std::move(days);
+    measure_ = measure;
     most_ = 0;
     for (const auto &day : days_) {
-        most_ = std::max(most_, day.characters);
+        most_ = std::max(most_, valueOf(day, measure_));
     }
     under_ = -1;
     update();
@@ -79,9 +80,11 @@ QString UsageGraph::tipAt(const QPoint &pos) const {
     if (at < 0) {
         return {};
     }
-    const UsageDay &day = days_[static_cast<size_t>(at)];
-    return QStringLiteral("<b>%1</b><br>%2<br>%3")
-        .arg(characters(day.characters), conversions(day.conversions), qs(longDate(day.day)));
+    QStringList lines;
+    for (const auto &line : usageLines(days_[static_cast<size_t>(at)], measure_)) {
+        lines += lines.isEmpty() ? QStringLiteral("<b>%1</b>").arg(qs(line)) : qs(line);
+    }
+    return lines.join(QStringLiteral("<br>"));
 }
 
 void UsageGraph::paintEvent(QPaintEvent *) {
@@ -113,7 +116,7 @@ void UsageGraph::paintEvent(QPaintEvent *) {
     const int count = static_cast<int>(days_.size());
     int highest = 0;
     for (int i = 0; i < count; ++i) {
-        const uint64_t n = days_[static_cast<size_t>(i)].characters;
+        const uint64_t n = valueOf(days_[static_cast<size_t>(i)], measure_);
         const double middle = p.area.left() + p.slot * (i + 0.5);
         if (n == most_) {
             highest = i;
@@ -180,27 +183,33 @@ bool UsageGraph::event(QEvent *event) {
 // UsagePage ---------------------------------------------------------------------
 
 UsagePage::UsagePage(std::string file, QWidget *parent)
-    : QWidget(parent), file_(std::move(file)), status_(note({})),
-      today_(new QLabel), todayConversions_(new QLabel), total_(new QLabel),
-      totalConversions_(new QLabel), graph_(new UsageGraph), table_(new QTableWidget(0, 3)),
+    : QWidget(parent), file_(std::move(file)), status_(note({})), today_(new QLabel),
+      todayConversions_(new QLabel), todayPace_(new QLabel), total_(new QLabel),
+      totalConversions_(new QLabel), totalPace_(new QLabel), measure_(new QComboBox),
+      graph_(new UsageGraph), table_(new QTableWidget(0, 5)),
       clear_(button("usageClear", QStringLiteral("記録を消す(&D)..."))) {
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(note(QStringLiteral(
-        "Aster で入力した文字数と、変換の回数です。日ごとの数だけを、このパソコンに記録します。"
-        "打った文章は記録しません。")));
+        "Aster で入力した文字数、変換の回数、打つ速さです。日ごとの数だけを、このパソコンに"
+        "記録します。打った文章は記録しません。")));
     status_->setObjectName(QStringLiteral("usageStatus"));
     layout->addWidget(status_);
 
     layout->addSpacing(8);
     auto *numbers = new QHBoxLayout;
     numbers->setSpacing(48);
-    for (const auto &[title, number, below, name] :
-         {std::tuple(QStringLiteral("今日"), today_, todayConversions_, "usageToday"),
-          std::tuple(QStringLiteral("この %1 日").arg(kDays), total_, totalConversions_, "usageTotal")}) {
+    for (const auto &[title, number, below, pace, name] :
+         {std::tuple(QStringLiteral("今日"), today_, todayConversions_, todayPace_, "usageToday"),
+          std::tuple(QStringLiteral("この %1 日").arg(kDays), total_, totalConversions_, totalPace_,
+                     "usageTotal")}) {
         auto *column = new QVBoxLayout;
         column->setSpacing(0);
         number->setObjectName(QString::fromLatin1(name));
         below->setObjectName(QString::fromLatin1(name) + QStringLiteral("Conversions"));
+        pace->setObjectName(QString::fromLatin1(name) + QStringLiteral("Pace"));
+        pace->setToolTip(QStringLiteral(
+            "毎分の文字数は、確定した文字数を、打っていた時間（キーの間が 3 秒までのところ）で"
+            "割ったものです。打ち直しは、押したキーのうち BackSpace の割合です。"));
         QFont large = number->font();
         large.setPointSizeF(large.pointSizeF() * 1.6);
         large.setWeight(QFont::DemiBold);
@@ -208,27 +217,34 @@ UsagePage::UsagePage(std::string file, QWidget *parent)
         column->addWidget(new QLabel(title));
         column->addWidget(number);
         column->addWidget(below);
+        column->addWidget(pace);
         numbers->addLayout(column);
     }
     numbers->addStretch(1);
     layout->addLayout(numbers);
 
     layout->addSpacing(8);
-    layout->addWidget(new QLabel(QStringLiteral("1 日に入力した文字数")));
+    measure_->setObjectName(QStringLiteral("usageMeasure"));
+    measure_->setAccessibleName(QStringLiteral("グラフに出すもの"));
+    measure_->addItems({QStringLiteral("1 日に入力した文字数"), QStringLiteral("打つ速さ（毎分の文字数）")});
+    connect(measure_, &QComboBox::currentIndexChanged, this, [this] { showGraph(); });
+    layout->addWidget(measure_, 0, Qt::AlignLeft);
     graph_->setObjectName(QStringLiteral("usageGraph"));
-    graph_->setAccessibleName(QStringLiteral("1 日に入力した文字数のグラフ。数は下の表にあります"));
+    graph_->setAccessibleName(QStringLiteral("日ごとのグラフ。数は下の表にあります"));
     layout->addWidget(graph_, 3);
 
     table_->setObjectName(QStringLiteral("usageDays"));
     table_->setHorizontalHeaderLabels(
-        {QStringLiteral("日付"), QStringLiteral("文字数"), QStringLiteral("変換の回数")});
+        {QStringLiteral("日付"), QStringLiteral("文字数"), QStringLiteral("変換の回数"),
+         QStringLiteral("毎分の文字数"), QStringLiteral("打ち直し")});
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setAlternatingRowColors(true);
     table_->verticalHeader()->hide();
     table_->setColumnWidth(0, 200);
-    table_->setColumnWidth(1, 120);
-    table_->setColumnWidth(2, 120);
+    for (int column = 1; column < table_->columnCount(); ++column) {
+        table_->setColumnWidth(column, 110);
+    }
     layout->addWidget(table_, 2);
 
     connect(clear_, &QPushButton::clicked, this, [this] { clear(); });
@@ -256,18 +272,23 @@ void UsagePage::load() {
     for (const auto &day : shown) {
         sum.characters += day.characters;
         sum.conversions += day.conversions;
+        sum.pace += day.pace;
     }
     today_->setText(characters(shown.back().characters));
     todayConversions_->setText(conversions(shown.back().conversions));
+    todayPace_->setText(qs(paceLine(shown.back().pace)));
     total_->setText(characters(sum.characters));
     totalConversions_->setText(conversions(sum.conversions));
-    graph_->show(shown);
+    totalPace_->setText(qs(paceLine(sum.pace)));
+    showGraph();
     table_->setRowCount(static_cast<int>(days_.size()));
     int row = 0;
     for (auto day = days_.rbegin(); day != days_.rend(); ++day, ++row) { // (the last one first)
         int column = 0;
-        for (const auto &cell : {longDate(day->day), groupDigits(day->characters),
-                                 groupDigits(day->conversions)}) {
+        const auto speed = speedOf(day->pace), erased = erasedOf(day->pace);
+        for (const auto &cell :
+             {longDate(day->day), groupDigits(day->characters), groupDigits(day->conversions),
+              speed ? groupDigits(*speed) : "", erased ? std::to_string(*erased) + "%" : ""}) {
             auto *item = new QTableWidgetItem(qs(cell));
             item->setTextAlignment((column > 0 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
             table_->setItem(row, column++, item);
@@ -276,9 +297,14 @@ void UsagePage::load() {
     clear_->setEnabled(!days_.empty());
 }
 
+void UsagePage::showGraph() {
+    graph_->show(lastDays(days_, last_, kDays),
+                 measure_->currentIndex() == 1 ? UsageMeasure::Speed : UsageMeasure::Characters);
+}
+
 void UsagePage::clear() {
     if (QMessageBox::question(this, kTitle,
-                              QStringLiteral("すべての日の文字数と変換の回数を消します。元には戻せません。"),
+                              QStringLiteral("すべての日の記録を消します。元には戻せません。"),
                               QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
         return;
     }

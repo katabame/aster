@@ -741,6 +741,7 @@ void usageTests(const std::string &pictures) {
         return text("usageToday") + "/" + text("usageTodayConversions") + "/" + text("usageTotal") + "/" +
                text("usageTotalConversions");
     };
+    auto paces = [&] { return text("usageTodayPace") + "/" + text("usageTotalPace"); };
     auto *graph = child<QWidget>(page, "usageGraph");
     auto *table = child<QTableWidget>(page, "usageDays");
     auto *clear = child<QPushButton>(page, "usageClear");
@@ -748,6 +749,7 @@ void usageTests(const std::string &pictures) {
     QApplication::processEvents();
     expect("usage-none", numbers() + (clear->isEnabled() ? "?" : ""),
            "0 文字/変換 0 回/0 文字/変換 0 回");
+    expect("usage-pace-none", paces(), "/");
     if (!pictures.empty()) {
         page.grab().save(QString::fromStdString(pictures + "/usage-none.png"));
     }
@@ -756,8 +758,12 @@ void usageTests(const std::string &pictures) {
     std::vector<aster::UsageDay> kept;
     for (int ago = 40; ago >= 0; --ago) {
         if (ago % 7 != 3) { // (nothing was written on some days)
-            kept.push_back({today - days(ago), static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000),
-                            static_cast<uint64_t>(20 + ago)});
+            const auto characters = static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000);
+            kept.push_back({today - days(ago), characters, static_cast<uint64_t>(20 + ago)});
+            if (ago < 20) { // (since an update)
+                kept.back().pace = {characters, characters * static_cast<uint64_t>(600 - ago * 97 % 200),
+                                    characters * 4, characters / 5};
+            }
         }
     }
     std::ofstream(file) << aster::usageText(kept);
@@ -777,7 +783,21 @@ void usageTests(const std::string &pictures) {
            std::to_string(kept.size()) + " " + aster::longDate(today) + " 400 21");
     auto *bars = static_cast<aster::UsageGraph *>(graph);
     auto tip = [&](int fromRight) { return bars->tipAt({graph->width() - fromRight, 20}).toStdString(); };
-    expect("usage-tip", tip(16), "<b>400 文字</b><br>変換 20 回<br>" + aster::longDate(today));
+    expect("usage-tip", tip(16), "<b>400 文字</b><br>変換 20 回<br>毎分 100 文字・打ち直し 5%<br>" +
+                                     aster::longDate(today));
+    expect("usage-pace", text("usageTodayPace") + "/" + table->item(0, 3)->text().toStdString() + "/" +
+                             table->item(0, 4)->text().toStdString() + "/" +
+                             table->item(static_cast<int>(kept.size()) - 1, 3)->text().toStdString(),
+           "毎分 100 文字・打ち直し 5%/100/5%/");
+    expect("usage-pace-total", text("usageTotalPace").substr(0, 8), "毎分 1");
+    auto *measure = child<QComboBox>(page, "usageMeasure");
+    measure->setCurrentIndex(1);
+    expect("usage-tip-speed", tip(16), "<b>毎分 100 文字</b><br>打ち直し 5%<br>400 文字・変換 20 回<br>" +
+                                           aster::longDate(today));
+    if (!pictures.empty()) {
+        page.grab().save(QString::fromStdString(pictures + "/usage-speed.png"));
+    }
+    measure->setCurrentIndex(0);
     expect("usage-tip-outside", tip(5) + bars->tipAt({3, 20}).toStdString(), "");
     std::string seen;
     for (int x = 0; x < graph->width(); ++x) { // (each of the days has a place)

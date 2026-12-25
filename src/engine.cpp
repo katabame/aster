@@ -1432,10 +1432,12 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             dispatcher_.schedule([error]() { FCITX_ERROR() << "aster: " << error; });
         });
     presence_ = std::make_unique<discord::Presence>(update::currentVersion(), usage_);
-    backend_->setUsageCallback([this](size_t characters, size_t conversions) {
-        usage_.note(characters, conversions);
-        presence_->note();
-    });
+    backend_->setUsageCallback(
+        [this](size_t characters, size_t conversions) {
+            usage_.note(characters, conversions);
+            presence_->note();
+        },
+        [this](const Pace &pace) { usage_.note(pace); });
     learningAction_.setShortText("学習を止める");
     learningAction_.setLongText("Aster の学習を一時的に止めます");
     learningAction_.setIcon("media-playback-pause");
@@ -1813,7 +1815,7 @@ void AsterEngine::applyConfig() {
     usage_.setPath(*config_.keepUsage ? usagePath_ : std::string());
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,
-                             *config_.discordAlways);
+                             *config_.discordAlways, *config_.discordSpeed);
     }
     sessionConfig_.enableEnglishCompletion = *config_.enableEnglishCompletion;
 

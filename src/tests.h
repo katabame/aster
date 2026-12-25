@@ -127,6 +127,8 @@ struct FakeBackend : aster::Backend {
         characters += c;
         conversions += v;
     }
+    aster::Pace pace;
+    void notePace(const aster::Pace &more) override { pace += more; }
 };
 
 struct FakeHost : aster::SessionHost {
@@ -384,6 +386,7 @@ void undoTests();
 void punctuationTests();
 void rightContextTests();
 void punctuationCandidateTests();
+void paceTests();
 void statsTests();
 void settingTests();
 void blockTests();

@@ -37,7 +37,8 @@ public:
     void forget(const std::string &reading, const std::string &text) override;
     void addWord(const std::string &reading, const std::string &text) override;
     void noteUsage(size_t characters, size_t conversions) override;
-    // Whether noteUsage tells the server (which shows or keeps it, if a setting says so).
+    void notePace(const Pace &pace) override;
+    // Whether these tell the server (which shows or keeps it, if a setting says so).
     void setUsageEnabled(bool enabled) { usageEnabled_ = enabled; }
 
     bool connected() const;

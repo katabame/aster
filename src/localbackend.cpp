@@ -408,6 +408,12 @@ void LocalBackend::noteUsage(size_t characters, size_t conversions) {
     }
 }
 
+void LocalBackend::notePace(const Pace &pace) {
+    if (onPace_) {
+        onPace_(pace);
+    }
+}
+
 void LocalBackend::forget(const std::string &reading, const std::string &text) {
     std::string error;
     {

@@ -54,6 +54,7 @@ int main() {
     modelNameTests();
     cpuShareTests();
     rightContextTests();
+    paceTests();
     statsTests();
     settingTests();
     reconversionTests();

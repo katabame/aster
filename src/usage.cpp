@@ -63,6 +63,7 @@ void add(std::vector<UsageDay> &days, const UsageDay &more) {
     }
     at->characters += more.characters;
     at->conversions += more.conversions;
+    at->pace += more.pace;
 }
 
 UsageDay on(const std::vector<UsageDay> &days, chrono::sys_days day) {
@@ -86,6 +87,27 @@ chrono::sys_days localToday() {
         chrono::day(static_cast<unsigned>(tm.tm_mday))});
 }
 
+namespace {
+
+std::string numbersOf(const Pace &pace, const char *between) {
+    return std::to_string(pace.characters) + between + std::to_string(pace.milliseconds) + between +
+           std::to_string(pace.keys) + between + std::to_string(pace.erased);
+}
+
+std::optional<Pace> numbersIn(std::string_view text, char between) {
+    uint64_t numbers[4];
+    for (uint64_t &number : numbers) {
+        const auto n = numberIn<uint64_t>(upTo(between, text));
+        if (!n || *n > kMost) {
+            return std::nullopt;
+        }
+        number = *n;
+    }
+    return Pace{numbers[0], numbers[1], numbers[2], numbers[3]};
+}
+
+} // namespace
+
 std::vector<UsageDay> parseUsage(std::string_view text) {
     std::vector<UsageDay> days;
     while (!text.empty()) {
@@ -97,7 +119,7 @@ std::vector<UsageDay> parseUsage(std::string_view text) {
         const auto characters = numberIn<uint64_t>(upTo('\t', line));
         const auto conversions = numberIn<uint64_t>(upTo('\t', line));
         if (day && characters && conversions && *characters <= kMost && *conversions <= kMost) {
-            add(days, {*day, *characters, *conversions});
+            add(days, {*day, *characters, *conversions, numbersIn(line, '\t').value_or(Pace{})});
         }
     }
     return days;
@@ -110,9 +132,30 @@ std::string usageText(const std::vector<UsageDay> &days) {
         text += padded(static_cast<unsigned>(static_cast<int>(date.year())), 4) + "-" +
                 padded(static_cast<unsigned>(date.month()), 2) + "-" +
                 padded(static_cast<unsigned>(date.day()), 2) + "\t" +
-                std::to_string(day.characters) + "\t" + std::to_string(day.conversions) + "\n";
+                std::to_string(day.characters) + "\t" + std::to_string(day.conversions) +
+                (day.pace == Pace{} ? "" : "\t" + numbersOf(day.pace, "\t")) + "\n";
     }
     return text;
+}
+
+std::string paceText(const Pace &pace) { return numbersOf(pace, " "); }
+
+std::optional<Pace> parsePace(std::string_view text) { return numbersIn(text, ' '); }
+
+std::optional<uint64_t> speedOf(const Pace &pace) {
+    constexpr uint64_t kLeast = 10'000, kMinute = 60'000; // milliseconds
+    if (pace.milliseconds < kLeast || pace.characters == 0) {
+        return std::nullopt;
+    }
+    return std::max<uint64_t>((pace.characters * kMinute + pace.milliseconds / 2) / pace.milliseconds, 1);
+}
+
+std::optional<uint64_t> erasedOf(const Pace &pace) {
+    constexpr uint64_t kLeast = 50;
+    if (pace.keys < kLeast) {
+        return std::nullopt;
+    }
+    return (std::min(pace.erased, pace.keys) * 100 + pace.keys / 2) / pace.keys;
 }
 
 std::vector<UsageDay> lastDays(const std::vector<UsageDay> &days, chrono::sys_days last, int count) {
@@ -164,6 +207,44 @@ std::string longDate(chrono::sys_days day) {
            kWeekdays[chrono::weekday(day).c_encoding()] + "）";
 }
 
+uint64_t valueOf(const UsageDay &day, UsageMeasure measure) {
+    return measure == UsageMeasure::Speed ? speedOf(day.pace).value_or(0) : day.characters;
+}
+
+namespace {
+
+std::string speedLine(uint64_t speed) { return "毎分 " + groupDigits(speed) + " 文字"; }
+std::string erasedLine(uint64_t erased) { return "打ち直し " + std::to_string(erased) + "%"; }
+
+} // namespace
+
+std::string paceLine(const Pace &pace) {
+    const auto speed = speedOf(pace), erased = erasedOf(pace);
+    return (speed ? speedLine(*speed) : "") + (speed && erased ? "・" : "") +
+           (erased ? erasedLine(*erased) : "");
+}
+
+std::vector<std::string> usageLines(const UsageDay &day, UsageMeasure measure) {
+    const std::string characters = groupDigits(day.characters) + " 文字",
+                      conversions = "変換 " + groupDigits(day.conversions) + " 回";
+    std::vector<std::string> lines;
+    if (measure == UsageMeasure::Speed) {
+        const auto speed = speedOf(day.pace), erased = erasedOf(day.pace);
+        lines.push_back(speed ? speedLine(*speed) : "速さの記録なし");
+        if (erased) {
+            lines.push_back(erasedLine(*erased));
+        }
+        lines.push_back(characters + "・" + conversions);
+    } else {
+        lines = {characters, conversions};
+        if (const auto pace = paceLine(day.pace); !pace.empty()) {
+            lines.push_back(pace);
+        }
+    }
+    lines.push_back(longDate(day.day));
+    return lines;
+}
+
 UsageLog::UsageLog(Clock clock, chrono::milliseconds delay)
     : clock_(std::move(clock)), delay_(delay) {}
 
@@ -197,7 +278,13 @@ void UsageLog::setPath(const std::string &path) {
 }
 
 void UsageLog::note(size_t characters, size_t conversions) {
-    if (characters == 0 && conversions == 0) {
+    add({characters, conversions, {}});
+}
+
+void UsageLog::note(const Pace &pace) { add({0, 0, pace}); }
+
+void UsageLog::add(const Counts &more) {
+    if (more == Counts{}) {
         return;
     }
     const auto day = clock_();
@@ -207,13 +294,15 @@ void UsageLog::note(size_t characters, size_t conversions) {
             if (unkept_.day != day) {
                 unkept_ = {day};
             }
-            unkept_.characters += characters;
-            unkept_.conversions += conversions;
+            unkept_.characters += more.characters;
+            unkept_.conversions += more.conversions;
+            unkept_.pace += more.pace;
             return;
         }
         Counts &counts = pending_[day];
-        counts.characters += characters;
-        counts.conversions += conversions;
+        counts.characters += more.characters;
+        counts.conversions += more.conversions;
+        counts.pace += more.pace;
     }
     wake_.notify_all();
 }
@@ -228,10 +317,12 @@ UsageDay UsageLog::today() {
     if (const auto it = pending_.find(sum.day); it != pending_.end()) {
         sum.characters += it->second.characters;
         sum.conversions += it->second.conversions;
+        sum.pace += it->second.pace;
     }
     if (unkept_.day == sum.day) {
         sum.characters += unkept_.characters;
         sum.conversions += unkept_.conversions;
+        sum.pace += unkept_.pace;
     }
     return sum;
 }
@@ -265,7 +356,7 @@ bool UsageLog::write() {
     }
     auto days = kept_;
     for (const auto &[day, counts] : added) {
-        add(days, {day, counts.characters, counts.conversions});
+        aster::add(days, {day, counts.characters, counts.conversions, counts.pace});
     }
     if (!file_.write(usageText(days))) {
         return false;
@@ -274,9 +365,14 @@ bool UsageLog::write() {
     std::lock_guard lock(mutex_);
     for (const auto &[day, counts] : added) { // (more may have come meanwhile)
         const auto it = pending_.find(day);
-        it->second.characters -= counts.characters;
-        it->second.conversions -= counts.conversions;
-        if (it->second.characters == 0 && it->second.conversions == 0) {
+        Counts &left = it->second;
+        left.characters -= counts.characters;
+        left.conversions -= counts.conversions;
+        left.pace.characters -= counts.pace.characters;
+        left.pace.milliseconds -= counts.pace.milliseconds;
+        left.pace.keys -= counts.pace.keys;
+        left.pace.erased -= counts.pace.erased;
+        if (left == Counts{}) {
             pending_.erase(it);
         }
     }

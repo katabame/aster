@@ -1,6 +1,8 @@
 #include "pipebackend.h"
 
 #include "common.h"
+#include "usage.h"
+#include "utf8.h"
 
 namespace aster::win {
 
@@ -191,6 +193,20 @@ void PipeBackend::noteUsage(size_t characters, size_t conversions) {
     message.type = protocol::Type::Usage;
     message.characters = static_cast<uint32_t>(characters);
     message.conversions = static_cast<uint32_t>(conversions);
+    send(message);
+}
+
+void PipeBackend::notePace(const Pace &pace) {
+    if (!usageEnabled_) {
+        return;
+    }
+    // (A Usage cannot have more in it: servers close the connection.)
+    protocol::Message message;
+    message.type = protocol::Type::Submit;
+    message.request.kind = RequestKind::Pace;
+    message.request.kana = toU32(paceText(pace));
+    message.request.length = message.request.kana.size();
+    std::lock_guard lock(mutex_);
     send(message);
 }
 

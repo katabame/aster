@@ -693,11 +693,13 @@ void serverTests(const std::wstring &server) {
             backend.noteUsage(100, 10);
             keep(true);
             backend.noteUsage(3, 1);
+            backend.notePace({3, 1500, 12, 1});
+            backend.notePace({4, 500, 8, 0});
             // The server ends before it wrote that.
             backend.submit(request(++asked, U"にほんご"));
             expect("server-usage-result", results.waitFor(asked, result, 30));
             runServerCommand(server, L"--shutdown");
-            kept("\t10\t2\n");
+            kept("\t10\t2\t7\t2000\t20\t1\n");
             backend.setUsageEnabled(false);
             Sleep(500);
             keep(false);

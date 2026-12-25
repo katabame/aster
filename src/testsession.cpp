@@ -2698,6 +2698,80 @@ void settingTests() {
                wrong("AppSettings", "foot = Hoge=1"), "wrongwrongwrongwrongwrongwrong");
 }
 
+// How it is typed: the keys, those that took something away, and the time but for pauses.
+void paceTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    struct Case {
+        FakeBackend backend;
+        FakeHost host;
+        aster::SessionConfig config;
+        std::unique_ptr<aster::Session> session;
+        uint32_t time = 1000;
+        Case() {
+            config.enablePrediction = false;
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        // Each `after` so many milliseconds.
+        bool press(Key key, uint32_t after = 100) {
+            key.time = time += after;
+            return session->processKey(key);
+        }
+        void type(const std::string &keys) {
+            for (const char c : keys) press(Key::character(c));
+        }
+        std::string told() { return aster::paceText(std::exchange(backend.pace, {})); }
+    };
+    {
+        Case c;
+        c.type("akax");
+        c.press(Key::special(S::BackSpace));
+        c.press(Key::special(S::Return), 500);
+        expect("pace", c.told() + " " + c.host.committed, "2 900 6 1 あか"); // (the first key has no time)
+        // A pause is not counted, and what follows belongs to the next commit.
+        c.press(Key::character('a'), 5000);
+        c.press(Key::character('i'), 3000);
+        c.press(Key::special(S::Return));
+        expect("pace-pause", c.told(), "2 3100 3 0");
+        // Keys that go to the application are none of it, nor the time around them.
+        expect("pace-passes", c.press(Key::special(S::Return)) || c.press(Key::special(S::BackSpace)) ||
+                                      c.press(Key::special(S::Left)) ? "y" : "n", "n");
+        c.type("a");
+        c.press(Key::special(S::Return));
+        expect("pace-passed", c.told(), "1 100 2 0");
+        Key shift = Key::special(S::Other);
+        shift.modifier = true;
+        c.type("a");
+        c.press(shift);
+        c.press(Key::special(S::Return));
+        expect("pace-modifier", c.told(), "1 300 2 0");
+        // What was given up was work, too.
+        c.type("aiu");
+        c.press(Key::special(S::Escape));
+        c.type("e");
+        c.press(Key::special(S::Return));
+        expect("pace-given-up", c.told(), "1 600 6 0");
+        // Typed ahead, a key counts once.
+        c.type("ka");
+        c.press(Key::special(S::Space));
+        const auto request = c.backend.submitted.back();
+        c.press(Key::special(S::Return));
+        auto result = resultFor(request, {"蚊"});
+        c.session->onResult(result);
+        expect("pace-ahead", c.told() + " " + c.host.committed, "1 400 4 0 あかあいああえ蚊");
+        // Elsewhere, it begins anew.
+        c.type("a");
+        c.session->forgetCommit();
+        c.type("a");
+        c.press(Key::special(S::Return));
+        expect("pace-elsewhere", c.told(), "2 200 3 0");
+        c.host.isSensitive = true;
+        c.type("secret");
+        c.press(Key::special(S::Return));
+        expect("pace-secret", c.told(), "0 0 0 0");
+    }
+}
+
 void statsTests() {
     aster::UserHistory history;
     std::vector<aster::UserHistory::Entry> entries = {

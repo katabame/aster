@@ -68,7 +68,8 @@ public:
             font_ = reinterpret_cast<HFONT>(wParam);
             return 0;
         case kShowDays:
-            show(std::move(*reinterpret_cast<std::vector<UsageDay> *>(lParam)));
+            show(std::move(*reinterpret_cast<std::vector<UsageDay> *>(lParam)),
+                 static_cast<UsageMeasure>(wParam));
             return 0;
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: paint(); return 0;
@@ -148,11 +149,12 @@ private:
         }
     }
 
-    void show(std::vector<UsageDay> days) {
+    void show(std::vector<UsageDay> days, UsageMeasure measure) {
         days_ = std::move(days);
+        measure_ = measure;
         most_ = 0;
         for (const auto &day : days_) {
-            most_ = std::max(most_, day.characters);
+            most_ = std::max(most_, valueOf(day, measure_));
         }
         under_ = -1;
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -173,10 +175,10 @@ private:
         RECT client{};
         GetClientRect(hwnd_, &client);
         for (size_t i = 0; i < days_.size(); ++i) {
-            const UsageDay &day = days_[i];
-            std::wstring text = widen(groupDigits(day.characters)) + L" 文字\r\n変換 " +
-                                widen(groupDigits(day.conversions)) + L" 回\r\n" +
-                                widen(longDate(day.day));
+            std::wstring text;
+            for (const auto &line : usageLines(days_[i], measure_)) {
+                text += (text.empty() ? L"" : L"\r\n") + widen(line);
+            }
             TOOLINFOW tool{};
             tool.cbSize = TTTOOLINFOW_V1_SIZE; // (that of every version of the controls)
             tool.uFlags = TTF_SUBCLASS;
@@ -236,7 +238,7 @@ private:
         }
         size_t highest = 0;
         for (size_t i = 0; i < days_.size(); ++i) {
-            const uint64_t n = days_[i].characters;
+            const uint64_t n = valueOf(days_[i], measure_);
             const LONG slot = leftOf(p.area, i + 1) - leftOf(p.area, i);
             const LONG width = std::min<LONG>(px(24), slot - std::max<LONG>(px(2), slot * 3 / 10));
             const LONG left = leftOf(p.area, i) + (slot - width) / 2;
@@ -269,6 +271,7 @@ private:
     HFONT font_ = nullptr;
     int dpi_ = 96;
     std::vector<UsageDay> days_;
+    UsageMeasure measure_ = UsageMeasure::Characters;
     uint64_t most_ = 0;
     int under_ = -1; // the day under the mouse
 };
@@ -298,8 +301,8 @@ void registerUsageGraph() {
     RegisterClassExW(&wc);
 }
 
-void showUsage(HWND graph, std::vector<UsageDay> days) {
-    SendMessageW(graph, kShowDays, 0, reinterpret_cast<LPARAM>(&days));
+void showUsage(HWND graph, std::vector<UsageDay> days, UsageMeasure measure) {
+    SendMessageW(graph, kShowDays, static_cast<WPARAM>(measure), reinterpret_cast<LPARAM>(&days));
 }
 
 } // namespace aster::win

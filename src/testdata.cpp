@@ -43,6 +43,43 @@ void usageTests() {
         // (Written by hand on Windows, or by a later version.)
         expect("usage-parse-lenient", told(aster::parseUsage("2026-12-24\t5\t1\r\n2026-12-25\t6\t2\t7\r\n")),
                "12/24=5/1 12/25=6/2 ");
+        // How it was typed, where that is known.
+        const std::string paced = "2026-12-23\t9\t1\n2026-12-24\t1234\t56\t1200\t720000\t4000\t200\n";
+        const auto known = aster::parseUsage(paced);
+        expect("usage-pace", aster::usageText(known) + aster::paceText(known[1].pace) + "/" +
+                                 aster::paceText(known[0].pace),
+               paced + "1200 720000 4000 200/0 0 0 0");
+        expect("usage-pace-added", aster::usageText(aster::parseUsage(paced + "2026-12-24\t6\t4\t10\t20\t30\t40\n" +
+                                                                      "2026-12-24\t1\t1\n")),
+               "2026-12-23\t9\t1\n2026-12-24\t1241\t61\t1210\t720020\t4030\t240\n");
+        std::string paces;
+        for (const char *numbers : {"1 2 3 4", "1 2 3", "1 2 3 x", "", "1 2 3 -4", "1  2 3 4"}) {
+            const auto pace = aster::parsePace(numbers);
+            paces += (pace ? aster::paceText(*pace) : "-") + "/";
+        }
+        expect("usage-pace-parse", paces, "1 2 3 4/-/-/-/-/-/");
+        auto lines = [](const UsageDay &day, aster::UsageMeasure measure) {
+            std::string out;
+            for (const auto &line : aster::usageLines(day, measure)) {
+                out += line + "|";
+            }
+            return out;
+        };
+        using Measure = aster::UsageMeasure;
+        expect("usage-lines", lines(known[1], Measure::Characters),
+               "1,234 文字|変換 56 回|毎分 100 文字・打ち直し 5%|2026年12月24日（木）|");
+        expect("usage-lines-speed", lines(known[1], Measure::Speed),
+               "毎分 100 文字|打ち直し 5%|1,234 文字・変換 56 回|2026年12月24日（木）|");
+        expect("usage-lines-unknown", lines(known[0], Measure::Characters) + lines(known[0], Measure::Speed),
+               "9 文字|変換 1 回|2026年12月23日（水）|速さの記録なし|9 文字・変換 1 回|2026年12月23日（水）|");
+        expect("usage-values", std::to_string(aster::valueOf(known[1], Measure::Characters)) + " " +
+                                   std::to_string(aster::valueOf(known[1], Measure::Speed)) + " " +
+                                   std::to_string(aster::valueOf(known[0], Measure::Speed)),
+               "1234 100 0");
+        // (Too little to tell; and what is not there is not said.)
+        expect("usage-pace-little", aster::paceLine({100, 9999, 49, 5}) + "/" + aster::paceLine({100, 60000, 49, 5}) +
+                                        "/" + aster::paceLine({100, 9999, 50, 5}) + "/" + aster::paceLine({1, 999999, 0, 0}),
+               "/毎分 100 文字/打ち直し 10%/毎分 1 文字");
         const auto last = aster::lastDays(aster::parseUsage("2026-11-24\t9\t9\n2026-11-25\t5\t1\n2026-12-24\t7\t2\n"
                                                             "2026-12-25\t8\t8\n"),
                                           christmas, 30);
@@ -226,6 +263,22 @@ void usageTests() {
         }
         expect("usage-threads", file(), "2026-12-24\t2400\t800\n");
     }
+    {
+        // The pace is kept with them.
+        fs::remove(path);
+        {
+            UsageLog log(now, 1h);
+            log.setPath(path);
+            log.note(10, 2);
+            log.note(aster::Pace{10, 12000, 60, 3});
+            log.note(aster::Pace{});
+            expect("usage-pace-today", aster::paceLine(log.today().pace), "毎分 50 文字・打ち直し 5%");
+        }
+        expect("usage-pace-file", file(), "2026-12-24\t10\t2\t10\t12000\t60\t3\n");
+        UsageLog log(now, 1h);
+        log.note(aster::Pace{5, 12000, 60, 0});
+        expect("usage-pace-unkept", aster::paceLine(log.today().pace), "毎分 25 文字・打ち直し 0%");
+    }
     fs::remove_all(dir);
 }
 
@@ -252,6 +305,14 @@ void discordTests() {
            "\"start\":1700000000},\"assets\":{\"large_image\":\"aster\",\"large_text\":"
            "\"Aster 0.7.0\"},\"buttons\":[{\"label\":\"GitHub\",\"url\":"
            "\"https://github.com/katabame/aster\"}]}},\"nonce\":\"7\"}");
+    activity.speed = 98;
+    expect("discord-command-speed",
+           aster::discord::setActivityCommand(activity, 42, 7).find("今日 1,234 文字・56 回変換・毎分 98 文字\"") !=
+                   std::string::npos
+               ? "y"
+               : "n",
+           "y");
+    activity.speed = 0;
     activity.system = {"fedora", "Fedora"};
     expect("discord-command-system",
            aster::discord::setActivityCommand(activity, 42, 7)

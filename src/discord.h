@@ -43,6 +43,7 @@ struct Activity {
     int64_t start = 0;         // when this stretch of typing began (Unix time)
     bool typing = true;        // typed lately (or idle, when always shown)
     System system;
+    uint64_t speed = 0;        // characters a minute (0: not shown, or not known)
 };
 
 // The JSON of a SET_ACTIVITY command.
@@ -58,8 +59,9 @@ public:
     Presence &operator=(const Presence &) = delete;
 
     // Off by default. An empty client id means kDefaultClientId. `always`:
-    // shown while Aster runs, not only while typing.
-    void configure(bool enabled, const std::string &clientId, bool always = false);
+    // shown while Aster runs, not only while typing. `speed`: with how fast it is typed.
+    void configure(bool enabled, const std::string &clientId, bool always = false,
+                   bool speed = false);
     // Text was committed, and is in the numbers (any thread).
     void note();
 
@@ -78,6 +80,7 @@ private:
     bool poked_ = false; // something changed: look again now
     bool enabled_ = false;
     bool always_ = false;
+    bool speed_ = false;
     std::string clientId_;
     std::chrono::steady_clock::time_point lastTyped_{};
     bool typed_ = false;

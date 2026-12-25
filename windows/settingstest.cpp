@@ -250,9 +250,11 @@ int wmain(int argc, wchar_t **argv) {
     std::vector<UsageDay> days; // (some without anything)
     for (int ago = 40; ago >= 0; --ago) {
         if (ago % 7 != 3) {
-            days.push_back({localToday() - std::chrono::days(ago),
-                            static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000),
-                            static_cast<uint64_t>(20 + ago)});
+            const auto characters = static_cast<uint64_t>(ago == 12 ? 6543 : 400 + ago * 731 % 3000);
+            days.push_back({localToday() - std::chrono::days(ago), characters,
+                            static_cast<uint64_t>(20 + ago),
+                            {characters, characters * static_cast<uint64_t>(600 - ago * 97 % 200),
+                             characters * 4, characters / 5}});
         }
     }
     write(usage, usageText(days));
@@ -567,21 +569,26 @@ int wmain(int argc, wchar_t **argv) {
         expect("usage", numbers(),
                "400 文字/変換 20 回/" + groupDigits(characters) + " 文字/変換 " + groupDigits(conversions) +
                    " 回/" + std::to_string(days.size()));
+        expect("usage-pace", textOf(kIdUsageTodayPace), "毎分 100 文字・打ち直し 5%");
         // Its columns are there, and each day tells its numbers under the mouse.
         HWND graph = GetDlgItem(run.window, kIdUsageGraph);
-        UpdateWindow(graph);
-        Sleep(500);
-        RECT rc{};
-        GetClientRect(graph, &rc);
-        HDC dc = GetDC(graph);
-        int columns = 0;
-        bool before = false;
-        for (LONG x = 0; x < rc.right; ++x) { // (just above where they stand)
-            const bool now = GetPixel(dc, x, rc.bottom * 3 / 4) == RGB(0x25, 0x7d, 0xe0);
-            columns += now && !before;
-            before = now;
-        }
-        ReleaseDC(graph, dc);
+        auto columnsShown = [&] {
+            UpdateWindow(graph);
+            Sleep(500);
+            RECT rc{};
+            GetClientRect(graph, &rc);
+            HDC dc = GetDC(graph);
+            int columns = 0;
+            bool before = false;
+            for (LONG x = 0; x < rc.right; ++x) { // (just above where they stand)
+                const bool now = GetPixel(dc, x, rc.bottom * 3 / 4) == RGB(0x25, 0x7d, 0xe0);
+                columns += now && !before;
+                before = now;
+            }
+            ReleaseDC(graph, dc);
+            return columns;
+        };
+        const int columns = columnsShown();
         expect("usage-columns", columns > 10 && columns <= 30 ? "y" : std::to_string(columns), "y");
         int tips = 0; // (lists may have some of their own)
         for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, TOOLTIPS_CLASSW, nullptr)) != nullptr;) {
@@ -590,8 +597,22 @@ int wmain(int argc, wchar_t **argv) {
             tips += owner == run.process.dwProcessId && SendMessageW(w, TTM_GETTOOLCOUNT, 0, 0) == 30;
         }
         expect("usage-tips", std::to_string(tips), "1");
+        // How fast it was typed, in the same graph.
+        auto showMeasure = [&](int which) {
+            HWND measure = GetDlgItem(run.window, kIdUsageMeasure);
+            SendMessageW(measure, CB_SETCURSEL, static_cast<WPARAM>(which), 0);
+            SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdUsageMeasure, CBN_SELCHANGE),
+                         reinterpret_cast<LPARAM>(measure));
+        };
+        showMeasure(1);
+        const int speeds = columnsShown(); // (they are all of about the same height)
+        expect("usage-speeds", speeds >= columns && speeds <= 30 ? "y" : std::to_string(speeds), "y");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-usage-speed.bmp");
+        }
+        showMeasure(0);
         // It is kept from now on.
-        SendMessageW(field(run.window, L"入力した文字数と変換の回数を"), BM_CLICK, 0, 0);
+        SendMessageW(field(run.window, L"入力した文字数、変換の回数、打つ速さを"), BM_CLICK, 0, 0);
         press(run.window, kIdApply);
         waitFor([&] {
             return contents(config).find("KeepUsage=true") != std::string::npos ? run.window : nullptr;

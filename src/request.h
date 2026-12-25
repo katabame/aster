@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pace.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -78,6 +80,9 @@ enum class RequestKind {
                 // as long as that model does, beside the other requests. An empty
                 // `kana`: nothing is waited for any more, and nothing is answered
                 // (servers before 0.24.0 answer with a conversion)
+    Pace,       // `kana` says how what was committed just now was typed (paceText).
+                // Nothing is answered (servers before 0.26.0 answer with a
+                // conversion; sent only when the numbers are kept or shown)
 };
 
 struct ConversionRequest {
@@ -136,6 +141,8 @@ public:
     // Text was committed: how many characters, and whether it was a
     // conversion (counted for the Discord presence; nothing else is kept).
     virtual void noteUsage(size_t /*characters*/, size_t /*conversions*/) {}
+    // How that was typed.
+    virtual void notePace(const Pace & /*pace*/) {}
 };
 
 } // namespace aster

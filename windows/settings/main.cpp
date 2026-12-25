@@ -657,23 +657,34 @@ private:
 
         // How much was written.
         const int usage = y[kUsage] + 8;
-        for (const auto &[left, title, number, conversions] :
-             {std::tuple(0, L"今日", kIdUsageToday, kIdUsageTodayConversions),
-              std::tuple(200, L"この 30 日", kIdUsageTotal, kIdUsageTotalConversions)}) {
-            add(kUsage, L"STATIC", title, 0, kLeft + left, usage, 190, 20, -1);
-            SendMessageW(add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 20, 190, 30, number),
+        for (const auto &[left, title, number, conversions, pace] :
+             {std::tuple(0, L"今日", kIdUsageToday, kIdUsageTodayConversions, kIdUsageTodayPace),
+              std::tuple(220, L"この 30 日", kIdUsageTotal, kIdUsageTotalConversions,
+                         kIdUsageTotalPace)}) {
+            add(kUsage, L"STATIC", title, 0, kLeft + left, usage, 210, 20, -1);
+            SendMessageW(add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 20, 210, 30, number),
                          WM_SETFONT, reinterpret_cast<WPARAM>(largeFont_), TRUE);
-            add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 50, 190, 20, conversions);
+            add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 50, 210, 20, conversions);
+            add(kUsage, L"STATIC", L"", 0, kLeft + left, usage + 70, 210, 20, pace);
         }
-        add(kUsage, L"STATIC", L"1 日に入力した文字数", 0, kLeft, usage + 82, kInner, 20, -1);
+        HWND measure = add(kUsage, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                           kLeft, usage + 98, 260, 200, kIdUsageMeasure);
+        for (const wchar_t *of : {L"1 日に入力した文字数", L"打つ速さ（毎分の文字数）"}) {
+            SendMessageW(measure, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(of));
+        }
+        SendMessageW(measure, CB_SETCURSEL, 0, 0);
         registerUsageGraph();
-        add(kUsage, kUsageGraphClass, L"1 日に入力した文字数のグラフ。数は下の表にあります", 0, kLeft,
-            usage + 104, kInner, 200, kIdUsageGraph);
+        add(kUsage, kUsageGraphClass, L"日ごとのグラフ。数は下の表にあります", 0, kLeft, usage + 130,
+            kInner, 190, kIdUsageGraph);
         HWND days = add(kUsage, WC_LISTVIEWW, L"",
                         WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SHOWSELALWAYS, kLeft,
-                        usage + 314, kInner, kHeight - 104 - (usage + 314), kIdUsageList);
-        addColumns(days, {{L"日付", 220}, {L"文字数", 120}, {L"変換の回数", 120}});
-        for (const WPARAM numbers : {WPARAM{1}, WPARAM{2}}) {
+                        usage + 330, kInner, kHeight - 104 - (usage + 330), kIdUsageList);
+        addColumns(days, {{L"日付", 180},
+                          {L"文字数", 90},
+                          {L"変換の回数", 95},
+                          {L"毎分の文字数", 105},
+                          {L"打ち直し", 75}});
+        for (const WPARAM numbers : {WPARAM{1}, WPARAM{2}, WPARAM{3}, WPARAM{4}}) {
             LVCOLUMNW column{};
             column.mask = LVCF_FMT;
             column.fmt = LVCFMT_RIGHT;
@@ -1714,29 +1725,42 @@ private:
         for (const auto &day : shown) {
             sum.characters += day.characters;
             sum.conversions += day.conversions;
+            sum.pace += day.pace;
         }
-        for (const auto &[of, number, conversions] :
-             {std::tuple(&shown.back(), kIdUsageToday, kIdUsageTodayConversions),
-              std::tuple(static_cast<const UsageDay *>(&sum), kIdUsageTotal, kIdUsageTotalConversions)}) {
+        for (const auto &[of, number, conversions, pace] :
+             {std::tuple(&shown.back(), kIdUsageToday, kIdUsageTodayConversions, kIdUsageTodayPace),
+              std::tuple(static_cast<const UsageDay *>(&sum), kIdUsageTotal, kIdUsageTotalConversions,
+                         kIdUsageTotalPace)}) {
             SetWindowTextW(item(number), (widen(groupDigits(of->characters)) + L" 文字").c_str());
             SetWindowTextW(item(conversions),
                            (L"変換 " + widen(groupDigits(of->conversions)) + L" 回").c_str());
+            SetWindowTextW(item(pace), widen(paceLine(of->pace)).c_str());
         }
-        showUsage(item(kIdUsageGraph), shown);
+        shownDays_ = shown;
+        showGraph();
         HWND list = item(kIdUsageList);
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
         int row = 0;
         for (auto day = days.rbegin(); day != days.rend(); ++day) { // (the last one first)
+            const auto speed = speedOf(day->pace), erased = erasedOf(day->pace);
             addRow(list, row++, {widen(longDate(day->day)), widen(groupDigits(day->characters)),
-                                 widen(groupDigits(day->conversions))});
+                                 widen(groupDigits(day->conversions)),
+                                 speed ? widen(groupDigits(*speed)) : std::wstring(),
+                                 erased ? std::to_wstring(*erased) + L"%" : std::wstring()});
         }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         EnableWindow(item(kIdUsageClear), !days.empty());
     }
 
+    void showGraph() {
+        const bool speed = SendMessageW(item(kIdUsageMeasure), CB_GETCURSEL, 0, 0) == 1;
+        showUsage(item(kIdUsageGraph), shownDays_,
+                  speed ? UsageMeasure::Speed : UsageMeasure::Characters);
+    }
+
     void clearUsage() {
-        if (MessageBoxW(hwnd_, L"すべての日の文字数と変換の回数を消しますか？元に戻せません。",
+        if (MessageBoxW(hwnd_, L"すべての日の記録を消しますか？元に戻せません。",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
             return;
         }
@@ -2047,6 +2071,11 @@ private:
         case kIdHistoryRemove: forgetSelected(); break;
         case kIdLearnFrom: learnFromTexts(); break;
         case kIdUsageClear: clearUsage(); break;
+        case kIdUsageMeasure:
+            if (code == CBN_SELCHANGE) {
+                showGraph();
+            }
+            break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdNotationForm:
@@ -2167,6 +2196,7 @@ private:
     std::vector<std::string> loaded_ = std::vector<std::string>(kFields.size()); // as in config.ini
     std::vector<std::string> chordNames_; // in the list of them
     std::vector<KeyRow> keys_;
+    std::vector<UsageDay> shownDays_; // in the graph
     std::map<std::string, std::string> loadedKeys_;
     std::vector<UserWord> words_; // as listed
     std::vector<BlockList::Entry> blocked_; // as listed
