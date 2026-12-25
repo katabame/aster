@@ -43,7 +43,7 @@ llama.cpp は、固定版のソースを取得して、Aster 専用のものを�
 Visual Studio 2022 以降（ARM では C++ の ARM64 と ARM64EC のツールと LLVM も）、CMake、Python、Inno Setup を用意して Git Bash で実行します。
 
 ```sh
-bash packaging/windows/build-installer.sh 0.25.1 dist   # ビルドとインストーラ作成（テストは CI で実行）
+bash packaging/windows/build-installer.sh 0.26.0 dist   # ビルドとインストーラ作成（テストは CI で実行）
 ```
 
 ARM 版の Windows で実行すると、ARM 用のインストーラを作ります。IME の DLL は、ARM と x64 のどちらのアプリからも読めるように、両方のコードを入れた形式（ARM64X）にします（`windows/arm64x.cmake`）。
@@ -56,7 +56,7 @@ GitHub で Release を公開すると、`.github/workflows/release.yml` が各�
 
 ```sh
 podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
-  sh packaging/build-package.sh fedora 0.25.1 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
+  sh packaging/build-package.sh fedora 0.26.0 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
 ```
 
 添付が終わると、`.github/workflows/repository.yml` が、`dnf`・`apt`・`pacman` で使う[リポジトリ](settings.md#linux-のパッケージ)（`https://aster.kataba.me/`、GitHub Pages）を作り直します。最新の 3 つのリリースのパッケージに署名し（`packaging/build-repository.sh`）、Fedora・Ubuntu・Arch Linux のコンテナで、入れることと前の版からの更新ができること（`packaging/test-repository.sh`）を確かめてから公開します。
