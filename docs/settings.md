@@ -10,6 +10,7 @@
 - [入力の記録](#入力の記録)
 - [Discord への表示](#discord-への表示)
 - [更新の確認](#更新の確認)
+- [Linux のパッケージ](#linux-のパッケージ)
 
 ## 設定のしかた
 
@@ -318,6 +319,34 @@ Linux では、モデルと辞書はパッケージに入っていません。�
 
 ## 更新の確認
 
-Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/katabame/aster/releases/latest`）に最新のリリースを問い合わせ、新しい版があれば 1 度だけ通知します（Linux は Fcitx5 の通知、Windows はタスクバーの通知。クリックでリリースのページを開きます）。最初の確認は起動の 1 分後です。送るのは通常の HTTPS リクエスト（User-Agent は `Aster/<バージョン>`）だけで、入力した内容などは送りません。自動でインストールはしません。
+Aster は 1 時間に 1 回、GitHub の API（`https://api.github.com/repos/katabame/aster/releases/latest`）に最新のリリースを問い合わせ、新しい版があれば 1 度だけ通知します（Linux は Fcitx5 の通知、Windows はタスクバーの通知。クリックでリリースのページを開きます）。最初の確認は起動の 1 分後です。送るのは通常の HTTPS リクエスト（User-Agent は `Aster/<バージョン>`）だけで、入力した内容などは送りません。自動でインストールはしません（Linux で[リポジトリ](#linux-のパッケージ)から入れていれば、次のシステムの更新で新しい版になります）。
 
 止めるには設定の `CheckForUpdates` を無効にします（Windows は `%APPDATA%\Aster\config.ini` に `CheckForUpdates=false`）。`aster-cli --check-update` で手動で確認できます。
+
+## Linux のパッケージ
+
+[README のコマンド](../README.md#linuxfcitx5)は、パッケージのリポジトリ `https://aster.kataba.me/` を登録します。新しい版は、リリースの少し後から、いつものシステムの更新で入ります。`dnf`・`apt`・`pacman` は、署名を確かめてから入れます。
+
+- 署名の鍵の指紋は `BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B` です
+- Ubuntu を新しい版にした後は、README のコマンドをもう一度実行します（Ubuntu の版ごとに別のパッケージです）
+- 登録をやめるには、Fedora では `/etc/yum.repos.d/aster.repo`、Ubuntu では `/etc/apt/sources.list.d/aster.sources` を消します。Arch Linux では、`/etc/pacman.conf` の `[aster]` とその次の行を消します
+
+リポジトリには、最新の 3 つの版があります。前の版に戻すには、次のようにします（次のシステムの更新で、また新しい版になります）。
+
+| ディストリビューション | コマンド |
+|---|---|
+| Fedora | `sudo dnf downgrade fcitx5-aster` |
+| Ubuntu | `sudo apt install fcitx5-aster=0.25.0`（ある版は `apt list -a fcitx5-aster` で分かります） |
+| Arch Linux | `sudo pacman -U https://aster.kataba.me/arch/x86_64/fcitx5-aster-0.25.0-1-x86_64.pkg.tar.zst` |
+
+### ダウンロードして入れる
+
+リポジトリを使わないときは、[Releases](https://github.com/katabame/aster/releases) のファイルを入れます。新しい版も、同じように自分で入れます。
+
+| ディストリビューション | コマンド |
+|---|---|
+| Fedora 45 | `sudo dnf install ./fcitx5-aster-*.rpm` |
+| Ubuntu 26.04、26.10 | `sudo apt install ./fcitx5-aster_*.deb` |
+| Arch Linux | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
+
+ファイル名の `x86_64`・`amd64` が Intel・AMD 用、`aarch64`・`arm64` が ARM 用です（Arch Linux は x86_64 だけ）。Ubuntu では、`ubuntu26.04` か `ubuntu26.10` の、使っている版のものを選びます。

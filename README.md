@@ -37,11 +37,11 @@ Linux（Fcitx5）と Windows で使える日本語入力（IME）です。ニュ
 
 ## インストール
 
-Intel・AMD（x86_64）と ARM（64 ビット）のパソコンで使えます。ファイルは [Releases](https://github.com/katabame/aster/releases) にあります。
+Intel・AMD（x86_64）と ARM（64 ビット）のパソコンで使えます。
 
 ### Windows 10 / 11
 
-1. `aster-*-windows-x64-setup.exe`（ARM 版の Windows 11 では `aster-*-windows-arm64-setup.exe`）を実行します。モデルと辞書も入っています。
+1. [Releases](https://github.com/katabame/aster/releases) の `aster-*-windows-x64-setup.exe`（ARM 版の Windows 11 では `aster-*-windows-arm64-setup.exe`）を実行します。モデルと辞書も入っています。
 2. Win+Space で「Aster」に切り替えます（キーボードの一覧に自動で追加されます。場所は、設定 → 時刻と言語 → 言語と地域 → 日本語 → キーボード）。
 3. 半角/全角キー（US キーボードでは Alt+`）でオンにします。タスクバーの「あ / A」でも切り替えられます。
 
@@ -49,15 +49,33 @@ Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator �
 
 ### Linux（Fcitx5）
 
-1. パッケージを入れます。
+1. パッケージのリポジトリを登録して、Aster を入れます。次からは、いつものシステムの更新で新しい版になります。
 
-   | ディストリビューション | コマンド |
-   |---|---|
-   | Fedora 45 | `sudo dnf install ./fcitx5-aster-*.rpm` |
-   | Ubuntu 26.04、26.10 | `sudo apt install ./fcitx5-aster_*.deb` |
-   | Arch Linux | `sudo pacman -U fcitx5-aster-*.pkg.tar.zst` |
+   **Fedora 45**（途中で、[署名の鍵](docs/settings.md#linux-のパッケージ)を使うかどうかを聞かれます）
 
-   ファイル名の `x86_64`・`amd64` が Intel・AMD 用、`aarch64`・`arm64` が ARM 用です（Arch Linux は x86_64 だけ）。Ubuntu では、`ubuntu26.04` か `ubuntu26.10` の、使っている版のものを選びます。設定画面も入っています（Qt 6 を使います）。
+   ```sh
+   sudo dnf config-manager addrepo --from-repofile=https://aster.kataba.me/aster.repo
+   sudo dnf install fcitx5-aster
+   ```
+
+   **Ubuntu 26.04、26.10**
+
+   ```sh
+   sudo wget -O /etc/apt/sources.list.d/aster.sources https://aster.kataba.me/ubuntu/$(lsb_release -cs).sources
+   sudo apt update
+   sudo apt install fcitx5-aster
+   ```
+
+   **Arch Linux**（Intel・AMD だけ）
+
+   ```sh
+   curl -fsS https://aster.kataba.me/aster.asc | sudo pacman-key --add -
+   sudo pacman-key --lsign-key BD23B96CFF46383CA7BE5E71709E1FE3CB9EAD2B
+   printf '\n[aster]\nServer = https://aster.kataba.me/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+   sudo pacman -Syu fcitx5-aster
+   ```
+
+   設定画面も入ります（Qt 6 を使います）。[ファイルをダウンロードして入れる](docs/settings.md#ダウンロードして入れる)こともできます。
 
 2. モデルと辞書（約 180 MB）を取得し、Fcitx5 を再起動します。
 
@@ -112,7 +130,7 @@ Intel・AMD では AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以�
 | [入力方式](docs/input.md) | ローマ字表、AZIK、かな入力、親指シフト、同時押し、ライブ変換、英単語、絵文字コード、打ち間違いの補正 |
 | [変換と候補](docs/conversion.md) | 日付・計算、漢字の部品、ふりがな、続きと文全体の予測、誤変換の指摘、文章の見直し、文体と表記をそろえる、言い換え、LLM での書き換え、取り消しと再変換、最近の確定の一覧、表記の好み |
 | [辞書と学習](docs/dictionary.md) | ユーザー辞書、定型文、固有名詞の辞書、学習の管理、文章から学ぶ、ほかの端末との共有、バックアップ |
-| [設定](docs/settings.md) | すべての設定、アプリごとの設定（端末だけライブ変換を止める、など）、モデルと辞書の取得、入力の記録、Discord への表示 |
+| [設定](docs/settings.md) | すべての設定、アプリごとの設定（端末だけライブ変換を止める、など）、モデルと辞書の取得、入力の記録、Discord への表示、Linux のパッケージ |
 | [開発](docs/development.md) | ビルド、パッケージ作り、コマンドラインの道具、変換の仕組み |
 | [データの出典とライセンス](docs/licenses.md) | モデル、辞書、同梱しているデータ |
 

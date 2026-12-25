@@ -42,6 +42,10 @@ commands() {
 }
 for distro in fedora ubuntu arch; do
     commands $distro > "$work/$distro.sh"
+    # (README.md is to tell the same.)
+    served=$url commands $distro | tail -n +2 | while read -r line; do
+        grep -qF -- "$line" "$here/../README.md" || echo "::warning::README.md does not tell: $line"
+    done
 done
 
 cat > "$work/common.sh" <<'END'

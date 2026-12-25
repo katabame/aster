@@ -59,6 +59,8 @@ podman run --rm -v "$PWD":/src:z -w /src registry.fedoraproject.org/fedora:45 \
   sh packaging/build-package.sh fedora 0.25.0 dist   # ubuntu:26.04 / ubuntu:26.10 / archlinux:latest も同様
 ```
 
+添付が終わると、`.github/workflows/repository.yml` が、`dnf`・`apt`・`pacman` で使う[リポジトリ](settings.md#linux-のパッケージ)（`https://aster.kataba.me/`、GitHub Pages）を作り直します。最新の 3 つのリリースのパッケージに署名し（`packaging/build-repository.sh`）、Fedora・Ubuntu・Arch Linux のコンテナで、入れることと前の版からの更新ができること（`packaging/test-repository.sh`）を確かめてから公開します。
+
 ## コマンドラインの道具
 
 変換を手で試すときに使います。
