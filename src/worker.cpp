@@ -959,13 +959,14 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
         zenz.predictReading(reading, request.condition, 12, 0.3f, cancelled);
     const SegmentData words{data.dictionary, data.connection, data.lattice, data.user};
     // As the user writes: with the words chosen before, and in their notation.
-    auto convert = [&](const std::string &of, int count) {
+    auto convert = [&](const std::string &of, int count, int asked) {
         std::vector<std::string> texts;
         if (cancelled && cancelled()) {
             return texts;
         }
         const std::u32string kana = toU32(of);
-        auto found = zenz.convert(of, request.condition, count, cancelled);
+        auto found = zenz.convert(of, request.condition, asked, cancelled);
+        found.resize(std::min(found.size(), static_cast<size_t>(count)));
         if (data.names && !found.empty()) {
             const ZenzCandidate best = found.front();
             addCandidates(found, withNames(zenz, data, kana, request.condition, best, best.logProb,
@@ -987,9 +988,11 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
     };
     std::vector<std::string> predicted;
     if (!extension.empty()) {
-        predicted = convert(reading + extension, limit);
+        predicted = convert(reading + extension, limit, limit);
     }
-    const std::vector<std::string> exact = convert(reading, std::min(limit, 3));
+    // (Of as many as a conversion asks for: zenz keeps them for Space, which comes next.)
+    const std::vector<std::string> exact =
+        convert(reading, std::min(limit, 3), ConversionRequest().numCandidates);
     // Interleave: the best prediction, the best conversion as typed (and with the
     // word being typed as it was chosen before), then the rest.
     const size_t n = std::max(predicted.size(), exact.size());

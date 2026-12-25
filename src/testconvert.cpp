@@ -107,6 +107,71 @@ void modelTests() {
     expect("model-convert", found.empty() ? "" : found.front().text, "宿題を忘れた");
     const auto scores = zenz.score("しゅくだいをわすれた", {}, {"宿題を忘れた", "宿代を忘れた"});
     {
+        // What is kept of the questions before (the prompt as far as it is the same, and the
+        // answers) changes no answer, not by a bit; nor does a question that was given up.
+        aster::Zenz kept;
+        expect("model-again-load", kept.load(options, &error) ? "ok" : error, "ok");
+        auto bits = [](float value) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%a", static_cast<double>(value));
+            return std::string(text);
+        };
+        auto show = [&](const std::vector<aster::ZenzCandidate> &found) {
+            std::string out;
+            for (const auto &c : found) out += c.text + " " + bits(c.logProb) + " ";
+            return out;
+        };
+        // (With the second text, there are more than 64 tokens.)
+        const std::string near = "あしたの会議で使うので、", far = "昨日の打ち合わせで決まったとおり、"
+                                                                "来週の月曜日までに見積もりをまとめます。";
+        aster::ZenzCondition both;
+        both.leftContext = far;
+        both.rightContext = "よろしくお願いいたします。ご不明な点がありましたら、ご連絡ください。";
+        const std::vector<std::string> texts = {"資料を", "飼料を", "史料を"};
+        const std::vector<aster::ZenzCondition> conditions = {{}, {.leftContext = near}, both};
+        int asked = 0;
+        for (const auto &condition : conditions) {
+            for (const auto &[reading, most] :
+                 {std::pair("しり", 6), {"しりょう", 6}, {"しりょうを", 6}, {"しりょうをお", 3},
+                  {"しりょうをお", 6}, {"しりょうを", 3}, {"しり", 6}, {"しりょう おく", 6}}) {
+                const std::string name = "model-again " + std::to_string(++asked) + reading;
+                int left = asked % 5;
+                kept.convert(std::string(reading) + "く", condition, 6, [&left] { return left-- <= 0; });
+                aster::Zenz fresh;
+                fresh.load(options);
+                expect(name, show(kept.convert(reading, condition, most)),
+                       show(fresh.convert(reading, condition, most)));
+                aster::Zenz other;
+                other.load(options);
+                expect(name + " predict", kept.predictReading(reading, condition, 12, 0.1f),
+                       other.predictReading(reading, condition, 12, 0.1f));
+            }
+            aster::Zenz fresh;
+            fresh.load(options);
+            std::vector<std::vector<float>> characters, first;
+            for (int time = 0; time < 2; ++time) {
+                const auto now = kept.score("しりょうを", condition, texts, {}, &characters);
+                const auto then = fresh.score("しりょうを", condition, texts, {}, &first);
+                std::string got, want;
+                for (size_t i = 0; i < texts.size(); ++i) {
+                    got += bits(now[i]) + " " + std::to_string(characters[i].size()) + " ";
+                    want += bits(then[i]) + " " + std::to_string(first[i].size()) + " ";
+                }
+                expect("model-again-score", got, want);
+                expect("model-again-characters", characters == first ? "y" : "n", "y");
+            }
+        }
+        // It is kept: there is no time to find it again. Not once the model is another.
+        auto atOnce = [&](int most) {
+            return kept.convert("しり", {}, most, [] { return true; }).size();
+        };
+        expect("model-kept-none", std::to_string(atOnce(6)), "0"); // (too long ago)
+        kept.convert("しり", {}, 6);
+        expect("model-kept", std::to_string(atOnce(6)) + std::to_string(atOnce(2)), "62");
+        kept.load(options);
+        expect("model-not-kept", std::to_string(atOnce(6)), "0");
+    }
+    {
         // On the GPU, if there is one. If it went down there before, not.
         const std::string state =
             (std::filesystem::temp_directory_path() / "aster-model-gpu.txt").string();

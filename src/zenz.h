@@ -2,6 +2,7 @@
 
 #include "request.h"
 
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -121,6 +122,13 @@ private:
     void unload();
     std::vector<int> tokenize(const std::string &text, bool addSpecial) const;
     std::string detokenize(const std::vector<int> &tokens) const;
+    // Has the model read the prompt: it is in sequence 0 of the KV cache then, alone, and
+    // promptLogits_ say what comes next. What is there already is not read again where that
+    // changes nothing: the same question always gets the same answer. `on`: it goes on from
+    // what was read last. False: that failed.
+    bool readPrompt(const std::vector<int> &prompt, bool on = false);
+    // Drops all that was written after the prompt.
+    void keepPrompt();
     bool decodeBatch(const std::vector<int> &tokens,
                      const std::vector<int> &positions,
                      const std::vector<int> &seqIds,
@@ -132,6 +140,28 @@ private:
     llama_context *ctx_ = nullptr;
     const llama_vocab *vocab_ = nullptr;
     int nSeq_ = 0;
+    bool onGpu_ = false;
+    std::vector<int> prompt_; // what the model has read (empty: nothing)
+    bool asWhole_ = false;    // it is there as if it had been read at once
+    std::vector<float> promptLogits_;
+
+    // What the model said to a prompt. It would say the same again, and it is asked again
+    // all the time: a live conversion, the predictions after it and Space have the same
+    // reading. (Only in memory, and only of the latest few.)
+    struct Scores { // (of all that were asked for together: how they are rounded depends on it)
+        std::vector<std::string> texts;
+        std::vector<float> logProbs;
+        std::vector<std::vector<float>> characters;
+    };
+    struct Answers {
+        std::string prompt;
+        std::string reading; // (as it was typed: the prompt does not tell all of it)
+        size_t asked = 0;    // for so many candidates (0: for none)
+        std::vector<ZenzCandidate> candidates;
+        std::deque<Scores> scores; // the latest first
+    };
+    std::deque<Answers> answers_; // the latest first
+    Answers &answersFor(const std::string &prompt, const std::string &reading);
     int cpus_ = 1;
     int threads_ = 1; // on a computer that does nothing else
     std::string gpuName_;
