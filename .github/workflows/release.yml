@@ -97,7 +97,7 @@ jobs:
             image: docker.io/library/ubuntu:26.10
     env:
       CCACHE_DIR: /tmp/ccache
-      CCACHE_MAXSIZE: 100M
+      CCACHE_MAXSIZE: 200M
       SHADER_CACHE_DIR: /tmp/shaders
     steps:
       # A mirror that stalls mid-download would hold the job until GitHub's
@@ -148,7 +148,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Packaging version $version"
 
-      # Most of all llama.cpp and its shaders.
+      # Most of all llama.cpp and its shaders. (With the architecture first: the key
+      # for ubuntu-26.04- would also be the beginning of that for ubuntu-26.04-arm64-.)
       - name: Restore compiled objects
         id: ccache
         uses: actions/cache/restore@v6
@@ -156,8 +157,8 @@ jobs:
           path: |
             ${{ env.CCACHE_DIR }}
             ${{ env.SHADER_CACHE_DIR }}
-          key: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
-          restore-keys: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-
+          key: ccache-package-${{ runner.arch }}-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
+          restore-keys: ccache-package-${{ runner.arch }}-${{ matrix.distro }}${{ matrix.suffix }}-
 
       - name: Build package
         run: sh packaging/build-package.sh "${{ matrix.distro }}" "${{ steps.version.outputs.version }}" dist
@@ -172,7 +173,7 @@ jobs:
           path: |
             ${{ env.CCACHE_DIR }}
             ${{ env.SHADER_CACHE_DIR }}
-          key: ccache-package-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
+          key: ccache-package-${{ runner.arch }}-${{ matrix.distro }}${{ matrix.suffix }}-${{ github.sha }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

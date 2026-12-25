@@ -1,5 +1,9 @@
 # LTO took minutes to link and gains little.
 %global _lto_cflags %{nil}
+# Nobody gets the packages with debug information: they took over a minute, too. And as
+# many processors as there are pack the other one.
+%global debug_package %{nil}
+%global _binary_payload w19T0.zstdio
 %global aster_version %{?version_override}%{!?version_override:0.25.0}
 
 # Only Aster uses the llama.cpp in here.
@@ -45,6 +49,7 @@ settings window.
 %autosetup -n aster-%{version}
 
 %build
+export CFLAGS="%{build_cflags} -g0" CXXFLAGS="%{build_cxxflags} -g0"
 # (Without the integration test, which needs a model and is not run here.)
 %cmake -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION=%{version} -DASTER_BUILD_SETTINGS=ON \
 %ifarch x86_64
@@ -55,6 +60,9 @@ settings window.
 
 %install
 %cmake_install
+# (rpm leaves the symbols in when it makes no debug package.)
+%{__strip} --strip-unneeded %{buildroot}%{_bindir}/aster-cli %{buildroot}%{_bindir}/aster-settings \
+    %{buildroot}%{_libdir}/fcitx5/aster.so %{buildroot}%{_libdir}/aster/*.so.*.*
 rm -rf %{buildroot}%{_docdir}/aster
 
 %check

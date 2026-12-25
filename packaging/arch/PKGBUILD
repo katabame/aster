@@ -20,8 +20,14 @@ source=("aster-${pkgver}.tar.gz"
 sha256sums=('SKIP'
             '6a786175a32873ec25ef66be623fca5d74636cf5128574e1caf6f1e13f43780d')
 
+prepare() {
+  # (The same path for every version: ccache goes by it.)
+  rm -rf aster
+  mv "aster-${pkgver}" aster
+}
+
 build() {
-  cmake -S "aster-${pkgver}" -B build \
+  cmake -S aster -B build \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_BUILD_TYPE=Release \
     -DASTER_VERSION="${pkgver}" \
@@ -40,7 +46,7 @@ check() {
 package() {
   DESTDIR="${pkgdir}" cmake --install build
   rm -rf "${pkgdir}/usr/share/doc/aster"
-  install -Dm644 "aster-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-  install -Dm644 "aster-${pkgver}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
-  install -Dm644 -t "${pkgdir}/usr/share/doc/${pkgname}/docs" "aster-${pkgver}"/docs/*.md
+  install -Dm644 aster/LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 aster/README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 -t "${pkgdir}/usr/share/doc/${pkgname}/docs" aster/docs/*.md
 }
