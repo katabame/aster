@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster のパッケージ</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.2rem; font-family: system-ui, sans-serif; line-height: 1.8; }
+h1 { font-size: 1.6rem; }
+h2 { font-size: 1.15rem; margin-top: 2.2rem; }
+pre { padding: .9rem 1rem; overflow-x: auto; border-radius: .5rem; line-height: 1.6; background: light-dark(#f2f3f5, #24272c); }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Aster のパッケージ</h1>
+<p><a href="https://github.com/katabame/aster">Aster</a> は、Linux（Fcitx5）と Windows で使える日本語入力です。ここには Linux 用のパッケージがあります。1 度登録すると、いつものシステムの更新で、Aster も新しくなります。</p>
+
+<h2>Fedora 45</h2>
+<pre id="fedora">
+sudo dnf config-manager addrepo --from-repofile=https://aster.kataba.me/aster.repo
+sudo dnf install fcitx5-aster
+</pre>
+<p>途中で、下の指紋の鍵を使うかどうかを聞かれます。</p>
+
+<h2>Ubuntu 26.04、26.10</h2>
+<pre id="ubuntu">
+sudo wget -O /etc/apt/sources.list.d/aster.sources https://aster.kataba.me/ubuntu/$(lsb_release -cs).sources
+sudo apt update
+sudo apt install fcitx5-aster
+</pre>
+<p>Ubuntu を新しい版にした後は、同じコマンドをもう一度実行してください。</p>
+
+<h2>Arch Linux</h2>
+<pre id="arch">
+curl -fsS https://aster.kataba.me/aster.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key BD23B96CFF46383CA7BE5E71709E1FE3CB9EAD2B
+printf '\n[aster]\nServer = https://aster.kataba.me/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu fcitx5-aster
+</pre>
+
+<h2>入れた後にすること</h2>
+<p>モデルと辞書の取得と、Fcitx5 への追加が必要です。<a href="https://github.com/katabame/aster#linuxfcitx5">README</a> を見てください。</p>
+
+<h2>署名の鍵</h2>
+<p><a href="aster.asc">aster.asc</a>。指紋は <code>BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B</code> です。</p>
+</body>
+</html>

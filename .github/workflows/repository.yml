@@ -1,0 +1,91 @@
+name: Package repository
+
+# Makes https://aster.kataba.me/ anew, out of the packages of the last three releases: what
+# dnf, apt and pacman install and update Aster from. release.yml starts it when the packages
+# of a new release are attached. By hand: gh workflow run repository.yml
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository
+
+jobs:
+  repository:
+    name: Build, try and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # (Its secret, the key that signs, is for main only.)
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+    steps:
+      # actions/checkout cannot hold this SHA-256 repository (see release.yml).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      # (With the two before, one can go back, and a computer that has not read the list
+      # since finds what it looks for. The limit of GitHub Pages is 1 GB.)
+      - name: Download the packages of the last three releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' |
+            while read -r tag; do
+              gh release download "$tag" --dir "releases/${tag#v}" \
+                --pattern '*.rpm' --pattern '*.deb' --pattern '*.pkg.tar.zst' < /dev/null
+            done
+          du -sh releases/*
+
+      - name: Build the repository
+        env:
+          KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: |
+          printf '%s\n' "$KEY" | docker run -i --rm -v "$PWD:/aster" -w /aster \
+            registry.fedoraproject.org/fedora:45 bash packaging/build-repository.sh releases site
+
+      - name: Install and update from it
+        run: packaging/test-repository.sh site
+
+      - name: Upload it for GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Publish
+        id: deploy
+        uses: actions/deploy-pages@v5
+
+      # (What was served before may be for ten minutes.)
+      - name: Check what is served
+        env:
+          URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          cd site
+          for _ in $(seq 40); do
+            wrong=$(find -L . -type f -size -1000k | sort | while read -r file; do
+              curl -fsSL "${URL%/}/${file#./}" 2> /dev/null | cmp -s - "$file" || echo "$file"
+            done)
+            [ -n "$wrong" ] || break
+            sleep 20
+          done
+          [ -z "$wrong" ] || { echo "::error::not as built: $wrong"; exit 1; }
+          find . -type f -size +999k | sort | while read -r file; do
+            size=$(curl -fsSIL "${URL%/}/${file#./}" | tr -d '\r' | sed -n 's/^content-length: //Ip' | tail -n 1)
+            [ "$size" = "$(stat -c %s "$file")" ] || { echo "::error::$file has $size bytes"; exit 1; }
+          done
+          echo "All of it is at $URL"

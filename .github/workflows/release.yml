@@ -305,7 +305,7 @@ jobs:
       (needs.package.result == 'success' && needs.windows.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: write
       contents: write
     steps:
       - name: Download packages
@@ -339,3 +339,9 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+      # Where dnf, apt and pacman get it from. (On main: its key is for no other branch or tag.)
+      - name: Update the package repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run repository.yml --ref main --repo "$GITHUB_REPOSITORY"

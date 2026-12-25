@@ -1,0 +1,8 @@
+[aster]
+name=Aster
+baseurl=https://aster.kataba.me/fedora/$releasever/$basearch/
+gpgkey=https://aster.kataba.me/aster.asc
+gpgcheck=1
+enabled=1
+metadata_expire=6h
+skip_if_unavailable=1
