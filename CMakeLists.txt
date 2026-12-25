@@ -170,6 +170,7 @@ add_library(aster-input STATIC
   src/chord.cpp
   src/typedkeys.cpp
   src/keymap.cpp
+  src/settingfields.cpp
   src/latin.cpp
   src/discord.cpp
   src/userdictionary.cpp
@@ -397,7 +398,8 @@ endif()
 if(ASTER_BUILD_SETTINGS)
   find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
-    linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/romajidialog.cpp
+    linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
+    linux/settings/keyspage.cpp linux/settings/romajidialog.cpp
     linux/settings/textwordsdialog.cpp linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
   target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)

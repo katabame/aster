@@ -88,9 +88,11 @@ Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品�
 
 ## キーの割り当て
 
-Linux では `fcitx5-configtool` の Aster の設定の「キーの割り当て」で、操作ごとにキーを設定します（`~/.config/fcitx5/conf/aster.conf` の `[Keys/Convert]` などの節にも書けます）。Aster のオン/オフは Fcitx5 本体の「グローバルオプション」→「ホットキー」で設定します。
+設定画面の「キー」で、操作ごとにキーを割り当てます。キーは空白で区切って書き、`none` でその操作のキーをなくします。Linux では「キーを押して足す」を押してから、割り当てたいキーを押しても足せます。
 
-Windows では `%APPDATA%\Aster\config.ini` に `Key` + 操作名で書きます。キーは空白で区切り、`none` でその操作のキーをなくします。書かない操作は既定のままです。
+Linux の Aster のオン/オフは、Fcitx5 本体の「グローバルオプション」→「ホットキー」で設定します（`fcitx5-configtool`）。
+
+ファイルにも書けます。Linux では `~/.config/fcitx5/conf/aster.conf` の `[Keys/Convert]` などの節に、Windows では `%APPDATA%\Aster\config.ini` に `Key` + 操作名で書きます。書かない操作は既定のままです。
 
 ```ini
 [Aster]

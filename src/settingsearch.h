@@ -1,6 +1,6 @@
 #pragma once
 
-// Finding a setting by what is typed in the settings window.
+// Finding a setting by what is typed in a settings window.
 
 #include "kana.h"
 #include "utf8.h"
@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace aster::win {
+namespace aster {
 
 // Without what does not matter: case, width, and which kana.
 inline std::u32string searchForm(std::string_view text) {
@@ -44,4 +44,4 @@ inline bool findsSetting(std::string_view text, std::string_view query) {
     return any;
 }
 
-} // namespace aster::win
+} // namespace aster

@@ -14,7 +14,7 @@
 #include "pipe.h"
 #include "pipebackend.h"
 #include "segments.h"
-#include "settings/search.h"
+#include "settingsearch.h"
 #include "testserver.h"
 #include "utf8.h"
 

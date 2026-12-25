@@ -1,6 +1,5 @@
 #include "datapage.h"
 
-#include "gpustate.h"
 
 #include <QDir>
 #include <QFile>
@@ -35,7 +34,7 @@ std::vector<About> abouts() {
             {"english", QStringLiteral("英単語"), QStringLiteral("英単語の補完に使います。")},
             {"meanings", QStringLiteral("意味"), QStringLiteral("選んだ候補の意味の表示に使います。")},
             {"names", QStringLiteral("固有名詞"),
-             QStringLiteral("人名、作品名、地名などの候補を増やします。Fcitx5 の設定で"
+             QStringLiteral("人名、作品名、地名などの候補を増やします。「変換」のページで"
                             "「固有名詞の辞書を使う」を有効にしたときだけ使います。"),
              true}};
 }
@@ -60,7 +59,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
       program_(QStandardPaths::findExecutable(QStringLiteral("aster-download-model"))),
       fetchAll_(new QPushButton(QStringLiteral("足りないものを取得(&A)"))),
       stop_(new QPushButton(QStringLiteral("中止(&S)"))), progress_(new QProgressBar),
-      message_(new QLabel), gpu_(new QLabel) {
+      message_(new QLabel) {
     auto *layout = new QVBoxLayout(this);
     auto *intro = new QLabel(QStringLiteral(
         "変換に使うデータです。パッケージには入っていないので、ここで取得します（すべてで約 210 MB）。"));
@@ -106,9 +105,6 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
     buttons->addStretch(1);
     layout->addLayout(buttons);
     layout->addWidget(message_);
-    gpu_->setObjectName(QStringLiteral("gpuStatus"));
-    gpu_->setWordWrap(true);
-    layout->addWidget(gpu_);
     layout->addStretch(1);
     connect(fetchAll_, &QPushButton::clicked, this, [this] {
         QStringList names;
@@ -170,9 +166,6 @@ void DataPage::load() {
     const bool idle = !busy() && queue_.isEmpty();
     bool any = false;
     // (There is such a file only while UseGpu is on.)
-    const GpuState gpu = readGpuState((directory_ + QStringLiteral("/gpu-state.txt")).toStdString());
-    gpu_->setVisible(gpu.kind != GpuState::Kind::None);
-    gpu_->setText(QString::fromStdString(gpuStateText(gpu)));
     for (auto &part : parts_) {
         QString status = QStringLiteral("なし"), action = QStringLiteral("取得");
         part.wanted = !part.optional;

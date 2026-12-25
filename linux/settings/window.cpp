@@ -4,8 +4,13 @@
 #include "common.h"
 #include "conf.h"
 #include "datapage.h"
+#include "fields.h"
+#include "gpustate.h"
+#include "keyspage.h"
 #include "romajidialog.h"
+#include "settingsearch.h"
 #include "textwordsdialog.h"
+#include "update.h"
 #include "usagepage.h"
 #include "utf8.h"
 
@@ -22,6 +27,7 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -184,6 +190,53 @@ void Table::select(size_t row) {
 
 // SettingsWindow --------------------------------------------------------------
 
+namespace {
+
+// A page that may be higher than the window.
+QWidget *scrolled(QWidget *widget) {
+    auto *inner = new QWidget;
+    auto *layout = new QVBoxLayout(inner);
+    layout->addWidget(widget);
+    layout->addStretch(1);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(inner);
+    return scroll;
+}
+
+// `large`, which gets the room, with settings below it (or, if `first`, above).
+QWidget *above(QWidget *large, QWidget *settings, bool first = false) {
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(9, 9, 9, 9);
+    layout->setSpacing(12);
+    large->layout()->setContentsMargins(0, 0, 0, 0);
+    if (first) {
+        layout->addWidget(settings);
+    }
+    layout->addWidget(large, 1);
+    if (!first) {
+        layout->addWidget(settings);
+    }
+    return page;
+}
+
+// A file named in the settings, as the input method finds it.
+std::string namedPath(const std::string &name) {
+    if (name.rfind("~/", 0) == 0) {
+        return QDir::homePath().toStdString() + name.substr(1);
+    }
+    return name.find('/') != std::string::npos
+               ? name
+               : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                        QStringLiteral("aster/") + qs(name))
+                     .toStdString();
+}
+
+} // namespace
+
 SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     : openText([](const std::string &path) {
           return QDesktopServices::openUrl(QUrl::fromLocalFile(qs(path)));
@@ -195,29 +248,111 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
                              "すべてのファイル (*)"));
       }),
       paths_(std::move(paths)), notationFile_(files.notation), azikFile_(files.azik),
-      chordsFile_(files.chords), pages_(new QTabWidget) {
+      chordsFile_(files.chords), search_(new QLineEdit), list_(new QListWidget),
+      pages_(new QStackedWidget), found_(new QTableWidget(0, 2)) {
+    using P = SettingsPage;
     setWindowTitle(kTitle);
+    search_->setObjectName(QStringLiteral("settingsSearch"));
+    search_->setPlaceholderText(QStringLiteral("設定を検索"));
+    search_->setClearButtonEnabled(true);
+    list_->setObjectName(QStringLiteral("pageList"));
+    list_->setAccessibleName(QStringLiteral("ページ"));
+    list_->setSpacing(1);
     pages_->setObjectName(QStringLiteral("pages"));
-    pages_->addTab(wordsPage(), QStringLiteral("ユーザー辞書"));
-    pages_->addTab(learnedPage(), QStringLiteral("学習"));
-    pages_->addTab(blockedPage(), QStringLiteral("候補に出さない語"));
-    pages_->addTab(notationPage(), QStringLiteral("表記"));
-    pages_->addTab(romajiPage(), QStringLiteral("ローマ字表"));
-    data_ = new DataPage(qs(pathFromUtf8(paths_.userDictionary).parent_path().string()),
-                         [] { reloadFcitx(); });
-    pages_->addTab(data_, QStringLiteral("データ"));
-    usage_ = new UsagePage((pathFromUtf8(paths_.history).parent_path() / "usage.tsv").string(),
-                           paths_.settings);
-    pages_->addTab(usage_, QStringLiteral("入力の記録"));
-    pages_->addTab(backupPage(), QStringLiteral("バックアップ"));
-    setCentralWidget(pages_);
-    resize(720, 560);
+
+    addPage(P::Input, scrolled(fieldsOf(P::Input, {{"RomajiTable", romajiRow()},
+                                                    {"ChordTable", chordRow()}})));
+    addPage(P::Conversion, scrolled(fieldsOf(P::Conversion)));
+    addPage(P::Candidates, scrolled(fieldsOf(P::Candidates)));
+    addPage(P::Style, scrolled(fieldsOf(P::Style)));
+    addPage(P::Notation, notationPage());
+    keys_ = new KeysPage(paths_.settings);
+    addPage(P::Keys, keys_);
+    addPage(P::Words, above(wordsPage(), fieldsOf(P::Words)));
+    addPage(P::Blocked, blockedPage());
+    addPage(P::Learning, above(learnedPage(), fieldsOf(P::Learning), true));
+    addPage(P::Assistant, assistantPage());
+    addPage(P::Apps, appsPage());
+    usage_ = new UsagePage((pathFromUtf8(paths_.history).parent_path() / "usage.tsv").string());
+    addPage(P::Usage, above(usage_, fieldsOf(P::Usage), true));
+    const QString data = qs(pathFromUtf8(paths_.userDictionary).parent_path().string());
+    data_ = new DataPage(data, [] { reloadFcitx(); });
+    addPage(P::Data, data_);
+    addPage(P::Other, otherPage());
+
+    // What became of the GPU, as long as it is wanted. (It takes a moment.)
+    fields_[P::Conversion]->tell("UseGpu", [data] {
+        const GpuState state = readGpuState((data + QStringLiteral("/gpu-state.txt")).toStdString());
+        return state.kind == GpuState::Kind::None ? QString() : qs(gpuStateText(state));
+    });
+    fields_[P::Conversion]->tell("EnableNames", [this, data] {
+        const bool there = QFile::exists(data + QStringLiteral("/names.tsv")) ||
+                           !namedPath("names.tsv").empty();
+        return there || confValue(readFile(paths_.settings).value_or(""), "EnableNames") != "True"
+                   ? QString()
+                   : QStringLiteral("名前のデータがまだありません。「データ」のページで「固有名詞」を取得してください。");
+    });
+    auto *looking = new QTimer(this);
+    connect(looking, &QTimer::timeout, this, [this] {
+        if (isActiveWindow() && pages_->currentIndex() == rows_[P::Conversion]) {
+            fields_[P::Conversion]->load();
+        }
+    });
+    looking->start(1000);
+
+    found_->setObjectName(QStringLiteral("found"));
+    found_->setHorizontalHeaderLabels({QStringLiteral("設定"), QStringLiteral("ページ")});
+    found_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    found_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    found_->setSelectionMode(QAbstractItemView::SingleSelection);
+    found_->verticalHeader()->hide();
+    found_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    found_->setColumnWidth(1, 170);
+    pages_->addWidget(found_);
+    auto go = [this](int row) {
+        if (row >= 0 && static_cast<size_t>(row) < foundPlaces_.size()) {
+            goTo(Place(foundPlaces_[static_cast<size_t>(row)]));
+        }
+    };
+    connect(found_, &QTableWidget::cellClicked, this, go);
+    connect(found_, &QTableWidget::cellActivated, this, go);
+    connect(search_, &QLineEdit::textChanged, this, [this] { search(); });
+    connect(search_, &QLineEdit::returnPressed, this, [go] { go(0); });
+    connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0) {
+            search_->clear();
+            pages_->setCurrentIndex(row);
+        }
+    });
+
+    auto *left = new QVBoxLayout;
+    left->addWidget(search_);
+    left->addWidget(list_, 1);
+    auto *all = new QWidget;
+    auto *layout = new QHBoxLayout(all);
+    layout->addLayout(left);
+    layout->addWidget(pages_, 1);
+    list_->setFixedWidth(list_->sizeHintForColumn(0) + 40);
+    search_->setFixedWidth(list_->width());
+    setCentralWidget(all);
+    resize(900, 660);
+    list_->setCurrentRow(0);
+    list_->setFocus();
     loadWords(true);
     loadLearned(true);
     loadBlocked(true);
     loadNotation();
     loadRomaji();
     loadChords();
+}
+
+FieldsWidget *SettingsWindow::fieldsOf(SettingsPage page, std::map<std::string, QWidget *> own) {
+    return fields_[page] = new FieldsWidget(page, paths_.settings, std::move(own));
+}
+
+void SettingsWindow::addPage(SettingsPage page, QWidget *widget) {
+    rows_[page] = pages_->addWidget(widget);
+    list_->addItem(QString::fromUtf8(nameOf(page)));
 }
 
 // A word may have been added, or text learned, while another window had the
@@ -230,6 +365,10 @@ void SettingsWindow::changeEvent(QEvent *event) {
 }
 
 void SettingsWindow::load() {
+    for (const auto &[page, fields] : fields_) {
+        fields->load();
+    }
+    keys_->load();
     loadWords();
     loadLearned();
     loadBlocked();
@@ -240,7 +379,82 @@ void SettingsWindow::load() {
     usage_->load();
 }
 
-void SettingsWindow::showData() { pages_->setCurrentWidget(data_); }
+void SettingsWindow::showPage(SettingsPage page) { list_->setCurrentRow(rows_[page]); }
+
+// Searching ---------------------------------------------------------------------
+
+std::vector<SettingsWindow::Place> SettingsWindow::places() const {
+    using P = SettingsPage;
+    std::vector<Place> all;
+    for (const auto &field : settingFields()) {
+        const auto fields = fields_.find(field.page);
+        QWidget *target = fields != fields_.end() ? fields->second->widgetOf(field.key) : nullptr;
+        std::string words = field.key;
+        for (const auto &choice : choicesOf(field)) {
+            words += std::string(" ") + choice.name;
+        }
+        all.push_back({QString::fromUtf8(field.label), words, field.page, target, {}});
+    }
+    for (const auto &[label, page, target] : std::initializer_list<std::tuple<const char *, P, QWidget *>>{
+             {"ローマ字表を編集する（キーとかなの割り当て、インポート）", P::Input, romajiEdit_},
+             {"同時に押して語を入れるキーの組を編集する（D+S → です）", P::Input, chordEdit_},
+             {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
+             {"ほかの IME の辞書をファイルから取り込む（インポート）", P::Words, wordImport_},
+             {"候補に出さない語をまた出すようにする", P::Blocked, blockedTable_->view},
+             {"文章から学ぶ（自分で書いたテキストファイル）", P::Learning, learnFrom_},
+             {"学習した候補を探して削除する、よく選ぶ候補を見る", P::Learning, learnedTable_->search},
+             {"入力した文字数と変換の回数を見る、記録を消す", P::Usage, usage_},
+             {"モデルと辞書を取得する、新しくする（ダウンロード）", P::Data, data_},
+             {"バックアップをファイルに保存する", P::Other, backUp_},
+             {"バックアップをファイルから戻す", P::Other, restore_}}) {
+        all.push_back({QString::fromUtf8(label), {}, page, target, {}});
+    }
+    for (const auto &action : keyActions()) {
+        all.push_back({QStringLiteral("キー: ") + QString::fromUtf8(action.description),
+                       std::string("Key") + action.name, P::Keys, nullptr, action.name});
+    }
+    return all;
+}
+
+void SettingsWindow::search() {
+    const std::string query = search_->text().toStdString();
+    if (trimmed(search_->text()).empty()) {
+        if (pages_->currentWidget() == found_) {
+            pages_->setCurrentIndex(std::max(list_->currentRow(), 0));
+        }
+        return;
+    }
+    foundPlaces_.clear();
+    for (auto &place : places()) {
+        if (findsSetting(place.label.toStdString() + " " + place.words + " " + nameOf(place.page),
+                         query)) {
+            foundPlaces_.push_back(std::move(place));
+        }
+    }
+    found_->setRowCount(static_cast<int>(foundPlaces_.size()));
+    for (int row = 0; row < found_->rowCount(); ++row) {
+        const Place &place = foundPlaces_[static_cast<size_t>(row)];
+        found_->setItem(row, 0, new QTableWidgetItem(place.label));
+        found_->setItem(row, 1, new QTableWidgetItem(QString::fromUtf8(nameOf(place.page))));
+        found_->item(row, 0)->setToolTip(place.label);
+    }
+    pages_->setCurrentWidget(found_);
+}
+
+void SettingsWindow::goTo(const Place &place) {
+    const int row = rows_[place.page];
+    search_->clear();
+    list_->setCurrentRow(row);
+    pages_->setCurrentIndex(row);
+    if (!place.action.empty()) {
+        keys_->select(place.action);
+    } else if (place.target) {
+        if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
+            scroll->ensureWidgetVisible(place.target, 50, 120);
+        }
+        place.target->setFocus();
+    }
+}
 
 void SettingsWindow::cannotSave(const std::string &path) {
     QMessageBox::critical(this, kTitle, QStringLiteral("保存できません。\n") + qs(path));
@@ -616,70 +830,64 @@ void SettingsWindow::chooseNotation(size_t group, int form) {
 
 // The tables of romaji and of chords ---------------------------------------------
 
-QWidget *SettingsWindow::romajiPage() {
-    auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
-    layout->addWidget(note(QStringLiteral(
-        "どのキーでどのかなを打つかを決める表です。選ぶとすぐに切り替わります。")));
+namespace {
+
+// A choice with a button, and what there is to tell below.
+QWidget *tableRow(const QString &title, QComboBox *table, QPushButton *edit, QLabel *status,
+                  const QString &about) {
+    auto *widget = new QWidget;
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *row = new QHBoxLayout;
+    auto *label = new QLabel(title);
+    label->setBuddy(table);
+    row->addWidget(label);
+    row->addWidget(table, 1);
+    row->addWidget(edit);
+    layout->addLayout(row);
+    layout->addWidget(status);
+    auto *text = note(about);
+    text->setContentsMargins(24, 0, 24, 4);
+    layout->addWidget(text);
+    widget->setFocusProxy(table);
+    return widget;
+}
+
+} // namespace
+
+QWidget *SettingsWindow::romajiRow() {
     romajiTable_ = new QComboBox;
     romajiTable_->setObjectName(QStringLiteral("romajiTable"));
+    romajiTable_->setFocusPolicy(Qt::StrongFocus);
+    romajiTable_->installEventFilter(this); // (see eventFilter)
     romajiEdit_ = button("romajiEdit", QStringLiteral("編集(&E)..."));
     connect(romajiTable_, &QComboBox::activated, this, [this] {
         chooseRomaji(romajiTable_->currentData().toString().toStdString());
     });
     connect(romajiEdit_, &QPushButton::clicked, this, [this] { editRomaji(); });
-    auto *row = new QHBoxLayout;
-    row->addWidget(romajiTable_, 1);
-    row->addWidget(romajiEdit_);
-    layout->addLayout(row);
     romajiStatus_ = note(QString());
     romajiStatus_->setObjectName(QStringLiteral("romajiStatus"));
-    layout->addWidget(romajiStatus_);
-    layout->addSpacing(8);
-    layout->addWidget(note(QStringLiteral(
-        "標準や AZIK を編集して保存すると、元の表は変えずに「自分の表」を作って切り替えます。\n\n"
-        "同時押し入力と、手がずれた入力の補正は、標準の表のときだけ働きます。")));
+    return tableRow(qs(settingLabel("RomajiTable")), romajiTable_, romajiEdit_, romajiStatus_,
+                    QStringLiteral("標準や AZIK を編集して保存すると、元の表は変えずに「自分の表」を作って"
+                                   "切り替えます。同時押しと、手がずれた入力の補正は、標準の表のときだけ働きます。"));
+}
 
-    layout->addSpacing(16);
-    auto *box = new QGroupBox(QStringLiteral("同時押しで入れる語の表"));
-    auto *chords = new QVBoxLayout(box);
-    chords->addWidget(note(QStringLiteral(
-        "D と S を同時に押すと「です」のように、語を 1 回で入れるための表です。"
-        "Fcitx5 の設定の「ローマ字のキーを同時に押して入力する」を有効にすると働きます。")));
+QWidget *SettingsWindow::chordRow() {
     chordTable_ = new QComboBox;
     chordTable_->setObjectName(QStringLiteral("chordTable"));
-    auto *edit = button("chordEdit", QStringLiteral("自分の表を開く(&O)..."));
+    chordTable_->setFocusPolicy(Qt::StrongFocus);
+    chordTable_->installEventFilter(this);
+    chordEdit_ = button("chordEdit", QStringLiteral("自分の表を開く(&O)..."));
     connect(chordTable_, &QComboBox::activated, this, [this] {
         chooseChords(chordTable_->currentData().toString().toStdString());
     });
-    connect(edit, &QPushButton::clicked, this, [this] { editChords(); });
-    auto *chordRow = new QHBoxLayout;
-    chordRow->addWidget(chordTable_, 1);
-    chordRow->addWidget(edit);
-    chords->addLayout(chordRow);
+    connect(chordEdit_, &QPushButton::clicked, this, [this] { editChords(); });
     chordStatus_ = note(QString());
     chordStatus_->setObjectName(QStringLiteral("chordStatus"));
-    chords->addWidget(chordStatus_);
-    layout->addWidget(box);
-    layout->addStretch(1);
-    return page;
+    return tableRow(qs(settingLabel("ChordTable")), chordTable_, chordEdit_, chordStatus_,
+                    QStringLiteral("D と S を同時に押すと「です」のように、語を 1 回で入れるための表です。"
+                                   "上の「ローマ字のキーを同時に押して入力する」を有効にすると働きます。"));
 }
-
-namespace {
-
-// A file named in the settings, as the input method finds it.
-std::string namedPath(const std::string &name) {
-    if (name.rfind("~/", 0) == 0) {
-        return QDir::homePath().toStdString() + name.substr(1);
-    }
-    return name.find('/') != std::string::npos
-               ? name
-               : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                        QStringLiteral("aster/") + qs(name))
-                     .toStdString();
-}
-
-} // namespace
 
 std::string SettingsWindow::romajiPath(const std::string &name) const {
     return name == "azik"            ? azikFile_.toStdString()
@@ -815,30 +1023,61 @@ void SettingsWindow::editChords() {
     }
 }
 
-// Backup ----------------------------------------------------------------------
+// Pages with something to tell ------------------------------------------------------
 
-QWidget *SettingsWindow::backupPage() {
-    auto *page = new QWidget;
-    auto *layout = new QVBoxLayout(page);
+QWidget *SettingsWindow::assistantPage() {
+    auto *widget = new QWidget;
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(16);
     layout->addWidget(note(QStringLiteral(
+        "ollama や llama-server などで、このパソコンで動かしている LLM を使います。文章を選択して Alt+; を押し、"
+        "「LLM で書き換える」を選ぶと、誤字を直す・丁寧にする・短くする・英語にする・自分の指示から選べます。"
+        "書き換えた文を見て、Enter で置き換えます。\n\n"
+        "送るのは、選択した文章と指示だけです。ほかのパソコンには送りません。")));
+    layout->addWidget(fieldsOf(SettingsPage::Assistant));
+    return scrolled(widget);
+}
+
+QWidget *SettingsWindow::appsPage() {
+    auto *widget = new QWidget;
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(16);
+    layout->addWidget(note(QStringLiteral(
+        "アプリの名前は、カンマで区切っていくつでも書けます。名前は、端末で fcitx5-diagnose を実行すると、"
+        "出力の program: で確かめられます。")));
+    layout->addWidget(fieldsOf(SettingsPage::Apps));
+    return scrolled(widget);
+}
+
+QWidget *SettingsWindow::otherPage() {
+    auto *widget = new QWidget;
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(16);
+    layout->addWidget(fieldsOf(SettingsPage::Other));
+    auto *box = new QGroupBox(QStringLiteral("バックアップ"));
+    auto *inner = new QVBoxLayout(box);
+    inner->addWidget(note(QStringLiteral(
         "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（ローマ字、同時押し）を、1 つのファイルに保存します。"
         "ほかのパソコンに移すときや、入れ直すときに使えます。\n\n"
         "ファイルは暗号化されません。打った言葉（学習した候補）が入るので、置き場所に注意してください。")));
-    auto *save = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
-    auto *restore = button("restore", QStringLiteral("バックアップから戻す(&R)..."));
-    connect(save, &QPushButton::clicked, this, [this] { backUp(); });
-    connect(restore, &QPushButton::clicked, this, [this] { restoreBackup(); });
+    backUp_ = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
+    restore_ = button("restore", QStringLiteral("バックアップから戻す(&R)..."));
+    connect(backUp_, &QPushButton::clicked, this, [this] { backUp(); });
+    connect(restore_, &QPushButton::clicked, this, [this] { restoreBackup(); });
     auto *row = new QHBoxLayout;
-    row->addWidget(save);
-    row->addWidget(restore);
+    row->addWidget(backUp_);
+    row->addWidget(restore_);
     row->addStretch(1);
-    layout->addLayout(row);
-    layout->addSpacing(16);
-    layout->addWidget(note(QStringLiteral(
-        "入力方式、変換、キーなどの設定は、Fcitx5 の設定（fcitx5-configtool）の Aster にあります。")));
-    layout->addStretch(1);
-    return page;
+    inner->addLayout(row);
+    layout->addWidget(box);
+    layout->addWidget(note(QStringLiteral("Aster ") + qs(update::currentVersion())));
+    return scrolled(widget);
 }
+
+// Backup ----------------------------------------------------------------------
 
 void SettingsWindow::backUp() {
     const QString path = QFileDialog::getSaveFileName(

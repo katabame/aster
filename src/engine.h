@@ -8,6 +8,7 @@
 #include "shortcodes.h"
 #include "update.h"
 #include "session.h"
+#include "settingfields.h"
 #include "wordlist.h"
 
 #include <fcitx-config/configuration.h>
@@ -57,19 +58,17 @@ FCITX_CONFIG_ENUM_NAME(AsterPunctuation, "、。", "，．", "，。", "、．")
 
 // What the choices are called in fcitx5-configtool (aster.conf has the names
 // above).
-struct AsterFuriganaStyleNames : fcitx::EnumAnnotation {
-    static void dumpDescription(fcitx::RawConfig &config) {
-        config.setValueByPath("EnumI18n/0", "学校（がっこう）");
-        config.setValueByPath("EnumI18n/1", "<ruby>（HTML）");
-        config.setValueByPath("EnumI18n/2", "｜学校《がっこう》");
+inline void nameChoices(fcitx::RawConfig &config, std::string_view key) {
+    const auto choices = choicesOf(*settingField(key));
+    for (size_t i = 0; i < choices.size(); ++i) {
+        config.setValueByPath("EnumI18n/" + std::to_string(i), choices[i].name);
     }
+}
+struct AsterFuriganaStyleNames : fcitx::EnumAnnotation {
+    static void dumpDescription(fcitx::RawConfig &config) { nameChoices(config, "FuriganaStyle"); }
 };
 struct AsterAlnumWidthNames : fcitx::EnumAnnotation {
-    static void dumpDescription(fcitx::RawConfig &config) {
-        config.setValueByPath("EnumI18n/0", "変えない");
-        config.setValueByPath("EnumI18n/1", "半角にそろえる");
-        config.setValueByPath("EnumI18n/2", "全角にそろえる");
-    }
+    static void dumpDescription(fcitx::RawConfig &config) { nameChoices(config, "AlnumWidth"); }
 };
 
 // Which key does what while composing (the "Keys" group of aster.conf).
@@ -156,89 +155,65 @@ FCITX_CONFIGURATION(
 
 FCITX_CONFIGURATION(
     AsterConfig,
-    fcitx::Option<std::string> modelPath{
-        this, "ModelPath", "Zenz のモデル（.gguf）のパス（空なら自動で探す）", ""};
+    fcitx::Option<std::string> modelPath{this, "ModelPath", settingLabel("ModelPath"), ""};
     fcitx::Option<std::string> dictionaryPath{
-        this, "DictionaryPath", "辞書のパス（空なら自動で探す）", ""};
+        this, "DictionaryPath", settingLabel("DictionaryPath"), ""};
     fcitx::Option<std::string> appDictionaries{
-        this, "AppDictionaries",
-        "特定のアプリだけで使う辞書（例: code = programming; soffice.bin = 医療, 法律）",
-        ""};
-    fcitx::Option<std::string> profile{
-        this, "Profile", "プロフィール（変換の参考にする。例: 山田/エンジニア）", ""};
-    fcitx::Option<std::string> appProfiles{
-        this, "AppProfiles", "アプリごとのプロフィール（例: foot, code = 山田/エンジニア; thunderbird = 山田/営業）",
-        ""};
-    fcitx::Option<bool> useContext{this, "UseContext",
-                                   "カーソルの前の文章を変換に使う", true};
-    fcitx::Option<bool> enableNames{
-        this, "EnableNames",
-        "固有名詞の辞書を使う（人名、作品名、地名など。先に「Aster の設定」の「データ」で取得します）", false};
+        this, "AppDictionaries", settingLabel("AppDictionaries"), ""};
+    fcitx::Option<std::string> profile{this, "Profile", settingLabel("Profile"), ""};
+    fcitx::Option<std::string> appProfiles{this, "AppProfiles", settingLabel("AppProfiles"), ""};
+    fcitx::Option<bool> useContext{this, "UseContext", settingLabel("UseContext"), true};
+    fcitx::Option<bool> enableNames{this, "EnableNames", settingLabel("EnableNames"), false};
     fcitx::Option<int, fcitx::IntConstrain> numCandidates{
-        this, "NumCandidates", "モデルが出す候補の数", 6, fcitx::IntConstrain(1, 16)};
+        this, "NumCandidates", settingLabel("NumCandidates"), 6, fcitx::IntConstrain(1, 16)};
     fcitx::Option<int, fcitx::IntConstrain> beamWidth{
-        this, "BeamWidth", "探索の幅（大きいほど遅い）", 6, fcitx::IntConstrain(1, 16)};
+        this, "BeamWidth", settingLabel("BeamWidth"), 6, fcitx::IntConstrain(1, 16)};
     fcitx::Option<int, fcitx::IntConstrain> pageSize{
-        this, "PageSize", "1 ページの候補の数", 9, fcitx::IntConstrain(1, 10)};
+        this, "PageSize", settingLabel("PageSize"), 9, fcitx::IntConstrain(1, 10)};
     fcitx::Option<int, fcitx::IntConstrain> threads{
-        this, "Threads", "変換に使うスレッド数（0: 自動）", 0, fcitx::IntConstrain(0, 64)};
-    fcitx::Option<bool> enablePrediction{this, "EnablePrediction",
-                                         "入力中に予測候補を出す", true};
+        this, "Threads", settingLabel("Threads"), 0, fcitx::IntConstrain(0, 64)};
+    fcitx::Option<bool> enablePrediction{
+        this, "EnablePrediction", settingLabel("EnablePrediction"), true};
     fcitx::Option<int, fcitx::IntConstrain> numPredictions{
-        this, "NumPredictions", "予測候補の数", 4, fcitx::IntConstrain(1, 9)};
+        this, "NumPredictions", settingLabel("NumPredictions"), 4, fcitx::IntConstrain(1, 9)};
     fcitx::Option<bool> enableLearning{
-        this, "EnableLearning", "選んだ候補を学習する（~/.local/share/aster に保存）", true};
-    fcitx::Option<bool> enableEmoji{this, "EnableEmoji",
-                                    "絵文字を候補に出す", true};
+        this, "EnableLearning", settingLabel("EnableLearning"), true};
+    fcitx::Option<bool> enableEmoji{this, "EnableEmoji", settingLabel("EnableEmoji"), true};
     fcitx::Option<bool> enableEnglishCompletion{
-        this, "EnableEnglishCompletion", "英単語を補完する（Shift+英字で始めた語）", true};
+        this, "EnableEnglishCompletion", settingLabel("EnableEnglishCompletion"), true};
     fcitx::Option<bool> enableEmojiShortcodes{
-        this, "EnableEmojiShortcodes", "絵文字コードを使う（:+1: や :smile:）", true};
-    fcitx::Option<bool> enableSymbols{this, "EnableSymbols",
-                                      "記号と顔文字を候補に出す（ひだり → ←）", true};
+        this, "EnableEmojiShortcodes", settingLabel("EnableEmojiShortcodes"), true};
+    fcitx::Option<bool> enableSymbols{this, "EnableSymbols", settingLabel("EnableSymbols"), true};
     fcitx::Option<bool> enableSingleKanji{
-        this, "EnableSingleKanji", "単漢字と旧字体を候補に出す（あい → 藍）", true};
+        this, "EnableSingleKanji", settingLabel("EnableSingleKanji"), true};
     fcitx::Option<bool> enableDateTime{
-        this, "EnableDateTime", "日付と時刻を候補に出す（きょう → 2026/12/16）", true};
+        this, "EnableDateTime", settingLabel("EnableDateTime"), true};
     fcitx::Option<bool> enableCalculator{
-        this, "EnableCalculator", "計算の結果と数字の書き方を候補に出す（12*3= → 36）", true};
+        this, "EnableCalculator", settingLabel("EnableCalculator"), true};
     fcitx::Option<bool> enablePostalCode{
-        this, "EnablePostalCode", "郵便番号の住所を候補に出す（1000001 → 東京都千代田区千代田）",
-        true};
-    fcitx::Option<bool> predictNext{
-        this, "PredictNext", "確定した後に、続きの言葉を出す（Tab で選ぶ）", false};
+        this, "EnablePostalCode", settingLabel("EnablePostalCode"), true};
+    fcitx::Option<bool> predictNext{this, "PredictNext", settingLabel("PredictNext"), false};
     fcitx::Option<bool> predictPhrases{
-        this, "PredictPhrases", "分けて確定した文を 2 回書いたら、文全体を予測に出す", false};
+        this, "PredictPhrases", settingLabel("PredictPhrases"), false};
     fcitx::Option<bool> checkHomophones{
-        this, "CheckHomophones", "同音の誤変換らしい語を、確定した後に知らせる",
-        false};
-    fcitx::Option<bool> suggestWords{
-        this, "SuggestWords",
-        "続けて 3 回打った 2 語を、1 つの語として登録するか尋ねる", false};
-    fcitx::Option<bool> enableRomaji{
-        this, "EnableRomaji", "ローマ字を候補に出す（とうきょう → Tokyo）", true};
+        this, "CheckHomophones", settingLabel("CheckHomophones"), false};
+    fcitx::Option<bool> suggestWords{this, "SuggestWords", settingLabel("SuggestWords"), false};
+    fcitx::Option<bool> enableRomaji{this, "EnableRomaji", settingLabel("EnableRomaji"), true};
     fcitx::Option<bool> enableTranslations{
-        this, "EnableTranslations", "英訳を候補に出す（りんご → apple）", true};
+        this, "EnableTranslations", settingLabel("EnableTranslations"), true};
     fcitx::Option<bool> enableKanjiParts{
-        this, "EnableKanjiParts", "部品の名前で漢字を探す（さんずいあお → 清）", true};
+        this, "EnableKanjiParts", settingLabel("EnableKanjiParts"), true};
     fcitx::Option<bool> correctKeyShift{
-        this, "CorrectKeyShift", "手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", true};
-    fcitx::Option<bool> correctTypos{
-        this, "CorrectTypos", "打ち間違いを直した候補を出す（arigatuo → ありがとう）",
-        true};
+        this, "CorrectKeyShift", settingLabel("CorrectKeyShift"), true};
+    fcitx::Option<bool> correctTypos{this, "CorrectTypos", settingLabel("CorrectTypos"), true};
     fcitx::Option<bool> correctEnglish{
-        this, "CorrectEnglish",
-        "かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", true};
-    fcitx::Option<bool> keepTyped{
-        this, "KeepTyped",
-        "URL・ファイル名・数字の記号を打ったとおりに入れる（https://…、main.cpp、3.14）", true};
+        this, "CorrectEnglish", settingLabel("CorrectEnglish"), true};
+    fcitx::Option<bool> keepTyped{this, "KeepTyped", settingLabel("KeepTyped"), true};
     fcitx::Option<bool> liveConversion{
-        this, "LiveConversion", "ライブ変換（入力しながら変換する）", false};
+        this, "LiveConversion", settingLabel("LiveConversion"), false};
     fcitx::Option<bool> commitOnPeriod{
-        this, "CommitOnPeriod", "ライブ変換中に 。！？ を打つと確定する", false};
-    fcitx::Option<bool> chordInput{
-        this, "ChordInput", "ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）",
-        false};
+        this, "CommitOnPeriod", settingLabel("CommitOnPeriod"), false};
+    fcitx::Option<bool> chordInput{this, "ChordInput", settingLabel("ChordInput"), false};
     fcitx::Option<std::string> chordTable{
         this, "ChordTable",
         "同時押しで語を入れる表（空: 使わない、standard: 付属の表、ほかはファイル。「Aster の設定」で編集できます）",
@@ -246,79 +221,63 @@ FCITX_CONFIGURATION(
     fcitx::Option<std::string> romajiTable{
         this, "RomajiTable", "ローマ字表（空: 標準、azik: AZIK、ほかはファイル。「Aster の設定」で編集できます）", ""};
     fcitx::Option<bool> keepRepeatedLetters{
-        this, "KeepRepeatedLetters",
-        "同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", false};
+        this, "KeepRepeatedLetters", settingLabel("KeepRepeatedLetters"), false};
     fcitx::Option<bool> kanaInput{
         this, "KanaInput", "かな入力（JIS 配列）で入力する", false};
-    fcitx::Option<bool> thumbShift{
-        this, "ThumbShift", "親指シフト（NICOLA）で入力する", false};
-    fcitx::Option<std::string> thumbLeftKey{this, "ThumbLeftKey", "左親指キー", "Muhenkan"};
+    fcitx::Option<bool> thumbShift{this, "ThumbShift", settingLabel("ThumbShift"), false};
+    fcitx::Option<std::string> thumbLeftKey{
+        this, "ThumbLeftKey", settingLabel("ThumbLeftKey"), "Muhenkan"};
     fcitx::Option<std::string> thumbRightKey{
-        this, "ThumbRightKey", "右親指キー（US 配列では space など）", "Henkan"};
+        this, "ThumbRightKey", settingLabel("ThumbRightKey"), "Henkan"};
     fcitx::Option<int, fcitx::IntConstrain> thumbShiftTime{
-        this, "ThumbShiftTime", "親指シフトで同時とみなす時間（ミリ秒）", 100,
-        fcitx::IntConstrain(20, 500)};
-    fcitx::Option<bool> showMeanings{this, "ShowMeanings",
-                                     "選んでいる候補の意味を表示する", true};
+        this, "ThumbShiftTime", settingLabel("ThumbShiftTime"), 100, fcitx::IntConstrain(20, 500)};
+    fcitx::Option<bool> showMeanings{this, "ShowMeanings", settingLabel("ShowMeanings"), true};
     fcitx::Option<bool> showMeaningList{
-        this, "ShowMeaningList", "候補の横に短い意味を並べる（同音異義語の使い分け）",
-        true};
+        this, "ShowMeaningList", settingLabel("ShowMeaningList"), true};
     fcitx::Option<bool> discordPresence{
-        this, "DiscordPresence",
-        "Discord のプロフィールに Aster を使っていることを表示する（今日の回数つき。文章は送らない）", false};
-    fcitx::Option<bool> discordAlways{
-        this, "DiscordAlways", "入力していないときも Discord に表示する", false};
+        this, "DiscordPresence", settingLabel("DiscordPresence"), false};
+    fcitx::Option<bool> discordAlways{this, "DiscordAlways", settingLabel("DiscordAlways"), false};
     fcitx::Option<std::string> discordClientId{
-        this, "DiscordClientId", "Discord の Application ID（空なら Aster のもの）", ""};
+        this, "DiscordClientId", settingLabel("DiscordClientId"), ""};
     fcitx::Option<bool> keepUsage{
         this, "KeepUsage",
         "入力した文字数と変換の回数を日ごとに記録する（文章は記録しない。「Aster の設定」で見られます）", false};
     fcitx::Option<bool> checkForUpdates{
-        this, "CheckForUpdates", "新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", true};
-    fcitx::Option<bool> fullWidthSpace{this, "FullWidthSpace",
-                                       "Space で全角の空白を入れる", true};
-    fcitx::Option<bool> useGpu{
-        this, "UseGpu", "変換に GPU を使う（llama.cpp が対応しているとき）", false};
-    fcitx::Option<AsterPunctuation> punctuation{this, "Punctuation", "句読点",
-                                                AsterPunctuation::Japanese};
+        this, "CheckForUpdates", settingLabel("CheckForUpdates"), true};
+    fcitx::Option<bool> fullWidthSpace{
+        this, "FullWidthSpace", settingLabel("FullWidthSpace"), true};
+    fcitx::Option<bool> useGpu{this, "UseGpu", settingLabel("UseGpu"), false};
+    fcitx::Option<AsterPunctuation> punctuation{
+        this, "Punctuation", settingLabel("Punctuation"), AsterPunctuation::Japanese};
     fcitx::OptionWithAnnotation<AsterFuriganaStyle, AsterFuriganaStyleNames> furiganaStyle{
-        this, "FuriganaStyle", "ふりがなの形",
-        AsterFuriganaStyle::Paren};
+        this, "FuriganaStyle", settingLabel("FuriganaStyle"), AsterFuriganaStyle::Paren};
     fcitx::OptionWithAnnotation<AsterAlnumWidth, AsterAlnumWidthNames> alnumWidth{
-        this, "AlnumWidth", "数字と英字の幅", AsterAlnumWidth::Keep};
+        this, "AlnumWidth", settingLabel("AlnumWidth"), AsterAlnumWidth::Keep};
     fcitx::Option<bool> autoCloseBrackets{
-        this, "AutoCloseBrackets", "かっこを閉じる（「 → 「」。カーソルは間に置く）", false};
+        this, "AutoCloseBrackets", settingLabel("AutoCloseBrackets"), false};
     fcitx::Option<bool> spaceAroundAlnum{
-        this, "SpaceAroundAlnum", "日本語と英数字の間に空白を入れる（日本語と Linux）", false};
-    fcitx::Option<bool> halfWidthSymbols{this, "HalfWidthSymbols",
-                                         "！？〜 を半角（! ? ~）で入力する", false};
-    fcitx::Option<std::string> symbols{
-        this, "Symbols", "この形で書く記号（全角か半角のどちらかを並べる。例: （）：!?）", ""};
-    fcitx::Option<bool> waveDash{this, "WaveDash", "全角のチルダ（～）を波ダッシュ（〜）にする", false};
-    fcitx::Option<std::string> offApps{
-        this, "OffApps", "オフで始めるアプリ（例: firefox, foot）", ""};
+        this, "SpaceAroundAlnum", settingLabel("SpaceAroundAlnum"), false};
+    fcitx::Option<bool> halfWidthSymbols{
+        this, "HalfWidthSymbols", settingLabel("HalfWidthSymbols"), false};
+    fcitx::Option<std::string> symbols{this, "Symbols", settingLabel("Symbols"), ""};
+    fcitx::Option<bool> waveDash{this, "WaveDash", settingLabel("WaveDash"), false};
+    fcitx::Option<std::string> offApps{this, "OffApps", settingLabel("OffApps"), ""};
     fcitx::Option<std::string> escapeOffApps{
-        this, "EscapeOffApps", "Esc でオフにするアプリ（例: foot, gvim）", ""};
+        this, "EscapeOffApps", settingLabel("EscapeOffApps"), ""};
     fcitx::Option<std::string> noLearningApps{
-        this, "NoLearningApps", "学習しないアプリ（例: keepassxc）", ""};
+        this, "NoLearningApps", settingLabel("NoLearningApps"), ""};
     fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> appSettings{
-        this, "AppSettings", "アプリごとの設定（例: foot = LiveConversion=false, Punctuation=，．）", "",
-        {}, {}, {"変えられる設定: " + appSettingNames()}};
-    fcitx::Option<std::string> notation{
-        this, "Notation",
-        "先に出す表記（例: ください, できる, 子ども）", ""};
+        this, "AppSettings", settingLabel("AppSettings"),
+        "", {}, {}, {"変えられる設定: " + appSettingNames()}};
+    fcitx::Option<std::string> notation{this, "Notation", settingLabel("Notation"), ""};
     fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> assistantUrl{
-        this, "AssistantUrl",
-        "選択した文を書き換える LLM のサーバー（例: http://localhost:11434。空なら使わない）", "", {}, {},
-        {"このパソコンで動いている ollama や llama-server の URL を書きます。ほかのパソコンには送りません。"}};
+        this, "AssistantUrl", settingLabel("AssistantUrl"),
+        "", {}, {}, {"このパソコンで動いている ollama や llama-server の URL を書きます。ほかのパソコンには送りません。"}};
     fcitx::Option<std::string> assistantModel{
-        this, "AssistantModel", "LLM のモデルの名前（空ならサーバーの一覧の最初のもの）", ""};
+        this, "AssistantModel", settingLabel("AssistantModel"), ""};
     fcitx::Option<std::string> assistantCommands{
-        this, "AssistantCommands",
-        "LLM への自分の指示（例: 敬語 = 取引先への敬語にする; 要約 = 1 文に要約する）", ""};
-    fcitx::Option<std::string> syncFolder{
-        this, "SyncFolder",
-        "学習とユーザー辞書をほかの端末と共有するフォルダー（空なら共有しない）", ""};
+        this, "AssistantCommands", settingLabel("AssistantCommands"), ""};
+    fcitx::Option<std::string> syncFolder{this, "SyncFolder", settingLabel("SyncFolder"), ""};
     fcitx::Option<AsterKeyConfig> keys{this, "Keys", "キーの割り当て"};);
 
 class AsterEngine;

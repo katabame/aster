@@ -951,6 +951,21 @@ void sessionTests() {
         auto list = aster::parseKeyBindings("Control+j, Control+, nope Return", &unknown);
         expect("keylist-size", std::to_string(list.size()), "3");
         expect("keylist-unknown", unknown.size() == 1 ? unknown[0] : "?", "nope");
+        // As the settings have it, and back.
+        std::string settings, wrong;
+        for (const auto &key : aster::parseKeyBindings("ctrl+J Ctrl+, Alt+; Enter esc pageup Shift+ISO_Left_Tab a # henkan_mode Win+F7")) {
+            settings += aster::settingOf(key) + " ";
+        }
+        expect("key-setting", settings, "Control+Shift+j Control+comma Alt+semicolon Return Escape Page_Up Shift+Tab "
+                                        "a numbersign Henkan Super+F7 ");
+        for (const auto &info : aster::keyActions()) {
+            for (const auto &key : aster::parseKeyBindings(info.defaults)) {
+                if (aster::parseKeyBinding(aster::settingOf(key)) != key) {
+                    wrong += std::string(info.name) + " ";
+                }
+            }
+        }
+        expect("key-setting-back", wrong, "");
 
         using A = aster::KeyAction;
         using KS = aster::KeyState;
@@ -2647,6 +2662,41 @@ void punctuationCandidateTests() {
 }
 
 // What was learned, in figures (aster-cli --stats, the settings window).
+// The table of the settings that the windows show.
+void settingTests() {
+    const std::string docs = aster::fileContents(ASTER_SOURCE_DIR "/docs/settings.md").value_or("");
+    std::string untold, first, twice;
+    std::set<std::string> keys;
+    for (const auto &field : aster::settingFields()) {
+        if (docs.find("`" + std::string(field.key) + "`") == std::string::npos) {
+            untold += std::string(field.key) + " ";
+        }
+        if (!keys.insert(field.key).second) {
+            twice += std::string(field.key) + " ";
+        }
+        const auto choices = aster::choicesOf(field);
+        if (!choices.empty() && std::string(choices[0].value) != field.fallback) {
+            first += std::string(field.key) + " ";
+        }
+    }
+    expect("settings-in-docs", untold, "");
+    expect("settings-once", twice, "");
+    expect("settings-default-first", first, "");
+    expect("settings-label", aster::settingLabel("LiveConversion"), "ライブ変換（入力しながら変換する）");
+    expect("settings-no-label", aster::settingLabel("Hoge"), "");
+    auto wrong = [](const char *key, const char *value) {
+        return aster::settingProblem(*aster::settingField(key), value).empty() ? "" : "wrong";
+    };
+    expect("settings-right",
+           std::string(wrong("PageSize", "10")) + wrong("PageSize", "") + wrong("ThumbLeftKey", "space") +
+               wrong("AssistantUrl", "http://localhost:11434") + wrong("AssistantModel", "qwen3.6") +
+               wrong("AppSettings", "foot = LiveConversion=false") + wrong("Profile", "x"), "");
+    expect("settings-wrong",
+           std::string(wrong("PageSize", "11")) + wrong("PageSize", "1x") + wrong("ThumbLeftKey", "Hoge") +
+               wrong("AssistantUrl", "http://example.com") + wrong("AssistantModel", "x:cloud") +
+               wrong("AppSettings", "foot = Hoge=1"), "wrongwrongwrongwrongwrongwrong");
+}
+
 void statsTests() {
     aster::UserHistory history;
     std::vector<aster::UserHistory::Entry> entries = {

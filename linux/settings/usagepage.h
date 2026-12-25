@@ -46,14 +46,14 @@ private:
 // How much was written on each day (the setting KeepUsage).
 class UsagePage : public QWidget {
 public:
-    // `file`: usage.tsv. `settings`: the file that tells whether it is kept.
-    UsagePage(std::string file, std::string settings, QWidget *parent = nullptr);
+    // `file`: usage.tsv.
+    explicit UsagePage(std::string file, QWidget *parent = nullptr);
     void load(); // what is there by now
 
 private:
     void clear();
 
-    const std::string file_, settings_;
+    const std::string file_;
     QLabel *status_, *today_, *todayConversions_, *total_, *totalConversions_;
     UsageGraph *graph_;
     QTableWidget *table_;

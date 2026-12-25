@@ -94,6 +94,8 @@ std::optional<KeyBinding> parseKeyBinding(std::string_view text);
 
 // A key as it is called in a message: Ctrl+Shift+H, Alt+↑, 変換.
 std::string nameOf(const KeyBinding &key);
+// A key as the settings have it, on both systems: Control+Shift+h, Alt+Up, Henkan.
+std::string settingOf(const KeyBinding &key);
 
 // Parses keys separated by spaces or commas ("none" is no key). Unknown keys
 // are left out and returned in `unknown`.

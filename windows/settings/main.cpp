@@ -20,8 +20,9 @@
 #include "romaji.h"
 #include "romajiedit.h"
 #include "romajiwindow.h"
-#include "search.h"
 #include "resource.h"
+#include "settingfields.h"
+#include "settingsearch.h"
 #include "sharedfile.h"
 #include "textwordswindow.h"
 #include "update.h"
@@ -41,6 +42,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -48,147 +50,20 @@
 namespace aster::win {
 namespace {
 
-// (As docs/settings.md has them. The last is what a search found, not in the list.)
+// Those of SettingsPage. (The last is what a search found, not in the list.)
 enum Page {
     kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
-    kLearning, kAssistant, kUsage, kOther, kFound, kPageCount
+    kLearning, kAssistant, kApps, kUsage, kOther, kFound, kPageCount
 };
-constexpr const wchar_t *kPageNames[kFound] = {
-    L"入力", L"変換", L"候補", L"文字の書き方", L"表記", L"候補ウィンドウ", L"キー",
-    L"ユーザー辞書", L"候補に出さない語", L"学習", L"LLM で書き換え", L"入力の記録", L"その他"};
+static_assert(kOther == static_cast<int>(SettingsPage::Other));
 
-enum class Kind {
-    Check,
-    Number,
-    Text,
-    Short, // a key, on one line
-    KanaInput,
-    RomajiTable,
-    ChordTable,
-    ColorScheme,
-    Font,
-    Color, // "": as the scheme has it
-    Punctuation,
-    AlnumWidth,
-    FuriganaStyle,
-};
+using Kind = SettingKind;
 
-struct Field {
-    Page page;
-    Kind kind;
-    const char *key;
-    const wchar_t *label;
-    const char *fallback; // the default, as it is written in config.ini
-    int min = 0;
-    int max = 0;
-};
+const std::span<const SettingField> kFields = settingFields();
+const int kFieldCount = static_cast<int>(kFields.size());
 
-constexpr Field kFields[] = {
-    {kInput, Kind::KanaInput, "KanaInput", L"入力方式", "false"},
-    {kInput, Kind::RomajiTable, "RomajiTable", L"ローマ字表", ""},
-    {kInput, Kind::Check, "KeepRepeatedLetters", L"同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", "false"},
-    {kInput, Kind::Check, "ChordInput", L"ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"},
-    {kInput, Kind::ChordTable, "ChordTable", L"同時押しの表", ""},
-    {kInput, Kind::Check, "ThumbShift", L"親指シフト（NICOLA）で入力する", "false"},
-    {kInput, Kind::Short, "ThumbLeftKey", L"左親指キー", "Muhenkan"},
-    {kInput, Kind::Short, "ThumbRightKey", L"右親指キー（US 配列では space など）", "Henkan"},
-    {kInput, Kind::Number, "ThumbShiftTime", L"親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500},
-    {kInput, Kind::Check, "CorrectTypos", L"打ち間違いを直した候補を出す（arigatuo → ありがとう）", "true"},
-    {kInput, Kind::Check, "CorrectKeyShift", L"手が 1 キー横にずれた入力を補正する（lupijs → きょうは）", "true"},
-    {kInput, Kind::Check, "CorrectEnglish", L"かなのまま打った英単語を見分ける（へっぉ → hello、ぎてゅbに → githubに）", "true"},
-    {kInput, Kind::Check, "KeepTyped", L"URL・ファイル名・数字の記号を打ったとおりに入れる（https://…、main.cpp、3.14）", "true"},
-    {kInput, Kind::Check, "EnableEnglishCompletion", L"英単語を補完する（Shift+英字で始めた語）", "true"},
-    {kInput, Kind::Check, "EnableEmojiShortcodes", L"絵文字コードを使う（:+1: や :smile:）", "true"},
-
-    {kConversion, Kind::Check, "UseContext", L"カーソルの前の文章を変換に使う", "true"},
-    {kConversion, Kind::Check, "EnableNames", L"固有名詞の辞書を使う（人名、作品名、地名など）", "false"},
-    {kConversion, Kind::Check, "LiveConversion", L"ライブ変換（入力しながら変換する）", "false"},
-    {kConversion, Kind::Check, "CommitOnPeriod", L"ライブ変換中に 。！？ を打つと確定する", "false"},
-    {kConversion, Kind::Check, "EnablePrediction", L"入力中に予測候補を出す", "true"},
-    {kConversion, Kind::Number, "NumPredictions", L"予測候補の数", "4", 1, 9},
-    {kConversion, Kind::Check, "PredictNext", L"確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"},
-    {kConversion, Kind::Check, "PredictPhrases", L"分けて確定した文を 2 回書いたら、文全体を予測に出す", "false"},
-    {kConversion, Kind::Check, "CheckHomophones", L"同音の誤変換らしい語を、確定した後に知らせる", "false"},
-    {kConversion, Kind::Number, "NumCandidates", L"モデルが出す候補の数", "6", 1, 16},
-    {kConversion, Kind::Number, "BeamWidth", L"探索の幅（大きいほど遅い）", "6", 1, 16},
-    {kConversion, Kind::Number, "Threads", L"変換に使うスレッド数（0: 自動）", "0", 0, 64},
-    {kConversion, Kind::Text, "Profile", L"プロフィール（変換の参考にする。例: 山田/エンジニア）", ""},
-    {kConversion, Kind::Text, "AppProfiles", L"アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
-    {kConversion, Kind::Check, "UseGpu", L"変換に GPU を使う（Vulkan。使えないときは CPU で動く）", "false"},
-
-    {kCandidates, Kind::Number, "PageSize", L"1 ページの候補の数", "9", 1, 10},
-    {kCandidates, Kind::Check, "ShowMeanings", L"選んでいる候補の意味を表示する", "true"},
-    {kCandidates, Kind::Check, "ShowMeaningList", L"候補の横に短い意味を並べる（同音異義語の使い分け）", "true"},
-    {kCandidates, Kind::Check, "EnableEmoji", L"絵文字を候補に出す", "true"},
-    {kCandidates, Kind::Check, "EnableSymbols", L"記号と顔文字を候補に出す", "true"},
-    {kCandidates, Kind::Check, "EnableSingleKanji", L"単漢字と旧字体を候補に出す", "true"},
-    {kCandidates, Kind::Check, "EnableKanjiParts", L"部品の名前で漢字を探す（さんずいあお → 清）", "true"},
-    {kCandidates, Kind::Check, "EnableDateTime", L"日付と時刻を候補に出す（きょう → 2026/12/16）", "true"},
-    {kCandidates, Kind::Check, "EnableCalculator", L"計算の結果と数字の書き方を候補に出す（12*3= → 36）", "true"},
-    {kCandidates, Kind::Check, "EnablePostalCode", L"郵便番号の住所を候補に出す", "true"},
-    {kCandidates, Kind::Check, "EnableTranslations", L"英訳を候補に出す（りんご → apple）", "true"},
-    {kCandidates, Kind::Check, "EnableRomaji", L"ローマ字を候補に出す（とうきょう → Tokyo）", "true"},
-    {kCandidates, Kind::FuriganaStyle, "FuriganaStyle", L"ふりがなの形", "paren"},
-
-    {kStyle, Kind::Punctuation, "Punctuation", L"句読点", "、。"},
-    {kStyle, Kind::Check, "HalfWidthSymbols", L"！？〜 を半角（! ? ~）で入力する", "false"},
-    {kStyle, Kind::Text, "Symbols", L"この形で書く記号（全角か半角のどちらかを並べる。例: （）：!?）", ""},
-    {kStyle, Kind::Check, "WaveDash", L"全角のチルダ（～）を波ダッシュ（〜）にする", "false"},
-    {kStyle, Kind::Check, "FullWidthSpace", L"Space で全角の空白を入れる", "true"},
-    {kStyle, Kind::AlnumWidth, "AlnumWidth", L"数字と英字の幅", "keep"},
-    {kStyle, Kind::Check, "SpaceAroundAlnum", L"日本語と英数字の間に空白を入れる（日本語と Linux）", "false"},
-    {kStyle, Kind::Check, "AutoCloseBrackets", L"かっこを閉じる（「 → 「」。カーソルは間に置く）", "false"},
-
-    {kNotation, Kind::Text, "Notation", L"先に出す表記（例: ください, できる, 子ども）", ""},
-
-    {kView, Kind::Number, "CandidateFontSize", L"文字の大きさ（ポイント）", "12", kMinCandidatePoints,
-     kMaxCandidatePoints},
-    {kView, Kind::Font, "CandidateFont", L"フォント", "Yu Gothic UI"},
-    {kView, Kind::ColorScheme, "ColorScheme", L"配色", "system"},
-    {kView, Kind::Color, "ColorBackground", L"背景", ""},
-    {kView, Kind::Color, "ColorText", L"文字", ""},
-    {kView, Kind::Color, "ColorSelected", L"選んでいる候補の背景", ""},
-    {kView, Kind::Color, "ColorSelectedText", L"選んでいる候補の文字", ""},
-    {kView, Kind::Color, "ColorComment", L"番号と注釈", ""},
-    {kView, Kind::Color, "ColorBorder", L"枠", ""},
-
-    {kWords, Kind::Check, "SuggestWords", L"続けて 3 回打った 2 語を、1 つの語として登録するか尋ねる", "false"},
-    {kWords, Kind::Text, "AppDictionaries", L"特定のアプリだけで使う辞書（例: Code.exe = programming; WINWORD.EXE = 医療, 法律）", ""},
-
-    {kLearning, Kind::Check, "EnableLearning", L"選んだ候補を学習する", "true"},
-    {kLearning, Kind::Text, "SyncFolder", L"学習とユーザー辞書をほかの端末と共有するフォルダー（Syncthing などで同期しているもの。空なら共有しない）", ""},
-    {kLearning, Kind::Text, "NoLearningApps", L"学習しないアプリ（例: KeePassXC.exe）", ""},
-
-    {kAssistant, Kind::Text, "AssistantUrl", L"LLM のサーバー（このパソコンのもの。例: http://localhost:11434。空なら使わない）", ""},
-    {kAssistant, Kind::Text, "AssistantModel", L"モデルの名前（例: qwen3.6。空ならサーバーの一覧の最初のもの）", ""},
-    {kAssistant, Kind::Text, "AssistantCommands", L"自分の指示（例: 敬語 = 取引先への敬語にする; 要約 = 1 文に要約する）", ""},
-
-    {kUsage, Kind::Check, "KeepUsage", L"入力した文字数と変換の回数を日ごとに記録する（文章は記録しない）", "false"},
-
-    {kOther, Kind::Text, "OffApps", L"オフで始めるアプリ（例: Code.exe, WindowsTerminal.exe）", ""},
-    {kOther, Kind::Text, "EscapeOffApps", L"Esc でオフにするアプリ（例: gvim.exe, WindowsTerminal.exe）", ""},
-    {kOther, Kind::Text, "AppSettings", L"アプリごとの設定（例: WINWORD.EXE = LiveConversion=false, Punctuation=，．）", ""},
-    {kOther, Kind::Check, "ShowMode", L"オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
-    {kOther, Kind::Check, "CheckForUpdates", L"新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"},
-    {kOther, Kind::Check, "DiscordPresence", L"Discord のプロフィールに Aster を使っていることを表示する", "false"},
-    {kOther, Kind::Check, "DiscordAlways", L"入力していないときも Discord に表示する", "false"},
-    {kOther, Kind::Text, "DiscordClientId", L"Discord の Application ID（空なら Aster のもの）", ""},
-};
-constexpr int kFieldCount = static_cast<int>(std::size(kFields));
-
-// In the order of the list (and of ColorScheme).
-constexpr const char *kSchemes[] = {"system", "light", "dark"};
-constexpr const wchar_t *kSchemeNames[] = {L"Windows に合わせる", L"ライト", L"ダーク"};
-
-// In the order of the list (、。 first: the default).
-constexpr const char *kPunctuations[] = {"、。", "，．", "，。", "、．"};
-
-// In the order of the list.
-constexpr const char *kAlnumWidths[] = {"keep", "half", "full"};
-constexpr const char *kFuriganaStyles[] = {"paren", "html", "aozora"};
-constexpr const wchar_t *kFuriganaStyleNames[] = {L"学校（がっこう）", L"<ruby>（HTML）",
-                                                  L"｜学校《がっこう》"};
-constexpr const wchar_t *kAlnumWidthNames[] = {L"変えない", L"半角にそろえる", L"全角にそろえる"};
+int pageOf(const SettingField &field) { return static_cast<int>(field.page); }
+std::wstring pageName(int page) { return widen(nameOf(static_cast<SettingsPage>(page))); }
 
 constexpr const wchar_t *kRomajiStandard = L"標準";
 constexpr const wchar_t *kRomajiAzik = L"AZIK";
@@ -568,8 +443,8 @@ private:
                             LBS_HASSTRINGS,
                         16, kTop + 36, kPagesWidth, kHeight - 52 - (kTop + 36), kIdPages);
         SendMessageW(list, LB_SETITEMHEIGHT, 0, px(30));
-        for (const wchar_t *name : kPageNames) {
-            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+        for (int page = 0; page < kFound; ++page) {
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(pageName(page).c_str()));
         }
         HWND found = add(kFound, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
@@ -585,124 +460,89 @@ private:
         y[kWords] = kTop + 312; // (below the words)
         int colors = 0;
         for (int i = 0; i < kFieldCount; ++i) {
-            const Field &field = kFields[i];
-            int &top = y[field.page];
+            const SettingField &field = kFields[i];
+            const int page = pageOf(field);
+            const std::wstring text = widen(field.label);
+            int &top = y[page];
             const int id = kIdFirstField + i;
             const int label = kIdFirstLabel + i;
             switch (field.kind) {
             case Kind::Check:
-                add(field.page, L"BUTTON", field.label, WS_TABSTOP | BS_AUTOCHECKBOX, kLeft, top,
+                add(page, L"BUTTON", text, WS_TABSTOP | BS_AUTOCHECKBOX, kLeft, top,
                     kInner, 24, id);
                 top += 28;
                 break;
             case Kind::Number:
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
-                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
+                add(page, L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
                     kLeft + 280, top, 60, 24, id);
                 top += 30;
                 break;
-            case Kind::Short:
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
-                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 280, top, 140,
+            case Kind::Key:
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
+                add(page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft + 280, top, 140,
                     24, id);
                 top += 30;
                 break;
             case Kind::Text:
-                add(field.page, L"STATIC", field.label, 0, kLeft, top + 6, kInner, 20, label);
-                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, top + 28, kInner,
+                add(page, L"STATIC", text, 0, kLeft, top + 6, kInner, 20, label);
+                add(page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kLeft, top + 28, kInner,
                     24, id);
                 top += 62;
                 break;
-            case Kind::KanaInput: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                                 kLeft + 100, top, 240, 120, id);
-                for (const wchar_t *name : {L"ローマ字入力", L"かな入力（JIS 配列）"}) {
-                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+            case Kind::KanaInput:
+            case Kind::Choice:
+            case Kind::ColorScheme: {
+                const int wide = field.kind == Kind::KanaInput ? 100 : 140;
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, wide - 10, 24, label);
+                HWND combo = add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
+                                 kLeft + wide, top, 240, 160, id);
+                for (const auto &choice : choicesOf(field)) {
+                    SendMessageW(combo, CB_ADDSTRING, 0,
+                                 reinterpret_cast<LPARAM>(widen(choice.name).c_str()));
                 }
                 top += 32;
                 break;
             }
             case Kind::RomajiTable: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
-                add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
+                add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL,
                     kLeft + 100, top, 256, 120, id);
-                add(field.page, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 366, top - 1, 100, 26,
+                add(page, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 366, top - 1, 100, 26,
                     kIdEditRomaji);
-                add(field.page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 474, top - 1, 110,
+                add(page, L"BUTTON", L"ファイル...", WS_TABSTOP, kLeft + 474, top - 1, 110,
                     26, kIdBrowseRomaji);
                 top += 34;
                 break;
             }
             case Kind::ChordTable: { // (goes with the check box above)
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft + 20, top, 110, 24,
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft + 20, top, 110, 24,
                     label);
-                add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 130, top,
+                add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 130, top,
                     226, 120, id);
-                add(field.page, L"BUTTON", L"自分の表を開く...", WS_TABSTOP, kLeft + 366, top - 1,
+                add(page, L"BUTTON", L"自分の表を開く...", WS_TABSTOP, kLeft + 366, top - 1,
                     150, 26, kIdEditChords);
-                add(field.page, L"STATIC", L"", 0, kLeft + 130, top + 30, kInner - 130, 38,
+                add(page, L"STATIC", L"", 0, kLeft + 130, top + 30, kInner - 130, 38,
                     kIdChordStatus);
                 top += 70;
                 break;
             }
             case Kind::Font: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"",
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
+                HWND combo = add(page, L"COMBOBOX", L"",
                                  WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_SORT | CBS_AUTOHSCROLL,
                                  kLeft + 280, top, 280, 300, id);
                 listFonts(combo);
                 top += 34;
                 break;
             }
-            case Kind::ColorScheme: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 190, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                                 kLeft + 200, top, 200, 120, id);
-                for (const wchar_t *name : kSchemeNames) {
-                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-                }
-                top += 34;
-                break;
-            }
-            case Kind::Punctuation: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 90, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                                 kLeft + 100, top, 120, 160, id);
-                for (const char *name : kPunctuations) {
-                    SendMessageW(combo, CB_ADDSTRING, 0,
-                                 reinterpret_cast<LPARAM>(widen(name).c_str()));
-                }
-                top += 32;
-                break;
-            }
-            case Kind::AlnumWidth: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 130, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                                 kLeft + 140, top, 160, 160, id);
-                for (const wchar_t *name : kAlnumWidthNames) {
-                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-                }
-                top += 32;
-                break;
-            }
-            case Kind::FuriganaStyle: {
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, kLeft, top, 130, 24, label);
-                HWND combo = add(field.page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                                 kLeft + 140, top, 160, 160, id);
-                for (const wchar_t *name : kFuriganaStyleNames) {
-                    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-                }
-                top += 32;
-                break;
-            }
             case Kind::Color:
             { // two in a line
                 const int left = kLeft + (colors % 2) * 296;
-                add(field.page, L"STATIC", field.label, SS_CENTERIMAGE, left, top, 140, 24, label);
-                add(field.page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, left + 142, top, 72, 24,
+                add(page, L"STATIC", text, SS_CENTERIMAGE, left, top, 140, 24, label);
+                add(page, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, left + 142, top, 72, 24,
                     id);
-                add(field.page, L"BUTTON", L"選択...", WS_TABSTOP | BS_OWNERDRAW, left + 220,
+                add(page, L"BUTTON", L"選択...", WS_TABSTOP | BS_OWNERDRAW, left + 220,
                     top - 1, 64, 26, kIdFirstColorButton + i);
                 top += colors++ % 2 * 32;
                 break;
@@ -966,7 +806,7 @@ private:
     std::vector<Place> places() const {
         std::vector<Place> all;
         for (int i = 0; i < kFieldCount; ++i) {
-            all.push_back({kFields[i].label, kFields[i].page, kIdFirstField + i});
+            all.push_back({widen(kFields[i].label), pageOf(kFields[i]), kIdFirstField + i});
         }
         for (const auto &[label, page, control] :
              {std::tuple<const wchar_t *, int, int>{L"ローマ字表を編集する（キーとかなの割り当て、インポート）", kInput, kIdEditRomaji},
@@ -991,7 +831,7 @@ private:
     }
 
     // What can be chosen in a list (かな入力), but not the fonts.
-    std::string choicesOf(int id) const {
+    std::string choicesIn(int id) const {
         std::string all;
         HWND control = item(id);
         wchar_t type[32] = {};
@@ -1025,11 +865,11 @@ private:
             std::string text = narrow(place.label);
             if (place.control >= kIdFirstField) { // by its name in config.ini too
                 text += std::string(" ") + kFields[place.control - kIdFirstField].key;
-                text += choicesOf(place.control);
+                text += choicesIn(place.control);
             } else if (place.row >= 0) {
                 text += " " + keys_[static_cast<size_t>(place.row)].key;
             }
-            if (findsSetting(text + " " + narrow(kPageNames[place.page]), query)) {
+            if (findsSetting(text + " " + nameOf(static_cast<SettingsPage>(place.page)), query)) {
                 found_.push_back(std::move(place));
             }
         }
@@ -1037,7 +877,7 @@ private:
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
         for (size_t i = 0; i < found_.size(); ++i) {
-            addRow(list, static_cast<int>(i), {found_[i].label, kPageNames[found_[i].page]});
+            addRow(list, static_cast<int>(i), {found_[i].label, pageName(found_[i].page)});
         }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         if (!found_.empty()) {
@@ -1070,7 +910,7 @@ private:
     void load() {
         const Settings settings = Settings::load();
         for (int i = 0; i < kFieldCount; ++i) {
-            const Field &field = kFields[i];
+            const SettingField &field = kFields[i];
             HWND control = item(kIdFirstField + i);
             switch (field.kind) {
             case Kind::Check:
@@ -1079,7 +919,10 @@ private:
                                  ? BST_CHECKED : BST_UNCHECKED, 0);
                 break;
             case Kind::KanaInput:
-                SendMessageW(control, CB_SETCURSEL, settings.getBool(field.key, false) ? 1 : 0, 0);
+                choose(control, field, settings.getBool(field.key, false) ? "true" : "false");
+                break;
+            case Kind::Choice:
+                choose(control, field, settings.get(field.key, field.fallback));
                 break;
             case Kind::Number:
                 SetWindowTextW(control,
@@ -1087,7 +930,7 @@ private:
                                                                field.min, field.max)).c_str());
                 break;
             case Kind::Text:
-            case Kind::Short:
+            case Kind::Key:
             case Kind::Color:
                 SetWindowTextW(control, widen(settings.get(field.key, field.fallback)).c_str());
                 break;
@@ -1101,39 +944,6 @@ private:
                                                  }).scheme),
                              0);
                 break;
-            case Kind::AlnumWidth: {
-                const std::string now = settings.get(field.key, field.fallback);
-                const auto it = std::find_if(std::begin(kAlnumWidths), std::end(kAlnumWidths),
-                                             [&](const char *name) { return now == name; });
-                SendMessageW(control, CB_SETCURSEL,
-                             it == std::end(kAlnumWidths)
-                                 ? 0
-                                 : static_cast<WPARAM>(it - std::begin(kAlnumWidths)),
-                             0);
-                break;
-            }
-            case Kind::FuriganaStyle: {
-                const std::string now = settings.get(field.key, field.fallback);
-                const auto it = std::find_if(std::begin(kFuriganaStyles), std::end(kFuriganaStyles),
-                                             [&](const char *name) { return now == name; });
-                SendMessageW(control, CB_SETCURSEL,
-                             it == std::end(kFuriganaStyles)
-                                 ? 0
-                                 : static_cast<WPARAM>(it - std::begin(kFuriganaStyles)),
-                             0);
-                break;
-            }
-            case Kind::Punctuation: {
-                const std::string now = settings.get(field.key, field.fallback);
-                const auto it = std::find_if(std::begin(kPunctuations), std::end(kPunctuations),
-                                             [&](const char *name) { return now == name; });
-                SendMessageW(control, CB_SETCURSEL,
-                             it == std::end(kPunctuations)
-                                 ? 0
-                                 : static_cast<WPARAM>(it - std::begin(kPunctuations)),
-                             0);
-                break;
-            }
             case Kind::RomajiTable: {
                 listRomaji();
                 showRomaji(settings.get(field.key));
@@ -1164,6 +974,15 @@ private:
         selectRow(list, 0);
     }
 
+    // Shows which one it is (none of them: the first, which is the default).
+    static void choose(HWND control, const SettingField &field, const std::string &now) {
+        const auto choices = choicesOf(field);
+        const auto it = std::find_if(choices.begin(), choices.end(),
+                                     [&](const SettingChoice &choice) { return now == choice.value; });
+        SendMessageW(control, CB_SETCURSEL,
+                     it == choices.end() ? 0 : static_cast<WPARAM>(it - choices.begin()), 0);
+    }
+
     static std::wstring shownKeys(const KeyRow &row) {
         const std::string &keys = row.value.empty() ? row.fallback : row.value;
         return keys.empty() || keys == "none" ? L"（なし）" : widen(keys);
@@ -1171,7 +990,7 @@ private:
 
     // What is set in the window, as config.ini has it ("": the default).
     std::string value(int i) const {
-        const Field &field = kFields[i];
+        const SettingField &field = kFields[i];
         HWND control = item(kIdFirstField + i);
         std::string now;
         switch (field.kind) {
@@ -1179,8 +998,14 @@ private:
             now = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED ? "true" : "false";
             break;
         case Kind::KanaInput:
-            now = SendMessageW(control, CB_GETCURSEL, 0, 0) == 1 ? "true" : "false";
+        case Kind::Choice:
+        case Kind::ColorScheme: {
+            const auto choices = choicesOf(field);
+            now = choices[static_cast<size_t>(std::clamp<LRESULT>(
+                              SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
+                              static_cast<LRESULT>(choices.size()) - 1))].value;
             break;
+        }
         case Kind::RomajiTable:
             now = trimmed(windowText(control));
             if (now == narrow(kRomajiStandard)) {
@@ -1198,21 +1023,6 @@ private:
                       : std::string();
             break;
         }
-        case Kind::AlnumWidth:
-            now = kAlnumWidths[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
-                                                   std::size(kAlnumWidths) - 1)];
-            break;
-        case Kind::FuriganaStyle:
-            now = kFuriganaStyles[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
-                                                   std::size(kFuriganaStyles) - 1)];
-            break;
-        case Kind::Punctuation:
-            now = kPunctuations[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0,
-                                                    std::size(kPunctuations) - 1)];
-            break;
-        case Kind::ColorScheme:
-            now = kSchemes[std::clamp<LRESULT>(SendMessageW(control, CB_GETCURSEL, 0, 0), 0, 2)];
-            break;
         case Kind::Color:
             now = trimmed(windowText(control));
             if (const auto color = parseColor(now)) {
@@ -1244,64 +1054,30 @@ private:
         }
         std::map<std::string, std::string> changes;
         for (int i = 0; i < kFieldCount; ++i) {
-            const Field &field = kFields[i];
+            const SettingField &field = kFields[i];
             const std::string now = value(i);
             if (now == loaded_[i]) {
                 continue;
             }
             HWND control = item(kIdFirstField + i);
-            if (field.kind == Kind::Number && !now.empty()) {
-                const long n = now.size() > 4 ? -1 : std::strtol(now.c_str(), nullptr, 10);
-                if (n < field.min || n > field.max) {
-                    complain(field.page, control,
-                             L"「" + std::wstring(field.label) + L"」は " +
-                                 std::to_wstring(field.min) + L" から " +
-                                 std::to_wstring(field.max) + L" までの数にしてください。");
-                    return false;
-                }
-            }
-            if (field.kind == Kind::Short && !now.empty() && !parseKeyBinding(now)) {
-                complain(field.page, control, L"「" + widen(now) + L"」というキーはありません。");
+            if (const std::string problem = settingProblem(field, now); !problem.empty()) {
+                complain(pageOf(field), control, widen(problem));
                 return false;
-            }
-            if (std::string_view(field.key) == "AssistantUrl" && !now.empty() && !assistantAddress(now)) {
-                complain(field.page, control,
-                         L"「" + widen(now) +
-                             L"」は使えません。\nこのパソコンで動いているサーバーの URL を書いてください"
-                             L"（例: http://localhost:11434）。ほかのパソコンには、文章を送りません。");
-                return false;
-            }
-            if (std::string_view(field.key) == "AssistantModel" && runsElsewhere(now)) {
-                complain(field.page, control,
-                         L"「" + widen(now) +
-                             L"」は使えません。\nollama が、文章をこのパソコンの外に送るモデルです。"
-                             L"このパソコンで動くモデルの名前を書いてください。");
-                return false;
-            }
-            if (std::string_view(field.key) == "AppSettings") {
-                if (const auto unknown = unknownAppSettings(now); !unknown.empty()) {
-                    complain(field.page, control,
-                             L"「" + widen(unknown[0]) +
-                                 L"」が分かりません。\n「アプリ = 設定=値, 設定=値; アプリ = …」の形で書いてください。"
-                                 L"変えられるのは、次の設定です。\n" +
-                                 widen(appSettingNames()));
-                    return false;
-                }
             }
             if (field.kind == Kind::Color && !now.empty() && !parseColor(now)) {
-                complain(field.page, control,
-                         L"「" + std::wstring(field.label) +
+                complain(pageOf(field), control,
+                         L"「" + widen(field.label) +
                              L"」の色は #RRGGBB の形で書いてください（例: #E4DAF6）。");
                 return false;
             }
             if (field.kind == Kind::RomajiTable && !now.empty() && now != "azik" &&
                 !RomajiTable::load(narrow(romajiTablePath(now)))) {
-                complain(field.page, control, kNoRomaji);
+                complain(pageOf(field), control, kNoRomaji);
                 return false;
             }
             if (field.kind == Kind::ChordTable && !now.empty() &&
                 !ChordTable::load(narrow(chordTablePath(now)))) {
-                complain(field.page, control, kNoChords);
+                complain(pageOf(field), control, kNoChords);
                 return false;
             }
             changes[field.key] = now;
@@ -1366,7 +1142,7 @@ private:
         RomajiEditor editor(readTable(romajiTablePath("azik")));
         if (name == "azik" ? !editor.start(RomajiEditor::Base::Azik)
                            : !name.empty() && !editor.open(readTable(romajiTablePath(name)))) {
-            complain(kFields[field].page, item(kIdFirstField + field), kNoRomaji);
+            complain(pageOf(kFields[field]), item(kIdFirstField + field), kNoRomaji);
             return;
         }
         editRomajiTable(hwnd_, font_, dpi_, editor, [&](HWND window) {
@@ -1702,7 +1478,7 @@ private:
             }
             const bool selected = draw.itemState & ODS_SELECTED;
             fill(draw.hDC, rc, GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
-            drawText(draw.hDC, kPageNames[draw.itemID],
+            drawText(draw.hDC, pageName(static_cast<int>(draw.itemID)).c_str(),
                      {rc.left + px(10), rc.top, rc.right, rc.bottom},
                      GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT), DT_LEFT);
             if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
@@ -2388,7 +2164,7 @@ private:
     std::vector<Place> found_;
     COLORREF customColors_[16] = {}; // of the window that chooses a color
     std::vector<HWND> pages_[kPageCount];
-    std::string loaded_[kFieldCount]; // as in config.ini
+    std::vector<std::string> loaded_ = std::vector<std::string>(kFields.size()); // as in config.ini
     std::vector<std::string> chordNames_; // in the list of them
     std::vector<KeyRow> keys_;
     std::map<std::string, std::string> loadedKeys_;

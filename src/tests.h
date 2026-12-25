@@ -43,6 +43,7 @@
 #include "segments.h"
 #include "romajiedit.h"
 #include "session.h"
+#include "settingfields.h"
 #include "shortcodes.h"
 #include "testserver.h"
 #include "tokens.h"
@@ -368,6 +369,7 @@ void punctuationTests();
 void rightContextTests();
 void punctuationCandidateTests();
 void statsTests();
+void settingTests();
 void blockTests();
 void reconversionTests();
 void recentTests();

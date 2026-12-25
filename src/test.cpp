@@ -53,6 +53,7 @@ int main() {
     cpuShareTests();
     rightContextTests();
     statsTests();
+    settingTests();
     reconversionTests();
     protocolTests();
     expect("basic", romaji("konnnichiha"), "こんにちは");

@@ -5,6 +5,7 @@
 #include "history.h"
 #include "notation.h"
 #include "romajiedit.h"
+#include "settingfields.h"
 #include "userdictionary.h"
 
 #include <QAbstractTableModel>
@@ -12,14 +13,18 @@
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSortFilterProxyModel>
+#include <QStackedWidget>
 #include <QStringList>
 #include <QTableView>
-#include <QTabWidget>
+#include <QTableWidget>
 
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -27,6 +32,8 @@
 namespace aster {
 
 class DataPage;
+class FieldsWidget;
+class KeysPage;
 class UsagePage;
 
 // Asks for a word: a new one, or what to change about one.
@@ -64,8 +71,8 @@ private:
     QSortFilterProxyModel *shown_;
 };
 
-// What is not in fcitx5-configtool: the user's words, what was learned, the
-// words never to offer, the ways to write words, the tables of romaji and of
+// All settings of Aster, those that fcitx5-configtool has as well, and the user's words, what
+// was learned, the words never to offer, the ways to write words, the tables of romaji and of
 // chords, the data to convert with, how much was written, and the backup.
 class SettingsWindow : public QMainWindow {
 public:
@@ -75,7 +82,7 @@ public:
     };
 
     explicit SettingsWindow(backup::Paths paths, const DataFiles &files);
-    void showData(); // that page
+    void showPage(SettingsPage page);
 
     // Opens a file in the text editor, and asks for the texts to learn from.
     // (Replaced in tests.)
@@ -87,12 +94,30 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
+    // The settings of a page, and what else is on it below them.
+    FieldsWidget *fieldsOf(SettingsPage page, std::map<std::string, QWidget *> own = {});
+    void addPage(SettingsPage page, QWidget *widget);
+    // Something that the search finds.
+    struct Place {
+        QString label;
+        std::string words; // to be found by, too
+        SettingsPage page;
+        QWidget *target = nullptr;
+        std::string action; // a row of the page of keys
+    };
+    std::vector<Place> places() const;
+    void search();
+    void goTo(const Place &place);
+
     QWidget *wordsPage();
     QWidget *learnedPage();
     QWidget *blockedPage();
     QWidget *notationPage();
-    QWidget *romajiPage();
-    QWidget *backupPage();
+    QWidget *romajiRow();
+    QWidget *chordRow();
+    QWidget *assistantPage();
+    QWidget *appsPage();
+    QWidget *otherPage();
 
     void load(); // what changed since
     void loadWords(bool force = false);
@@ -127,7 +152,14 @@ private:
     const backup::Paths paths_;
     const QString notationFile_, azikFile_, chordsFile_;
 
-    QTabWidget *pages_;
+    QLineEdit *search_;
+    QListWidget *list_; // of the pages
+    QStackedWidget *pages_; // and, last, what the search found
+    QTableWidget *found_;
+    std::vector<Place> foundPlaces_;
+    std::map<SettingsPage, int> rows_; // of list_ and pages_
+    std::map<SettingsPage, FieldsWidget *> fields_;
+    KeysPage *keys_;
     DataPage *data_;
     UsagePage *usage_;
     Table *wordTable_, *learnedTable_, *blockedTable_;
@@ -141,7 +173,7 @@ private:
     std::vector<BlockList::Entry> blocked_;
     Notation notation_;
     QComboBox *romajiTable_;
-    QPushButton *romajiEdit_;
+    QPushButton *romajiEdit_, *chordEdit_, *backUp_, *restore_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;

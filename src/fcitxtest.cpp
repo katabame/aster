@@ -1,5 +1,6 @@
 // Integration test: loads the aster addon into an in-process Fcitx5 instance
 // with the test frontend and feeds key events.
+#include "settingfields.h"
 #include "testserver.h"
 #include "utf8.h"
 
@@ -1269,6 +1270,36 @@ void setup(TestRunner &t) {
         const auto *choice = all.valueByPath("AsterConfig/AlnumWidth/EnumI18n/1");
         const auto *saved = all.valueByPath("AsterConfig/AlnumWidth/Enum/1");
         FCITX_ASSERT(choice && *choice == "半角にそろえる" && saved && *saved == "half");
+        // (The settings windows have the same ones, from a table.)
+        const auto own = all.get("AsterConfig")->subItems();
+        size_t shared = 0;
+        for (const auto &field : ::aster::settingFields()) {
+            const std::string at = std::string("AsterConfig/") + field.key + "/";
+            auto of = [&](const std::string &name) {
+                const auto *text = all.valueByPath(at + name);
+                return text ? *text : std::string();
+            };
+            FCITX_ASSERT(std::find(own.begin(), own.end(), field.key) != own.end()) << field.key;
+            const std::string fallback = field.fallback;
+            FCITX_ASSERT(of("DefaultValue") == (of("Type") != "Boolean" ? fallback
+                                                : fallback == "true"    ? "True"
+                                                                        : "False"))
+                << field.key << " " << of("DefaultValue");
+            if (field.kind == ::aster::SettingKind::Number) {
+                FCITX_ASSERT(of("IntMin") == std::to_string(field.min) &&
+                             of("IntMax") == std::to_string(field.max))
+                    << field.key;
+            }
+            if (field.kind == ::aster::SettingKind::Choice) {
+                const auto choices = ::aster::choicesOf(field);
+                for (size_t i = 0; i < choices.size(); ++i) {
+                    FCITX_ASSERT(of("Enum/" + std::to_string(i)) == choices[i].value) << field.key;
+                }
+                FCITX_ASSERT(of("Enum/" + std::to_string(choices.size())).empty()) << field.key;
+            }
+            ++shared;
+        }
+        FCITX_ASSERT(shared + 1 == own.size()) << shared << " " << own.size(); // (Keys)
     }));
     // 27. Kana input goes by the key, not by what the layout makes of it, and
     //     a romaji table of the user's.

@@ -115,7 +115,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 
 使うには、名前のデータ（約 29 MB）が必要です。
 
-- **Linux**: 設定画面の「データ」の「固有名詞」か、`aster-download-model --only names` で取得してから、`fcitx5-configtool` の Aster の設定で「固有名詞の辞書を使う」を有効にします
+- **Linux**: 設定画面の「データ」の「固有名詞」か、`aster-download-model --only names` で取得してから、「変換」で「固有名詞の辞書を使う」を有効にします
 - **Windows**: インストーラに入っています。設定画面の「変換」で有効にします
 
 データは、Wikipedia の見出しと読みから作られた辞書です（[出典とライセンス](licenses.md#取得するデータ)）。読みは記事から自動で取り出したものなので、まちがっていることがあります。
@@ -125,7 +125,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 変換中に候補を選んで Ctrl+Shift+Delete を押すと、その読みでは今後その候補を出しません（予測にも出しません）。いらない絵文字や記号、変換するたびに出る誤った語を消すのに使います。学習していた候補なら、学習も消します。読みと同じひらがなの候補は消せません。
 
 - 消した語は `blocked.tsv`（Linux は `~/.local/share/aster/`、Windows は `%APPDATA%\Aster\`）に、読みと語をタブで区切って 1 行ずつ入ります。すべてのアプリで共通で、ファイルを書き換えると次の変換から使われます。読みを空にした行（タブで始まる行）は、すべての読みでその語を出しません。
-- 元に戻すには、Windows は設定画面の「候補に出さない語」で選んで「出すようにする」を押し、Linux は「Aster の設定」の「候補に出さない語」で選んで「また候補に出す」を押します（ファイルからその行を消しても同じです）。
+- 元に戻すには、設定画面の「候補に出さない語」で選んで「出すようにする」（Linux は「また候補に出す」）を押します（ファイルからその行を消しても同じです）。
 - `SyncFolder` を使っていれば、加えた語も元に戻した語も、ほかの端末に伝わります。
 
 ## 学習のしくみ
@@ -165,7 +165,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 自分で書いた文章（メモ、議事録、原稿など）から、今は違う語に変換される語を探して、選んだものを覚えます。よく書く名前や用語を、1 つずつ選び直さずにまとめて覚えられます。
 
 - Windows: 設定画面の「学習」の「文章から学ぶ...」
-- Linux: 「Aster の設定」の「学習」の「文章から学ぶ…」。端末では `aster-cli --learn-from メモ.txt 原稿.md`
+- Linux: 設定画面の「学習」の「文章から学ぶ…」。端末では `aster-cli --learn-from メモ.txt 原稿.md`
 
 ファイルはいくつでも選べます。読めるのは、UTF-8 か UTF-16 のテキストだけです（Word や PDF の文章は、テキストにしてから使ってください）。
 
@@ -182,7 +182,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 学習した候補を、回数の多い順に全部見て、要らないものを消せます。
 
 - Windows: 設定画面の「学習」。語か読みで探し、選んで（複数選べます）「選んだ候補の学習を削除」を押します。
-- Linux: 「Aster の設定」の「学習」。`aster-cli --history`（`aster-cli --history きょう` のように、語か読みで絞り込めます）で見て、`aster-cli --forget きょう 京` で消します。Fcitx5 を動かしたまま使えます。
+- Linux: 設定画面の「学習」。`aster-cli --history`（`aster-cli --history きょう` のように、語か読みで絞り込めます）で見て、`aster-cli --forget きょう 京` で消します。Fcitx5 を動かしたまま使えます。
 
 ## 学習を止める
 
@@ -214,7 +214,7 @@ AppDictionaries=Code.exe, foot = programming; WINWORD.EXE = 医療, 法律
 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（[ローマ字表](input.md#表の編集)と[同時押しの表](input.md#語を-1-回で入れる)）を 1 つのファイルに保存し、別のパソコンや入れ直した環境に戻せます。
 
 - Windows: 設定画面の「その他」の「ファイルに保存...」と「ファイルから戻す...」
-- Linux: 「Aster の設定」の「バックアップ」。`aster-cli --backup ファイル` と `aster-cli --restore ファイル` でもできます（コマンドで戻した設定は、Fcitx5 を `fcitx5 -rd` で再起動すると使われます）
+- Linux: 設定画面の「その他」の「バックアップを保存...」と「バックアップから戻す...」。`aster-cli --backup ファイル` と `aster-cli --restore ファイル` でもできます（コマンドで戻した設定は、Fcitx5 を `fcitx5 -rd` で再起動すると使われます）
 
 戻すとき、辞書、学習した候補、候補に出さない語は、今あるものに加えるだけで、消しません。設定は置き換えて、直前のものを `aster.conf.bak`（Windows は `config.ini.bak`）に残します。自分の表も、設定と一緒に置き換えて、直前のものを `romaji.tsv.bak` と `chords.txt.bak` に残します。設定を戻せるのは同じ OS の間だけですが、ほかのデータは Linux と Windows の間でも移せます（自分の表は、戻す側にないときだけ）。モデルや辞書のパス、`SyncFolder`、`Threads`、`UseGpu`、自分で書いた表のファイルのパスはパソコンごとに違うので、保存しません。
 

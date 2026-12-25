@@ -118,7 +118,7 @@ Intel・AMD では AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以�
 設定画面は次の方法で開きます。
 
 - **Windows**: スタートメニューの「Aster の設定」か、タスクバーの「あ」を右クリックして「設定...」
-- **Linux**: 変換や入力の設定は `fcitx5-configtool`、辞書・学習・ローマ字表・データ・入力の記録・バックアップは「Aster の設定」（`aster-settings`）
+- **Linux**: アプリの一覧の「Aster の設定」（`aster-settings`）
 
 ライブ変換、続きの予測、誤変換の指摘、固有名詞の辞書、GPU での変換などは、最初は無効です。[既定で無効の機能](docs/settings.md#既定で無効の機能) から選べます。
 

@@ -355,7 +355,7 @@ int wmain(int argc, wchar_t **argv) {
         expect("bad-assistant", refused(), "「http://example.com:11434」");
         expect("bad-assistant-unchanged", contents(config), before);
         setText(run.window, url, L"localhost:11434");
-        const int model = GetDlgCtrlID(field(run.window, L"モデルの名前"));
+        const int model = GetDlgCtrlID(field(run.window, L"LLM のモデルの名前"));
         setText(run.window, model, L"glm-4.6:cloud");
         expect("bad-assistant-model", refused(), "「glm-4.6:cloud」");
         setText(run.window, model, L"");

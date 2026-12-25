@@ -1,5 +1,5 @@
-// aster-settings: the user's dictionary, what was learned and so on, in a
-// window (the settings themselves are in fcitx5-configtool).
+// aster-settings: the settings, the user's dictionary, what was learned and so on, in a
+// window. (fcitx5-configtool has the settings, too.)
 //
 //   aster-settings               the window
 //   aster-settings --data        the same, with the data to convert with
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
                 dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")),
                 dataFile("ASTER_CHORDS", QStringLiteral("chords-standard.tsv"))});
     if (data) {
-        window.showData();
+        window.showPage(aster::SettingsPage::Data);
     }
     window.show();
     return QApplication::exec();

@@ -5,6 +5,9 @@
 #include "conf.h"
 #include "datapage.h"
 #include "history.h"
+#include "keymap.h"
+#include "keyspage.h"
+#include "settingfields.h"
 #include "textwordsdialog.h"
 #include "usagepage.h"
 #include "window.h"
@@ -16,10 +19,12 @@
 #include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 
 #include <unistd.h>
 
@@ -96,6 +101,37 @@ void confTests() {
            "Notation=\"a, b\"\n[Keys]\n0=a\n");
     expect("conf-empty", withConfValue("", "Notation", "a"), "Notation=a\n");
     expect("conf-escapes", confValue(withConfValue("", "A", "x \"y\" \\z"), "A"), "x \"y\" \\z");
+    // Not set (Fcitx5 puts a default into a comment), and set to nothing.
+    expect("conf-not-set", aster::confSetting("# A=1\nB=\n", "A") ? "y" : "n", "n");
+    expect("conf-set-empty", aster::confSetting("# A=1\nB=\n", "B").value_or("?"), "");
+
+    // Lists, as Fcitx5 writes them.
+    const std::string keys = "Profile=x\n\n[Keys]\n# Restyle=\nPredict=\n\n[Keys/Convert]\n0=space\n"
+                             "1=Control+comma\n\n# [Keys/Cancel]\n# 0=Escape\n\n[Other]\n0=x\n";
+    auto list = [](const std::string &text, const char *key) {
+        const auto items = aster::confList(text, "Keys", key);
+        std::string all = items ? "[" : "-";
+        for (const auto &item : items.value_or(std::vector<std::string>())) {
+            all += item + "|";
+        }
+        return all;
+    };
+    expect("conf-list", list(keys, "Convert") + list(keys, "Predict") + list(keys, "Cancel") + list(keys, "Restyle"),
+           "[space|Control+comma|[--");
+    auto with = [&](const std::string &text, const char *key, const aster::ConfList &items) {
+        return aster::withConfList(text, "Keys", key, items);
+    };
+    std::string changed = with(keys, "Convert", {{"Henkan"}});
+    expect("conf-list-set", list(changed, "Convert") + list(changed, "Predict") + confValue(changed, "Profile"),
+           "[Henkan|[x");
+    expect("conf-list-rest", changed.find("# [Keys/Cancel]\n# 0=Escape\n") != std::string::npos &&
+                                     changed.find("[Other]\n0=x\n") != std::string::npos ? "y" : "n", "y");
+    changed = with(changed, "Convert", std::vector<std::string>());
+    expect("conf-list-none", list(changed, "Convert") + list(changed, "Predict"), "[[");
+    changed = with(with(changed, "Convert", std::nullopt), "Predict", std::nullopt);
+    expect("conf-list-default", list(changed, "Convert") + list(changed, "Predict"), "--");
+    expect("conf-list-new", with("", "Block", {{"a", "b"}}), "[Keys/Block]\n0=a\n1=b\n");
+    expect("conf-list-new-none", with("A=1\n", "Block", std::vector<std::string>()), "A=1\n\n[Keys]\nBlock=\n");
 }
 
 // Waits until `done` (10 seconds at most).
@@ -151,18 +187,6 @@ esac
     expect("data-none", status("modelStatus"), "なし/取得");
     expect("data-newer", status("dictionaryStatus"), "あり（3 bytes）。新しいものがあります/更新");
     expect("data-unknown", status("meaningsStatus"), "あり（3 bytes）。版は不明/取得し直す");
-    // What became of the GPU, as long as it is wanted.
-    auto gpu = [&] {
-        const auto *label = child<QLabel>(*page, "gpuStatus");
-        return label->isHidden() ? std::string() : label->text().toStdString();
-    };
-    expect("data-no-gpu", gpu(), "");
-    std::ofstream(data + "/gpu-state.txt") << "gpu\tRadeon\n";
-    page->load();
-    expect("data-gpu", gpu(), "GPU で動いています: Radeon");
-    std::filesystem::remove(data + "/gpu-state.txt");
-    page->load();
-    expect("data-gpu-off", gpu(), "");
 
     child<QPushButton>(*page, "modelFetch")->click();
     expect("data-busy", child<QPushButton>(*page, "dictionaryFetch")->isEnabled() ? "y" : "n", "n");
@@ -520,14 +544,197 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     qputenv("PATH", before.c_str());
 }
 
+// The settings of the pages: each goes into the file at once.
+void fieldTests(const std::string &pictures) {
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString();
+    const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
+                                     dir + "/history.tsv", dir + "/blocked.tsv",
+                                     dir + "/romaji.tsv", dir + "/chords.txt"};
+    std::ofstream(paths.settings) << "# ライブ変換\n# LiveConversion=False\nPageSize=7\nPunctuation=，．\n"
+                                     "ThumbLeftKey=\nChordInput=True\n\n[Keys/Commit]\n0=Return\n";
+    aster::SettingsWindow window(paths, {});
+    window.show();
+    QApplication::processEvents();
+    auto setting = [&](const char *key) {
+        return aster::confSetting(read(paths.settings), key).value_or("-");
+    };
+    auto shown = [&](const char *key) {
+        const auto *label = child<QLabel>(window, (std::string(key) + "Note").c_str());
+        return label->isHidden() ? std::string() : label->text().toStdString();
+    };
+    auto reset = [&](const char *key) {
+        return child<QToolButton>(window, (std::string(key) + "Reset").c_str());
+    };
+    // Each of the settings is there, as it is in the file or by default.
+    std::string missing;
+    for (const auto &field : aster::settingFields()) {
+        const std::string_view key = field.key;
+        if (key != "RomajiTable" && key != "ChordTable" && key != "Notation" &&
+            !window.findChild<QWidget *>(QString::fromLatin1(field.key))) {
+            missing += std::string(key) + " ";
+        }
+    }
+    expect("fields-all", missing, "");
+    auto *live = child<QCheckBox>(window, "LiveConversion");
+    auto *size = child<QSpinBox>(window, "PageSize");
+    auto *marks = child<QComboBox>(window, "Punctuation");
+    auto *kana = child<QComboBox>(window, "KanaInput");
+    auto *thumb = child<QLineEdit>(window, "ThumbLeftKey");
+    expect("fields-shown",
+           std::string(live->isChecked() ? "y" : "n") +
+               (child<QCheckBox>(window, "ChordInput")->isChecked() ? "y" : "n") +
+               (child<QCheckBox>(window, "UseContext")->isChecked() ? "y" : "n") +
+               std::to_string(size->value()) + marks->currentText().toStdString() +
+               kana->currentText().toStdString() + thumb->text().toStdString(),
+           "nyy7，．ローマ字入力");
+    expect("fields-reset", std::string(reset("LiveConversion")->isHidden() ? "n" : "y") +
+                               (reset("PageSize")->isHidden() ? "n" : "y"), "ny");
+
+    live->click();
+    expect("field-check", setting("LiveConversion"), "True");
+    live->click();
+    expect("field-uncheck", setting("LiveConversion"), "False");
+    size->setValue(5);
+    expect("field-number-soon", setting("PageSize"), "7");
+    waitFor([&] { return setting("PageSize") == "5"; });
+    expect("field-number", setting("PageSize"), "5");
+    reset("PageSize")->click();
+    expect("field-default", setting("PageSize") + (reset("PageSize")->isHidden() ? "n" : "y"), "9n");
+    marks->setCurrentIndex(3);
+    emit marks->activated(3);
+    kana->setCurrentIndex(1);
+    emit kana->activated(1);
+    expect("field-choice", setting("Punctuation") + setting("KanaInput"), "、．True");
+    auto type = [&](const char *key, const char *text) {
+        auto *edit = child<QLineEdit>(window, key);
+        edit->setText(QString::fromUtf8(text));
+        emit edit->editingFinished();
+    };
+    type("Profile", "山田/エンジニア ");
+    expect("field-text", setting("Profile"), "山田/エンジニア");
+    type("Profile", "");
+    expect("field-text-none", setting("Profile"), "");
+    // What cannot be is told, and not saved.
+    type("ThumbLeftKey", "Hoge");
+    expect("field-key", setting("ThumbLeftKey") + "/" + shown("ThumbLeftKey"),
+           "/「Hoge」というキーはありません。\n（まだ保存していません）");
+    type("ThumbLeftKey", "space");
+    expect("field-key-right", setting("ThumbLeftKey") + "/" + shown("ThumbLeftKey"), "space/");
+    type("AssistantUrl", "https://example.com");
+    expect("field-url", setting("AssistantUrl") + (shown("AssistantUrl").empty() ? "" : "told"), "-told");
+    type("AppSettings", "foot = Hoge=1");
+    expect("field-apps", setting("AppSettings") + (shown("AppSettings").empty() ? "" : "told"), "-told");
+    type("AppSettings", "foot = LiveConversion=false");
+    expect("field-apps-right", setting("AppSettings") + shown("AppSettings"), "foot = LiveConversion=false");
+    expect("fields-rest", read(paths.settings).find("[Keys/Commit]\n0=Return\n") != std::string::npos ? "y" : "n", "y");
+
+    // What there is to tell below a setting.
+    auto told = [&](const char *key) {
+        QEvent activated(QEvent::ActivationChange);
+        window.activateWindow();
+        waitFor([&] { return window.isActiveWindow(); });
+        QApplication::sendEvent(&window, &activated);
+        return shown(key);
+    };
+    expect("gpu-none", told("UseGpu"), "");
+    std::ofstream(dir + "/gpu-state.txt") << "gpu\tRadeon\n";
+    expect("gpu-told", told("UseGpu"), "GPU で動いています: Radeon");
+    std::filesystem::remove(dir + "/gpu-state.txt");
+    expect("gpu-off", told("UseGpu"), "");
+
+    // Keys.
+    auto *keys = child<QTableWidget>(window, "keys");
+    auto *edit = child<QLineEdit>(window, "keyEdit");
+    auto *set = child<QPushButton>(window, "keySet");
+    auto *status = child<QLabel>(window, "keyStatus");
+    auto rowOf = [](aster::KeyAction action) { return static_cast<int>(action); };
+    auto of = [&](aster::KeyAction action) { return keys->item(rowOf(action), 1)->text().toStdString(); };
+    auto list = [&](const char *name) {
+        const auto items = aster::confList(read(paths.settings), "Keys", name);
+        std::string all = items ? "[" : "-";
+        for (const auto &item : items.value_or(std::vector<std::string>())) {
+            all += item + "|";
+        }
+        return all;
+    };
+    expect("keys", of(aster::KeyAction::Commit) + "/" + of(aster::KeyAction::Predict) + "/" +
+                       of(aster::KeyAction::Restyle), "Return/Tab Down/（なし）");
+    keys->setCurrentCell(rowOf(aster::KeyAction::Commit), 0);
+    edit->setText(QStringLiteral("Return ctrl+m Control+j"));
+    set->click();
+    expect("keys-set", list("Commit"), "[Return|Control+m|Control+j|");
+    edit->setText(QStringLiteral("Return hoge"));
+    set->click();
+    expect("keys-unknown", list("Commit") + status->text().toStdString(),
+           "[Return|Control+m|Control+j|「hoge」というキーはありません。");
+    child<QPushButton>(window, "keyDefault")->click();
+    expect("keys-default", list("Commit") + of(aster::KeyAction::Commit), "-Return Control+m");
+    keys->setCurrentCell(rowOf(aster::KeyAction::Predict), 0);
+    edit->setText(QStringLiteral("none"));
+    set->click();
+    expect("keys-none", list("Predict") + of(aster::KeyAction::Predict), "[（なし）");
+    // By pressing it.
+    auto *press = child<QPushButton>(window, "keyPress");
+    auto pressed = [&](int key, Qt::KeyboardModifiers held, const char *text = "") {
+        press->setChecked(true);
+        QKeyEvent event(QEvent::KeyPress, key, held, QString::fromUtf8(text));
+        QApplication::sendEvent(press, &event);
+        return edit->text().toStdString() + (press->isChecked() ? "?" : "");
+    };
+    keys->setCurrentCell(rowOf(aster::KeyAction::Restyle), 0);
+    expect("keys-press", pressed(Qt::Key_R, Qt::ControlModifier | Qt::ShiftModifier), "Control+Shift+r");
+    expect("keys-press-more", pressed(Qt::Key_Backtab, Qt::ShiftModifier), "Control+Shift+r Shift+Tab");
+    expect("keys-press-sign", pressed(Qt::Key_Semicolon, Qt::AltModifier, ";"),
+           "Control+Shift+r Shift+Tab Alt+semicolon");
+    expect("keys-pressed", list("Restyle"), "[Control+Shift+r|Shift+Tab|Alt+semicolon|");
+    expect("keys-twice", status->text().startsWith(QStringLiteral("ほかの操作にも割り当てられているキー: Alt+;（")) ? "y" : "n", "y");
+    expect("keys-press-shift", pressed(Qt::Key_Shift, Qt::ShiftModifier).back() == '?' ? "waits" : "", "waits");
+    press->setChecked(false);
+
+    // Searching.
+    auto *search = child<QLineEdit>(window, "settingsSearch");
+    auto *found = child<QTableWidget>(window, "found");
+    auto *list_ = child<QListWidget>(window, "pageList");
+    auto names = [&] {
+        std::string all;
+        for (int row = 0; row < found->rowCount(); ++row) {
+            all += found->item(row, 0)->text().toStdString() + "/" + found->item(row, 1)->text().toStdString() + "\n";
+        }
+        return all;
+    };
+    search->setText(QStringLiteral("らいぶ"));
+    expect("search", names(), "ライブ変換（入力しながら変換する）/変換\n"
+                              "ライブ変換中に 。！？ を打つと確定する/変換\n");
+    expect("search-shown", found->isVisible() ? "y" : "n", "y");
+    if (!pictures.empty()) {
+        window.grab().save(QString::fromStdString(pictures + "/search.png"));
+    }
+    emit found->cellClicked(1, 0);
+    QApplication::processEvents();
+    expect("search-go", list_->currentItem()->text().toStdString() + "/" +
+                            (window.focusWidget() ? window.focusWidget()->objectName().toStdString() : "") +
+                            "/" + search->text().toStdString() + (found->isVisible() ? "?" : ""),
+           "変換/CommitOnPeriod/");
+    search->setText(QStringLiteral("KeyRephrase"));
+    expect("search-key", names(), "キー: 選択した語の言い換えを選ぶ/キー\n");
+    emit search->returnPressed();
+    expect("search-key-go", list_->currentItem()->text().toStdString() + std::to_string(keys->currentRow()),
+           "キー" + std::to_string(rowOf(aster::KeyAction::Rephrase)));
+    search->setText(QStringLiteral("半角にそろえる"));
+    expect("search-choice", names(), "数字と英字の幅/文字の書き方\n");
+    search->clear();
+    expect("search-back", found->isVisible() ? "found" : list_->currentItem()->text().toStdString(), "キー");
+}
+
 // How much was written on each day.
 void usageTests(const std::string &pictures) {
     using std::chrono::days;
     QTemporaryDir home;
     const std::string dir = home.path().toStdString();
-    const std::string file = dir + "/usage.tsv", settings = dir + "/aster.conf";
+    const std::string file = dir + "/usage.tsv";
     const auto today = aster::localToday();
-    aster::UsagePage page(file, settings);
+    aster::UsagePage page(file);
     page.resize(720, 510);
     auto text = [&](const char *name) { return child<QLabel>(page, name)->text().toStdString(); };
     auto numbers = [&] {
@@ -539,7 +746,6 @@ void usageTests(const std::string &pictures) {
     auto *clear = child<QPushButton>(page, "usageClear");
     page.show();
     QApplication::processEvents();
-    expect("usage-off", child<QLabel>(page, "usageStatus")->isVisible() ? "told" : "", "told");
     expect("usage-none", numbers() + (clear->isEnabled() ? "?" : ""),
            "0 文字/変換 0 回/0 文字/変換 0 回");
     if (!pictures.empty()) {
@@ -547,7 +753,6 @@ void usageTests(const std::string &pictures) {
     }
 
     // The last 30 days are in the graph and the sum; the table has all.
-    std::ofstream(settings) << "KeepUsage=True\n";
     std::vector<aster::UsageDay> kept;
     for (int ago = 40; ago >= 0; --ago) {
         if (ago % 7 != 3) { // (nothing was written on some days)
@@ -563,7 +768,7 @@ void usageTests(const std::string &pictures) {
         characters += day.characters;
         conversions += day.conversions;
     }
-    expect("usage-on", child<QLabel>(page, "usageStatus")->isVisible() ? "told" : "", "");
+    expect("usage-readable", child<QLabel>(page, "usageStatus")->isVisible() ? "told" : "", "");
     expect("usage-numbers", numbers(),
            "400 文字/変換 20 回/" + aster::groupDigits(characters) + " 文字/変換 " +
                aster::groupDigits(conversions) + " 回");
@@ -632,6 +837,7 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(pictures);
     }
     textWordTests(dir, pictures);
+    fieldTests(pictures);
     usageTests(pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
@@ -723,14 +929,14 @@ int main(int argc, char **argv) {
            child<QPushButton>(window, "wordAdd")->isEnabled() ? "enabled" : "disabled", "disabled");
 
     if (!pictures.empty()) {
-        auto *pages = child<QTabWidget>(window, "pages");
+        auto *pages = child<QListWidget>(window, "pageList");
         std::ofstream(paths.userDictionary) << "あすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
         QApplication::sendEvent(&window, &activated);
         for (int i = 0; i < pages->count(); ++i) {
-            pages->setCurrentIndex(i);
+            pages->setCurrentRow(i);
             QApplication::processEvents();
-            window.grab().save(QString::fromStdString(pictures + "/page-" + std::to_string(i) +
-                                                      ".png"));
+            window.grab().save(QString::fromStdString(pictures + "/page-" + std::to_string(i / 10) +
+                                                      std::to_string(i % 10) + ".png"));
         }
         aster::WordDialog dialog({"あすた", "Aster", "固有名詞", "IME"}, false);
         dialog.show();

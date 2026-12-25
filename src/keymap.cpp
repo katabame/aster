@@ -243,6 +243,29 @@ std::string nameOf(const KeyBinding &key) {
            (key.super ? "Super+" : "") + (key.shift ? "Shift+" : "") + name;
 }
 
+std::string settingOf(const KeyBinding &key) {
+    static constexpr std::pair<S, const char *> kNames[] = {
+        {S::Space, "space"},   {S::Return, "Return"},     {S::BackSpace, "BackSpace"},
+        {S::Delete, "Delete"}, {S::Left, "Left"},         {S::Right, "Right"},
+        {S::Up, "Up"},         {S::Down, "Down"},         {S::Home, "Home"},
+        {S::End, "End"},       {S::PageUp, "Page_Up"},    {S::PageDown, "Page_Down"},
+        {S::Tab, "Tab"},       {S::Escape, "Escape"},     {S::Henkan, "Henkan"},
+        {S::Muhenkan, "Muhenkan"}, {S::F6, "F6"},         {S::F7, "F7"},
+        {S::F8, "F8"},         {S::F9, "F9"},             {S::F10, "F10"}};
+    std::string name;
+    if (key.sym == S::Char) {
+        const auto it = std::find_if(std::begin(kCharNames), std::end(kCharNames),
+                                     [&](const auto &named) { return named.second == key.ch; });
+        name = it == std::end(kCharNames) ? std::string(1, key.ch) : it->first;
+    } else {
+        const auto it = std::find_if(std::begin(kNames), std::end(kNames),
+                                     [&](const auto &named) { return named.first == key.sym; });
+        name = it == std::end(kNames) ? "" : it->second;
+    }
+    return std::string(key.ctrl ? "Control+" : "") + (key.alt ? "Alt+" : "") +
+           (key.super ? "Super+" : "") + (key.shift ? "Shift+" : "") + name;
+}
+
 std::vector<KeyBinding> parseKeyBindings(std::string_view text, std::vector<std::string> *unknown) {
     std::vector<KeyBinding> result;
     size_t pos = 0;

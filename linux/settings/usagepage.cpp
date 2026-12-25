@@ -1,7 +1,6 @@
 #include "usagepage.h"
 
 #include "common.h"
-#include "conf.h"
 
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -180,8 +179,8 @@ bool UsageGraph::event(QEvent *event) {
 
 // UsagePage ---------------------------------------------------------------------
 
-UsagePage::UsagePage(std::string file, std::string settings, QWidget *parent)
-    : QWidget(parent), file_(std::move(file)), settings_(std::move(settings)), status_(note({})),
+UsagePage::UsagePage(std::string file, QWidget *parent)
+    : QWidget(parent), file_(std::move(file)), status_(note({})),
       today_(new QLabel), todayConversions_(new QLabel), total_(new QLabel),
       totalConversions_(new QLabel), graph_(new UsageGraph), table_(new QTableWidget(0, 3)),
       clear_(button("usageClear", QStringLiteral("記録を消す(&D)..."))) {
@@ -242,14 +241,9 @@ UsagePage::UsagePage(std::string file, std::string settings, QWidget *parent)
 
 void UsagePage::load() {
     const auto text = readFile(file_);
-    const bool kept = confValue(readFile(settings_).value_or(""), "KeepUsage") == "True";
-    status_->setText(!text ? QStringLiteral("記録のファイルを読み込めません: ") + qs(file_)
-                     : kept
-                         ? QString()
-                         : QStringLiteral("今は記録していません。Fcitx5 の設定（fcitx5-configtool）で"
-                                          "「入力した文字数と変換の回数を日ごとに記録する」を有効にすると、"
-                                          "そのときから記録します。"));
-    status_->setVisible(!status_->text().isEmpty());
+    status_->setText(text ? QString()
+                          : QStringLiteral("記録のファイルを読み込めません: ") + qs(file_));
+    status_->setVisible(!text);
     auto days = parseUsage(text.value_or(""));
     const auto last = localToday();
     if (days == days_ && last == last_) {
