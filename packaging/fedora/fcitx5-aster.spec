@@ -1,6 +1,6 @@
 # LTO took minutes to link and gains little.
 %global _lto_cflags %{nil}
-%global aster_version %{?version_override}%{!?version_override:0.24.1}
+%global aster_version %{?version_override}%{!?version_override:0.25.0}
 
 # Only Aster uses the llama.cpp in here.
 %global __provides_exclude_from ^%{_libdir}/aster/.*$
