@@ -1934,6 +1934,10 @@ void englishRunTests() {
         expect("run-taken-back-later", type(app, "push it now\n^"), "push |it now");
         app.english = false;
         expect("run-off", type(app, "push site").find("push ") == std::string::npos ? "y" : "n", "y");
+        app.before = "Thank ";
+        expect("run-off-file", type(app, "nomain.cpp\n"), "のmain.cpp|");
+        expect("run-off-space", type(app, " "), "　|");
+        app.before = "";
         app.english = true;
         // What the application has already, and a space with nothing composed.
         app.before = "git push ";

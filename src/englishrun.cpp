@@ -84,6 +84,9 @@ bool Session::takesCapitals() const {
 // The keys as they are asked about: after words of English that stand for those before them.
 std::string Session::keysBefore() const {
     std::string out;
+    if (!goesOn()) {
+        return out;
+    }
     if (run_.words > 0 && (run_.spaced || typed_.starts_with(' '))) {
         out = (run_.words > 1 ? "En " : "") + capital(run_.last) + (run_.spaced ? " " : "");
     }
@@ -159,7 +162,7 @@ std::u32string Session::readAnswer(ConversionResult &result, std::string_view ke
 // The marks and spaces between words of English as they were typed, and no space next to kana.
 std::u32string Session::asWritten(const std::u32string &reading,
                                   const std::vector<std::string> &words) const {
-    if (reading.find(U' ') == std::u32string::npos && !goesOn()) {
+    if (!goesOn()) {
         return reading;
     }
     std::u32string out;

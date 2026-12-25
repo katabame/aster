@@ -63,7 +63,7 @@ void Session::startAfterCommit() {
     }
     afterCommit_ = false;
     keepPiece();
-    if (run_.spaced) {
+    if (config_.correctEnglish && run_.spaced) {
         return; // (English goes on)
     }
     if (!config_.useContext || host_.sensitive() || host_.learningDisabled() ||

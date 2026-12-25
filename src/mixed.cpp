@@ -455,8 +455,8 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     const PressedKeys asPressed(typed, keys.chords);
     const std::string &pressed = asPressed.keys();
     const bool english = data.english && data.words && !data.words->empty();
-    const std::string small = lowerCase(pressed);
-    const bool tokens = data.tokens && mayHaveToken(small);
+    const std::string lower = lowerCase(pressed);
+    const bool tokens = data.tokens && mayHaveToken(lower);
     // (ok by itself is おk, as people write it.)
     if (typed.size() < 2 || typed == "ok" || typed.size() > kMaxKeys || !data.dictionary ||
         !data.connection || !data.lattice || !data.lattice->available() || (!english && !tokens)) {
@@ -486,7 +486,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     };
     std::optional<TokenFinder> finder;
     if (tokens) {
-        finder.emplace(small, [&data](const std::string &word) { return rankOf(word, data); },
+        finder.emplace(lower, [&data](const std::string &word) { return rankOf(word, data); },
                        typing, &asPressed);
     }
     // What a word that stays as it is typed costs more for the chords in it (up to
@@ -634,7 +634,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
             if (capital && inWord(end)) {
                 continue; // (such a word has all letters that follow)
             }
-            const std::string word = small.substr(key, length);
+            const std::string word = lower.substr(key, length);
             const bool spaced = !last && pressed[end] == ' ';
             const bool alone = (key == 0 || before == ' ') && (last || spaced);
             auto cost = length < 2 ? std::nullopt : costOf(word, data, typing && last);
