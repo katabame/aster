@@ -1805,8 +1805,12 @@ void syncTests() {
         a->clearHistory();
         expect("sync-backend-clear", waitFor("b", "箸", false), "y");
         expect("sync-backend-errors", std::to_string(errors), "0");
-        // A folder that is not there is told about once, and not made.
+        // A folder that is not there is told about once, and not made. (On a busy computer
+        // it takes longer until the first time.)
         a->setSyncFolder(aster::toU8Path(dir / "none"), std::chrono::milliseconds(20));
+        for (int i = 0; i < 250 && errors == 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         a.reset();
         expect("sync-no-folder", std::to_string(errors) + (fs::exists(dir / "none") ? "y" : "n"),
