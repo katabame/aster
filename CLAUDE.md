@@ -223,7 +223,7 @@ sudo cmake --install build && fcitx5 -rd      # 手元の Fcitx5 で使う（pre
 
 ## リリース
 
-1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、`docs/development.md` の例）。`data/kanji-parts.tsv` も `scripts/build-kanji-parts.py` で作り直す。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
+1. 既定のバージョンを上げる（`CMakeLists.txt` の `ASTER_SOURCE_VERSION`、`packaging/arch/PKGBUILD`、`packaging/fedora/fcitx5-aster.spec`、`docs/development.md` の例。`docs/settings.md` の「前の版に戻す」の例は、1 つ前の版にする）。`data/kanji-parts.tsv` も `scripts/build-kanji-parts.py` で作り直す。更新の確認はこの値（パッケージは `-DASTER_VERSION` で渡す値）と最新リリースを比べます。
 2. push して、CI と Release の両方が通るのを待つ（前のコミットの CI が動いている間に push すると、その CI は取り消される。結果が要るなら、終わってから push する。Windows のインストーラ作りではテストを動かさないので、Release だけが通っても公開しない）。`packaging/` が変わる push（版を上げると必ず変わる）では、`release.yml` がパッケージとインストーラを作り、成果物として残す（リリースには触れない）。ほかのコミットでは `gh workflow run release.yml -f version=X.Y.Z` で作る（版を上げた後に直しを push したときも。`packaging/` が変わらないと、自動では作らない）。
 3. 注釈付きタグを作って push し、`gh release create vX.Y.Z --verify-tag --notes-file …` で公開する（SHA-256 のリポジトリなので `--target` は使えません）。リリースノートは日本語で、データの取り直し（`aster-download-model`）が必要なときはそれも書きます。
 4. 公開すると、`release.yml` が 2 で作った同じコミットの成果物を添付します（`packaging/find-packages.sh` が、push で作ったものと、同じ版を指定して手で作ったものから探す。作っている途中なら待つ）。なければ、その場で作って添付します。そのため、タグは 2 で作ったコミットに付けます。
