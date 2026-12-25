@@ -819,6 +819,10 @@ void TokenFinder::fromSymbol(size_t begin) {
             }
             const bool no = typed_.substr(at, end - at) == "no";
             cost += no ? 300 : costOf(at, end);
+            if (end + 1 < n && typed_[end] == '=' && !isWord(typed_[end + 1])) {
+                rest(end + 1, cost); // --prefix=/usr
+                return;
+            }
             at = end < n && (typed_[end] == '-' || typed_[end] == '=') ? end + 1 : n;
         }
         return;

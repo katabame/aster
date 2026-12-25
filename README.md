@@ -24,7 +24,7 @@ Linux（Fcitx5）と Windows で使える日本語入力（IME）です。ニュ
 **入力方式**
 
 - ローマ字（AZIK も可。表は設定画面で編集できます）、JIS かな入力、親指シフト（NICOLA）、ローマ字の同時押し（D+S → です のように、語を 1 回で入れる表も使えます）
-- 英単語の入力と補完（Shift+英字で開始）。ローマ字に混ぜて打った英単語も見分けます（kyouhagithubnipushsuru → 今日はgithubにpushする）
+- 英単語の入力と補完（Shift+英字で開始）。ローマ字に混ぜて打った英単語も見分けます（kyouhagithubnipushsuru → 今日はgithubにpushする）。英文も続けて打てます（git push origin main）
 - URL、ファイル名、小数などは打ったとおりに（https://…、main.cpp、3.14）。端末のコマンド（/clear、!ls）も、オンのまま打てます
 - ライブ変換
 

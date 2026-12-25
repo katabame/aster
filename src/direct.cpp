@@ -8,6 +8,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace aster {
 
@@ -84,8 +85,11 @@ void Session::notePassed(const Key &key) {
         if (direct_ == Direct::No) {
             direct_ = commandOf(key);
             directKeys_ = 0;
+            run_.spaced = space && run_.words > 0;
+            run_ = space ? run_ : Run{};
         } else if (space && direct_ == Direct::Word) {
             direct_ = Direct::No;
+            run_ = {1, true, {}}; // (what follows may be English: /effort max)
         }
         ++directKeys_;
         ++line_.length;
@@ -96,6 +100,7 @@ void Session::notePassed(const Key &key) {
         if (direct_ != Direct::No && --directKeys_ == 0) {
             direct_ = Direct::No;
         }
+        run_ = std::exchange(run_.spaced, false) ? run_ : Run{};
         if (line_.length > 0) {
             --line_.length;
         } else if (line_.begins == Place::Line) {
@@ -104,6 +109,7 @@ void Session::notePassed(const Key &key) {
         return;
     }
     direct_ = Direct::No;
+    run_ = {};
     if (key.sym == S::Return || (control && (key.ch == 'm' || key.ch == 'j'))) {
         // (With Shift and the like, a message has another line.)
         const bool sent = (key.sym == S::Return && plain && !key.shift) || (control && key.ch == 'm');

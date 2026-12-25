@@ -1755,6 +1755,209 @@ void englishTests() {
 }
 
 // English words among romaji (kyouhagithubnipushsuru): the backend finds them.
+// English that goes on from word to word, with the words really looked for (in a tiny
+// dictionary) and kana converted to nothing else.
+void englishRunTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    const char *pos = "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n"
+                      "2 助詞,格助詞,一般,*,*,*,*\n3 記号,一般,*,*,*,*,*\n"
+                      "4 名詞,サ変接続,*,*,*,*,*\n5 動詞,自立,*,*,サ変・スル,基本形,*\n";
+    const int costs[6][6] = {{0, 0, 4000, 0, 0, 2000},   {0, 3000, 0, 0, 3000, 5000},
+                             {3000, 0, 2000, 0, 0, 0},   {0, 0, 0, 0, 0, 0},
+                             {0, 3000, 0, 0, 3000, 0},   {0, 3000, 3000, 0, 3000, 3000}};
+    std::string connectionText = "6\n";
+    for (const auto &row : costs) {
+        for (const int c : row) connectionText += std::to_string(c) + "\n";
+    }
+    aster::Connection connection;
+    connection.assign(connectionText, pos);
+    const auto path = std::filesystem::temp_directory_path() / "aster-test-english-run.tsv";
+    std::vector<std::string> rows = {"きょう\t今日\t3000\t1\t1", "は\tは\t100\t2\t2", "に\tに\t100\t2\t2",
+                                     "を\tを\t100\t2\t2", "の\tの\t100\t2\t2", "と\tと\t3000\t2\t2",
+                                     "して\tして\t500\t5\t5", "する\tする\t1000\t5\t5",
+                                     "それ\tそれ\t1000\t1\t1", "まいん\tマイン\t9000\t1\t1",
+                                     "よう\t用\t1500\t1\t1", "まで\tまで\t1500\t2\t2"};
+    std::sort(rows.begin(), rows.end());
+    {
+        std::ofstream out(path, std::ios::binary);
+        for (const auto &row : rows) out << row << '\n';
+    }
+    {
+        aster::Dictionary dictionary;
+        dictionary.load(path.string());
+        const aster::LatticeConverter lattice(dictionary, connection);
+        aster::WordList words;
+        words.assign("the\nyes\npush\nplease\nthank\nyou\nthink\norigin\nmain\nhub\nnow\nsite\n"
+                     "made\nhello\n");
+        aster::EnglishNames names;
+        names.assign("github\tGitHub\ngit\tgit\n");
+        const aster::MixedData data{&dictionary, &connection, &lattice, nullptr, &words, &names, true, true};
+        // (The words before those that are asked about begin with a capital letter.)
+        for (const auto &[typed, want] : {
+                 std::pair("Push main", "Push main"),   std::pair("Push it", "Push it"),
+                 std::pair("Push site", "Push して"),   std::pair("En Push site ", "En Push して "),
+                 std::pair("En The site", "En The site"), std::pair("Push made ", "Push まで "),
+                 std::pair("Push you", "Push よう"),    std::pair("Thank you", "Thank you"),
+                 std::pair("Push to ", "Push to "),
+                 std::pair("Push no ", "Push の "),     std::pair("Let's main", "Let's main"),
+                 std::pair("Push wo", "Push を"),       std::pair("Push -u", "Push -u"),
+                 std::pair("En README.md ", "En README.md "),
+                 std::pair("En --prefix=/usr", "En --prefix=/usr"),
+                 std::pair("hello,", "hello、"),        std::pair("it", "it"),
+                 std::pair("is", "is"),                 std::pair("ok", "-")}) {
+            const auto found = aster::findEnglish(typed, data);
+            expect(std::string("run-words-") + typed, found ? aster::toU8(found->reading) : "-", want);
+        }
+        struct App {
+            bool live = true, chords = false, tells = true, english = true;
+            std::string before; // in the application already
+            const char *symbols = "";
+        };
+        // What was committed and what is composed. ("^" takes back the commit, "\b" and "\e" are
+        // BackSpace and Escape, "_" is the second candidate.) The answers come at once, or only
+        // when the next key would be typed after all others: the same has to come out.
+        auto type = [&](const App &app, const std::string &keys) {
+            std::string both;
+            for (const bool late : {false, true}) {
+                FakeBackend backend;
+                FakeHost host;
+                host.tells = app.tells;
+                host.isTerminal = !app.tells;
+                host.committed = app.before;
+                aster::SessionConfig config;
+                config.enablePrediction = false;
+                config.liveConversion = app.live;
+                config.chordInput = app.chords;
+                config.correctEnglish = app.english;
+                aster::setSymbols(app.symbols, false, false, config);
+                aster::Session session(backend, host, config);
+                size_t answered = 0;
+                auto answer = [&] {
+                    while (answered < backend.submitted.size()) {
+                        const auto request = backend.submitted[answered++];
+                        if (answered < backend.submitted.size()) {
+                            continue; // (superseded)
+                        }
+                        auto result = resultFor(request, {});
+                        if (request.kind == aster::RequestKind::English) {
+                            const auto keysAsked = aster::TypedKeys::ofRequest(request.kana);
+                            if (const auto found = aster::findEnglish(keysAsked, data)) {
+                                result.kana = found->reading;
+                                result.length = found->length;
+                                for (const auto &word : found->words) {
+                                    result.candidates.push_back(word.typed);
+                                    result.learned.push_back(word.written);
+                                }
+                            }
+                        } else {
+                            result.candidates = {aster::toU8(request.kana.substr(0, request.length))};
+                        }
+                        session.onResult(result);
+                    }
+                };
+                for (const char c : keys) {
+                    if (c == '\x1b') { // (it cancels what has not arrived)
+                        for (int i = 0; i < 20; ++i) {
+                            answer();
+                        }
+                    }
+                    Key key = c == '\n'   ? Key::special(S::Return)
+                              : c == '\b' ? Key::special(S::BackSpace)
+                              : c == '\x1b' ? Key::special(S::Escape)
+                              : c == '_'  ? Key::character('2')
+                              : c == '^'  ? Key::special(S::BackSpace)
+                              : c == ' '  ? Key::special(S::Space)
+                                          : Key::character(c);
+                    key.ctrl = c == '^';
+                    const bool taken = session.processKey(key);
+                    if (app.chords && key.sym == S::Char) {
+                        session.releaseKey(key);
+                    }
+                    if (!taken) {
+                        if (c == '\b' && !host.committed.empty()) {
+                            host.committed.pop_back();
+                        } else {
+                            host.committed += c;
+                        }
+                    }
+                    if (!late) {
+                        answer();
+                    }
+                }
+                for (int i = 0; i < 20; ++i) {
+                    answer();
+                }
+                const std::string now = host.committed.substr(app.before.size()) + "|" + host.view.preeditText();
+                both = both.empty() || both == now ? now : both + " / " + now;
+            }
+            return both;
+        };
+        for (const bool live : {true, false}) {
+            for (const bool chords : {false, true}) {
+                App app;
+                app.live = live;
+                app.chords = chords;
+                const std::string name = std::string("run-") + (live ? "live" : "plain") + (chords ? "-chords" : "");
+                expect(name + "-two", type(app, "push it"), "|push it");
+                expect(name + "-commit", type(app, "push it\n"), "push it|");
+                expect(name + "-kana", type(app, "push site"), "|pushして");
+                expect(name + "-kana-commit", type(app, "push wo\n"), "pushを|");
+                expect(name + "-third", type(app, "git push origin main\n"), "git push origin main|");
+                expect(name + "-to", type(app, "git push to main\n"), "git push to main|");
+                expect(name + "-signs", type(app, "push -u | main && it\n"), "push -u | main && it|");
+                expect(name + "-number", type(app, "git push 3 now\n"), "git push 3 now|");
+                expect(name + "-file", type(app, "push the README.md now\n"), "push the README.md now|");
+                expect(name + "-address", type(app, "https://a.b/c is main\n"), "https://a.b/c is main|");
+                expect(name + "-address-kana", type(app, "https://a.b/c wo\n"), "https://a.b/cを|");
+                expect(name + "-kana-later", type(app, "git push site\n"), "git pushして|");
+                expect(name + "-comma", type(app, "yes, please\n"), "yes, please|");
+                expect(name + "-comma-kana", type(app, "yes, sore\n"), "yes、それ|");
+                expect(name + "-period", type(app, "push it.\n"), "push it.|");
+                expect(name + "-one-period", type(app, "push.\n"), live ? "push。|" : "ぷsh。|");
+                expect(name + "-capital", type(app, "Thank you\n"), "Thank you|");
+                expect(name + "-capital-kana", type(app, "Linux wosuru\n"), "Linuxをする|");
+                expect(name + "-capital-later", type(app, "yes, I think\n"), "yes, I think|");
+                expect(name + "-not", type(app, "push don't\n"), "push don't|");
+                expect(name + "-written", type(app, "github  it\n").substr(0, 6), "GitHub");
+                expect(name + "-back", type(app, "push i\b\bit"), "|ぷしt");
+                expect(name + "-back-word", type(app, "push it now\b\b\b"), "push |it ");
+                expect(name + "-escape", type(app, "push it now \x1b"), "push it |");
+            }
+        }
+        App app;
+        expect("run-taken-back", type(app, "push it\n^"), "|push it");
+        expect("run-twice", type(app, "push it  "), "push it |");
+        app.symbols = "：！（）";
+        expect("run-symbols", type(app, "yes, it: main! (now)\n"), "yes, it: main! (now)|");
+        app.symbols = "";
+        expect("run-taken-back-later", type(app, "push it now\n^"), "push |it now");
+        app.english = false;
+        expect("run-off", type(app, "push site").find("push ") == std::string::npos ? "y" : "n", "y");
+        app.english = true;
+        // What the application has already, and a space with nothing composed.
+        app.before = "git push ";
+        expect("run-before", type(app, "main\n"), "main|");
+        app.before = "push ";
+        expect("run-before-kana", type(app, "site\n"), "して|");
+        app.before = "これはpush ";
+        expect("run-before-mixed", type(app, "main\n"), "まいん|");
+        app.before = "git push";
+        expect("run-space", type(app, " main\n"), " main|");
+        app.before = "これはpush";
+        expect("run-space-mixed", type(app, " "), "　|");
+        app.before = "第3";
+        expect("run-space-digit", type(app, " "), "　|");
+        app.before = "";
+        expect("run-space-first", type(app, " "), "　|");
+        app.tells = false; // a terminal
+        expect("run-terminal", type(app, "push it\n main\n"), "push it main|");
+        expect("run-terminal-kana", type(app, "sore\n "), "それ　|");
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 void mixedTests() {
     using aster::Key;
     using S = aster::Key::Sym;

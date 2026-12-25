@@ -65,6 +65,7 @@ private:
     void type(char c);
     void put(std::u32string_view text);
     void resolve(); // the pending romaji
+    bool beginsWord(size_t at) const; // nothing is before it, or a space
     // What was typed is not known any more: the caret moved, or other text came.
     void forgetKeys();
     // Goes on with an address or the like that is there already, left of the

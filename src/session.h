@@ -329,6 +329,7 @@ public:
         pieces_.clear();
         direct_ = Direct::No;
         line_ = {};
+        run_ = {};
         dismissAfterCommit();
     }
     // The application did not take what was committed last: that cannot be taken back,
@@ -470,7 +471,7 @@ private:
     bool mayTypeWords() const;
     bool mayHaveWords(std::u32string_view kana) const;
     bool requestEnglish();
-    void onEnglish(const ConversionResult &result);
+    void onEnglish(ConversionResult &result);
     std::u32string readingWithWords(const ConversionResult &result, std::string_view keys) const;
     std::vector<std::string> romajiAround(const std::vector<std::string> &words,
                                           std::string_view keys) const;
@@ -486,7 +487,7 @@ private:
     std::shared_ptr<const RomajiTable> romajiTable() const; // null: the standard one
     std::u32string kanaOfKeys(std::string_view keys) const; // as they are typed here
     std::string composedKeys(size_t end = std::string::npos) const;
-    std::u32string kanaTyped() const { return kanaOfKeys(composedKeys()); }
+    std::u32string kanaTyped() const;
     void dropLastKey(bool pressed);
     bool typedMakes(const std::u32string &kana) const;
     bool hasRepeats() const;
@@ -621,6 +622,36 @@ private:
         std::vector<std::string> learned; // the texts learned for the reading
     };
 
+    // English that goes on from word to word (englishrun.cpp).
+    struct Run {
+        size_t words = 0;    // of English right before the caret (more than two are two)
+        bool spaced = false; // and a space after them
+        std::string last;    // the last of them
+    };
+    bool goesOn() const;
+    bool takesCapitals() const;
+    std::string keysBefore() const;
+    TypedKeys afterWords(TypedKeys keys) const;
+    ConversionResult ofTyped(ConversionResult result, std::string_view keys,
+                             size_t complete) const;
+    std::u32string readAnswer(ConversionResult &result, std::string_view keys,
+                              size_t complete) const;
+    std::u32string asWritten(const std::u32string &reading,
+                             const std::vector<std::string> &words) const;
+    void retype(Composer &composer) const;
+    void dropSpace();
+    void resumeTyping(std::string keys, std::string written);
+    bool canLead(const std::string &keys) const;
+    bool goOnInEnglish(const Key &key);
+    bool goOnAfterCapital(const Key &key);
+    void leaveLead();
+    bool endWord();
+    void onWord(ConversionResult &result);
+    void commitWords(std::string text);
+    void noteRun(const std::string &text);
+    Run runBefore();
+    bool followsEnglish();
+
     // The state to go back to when a commit is taken back.
     struct Learned {
         std::string reading;
@@ -650,6 +681,9 @@ private:
         Live live;               // the words shown as they were typed (Live::plain)
         bool shortcode = false;  // a shortcode was being typed, with
         size_t right = 0;        // so many characters right of the caret
+        Run run;                 // what was before it,
+        size_t lead = 0;         // and what it began with (lead_)
+        std::string leadWritten;
         Converting state;
     };
     static uint64_t newRequestId();
@@ -860,6 +894,11 @@ private:
     std::vector<TypedChord> chords_;
     bool afterChord_ = false;  // the last key was one of them: N may go on with it (joinsN)
     bool typedEdited_ = false; // some were deleted: looked at, so no slip
+    Run run_; // what is composed comes after this,
+    size_t lead_ = 0; // and begins with a word of English that is so many of the keys,
+    std::string leadWritten_; // as it is usually written
+    std::optional<std::string> spaceTyped_; // the keys, when a space converted them
+    uint64_t wordId_ = 0; // request whether a space follows a word of English (endWord)
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word
     uint64_t englishId_ = 0;    // request for the English words in what was typed

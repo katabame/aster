@@ -91,6 +91,9 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
     undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
     undo.templates = templates_; // (also of a prediction or the live conversion)
     if (!undo.pieces) {
+        undo.run = run_;
+        undo.lead = lead_;
+        undo.leadWritten = leadWritten_;
         // (Among keys that end in English no more words were looked for.)
         undo.typed = composer_.alphaMode() ? std::string() : typed_;
         undo.chords = chords_;
@@ -242,6 +245,9 @@ void Session::restoreUndone(Undo undo) {
         startConversion(undo.kana.size());
         return;
     }
+    run_ = undo.run;
+    lead_ = undo.lead;
+    leadWritten_ = std::move(undo.leadWritten);
     typed_ = std::move(undo.typed);
     chords_ = std::move(undo.chords);
     typedEdited_ = undo.typedEdited;

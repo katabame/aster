@@ -2122,7 +2122,8 @@ void formerTests() {
         // An English word, as it was typed, and a date, which is not learned.
         Case c;
         c.start();
-        typeKeys(*c.session, "Git ");
+        typeKeys(*c.session, "Git");
+        c.press(S::Space);
         c.press(S::Return);
         c.write("no", {"の"});
         c.press(undo);

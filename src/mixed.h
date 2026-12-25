@@ -65,6 +65,9 @@ struct MixedReading {
 // or kana that Japanese does not have next to each other (へっぉ).
 bool mayHaveEnglish(std::u32string_view reading);
 
+// Whether that is one of the words of two letters, which are in no list (is).
+bool isShortEnglish(std::string_view word);
+
 // The best reading of the keys with English words or tokens in it, whatever the
 // difference to a slip (for tuning). nullopt: there is none, or the reading
 // without any is better. Letters that belong to neither stay as they are. Those

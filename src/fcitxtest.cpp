@@ -934,7 +934,14 @@ void setup(TestRunner &t) {
         }
         FCITX_ASSERT(taken("a"));
         expect("あ");
-        key(f, u, "Return");
+        key(f, u, "Return"); // (first it is asked whether that is English)
+        return true;
+    }));
+    t.steps.push_back([ic = t.ic] { return ic->inputPanel().empty(); });
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto taken = [&](const char *name) {
+            return f->call<ITestFrontend::sendKeyEvent>(u, Key(name), false);
+        };
         FCITX_ASSERT(!taken("at") && !taken("a") && !taken("space") && !taken("Return"));
         RawConfig config;
         config.setValueByPath("CommandApps", "none");

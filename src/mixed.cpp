@@ -39,11 +39,26 @@ constexpr int kWithinToken = 3000;    // or one that leaves out what is joined t
 constexpr int kNoParticle = 5000;     // other than a particle after what may go on
 constexpr int kAfterCut = 4000;       // or one of a vowel after n for ん (hanako@)
 constexpr int kAtOnce = 2500;         // a word with a syllable whose keys went down at once
+constexpr int kUnknownWord = 9000; // of English for sure (a capital letter), but in no list
+constexpr int kUnknownLetter = 500; // and for each of its letters, if it is not that sure
+// How much less a word costs after a space that follows words of English: one of them, or
+// more, one that nothing else follows (leadsOn), and if a space follows it as well.
+constexpr int kAfterWord = 2000;
+constexpr int kAfterWords = 4000;
+constexpr int kNothingElse = 8000;
+constexpr int kBeforeSpace = 2500;
 constexpr size_t kNameRank = 2000;    // of a name in the list of words
 constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
 
 bool isLetter(char c) { return c >= 'a' && c <= 'z'; }
 bool isDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
+
+std::string lowerCase(std::string text) {
+    for (char &c : text) {
+        c = isCapital(c) ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return text;
+}
 
 // (ー too)
 bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゖ') || c == U'ー'; }
@@ -52,6 +67,11 @@ bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゖ') || c == U'ー'; }
 bool isNatural(std::u32string_view kana) {
     kana.remove_prefix(std::min(kana.find_first_not_of(U'ー'), kana.size()));
     return kana.empty() || isNaturalReading(kana);
+}
+
+// Those that follow no っ. (へっぉ is hello, though ぉ is a word.)
+bool isSmall(char32_t c) {
+    return std::u32string_view(U"ぁぃぅぇぉゃゅょゎ").find(c) != std::u32string_view::npos;
 }
 
 // Without the っ that a double consonant has begun.
@@ -71,8 +91,11 @@ std::optional<Unit> unitAt(std::string_view typed, size_t begin, const RomajiTab
     size_t i = begin;
     for (; i < typed.size() && unit.text.empty(); ++i) {
         const char c = typed[i];
-        if (pending == "n" && !isLetter(c) && c != '\'') {
+        if ((pending == "n" && !isLetter(c) && c != '\'') || (isCapital(c) && i > begin)) {
             break; // ん, apart from the 、 after it
+        }
+        if (isCapital(c)) {
+            return std::nullopt; // (it begins a word of English)
         }
         if (!table.accepts(c) && !table.continues(pending, c)) {
             if (!pending.empty()) {
@@ -215,9 +238,59 @@ struct Node {
     Kind kind = Kind::Kana;
     bool cut = false; // ends in a ん that is one only if no kana follows
     bool open = false; // a token that might as well go on
+    int costInRun = kInfinity; // of a word of English after another one and a space
+    size_t run = 0; // how many of these follow each other, up to here
     int total = kInfinity;
     size_t before = kNone;
 };
+
+// Words that the list of English words is too short to have (it begins with three letters), and
+// their place in it. They are looked for only where nothing else is meant.
+constexpr size_t kCommonRank = 1000;
+std::optional<size_t> shortRank(std::string_view word) {
+    static constexpr std::string_view kCommon[] = {
+        "a",  "i",  "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "if", "in", "is",
+        "it", "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we"};
+    static constexpr std::string_view kOthers[] = {
+        "ai", "cd", "ci", "cp", "db", "ex", "id", "io", "js", "ls", "mv", "os", "pr", "ps", "re",
+        "rm", "tv", "ui", "vi", "vm", "vs"};
+    auto in = [word](const auto &list) {
+        return std::find(std::begin(list), std::end(list), word) != std::end(list);
+    };
+    return in(kCommon)   ? std::optional<size_t>(60)
+           : in(kOthers) ? std::optional<size_t>(3000)
+                         : std::nullopt;
+}
+
+// Whether a word that may be kana as well is English after this one and a space (thank you:
+// よう), for nothing Japanese is joined to that. `goesOn`: it follows English itself.
+bool leadsOn(std::string_view before, std::string_view word, bool goesOn) {
+    static constexpr std::string_view kAlways =
+        " an the i you he she we they my your his her its our their me him us them who what when "
+        "where why how which are was were am been did does have has had can could will would shall "
+        "should may might must but because very please let thank want need ";
+    // (Those of programs are written about: for と while.)
+    static constexpr std::string_view kWithin =
+        " if for while do this that in and or not is as from with of on at to by it be into than "
+        "then no so ";
+    static constexpr std::string_view kSomebody = " you we he she me ";
+    auto in = [](std::string_view list, std::string_view w) {
+        return list.find(" " + std::string(w) + " ") != std::string_view::npos;
+    };
+    return before.find('\'') != std::string_view::npos || in(kAlways, before) ||
+           ((goesOn || in(kSomebody, word)) && in(kWithin, before));
+}
+
+// Whether it is rather what Japanese joins to a word (pushして, pushまで, push後) wherever it is
+// not sure that English goes on.
+bool isEnding(std::string_view word, bool goesOn) {
+    static constexpr std::string_view kAlways[] = {"site", "made", "sura", "go", "hi"};
+    static constexpr std::string_view kAfterOne[] = {"no", "he", "you"};
+    auto in = [word](const auto &list) {
+        return std::find(std::begin(list), std::end(list), word) != std::end(list);
+    };
+    return in(kAlways) || (!goesOn && in(kAfterOne));
+}
 
 // How common the word is. Those of the names, and of the user's dictionary, are
 // the ones that are typed among Japanese.
@@ -229,9 +302,17 @@ std::optional<size_t> rankOf(const std::string &word, const MixedData &data) {
     return rank;
 }
 
+int costOfRank(size_t rank) {
+    return 5000 + static_cast<int>(500.0 * std::log(static_cast<double>(rank) + 1.0));
+}
+
 // What an English word costs: the rarer, the more. `last`: more is typed after it, and it
-// may be the beginning of a word (githu).
-std::optional<int> costOf(const std::string &word, const MixedData &data, bool last) {
+// may be the beginning of a word (githu). `inRun`: after a space that follows another one.
+std::optional<int> costOf(const std::string &word, const MixedData &data, bool last,
+                          bool inRun = false) {
+    if (const auto rank = inRun ? shortRank(word) : std::nullopt) {
+        return costOfRank(*rank);
+    }
     if (std::all_of(word.begin(), word.end(), [&](char c) { return c == word.front(); })) {
         return std::nullopt; // www: laughing
     }
@@ -256,11 +337,12 @@ std::optional<int> costOf(const std::string &word, const MixedData &data, bool l
     // Japanese is more likely where the kana are natural (san: さん), those at
     // least that are there (duk: づk).
     const std::string_view vowels = "aiueo";
-    const size_t whole = last ? word.find_last_of(vowels) + 1 : word.size();
-    if (!mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole)))) {
+    const size_t whole = last && word.find('\'') == std::string::npos ? word.find_last_of(vowels) + 1
+                                                                      : word.size();
+    if (!inRun && !mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole)))) {
         more += 2000;
     }
-    return 5000 + more + static_cast<int>(500.0 * std::log(static_cast<double>(*rank) + 1.0));
+    return costOfRank(*rank) + more;
 }
 
 // Which of the keys are the symbols of a number, as the composer has it: one
@@ -373,9 +455,11 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     const PressedKeys asPressed(typed, keys.chords);
     const std::string &pressed = asPressed.keys();
     const bool english = data.english && data.words && !data.words->empty();
-    const bool tokens = data.tokens && mayHaveToken(pressed);
-    if (typed.size() < 3 || typed.size() > kMaxKeys || !data.dictionary || !data.connection ||
-        !data.lattice || !data.lattice->available() || (!english && !tokens)) {
+    const std::string small = lowerCase(pressed);
+    const bool tokens = data.tokens && mayHaveToken(small);
+    // (ok by itself is おk, as people write it.)
+    if (typed.size() < 2 || typed == "ok" || typed.size() > kMaxKeys || !data.dictionary ||
+        !data.connection || !data.lattice || !data.lattice->available() || (!english && !tokens)) {
         return std::nullopt;
     }
     const RomajiTable &table = RomajiTable::standard();
@@ -402,7 +486,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     };
     std::optional<TokenFinder> finder;
     if (tokens) {
-        finder.emplace(pressed, [&data](const std::string &word) { return rankOf(word, data); },
+        finder.emplace(small, [&data](const std::string &word) { return rankOf(word, data); },
                        typing, &asPressed);
     }
     // What a word that stays as it is typed costs more for the chords in it (up to
@@ -535,23 +619,63 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                                 Node::Kind::Token, false, token.open});
             }
         }
-        for (size_t length = 1; english && key != kNone && length <= kMaxLetters &&
-                                key + length <= pressed.size() && isLetter(pressed[key + length - 1]);
-             ++length) {
-            const std::string word = pressed.substr(key, length);
-            if (length < 2) {
+        // Whether a word of English has the key in it. (don't)
+        auto inWord = [&](size_t i) {
+            auto letter = [&](size_t j) {
+                return j < pressed.size() && (isLetter(pressed[j]) || isCapital(pressed[j]));
+            };
+            return letter(i) || (i > key && i < pressed.size() && pressed[i] == '\'' &&
+                                 letter(i - 1) && letter(i + 1));
+        };
+        for (size_t length = 1;
+             english && key != kNone && length <= kMaxLetters && inWord(key + length - 1); ++length) {
+            const size_t end = key + length;
+            const bool capital = isCapital(pressed[key]), last = end == pressed.size();
+            if (capital && inWord(end)) {
+                continue; // (such a word has all letters that follow)
+            }
+            const std::string word = small.substr(key, length);
+            const bool spaced = !last && pressed[end] == ' ';
+            const bool alone = (key == 0 || before == ' ') && (last || spaced);
+            auto cost = length < 2 ? std::nullopt : costOf(word, data, typing && last);
+            // (What may be kana as well is a word if nothing is joined to it.)
+            auto inRun = inWord(end) && !mayHaveEnglish(readingOf(word))
+                             ? std::nullopt
+                             : costOf(word, data, last, true);
+            if (!inRun && before == ' ' && (spaced || last) &&
+                std::none_of(pressed.begin() + static_cast<std::ptrdiff_t>(key),
+                             pressed.begin() + static_cast<std::ptrdiff_t>(end), isCapital)) {
+                // In no list, but no kana either: kubectl. (At the end, letters may be those of
+                // a kana that goes on.)
+                const size_t whole = spaced || word.find('\'') != std::string::npos
+                                         ? length
+                                         : word.find_last_of("aiueo") + 1;
+                if (mayHaveEnglish(readingOf(word.substr(0, whole)))) {
+                    inRun = kUnknownWord + kUnknownLetter * static_cast<int>(length);
+                }
+            }
+            if (capital) {
+                cost = cost.value_or(length < 2 && !inRun ? kInfinity : kUnknownWord);
+                inRun = std::min(inRun.value_or(kUnknownWord), *cost);
+            } else if (!cost && length == 2 && alone && (spaced || !typing) &&
+                       mayHaveEnglish(readingOf(word))) {
+                cost = inRun; // (is: いs)
+            }
+            if (cost && length <= 3 && isDigit(static_cast<unsigned char>(before)) &&
+                mayHaveEnglish(readingOf(word))) {
+                *cost -= 5000; // a unit (5km, but not 5man)
+            }
+            if (!cost && !inRun) {
                 continue;
             }
-            if (auto cost = costOf(word, data, typing && key + length == pressed.size())) {
-                if (length <= 3 && isDigit(static_cast<unsigned char>(before)) &&
-                    mayHaveEnglish(readingOf(word))) {
-                    *cost -= 5000; // a unit (5km, but not 5man)
-                }
-                *cost += atOnce[key + length] - atOnce[key];
-                for (const int id : {noun, verbal}) {
-                    here.push_back({toU32(word), places.ofPressed(key + length), id, id, *cost,
-                                    Node::Kind::English, false, false});
-                }
+            const int more = atOnce[end] - atOnce[key];
+            // (A space converts kana as well, but hardly と alone: push to main.)
+            const bool particle = spaced && shortRank(word).value_or(kCommonRank) < kCommonRank;
+            for (const int id : {noun, verbal}) {
+                here.push_back({toU32(pressed.substr(key, length)), places.ofPressed(end), id, id,
+                                cost ? std::min(*cost + more, kInfinity) : kInfinity,
+                                Node::Kind::English, false, false,
+                                inRun ? *inRun + more - (particle ? kBeforeSpace : 0) : kInfinity});
             }
         }
         // The best way to each of them.
@@ -560,8 +684,11 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
         const bool vowel = key != kNone && std::string_view("aiueoy").find(pressed[key]) !=
                                                std::string_view::npos;
         for (auto &node : here) {
+            const bool english = node.kind == Node::Kind::English;
             if (at == 0) {
-                node.total = connection.cost(0, node.lid) + node.cost;
+                node.total =
+                    node.cost < kInfinity ? connection.cost(0, node.lid) + node.cost : kInfinity;
+                node.run = english || node.kind == Node::Kind::Token;
                 continue;
             }
             const bool token = node.kind == Node::Kind::Token;
@@ -577,6 +704,9 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                         }
                         const int total = left.total + connection.cost(left.rid, node.lid) +
                                           (left.open && !isParticle(node.lid) ? kNoParticle : 0) +
+                                          (left.text.back() == U'っ' && isSmall(node.text.front())
+                                               ? kUnknownKana
+                                               : 0) +
                                           (token && vowel && (left.cut || (key > 0 && loneN[key]))
                                                ? kAfterCut
                                                : 0);
@@ -590,9 +720,40 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                     from(alsoBefore);
                 }
             }
-            if (it->second.first < kInfinity) {
+            if (it->second.first < kInfinity && node.cost < kInfinity) {
                 node.total = it->second.first + node.cost;
                 node.before = it->second.second;
+            }
+            if (node.costInRun < kInfinity) {
+                for (const size_t p : ending[at]) {
+                    const Node &left = nodes[p];
+                    if (left.run == 0 || left.text != U" ") {
+                        continue;
+                    }
+                    const Node *last = left.before != kNone ? &nodes[left.before] : nullptr;
+                    const bool sure = last && last->kind == Node::Kind::English &&
+                                      leadsOn(lowerCase(toU8(last->text)),
+                                              lowerCase(toU8(node.text)), left.run > 1);
+                    if (!sure && isEnding(lowerCase(toU8(node.text)), left.run > 1)) {
+                        continue;
+                    }
+                    const int less = sure           ? kNothingElse
+                                     : left.run > 1 ? kAfterWords
+                                                    : kAfterWord;
+                    const int total =
+                        left.total + connection.cost(left.rid, node.lid) + node.costInRun - less;
+                    if (total < node.total) {
+                        node.total = total;
+                        node.before = p;
+                    }
+                }
+            }
+            if (node.before != kNone) {
+                const Node &left = nodes[node.before];
+                const bool goesOn = left.kind == Node::Kind::Symbol; // (a space, a comma)
+                node.run = node.kind == Node::Kind::Symbol ? left.run
+                           : english || token             ? 1 + (goesOn ? left.run : 0)
+                                                          : 0;
             }
         }
         for (auto &node : here) {
@@ -606,7 +767,10 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     MixedReading found;
     found.cost = kInfinity;
     for (size_t end = n + 1; end-- > 0;) {
-        const auto rest = costOfRest(std::string_view(typed).substr(end), table);
+        auto rest = costOfRest(std::string_view(typed).substr(end), table);
+        if (rest && end < n && end > 0 && typed[end - 1] == '\'') {
+            *rest += kLeftLetter; // (n' is ん before a vowel or a y: this is don't)
+        }
         if (!rest || (end < n && !typing)) {
             break;
         }
@@ -620,30 +784,41 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
         }
     }
     bool joins = false; // the word after this one is English too
+    bool run = false;   // there are such words with a space between them
     for (size_t p = last; p != kNone; p = nodes[p].before) {
         found.reading.insert(0, nodes[p].text);
-        const std::string word = toU8(nodes[p].text);
+        run = run || nodes[p].run > 1;
+        const std::string text = toU8(nodes[p].text), word = lowerCase(text);
         if (nodes[p].kind != Node::Kind::English) {
             joins = false;
             if (nodes[p].kind == Node::Kind::Token) {
-                found.words.insert(found.words.begin(), {word, word});
+                found.words.insert(found.words.begin(), {text, text});
             }
             continue;
         }
         const std::vector<std::string> own =
             data.user ? data.user->lookup(word) : std::vector<std::string>{};
         const std::string *name = data.names ? data.names->find(word) : nullptr;
-        const std::string written = !own.empty() ? own.front() : name ? *name : word;
+        // (With a capital letter it is written as it is meant.)
+        const std::string written = isCapital(text.front()) ? text
+                                    : !own.empty()          ? own.front()
+                                    : name                  ? *name
+                                                            : word;
         if (joins) { // pullrequest: pull request
             auto &after = found.words.front();
-            after = {word + after.typed, written + " " + after.written};
+            after = {text + after.typed, written + " " + after.written};
         } else {
-            found.words.insert(found.words.begin(), {word, written});
+            found.words.insert(found.words.begin(), {text, written});
         }
         joins = true;
     }
     if (found.words.empty()) {
         return std::nullopt;
+    }
+    if (run || isCapital(found.words.front().typed.front()) ||
+        (found.words.size() == 1 && found.words.front().typed.size() == 2 &&
+         found.reading.size() == 2)) {
+        return found; // (that is no slip)
     }
     // One slip breaks the kana in one place.
     TypedKeys kanaKeys = keys;
@@ -673,6 +848,8 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     }
     return found;
 }
+
+bool isShortEnglish(std::string_view word) { return word.size() == 2 && shortRank(word); }
 
 std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
                                         const std::function<bool()> &cancelled) {

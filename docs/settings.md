@@ -119,7 +119,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `ChordTable` | 空 | 同時押しで[語を 1 回で入れる](input.md#語を-1-回で入れる)表。空なら使わず、`standard` なら付属の表（D+S → です）、`chords.txt` なら自分の表、ほかはファイルのパス |
 | `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)を直した候補を出す（arigatuo → ありがとう） |
 | `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |
-| `CorrectEnglish` | 有効 | [かなのまま打った英単語](input.md#かなのまま打った英単語correctenglish)を見分ける（へっぉ → hello、ぎてゅbに → githubに） |
+| `CorrectEnglish` | 有効 | [かなのまま打った英単語](input.md#かなのまま打った英単語correctenglish)と[英文](input.md#英文を続けて打つ)を見分ける（へっぉ → hello、ぎてゅbに → githubに、`push␣it` → push it） |
 | `KeepTyped` | 有効 | [URL、ファイル名、数の記号など](input.md#打ったとおりに入れる文字列)を打ったとおりに入れる（https://…、main.cpp、3.14） |
 | `EnableEnglishCompletion` | 有効 | 英単語モードで英単語を補完する |
 | `EnableEmojiShortcodes` | 有効 | `:+1:` のような[絵文字コード](input.md#絵文字コード)を使う |

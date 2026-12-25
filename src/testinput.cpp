@@ -1366,6 +1366,7 @@ void alnumTests() {
         }
         session.processKey(Key::special(S::Henkan));
         const std::string learned = candidates[0];
+        answerNoEnglish(session, backend);
         auto result = resultFor(backend.submitted.back(), std::move(candidates));
         session.onResult(result);
         const std::string converted = host.view.preeditText();

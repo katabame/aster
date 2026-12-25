@@ -29,7 +29,6 @@ uint64_t nextId() {
     return next++;
 }
 
-bool isCapital(char c) { return c >= 'A' && c <= 'Z'; }
 bool isAsciiAlnum(char32_t c) { return isAsciiLetter(c) || isAsciiDigit(c); }
 
 // Printable ASCII typed without Ctrl/Alt (Shift allowed).
@@ -930,6 +929,7 @@ void Session::cancelPending() {
     readingId_ = 0;
     reread_ = {};
     englishId_ = 0;
+    wordId_ = 0;
     selectionId_ = 0;
     selectionChange_.reset();
     rewriteId_ = 0;
@@ -976,6 +976,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (englishId_ != 0 && result.id == englishId_) {
         onEnglish(result);
+        return true;
+    }
+    if (wordId_ != 0 && result.id == wordId_) {
+        onWord(result);
         return true;
     }
     if (selectionId_ != 0 && result.id == selectionId_) {
@@ -1292,7 +1296,7 @@ void Session::requestCorrection() {
     if (!config_.correctTypos || config_.kanaInput || config_.romajiTable ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
         !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
-        !learned_.empty() || !segments_.empty()) {
+        !learned_.empty() || !segments_.empty() || goesOn()) {
         return; // (what was learned for the reading is what is meant)
     }
     const std::u32string kana = composer_.kana();
@@ -1590,7 +1594,7 @@ void Session::clearLive() {
 // Whether what is typed is looked at key by key: to show it converted or, without
 // live conversion, with its tokens (main.cpp, and not まいん。cっp).
 bool Session::looksWhileTyping() const {
-    return config_.liveConversion || (config_.keepTyped && mayHaveToken(pressedKeys()));
+    return config_.liveConversion || (config_.keepTyped && mayHaveToken(pressedKeys())) || goesOn();
 }
 
 bool Session::requestLive() {
@@ -1599,9 +1603,10 @@ bool Session::requestLive() {
         return false;
     }
     const std::u32string &kana = composer_.fixedKana();
-    if (mode_ != Mode::Input || pendingId_ != 0 || kana.size() < 2 || shortcodeMode_ ||
+    const size_t least = goesOn() ? 1 : 2;
+    if (mode_ != Mode::Input || pendingId_ != 0 || kana.size() < least || shortcodeMode_ ||
         !completions_.empty()) {
-        if (mode_ == Mode::Input && pendingId_ == 0 && kana.size() < 2) {
+        if (mode_ == Mode::Input && pendingId_ == 0 && kana.size() < least) {
             clearLive();
         }
         return false;
@@ -1675,7 +1680,7 @@ bool Session::requestLive() {
 TypedKeys Session::liveKeys() const {
     TypedKeys keys = typedKeys();
     keys.complete = typed_.size() - std::min(typed_.size(), composer_.pending().size());
-    return keys;
+    return afterWords(std::move(keys));
 }
 
 // The word at the end goes on, and its kana became others (main.cpp: まいん。cp
@@ -1735,12 +1740,10 @@ void Session::onLive(ConversionResult &result) {
         // The words in it: now what they are in is converted. (More may have
         // been typed since, which asked for nothing: a capital letter.)
         const std::string typed = std::exchange(liveNext_.keys, {});
+        const size_t pending = liveNext_.typed.size() - liveNext_.kana.size();
+        std::u32string reading =
+            readAnswer(result, typed, typed.size() - std::min(typed.size(), pending));
         const auto &words = result.candidates;
-        std::u32string reading = result.kind == RequestKind::English && !words.empty() &&
-                                         words.size() == result.learned.size() &&
-                                         result.length <= typed.size()
-                                     ? readingWithWords(result, typed)
-                                     : std::u32string();
         if (!reading.empty()) {
             for (size_t i = 0; i < words.size(); ++i) {
                 liveNext_.words.emplace_back(words[i], result.learned[i]);
@@ -1751,19 +1754,22 @@ void Session::onLive(ConversionResult &result) {
             liveNext_.whole = liveNext_.kana.size() + rest >= liveNext_.typed.size();
             liveNext_.kana = liveNext_.typed.substr(
                 0, liveNext_.typed.size() - std::min(rest, liveNext_.typed.size()));
-            if (words.size() == 1 && reading == toU32(words.front())) {
+            if (words.size() == 1 && reading == toU32(words.front()) && !goesOn()) {
                 // The kana may be what is meant, if a text was learned for them.
                 liveNext_.word = words.front();
                 reading = liveNext_.kana;
             }
             liveNext_.reading = std::move(reading);
         } else {
-            liveNext_.reading = liveNext_.kana;
+            liveNext_.reading = asWritten(liveNext_.kana, {});
         }
+        const bool english = goesOn() && !liveNext_.words.empty();
+        const bool ascii = goesOn() && isAsciiText(liveNext_.reading);
+        liveNext_.plain = ascii; // (there is nothing to convert)
         if (!config_.liveConversion) {
             liveNext_.plain = true;
-            if (std::none_of(liveNext_.words.begin(), liveNext_.words.end(),
-                             [](const auto &word) { return isToken(word.first); })) {
+            if (!english && std::none_of(liveNext_.words.begin(), liveNext_.words.end(),
+                                         [](const auto &word) { return isToken(word.first); })) {
                 // (An English word may be kana just as well, until it is converted.)
                 liveNext_.words.clear();
                 liveNext_.word.clear();
@@ -1802,9 +1808,10 @@ void Session::onLive(ConversionResult &result) {
             liveBefore_ = std::move(live_);
         }
         live_ = std::move(liveNext_);
-        live_.text = !live_.plain           ? firstOf(result)
-                     : live_.words.empty() ? std::string()
-                                           : toU8(live_.reading);
+        live_.text = !live_.plain ? firstOf(result)
+                     : live_.words.empty() && !(goesOn() && isAsciiText(live_.reading))
+                         ? std::string()
+                         : toU8(live_.reading);
         live_.learned = std::move(result.learned);
         if (!live_.word.empty() && live_.learned.empty()) {
             live_.text = live_.word;
@@ -1851,6 +1858,9 @@ Session::Live Session::composeLive() {
     composer_.flush();
     learned_ = live.learned;
     if (live.words.empty()) {
+        if (!live.reading.starts_with(U' ')) {
+            dropSpace();
+        }
         return live;
     }
     englishWords_ = live.words;
@@ -1890,8 +1900,8 @@ bool Session::isColonOfWord(const Key &key) const {
 
 // A capital letter: what follows stays as it is typed.
 bool Session::startsEnglish(const Key &key) const {
-    return isCapital(printableAscii(key)) && kanaOf(key) == 0 &&
-           !composer_.alphaMode() && !config_.keymap.lookup(key, KeyState::Input);
+    return isCapital(printableAscii(key)) && kanaOf(key) == 0 && !composer_.alphaMode() &&
+           !takesCapitals() && !config_.keymap.lookup(key, KeyState::Input);
 }
 
 // Such a key waits until these are known.
@@ -1938,10 +1948,7 @@ bool Session::eraseKeyOfWord() {
     }
     dropLastKey(true);
     typedEdited_ = true;
-    composer_.clear();
-    for (const char c : composedKeys()) {
-        composer_.insert(c);
-    }
+    retype(composer_);
     return true;
 }
 
@@ -1983,7 +1990,7 @@ bool Session::waitForLive(const Key &key) {
     if (!looksWhileTyping()) {
         return false;
     }
-    if (config_.liveConversion) { // (else what is shown is committed)
+    if (config_.liveConversion || goesOn()) { // (else what is shown is committed)
         // The letters at the end begin no kana now: they may end a word (push).
         liveEnds_ = !composer_.pending().empty();
         if (liveEnds_) {
@@ -2294,6 +2301,9 @@ bool Session::handleCompletionSelectKey(const Key &key) {
 
 void Session::beginTyping() {
     if (composer_.empty()) {
+        if (run_.words == 0 && config_.correctEnglish) {
+            run_ = runBefore();
+        }
         typed_.clear();
         typedEdited_ = false;
         composer_.setTable(romajiTable());
@@ -2411,7 +2421,7 @@ void Session::insertChar(char ch) {
     }
     // Shift+letter (an upper-case letter) starts an English word: letters are
     // kept as typed until Space ends it.
-    if (isCapital(ch)) {
+    if (isCapital(ch) && !takesCapitals()) {
         composer_.setAlphaMode(true);
     }
     typed_ += ch;
@@ -2462,6 +2472,9 @@ void Session::tryCorrectKeyShift() {
         pressed.size() >= 2 && std::all_of(pressed.begin(), pressed.end(), [](char c) {
             return c >= 'a' && c <= 'z';
         });
+    if (goesOn()) {
+        return; // (the keys are looked at as those of English)
+    }
     if (config_.correctEnglish && letters && !typedEdited_ && !config_.kanaInput &&
         !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
         kanaTyped() == composer_.kana() && !isNaturalReading(composer_.kana())) {
@@ -2471,7 +2484,8 @@ void Session::tryCorrectKeyShift() {
         }
     }
     if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput || config_.romajiTable ||
-        typed_.empty() || composer_.alphaMode() || hasRepeats()) {
+        typed_.empty() || composer_.alphaMode() || hasRepeats() ||
+        (config_.correctEnglish && isShortEnglish(pressed))) {
         return;
     }
     // The keys typed must still make the whole composition (no editing since).
@@ -2504,12 +2518,16 @@ void Session::convertTyped() {
 bool Session::mayTypeWords() const {
     return (config_.correctEnglish || config_.keepTyped) && !config_.kanaInput &&
            !config_.thumbShift && !config_.romajiTable && !typed_.empty() &&
-           !composer_.alphaMode() && std::none_of(typed_.begin(), typed_.end(), isCapital) &&
+           !composer_.alphaMode() &&
+           (goesOn() || std::none_of(typed_.begin(), typed_.end(), isCapital)) &&
            kanaTyped() == composer_.kana();
 }
 
 // Whether there may be some, for the kana that the keys make.
 bool Session::mayHaveWords(std::u32string_view kana) const {
+    if (goesOn()) {
+        return true;
+    }
     const PressedKeys pressed(typed_, chords_);
     return (config_.correctEnglish || mayHaveToken(pressed.keys())) &&
            (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(pressed)));
@@ -2597,7 +2615,7 @@ bool Session::requestEnglish() {
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::English;
-    request.kana = typedKeys().request();
+    request.kana = afterWords(typedKeys()).request();
     request.length = request.kana.size();
     request.useHistory = canLearn();
     englishId_ = pendingId_ = request.id; // keys typed meanwhile wait
@@ -2606,16 +2624,15 @@ bool Session::requestEnglish() {
     return true;
 }
 
-void Session::onEnglish(const ConversionResult &result) {
+void Session::onEnglish(ConversionResult &result) {
     englishId_ = 0;
     pendingId_ = 0;
-    const auto &words = result.candidates;
     // (A server that does not know chords takes them for more keys.)
-    const std::u32string reading = result.kind == RequestKind::English && !words.empty() &&
-                                           words.size() == result.learned.size() &&
-                                           result.length <= typed_.size()
-                                       ? readingWithWords(result, typed_)
-                                       : std::u32string();
+    const std::u32string reading = readAnswer(result, typed_, typed_.size());
+    const auto &words = result.candidates;
+    if (reading.empty()) {
+        dropSpace(); // (what follows GitHub is Japanese)
+    }
     if (!reading.empty()) {
         std::vector<std::pair<std::string, std::string>> found;
         for (size_t i = 0; i < words.size(); ++i) {
@@ -2706,7 +2723,7 @@ bool Session::handleInputKey(const Key &key) {
             return false;
         }
         if (key.sym == S::Space && !key.shift && config_.fullWidthSpace) {
-            commitText("　");
+            commitText(followsEnglish() ? " " : "　", false);
             updateUI();
             return true;
         }
@@ -2734,7 +2751,9 @@ bool Session::handleInputKey(const Key &key) {
         if (english) {
             settleWords(true); // helloWorld
         }
-        typeKey(key);
+        if (!goOnAfterCapital(key)) {
+            typeKey(key);
+        }
         return true; // swallow other keys while composing
     }
     switch (*action) {
@@ -2746,6 +2765,7 @@ bool Session::handleInputKey(const Key &key) {
             c.backspace();
             trimTyped();
         }
+        leaveLead();
         break;
     case A::Delete: c.del(); break;
     case A::Left:
@@ -2794,7 +2814,14 @@ bool Session::handleInputKey(const Key &key) {
         convertTyped();
         return true;
     case A::Convert:
-        if (key.sym != S::Space || !commitLineMark()) {
+        if (key.sym == S::Space && (commitLineMark() || endWord())) {
+            return true;
+        }
+        if (key.sym == S::Space && mayTypeWords()) {
+            const std::string pressed = pressedKeys();
+            convertTyped();
+            spaceTyped_ = pressed;
+        } else {
             convertTyped();
         }
         return true;
@@ -2832,6 +2859,9 @@ bool Session::handleConversionKey(const Key &key) {
     const auto action = config_.keymap.lookup(key, KeyState::Conversion);
     if (!action) {
         if (printableAscii(key) != 0 || kanaOf(key) != 0) {
+            if (goOnInEnglish(key)) {
+                return true;
+            }
             // Typing during conversion: commit everything, then start new input.
             commitAll();
             if (!waits(key)) {
@@ -3551,10 +3581,7 @@ void Session::trimTyped() {
         // The letters before the one that was deleted go on with the keys that
         // follow (kz, BackSpace, a: か).
         Composer again = composer_;
-        again.clear();
-        for (const char c : composedKeys()) {
-            again.insert(c);
-        }
+        retype(again);
         if (!composer_.alphaMode() && again.displayText() == composer_.displayText() &&
             again.displayCursor() == composer_.displayCursor()) {
             composer_ = std::move(again);
@@ -4004,6 +4031,11 @@ void Session::commitAll() {
         updateUI();
         return;
     }
+    if (mode_ == Mode::Input && goesOn() && typed_.size() > 1 && typed_.ends_with(' ')) {
+        typed_.pop_back(); // (no other word follows)
+        retype(composer_);
+        live_ = liveBefore_ = {};
+    }
     std::string text;
     std::string display;
     Live words;
@@ -4026,8 +4058,13 @@ void Session::commitAll() {
         display = shownLive(live, rest);
         words = live.plain ? live : words;
     } else {
-        text = toU8(composer_.kana());
-        display = toU8(styledInput(composer_.kana()));
+        std::u32string kana = composer_.kana();
+        if (goesOn() && kanaTyped() == kana) { // (its words are not known yet)
+            kana = asWritten(kana, lead_ > 0 ? std::vector<std::string>{typed_.substr(0, lead_)}
+                                             : std::vector<std::string>());
+        }
+        text = toU8(kana);
+        display = toU8(styledInput(kana));
         converted = false;
     }
     display = afterCaret(display);
@@ -4064,6 +4101,7 @@ void Session::commitText(const std::string &text, bool converted) {
         host_.moveRight();
     }
     passBrackets(chars.substr(chars.size() - closed));
+    noteRun(text);
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
     }
@@ -4095,6 +4133,9 @@ std::string Session::styled(const std::string &text) const {
         return text;
     }
     const std::u32string plain = toU32(text);
+    if (goesOn() && isAsciiText(plain)) {
+        return text; // (its marks are those of English)
+    }
     std::u32string out = plain;
     if (width) {
         auto at = [&plain](size_t i) { return i < plain.size() ? plain[i] : U'\0'; };
@@ -4292,6 +4333,10 @@ void Session::clear() {
     completionIsShortcode_ = false;
     shortcodeMode_ = false;
     typed_.clear();
+    lead_ = 0;
+    leadWritten_.clear();
+    spaceTyped_.reset();
+    wordId_ = 0;
     keyShiftTyped_.clear();
     englishTyped_.clear();
     englishWords_.clear();

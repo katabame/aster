@@ -46,6 +46,7 @@ int main() {
     punctuationTests();
     englishTests();
     mixedTests();
+    englishRunTests();
     tokenTests();
     blockTests();
     formsTests();

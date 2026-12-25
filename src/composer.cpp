@@ -16,6 +16,12 @@ void Composer::insert(char c) {
         type(c);
         return;
     }
+    if (c == ' ') { // (between words of English: what is typed as it is ends)
+        flush();
+        forgetKeys();
+        put(U" ");
+        return;
+    }
     if (keys_.empty()) {
         keysBegin_ = cursor_;
         keys_ = pending_; // (left by BackSpace)
@@ -46,7 +52,7 @@ void Composer::insert(char c) {
         // (Letters may have come between them: 1.5n3.)
         number_ = (cursor_ == before + 1 ? number : std::string()) + c;
         spellNumber();
-    } else if (const auto begin = beginOfToken(keys_, keysBegin_ == 0)) {
+    } else if (const auto begin = beginOfToken(keys_, beginsWord(keysBegin_))) {
         Composer kana; // of what is before it
         kana.setTable(table_);
         kana.setKeepTyped(true);
@@ -84,6 +90,8 @@ void Composer::forgetKeys() {
     verbatim_ = false;
 }
 
+bool Composer::beginsWord(size_t at) const { return at == 0 || kana_[at - 1] == U' '; }
+
 bool Composer::resumeToken() {
     size_t begin = cursor_, end = cursor_;
     while (begin > 0 && isVisibleAscii(kana_[begin - 1])) {
@@ -101,7 +109,7 @@ bool Composer::resumeToken() {
                std::any_of(run.begin(), run.end(),
                            [](char32_t c) { return !isAsciiLetter(c) && !isAsciiDigit(c); });
     }
-    if (const auto at = tokenWithin(run, begin == 0)) {
+    if (const auto at = tokenWithin(run, beginsWord(begin))) {
         tokenBegin_ = begin + *at;
         keysBegin_ = begin;
         keys_ = run;

@@ -328,6 +328,19 @@ inline aster::ConversionResult resultFor(const aster::ConversionRequest &request
     return result;
 }
 
+// Answers what is asked before a conversion (whether there is English in it): that there is none.
+inline void answerNoEnglish(aster::Session &session, FakeBackend &backend) {
+    while (!backend.submitted.empty() &&
+           backend.submitted.back().kind == aster::RequestKind::English) {
+        const size_t asked = backend.submitted.size();
+        auto none = resultFor(backend.submitted.back(), {});
+        session.onResult(none);
+        if (backend.submitted.size() == asked) {
+            return;
+        }
+    }
+}
+
 inline std::string candidateTexts(const aster::SessionView &view) {
     std::string out;
     for (const auto &c : view.candidates) out += c.text + ",";
@@ -415,6 +428,7 @@ void nameTests();
 void computedTests();
 void englishTests();
 void mixedTests();
+void englishRunTests();
 void tokenTests();
 void cpuShareTests();
 void modelNameTests();

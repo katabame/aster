@@ -143,6 +143,7 @@ add_library(aster-input STATIC
   src/aftercommit.cpp
   src/undo.cpp
   src/direct.cpp
+  src/englishrun.cpp
   src/autocommit.cpp
   src/proofread.cpp
   src/selection.cpp
