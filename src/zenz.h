@@ -12,6 +12,7 @@
 struct llama_model;
 struct llama_context;
 struct llama_vocab;
+struct ggml_threadpool;
 
 namespace aster {
 
@@ -171,6 +172,7 @@ private:
     Answers &answersFor(const std::string &prompt, const std::string &reading);
     int cpus_ = 1;
     int threads_ = 1; // on a computer that does nothing else
+    ggml_threadpool *pool_ = nullptr; // these threads, if llama.cpp does not keep them itself
     std::string gpuName_;
     std::mutex mutex_;
 };

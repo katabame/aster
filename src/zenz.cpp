@@ -26,6 +26,9 @@
 #if defined(ASTER_VULKAN) && !defined(_WIN32)
 #include <ggml-vulkan.h>
 #endif
+#ifdef ASTER_THREADPOOL
+#include <ggml-cpu.h>
+#endif
 
 namespace aster {
 
@@ -128,6 +131,25 @@ void silentLog(ggml_log_level level, const char *text, void *) {
         std::fputs(text, stderr);
     }
 }
+
+// Has the threads sleep once there is nothing to compute any more. (They watch for more
+// work for a while, as there is within one conversion.)
+class Rest {
+public:
+    explicit Rest([[maybe_unused]] ggml_threadpool *pool) : pool_(pool) {}
+    ~Rest() {
+#ifdef ASTER_THREADPOOL
+        if (pool_) {
+            ggml_threadpool_pause(pool_);
+        }
+#endif
+    }
+    Rest(const Rest &) = delete;
+    Rest &operator=(const Rest &) = delete;
+
+private:
+    [[maybe_unused]] ggml_threadpool *pool_;
+};
 
 struct Beam {
     std::vector<int> tokens; // generated tokens
@@ -245,8 +267,14 @@ void Zenz::unload() {
     if (model_ && !lost_) {
         llama_model_free(model_);
     }
+#ifdef ASTER_THREADPOOL
+    if (pool_) {
+        ggml_threadpool_free(pool_);
+    }
+#endif
     ctx_ = nullptr;
     model_ = nullptr;
+    pool_ = nullptr;
     lost_ = false;
     gpuName_.clear();
     prompt_.clear();
@@ -396,6 +424,15 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
         model_ = nullptr;
         return false;
     }
+#ifdef ASTER_THREADPOOL
+    // (Without OpenMP llama.cpp makes its threads anew for every token.)
+    if (!gpu) {
+        auto threads = ggml_threadpool_params_default(threads_);
+        threads.paused = true;
+        pool_ = ggml_threadpool_new(&threads);
+        llama_attach_threadpool(ctx_, pool_, nullptr);
+    }
+#endif
     pieces_.resize(static_cast<size_t>(llama_vocab_n_tokens(vocab_)));
     for (size_t t = 0; t < pieces_.size(); ++t) {
         char piece[256]; // (nothing for a control token)
@@ -581,6 +618,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     if (!ctx_ || lost_ || reading.empty() || maxCandidates <= 0) {
         return results;
     }
+    const Rest after(pool_);
 
     const std::string prompt = promptFor(reading, condition);
     const auto most = static_cast<size_t>(maxCandidates);
@@ -785,6 +823,7 @@ std::vector<Zenz::Next> Zenz::predictNext(const ZenzCondition &condition, int co
     if (!ctx_ || lost_ || condition.leftContext.empty() || count <= 0 || maxChars <= 0) {
         return {};
     }
+    const Rest after(pool_);
     const std::vector<int> prompt = tokenize(promptFor("", condition, false), true);
     if (static_cast<int>(prompt.size()) + count * maxChars >= options_.nCtx || count >= nSeq_) {
         return {};
@@ -874,6 +913,7 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
     if (!ctx_ || lost_ || reading.empty() || maxChars <= 0) {
         return {};
     }
+    const Rest after(pool_);
     std::vector<int> tokens = tokenize(promptFor(reading, condition, false), true);
     if (static_cast<int>(tokens.size()) + maxChars >= options_.nCtx) {
         return {};
@@ -942,6 +982,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     if (!ctx_ || lost_ || candidates.empty()) {
         return scores;
     }
+    const Rest after(pool_);
     const std::string asked = promptFor(reading, condition);
     auto &known = answersFor(asked, reading).scores;
     if (const auto found = std::find_if(known.begin(), known.end(),
