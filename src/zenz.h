@@ -134,6 +134,10 @@ private:
     bool readPrompt(const std::vector<int> &prompt, bool on = false);
     // Drops all that was written after the prompt.
     void keepPrompt();
+    // Forgets the prompt.
+    void dropPrompt();
+    // Tries whether a prompt that is read in two parts gives the very same numbers.
+    bool sameInParts();
     bool decodeBatch(const std::vector<int> &tokens,
                      const std::vector<int> &positions,
                      const std::vector<int> &seqIds,
@@ -151,6 +155,7 @@ private:
     bool lost_ = false;
     std::vector<int> prompt_; // what the model has read (empty: nothing)
     bool asWhole_ = false;    // it is there as if it had been read at once
+    bool inParts_ = false;    // sameInParts()
     std::vector<float> promptLogits_;
 
     // What the model said to a prompt. It would say the same again, and it is asked again

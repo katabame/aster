@@ -440,6 +440,11 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
                                               static_cast<int32_t>(sizeof(piece)), 0, false);
         pieces_[t].assign(piece, static_cast<size_t>(std::max(size, 0)));
     }
+    inParts_ = false; // (a GPU rounds otherwise for any other number of tokens)
+    if (!gpu) {
+        const Rest after(pool_);
+        inParts_ = sameInParts();
+    }
     return true;
 }
 
@@ -550,15 +555,15 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
         return false;
     }
     // As many tokens at once are computed in another way (GGML_FA_TILE_Q of llama.cpp), and
-    // rounded otherwise: enough to change which of two candidates comes first. A GPU rounds
-    // otherwise for any other number of them.
+    // rounded otherwise: enough to change which of two candidates comes first. Where
+    // inParts_ is false, it is so for any other number of them.
     constexpr size_t kOtherwise = 64;
     if (asWhole_ && prompt == prompt_) {
         return true;
     }
     size_t same = 0;
     const bool few =
-        !onGpu_ && prompt.size() < kOtherwise && prompt_.size() < kOtherwise;
+        inParts_ && prompt.size() < kOtherwise && prompt_.size() < kOtherwise;
     if (on || (asWhole_ && few)) {
         const auto differs =
             std::mismatch(prompt.begin(), prompt.end(), prompt_.begin(), prompt_.end()).first;
@@ -580,12 +585,12 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
     std::vector<bool> logits(tokens.size(), false);
     logits.back() = true;
     if (!decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 0), logits)) {
-        llama_memory_clear(mem, false);
+        dropPrompt();
         return false;
     }
     const float *next = llama_get_logits_ith(ctx_, static_cast<int>(tokens.size()) - 1);
     if (!next) {
-        llama_memory_clear(mem, false);
+        dropPrompt();
         return false;
     }
     promptLogits_.assign(next, next + llama_vocab_n_tokens(vocab_));
@@ -594,6 +599,34 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
 }
 
 void Zenz::keepPrompt() { llama_memory_seq_keep(llama_get_memory(ctx_), 0); }
+
+void Zenz::dropPrompt() {
+    llama_memory_clear(llama_get_memory(ctx_), false);
+    prompt_.clear();
+}
+
+// (Of some models llama.cpp computes four tokens at a time, and those that are left one by
+// one, which rounds otherwise: of zenz on ARM, and on x86-64 of those of the type Q4_K.)
+bool Zenz::sameInParts() {
+    // Of so many none is left when they are read at once, whether by 2, 4, 8 or 16.
+    constexpr size_t kTokens = 32;
+    std::vector<int> prompt = tokenize(
+        buildPrompt("わけてよんでもまとめてよんだときとおなじかずになるかどうかをはじめにたしかめる", {}), true);
+    if (prompt.size() < kTokens) {
+        return false;
+    }
+    prompt.resize(kTokens);
+    bool same = readPrompt(prompt);
+    const std::vector<float> atOnce = promptLogits_;
+    for (const size_t last : {1, 5}) {
+        if (same) {
+            prompt_.resize(kTokens - last); // (they are read again, alone)
+            same = readPrompt(prompt, true) && promptLogits_ == atOnce;
+        }
+    }
+    dropPrompt();
+    return same;
+}
 
 Zenz::Answers &Zenz::answersFor(const std::string &prompt, const std::string &reading) {
     constexpr size_t kLatest = 16;
