@@ -47,6 +47,13 @@ struct TypedKeys {
 inline bool isAtOnce(const TypedChord &chord) { return chord.gap > 0 && chord.gap <= 30; }
 inline bool isApart(const TypedChord &chord) { return chord.gap >= 50; }
 
+// N by itself right after a ん that was typed with it (n, kan) is that ん again, as nn is
+// key by key: the second n of the romaji is a key of its own then, and nothing more is
+// typed. (Two more are another ん.) False: it is not so.
+bool joinsN(std::string_view keys, std::vector<TypedChord> &chords, std::string_view pressed);
+// Whether it is so for the chord at `index`.
+bool hasN(std::string_view keys, const std::vector<TypedChord> &chords, size_t index);
+
 // Chords that the keys have still, in order.
 std::vector<TypedChord> chordsIn(std::string_view keys, const std::vector<TypedChord> &chords);
 

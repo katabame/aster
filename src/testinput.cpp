@@ -1734,8 +1734,11 @@ void chordTests() {
             typed.chorded = true;
             for (const auto &letters : chords) {
                 for (const auto &chord : aster::readChord(letters)) {
-                    typed.chords.push_back({typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
-                    typed.keys += chord.romaji;
+                    if (!aster::joinsN(typed.keys, typed.chords, chord.pressed)) {
+                        typed.chords.push_back(
+                            {typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
+                        typed.keys += chord.romaji;
+                    }
                 }
             }
             for (const auto &fix : aster::typoFixes(typed)) {
@@ -1749,6 +1752,18 @@ void chordTests() {
                                   (fixes({"u", "kyo", "ha"}, U"きょうは") ? "y" : "n") +
                                   (fixes({"kyo", "u", "ha"}, U"きょうは") ? "y" : "n"),
                "yyyyn");
+        // N twice: ん, and the N of the next syllable, whose vowel came later or not at all.
+        for (const auto &[keys, meant] : {
+                 std::pair("ko n n i ti ha", U"こんにちは"), {"kon n i ti ha", U"こんにちは"},
+                 {"ko n n hi to", U"こんなひと"}, {"ka n n ji", U"かんにじ"},
+                 {"go n n ha n", U"ごねんはん"}, {"i n n ge n", U"にんげん"},
+                 // (no ん yet)
+                 {"jn ni", U"じんに"}}) {
+            std::vector<std::string> typed;
+            std::istringstream in(keys);
+            for (std::string chord; in >> chord;) typed.push_back(chord);
+            expect(std::string("chord-slips-n ") + keys, fixes(typed, meant) ? "y" : "n", "y");
+        }
     }
 
     aster::SessionConfig config;
@@ -1984,6 +1999,133 @@ void chordTests() {
         session.processKey(undo);
         chords(session, "ka");
         expect("chord-word-undone", host.committed + "/" + host.view.preeditText(), "/ですか");
+    }
+    {
+        // N again after a ん that was typed with it is that ん, as nn is key by key: んん
+        // takes four.
+        struct Typed {
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session;
+            explicit Typed(const aster::SessionConfig &config) : session(backend, host, config) {}
+        };
+        auto typed = [&](const std::string &keys) { // (<: BackSpace, l: Left, r: Right)
+            Typed t(config);
+            std::istringstream in(keys);
+            for (std::string part; in >> part;) {
+                if (part == "<") {
+                    t.session.processKey(Key::special(S::BackSpace));
+                } else if (part == "l" || part == "r") {
+                    t.session.processKey(Key::special(part == "l" ? S::Left : S::Right));
+                } else {
+                    chords(t.session, part);
+                }
+            }
+            return t.host.view.preeditText();
+        };
+        for (const auto &[keys, want] : {
+                 std::pair("n", "ん"), {"n n", "ん"}, {"n n n", "んん"}, {"n n n n", "んん"},
+                 {"kan n", "かん"}, {"kan n n", "かんん"}, {"shan n", "しゃん"},
+                 {"ko n n ni ti ha", "こんにちは"}, {"n na", "んな"}, {"n n na", "んな"},
+                 {"a n n a", "あんあ"}, {"n a n", "んあん"}, {"kan i n n", "かんいん"},
+                 {"ka n < n", "かん"}, {"ka n n <", "か"}, {"ka n n < n n", "かん"},
+                 {"n l n", "んん"}, {"n l r n", "んん"},
+                 // (within what is typed, too)
+                 {"ka i l n n", "かんい"}}) {
+            expect(std::string("chord-n-again ") + keys, typed(keys), want);
+        }
+        {
+            // The keys as they were pressed: words of English have them so.
+            Typed t(config);
+            letters(t.session, "ru");
+            chords(t.session, "n n");
+            letters(t.session, "ing");
+            t.session.processKey(Key::special(S::Space));
+            expect("chord-n-english", asked(t.backend), "English runninng 5nn:n");
+            answer(t.session, t.backend, "running", {"running"});
+            t.session.processKey(Key::special(S::F10));
+            expect("chord-n-f10", t.host.view.preeditText(), "running");
+            // (A word may begin with the second.)
+            Typed u(config);
+            chords(u.session, "kan");
+            letters(u.session, "news");
+            u.session.processKey(Key::special(S::Space));
+            expect("chord-n-word", asked(u.backend), "English kannews");
+            answer(u.session, u.backend, "かんnews", {"news"});
+            expect("chord-n-word-converted", asked(u.backend), "かんnews");
+            // BackSpace takes the last key of a word: that is one of the two.
+            Typed v(config);
+            letters(v.session, "ww");
+            chords(v.session, "w . c n n");
+            answer(v.session, v.backend, "www.cnn", {"www.cnn"});
+            expect("chord-n-token", v.host.view.preeditText() + " " + asked(v.backend),
+                   "www.cnn English www.cnn");
+            v.session.processKey(Key::special(S::BackSpace));
+            expect("chord-n-token-less", asked(v.backend), "English www.cnn 5nn:n");
+            auto less = resultFor(v.backend.submitted.back(), {"www.cn"}, {"www.cn"});
+            less.kana = U"www.cn";
+            less.length = 7; // (of the romaji)
+            v.session.onResult(less);
+            expect("chord-n-token-shown", v.host.view.preeditText(), "www.cn");
+            chords(v.session, "n");
+            expect("chord-n-token-again", asked(v.backend), "English www.cnnnn 5nn:n 7nn:n");
+        }
+        {
+            // Not within an address, where they are letters.
+            Typed t(config);
+            letters(t.session, "https");
+            for (const char c : std::string("://")) t.session.processKey(Key::character(c));
+            chords(t.session, "c n n n");
+            expect("chord-n-address", t.host.view.preeditText(), "https://cnnn");
+        }
+        {
+            // Nor after a word of the table.
+            aster::SessionConfig words = config;
+            words.chordTable = aster::ChordTable::parse("jz\tじん\njfk\tかん\n");
+            Typed t(words);
+            chords(t.session, "jz n n");
+            expect("chord-n-table", t.host.view.preeditText(), "じんん");
+            chords(t.session, "jfk n n"); // (as many letters as kan)
+            expect("chord-n-table-letters", t.host.view.preeditText(), "じんんかんん");
+        }
+        {
+            // Taken back, it is another key.
+            Typed t(config);
+            t.host.tells = true;
+            chords(t.session, "ho n");
+            t.session.processKey(Key::special(S::Return));
+            Key undo = Key::special(S::BackSpace);
+            undo.ctrl = true;
+            t.session.processKey(undo);
+            chords(t.session, "n");
+            expect("chord-n-undone", t.host.view.preeditText(), "ほんん");
+            chords(t.session, "n");
+            expect("chord-n-undone-again", t.host.view.preeditText(), "ほんん");
+        }
+        {
+            // Converted while it is typed: nothing changes on the screen.
+            aster::SessionConfig live = config;
+            live.liveConversion = true;
+            Typed t(live);
+            chords(t.session, "ho n");
+            auto result = resultFor(t.backend.submitted.back(), {"本"});
+            t.session.onResult(result);
+            const std::string before = t.host.view.preeditText();
+            const size_t asked = t.backend.submitted.size();
+            chords(t.session, "n");
+            expect("chord-n-live", before + " " + t.host.view.preeditText() + " " +
+                                       std::to_string(t.backend.submitted.size() - asked), "本 本 0");
+        }
+        {
+            // Typed ahead of a conversion.
+            Typed t(config);
+            chords(t.session, "ka");
+            t.session.processKey(Key::special(S::Space));
+            chords(t.session, "ho n n");
+            auto result = resultFor(t.backend.submitted.back(), {"可"});
+            t.session.onResult(result);
+            expect("chord-n-ahead", t.host.committed + "/" + t.host.view.preeditText(), "可/ほん");
+        }
     }
     {
         // Off: keys go in as they are pressed; releases are not ours.

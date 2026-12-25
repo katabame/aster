@@ -44,11 +44,15 @@ constexpr std::string_view kMissing = "aiueonkstrhmygdbzjpwf";
 // All the chords of the keys, those of one key too.
 std::vector<TypedChord> allChords(const TypedKeys &typed) {
     std::vector<TypedChord> out;
-    auto next = typed.chords.begin();
+    size_t next = 0;
     for (size_t i = 0; i < typed.keys.size();) {
-        if (next != typed.chords.end() && next->begin == i) {
-            out.push_back(*next);
-            i += next++->romaji.size();
+        if (next < typed.chords.size() && typed.chords[next].begin == i) {
+            out.push_back(typed.chords[next]);
+            if (hasN(typed.keys, typed.chords, next++)) { // (N, N: one ん)
+                out.back().romaji += 'n';
+                out.back().pressed += 'n';
+            }
+            i += out.back().romaji.size();
         } else {
             const std::string key = typed.keys.substr(i, 1);
             out.push_back({i++, key, key});
@@ -104,11 +108,26 @@ void forEachChordSlip(const TypedKeys &typed, size_t first, size_t last,
         for (size_t cut = 1; cut < keys.size(); ++cut) {
             with(i, 1, chordRomaji(keys.substr(0, cut)) + chordRomaji(keys.substr(cut)), K::Joined);
         }
+        // N twice is one ん (joinsN), but one of them may be of another syllable: な in こんな,
+        // ね in ごねん. That is without its vowel, or this came before or after it.
+        const bool twice = keys.ends_with("nn"), alone = keys == "nn";
+        for (const char c : std::string_view(twice ? "aiueo" : "")) {
+            const std::string syllable = std::string("n") + c;
+            with(i, 1, chords[i].romaji + syllable, K::Missing);
+            if (alone) {
+                with(i, 1, syllable + "nn", K::Missing);
+            }
+        }
         if (i + 1 < chords.size() && areLetters(chords[i + 1].pressed)) {
             const std::string &next = chords[i + 1].pressed;
             with(i, 2, chords[i + 1].romaji + chords[i].romaji, K::Swap);
             if (next.find_first_of(keys) == std::string::npos) {
                 with(i, 2, chordRomaji(keys + next), K::Split);
+                if (twice) {
+                    with(i, 2, chords[i].romaji + chordRomaji("n" + next), K::Split);
+                } else if (next == "nn") {
+                    with(i, 2, chordRomaji(keys + "n") + "nn", K::Split);
+                }
             }
         }
     }

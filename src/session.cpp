@@ -488,6 +488,7 @@ bool Session::dispatchKey(const Key &key) {
     }
     if (!silent) {
         joined_.reset();
+        afterChord_ = afterChord_ && !key.pressed.empty();
     }
     if (nextSelected_ < 0 && !silent) {
         if (const auto doing = menuKey(key); doing && state == KeyState::Idle) {
@@ -2294,9 +2295,14 @@ void Session::beginTyping() {
 // Types a chord: its romaji, or its letters where they stay as they are typed.
 void Session::insertChord(const Key &key) {
     const std::string &keys = typesLetters() ? key.pressed : key.romaji;
+    const bool next = std::exchange(afterChord_, true);
     beginTyping();
     // (What follows an address may be kana again: https://github.com/wo.)
     const bool kept = !composer_.token().empty();
+    if (next && !kept && keys != key.pressed && joinsN(typed_, chords_, key.pressed)) {
+        updateUI(); // (the words are looked for by what was pressed)
+        return;
+    }
     if (keys.size() > 1 || keys != key.pressed) {
         chords_.push_back({typed_.size(), keys, key.pressed, key.gap, kept});
     }
@@ -2325,6 +2331,11 @@ std::string Session::composedKeys(size_t end) const {
 // was pressed; else that is done only where its letters are shown.
 void Session::dropLastKey(bool pressed) {
     chords_ = chordsIn(typed_, chords_);
+    if (pressed && !chords_.empty() && hasN(typed_, chords_, chords_.size() - 1) &&
+        chords_.back().begin + chords_.back().romaji.size() + 1 == typed_.size()) {
+        chords_.back().romaji += 'n'; // (one of the two that were pressed for a ん)
+        return;
+    }
     if (chords_.empty() || chords_.back().begin + chords_.back().romaji.size() < typed_.size() ||
         (!pressed && !chords_.back().kept)) {
         typed_.pop_back();

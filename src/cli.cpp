@@ -819,8 +819,11 @@ int main(int argc, char **argv) {
         std::istringstream chords(input);
         for (std::string letters; chords >> letters;) {
             for (const auto &chord : aster::readChord(letters, {}, chordTable.get())) {
-                typed.chords.push_back({typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
-                typed.keys += chord.romaji;
+                if (!aster::joinsN(typed.keys, typed.chords, chord.pressed)) {
+                    typed.chords.push_back(
+                        {typed.keys.size(), chord.romaji, chord.pressed, chord.gap});
+                    typed.keys += chord.romaji;
+                }
             }
         }
         return typed;

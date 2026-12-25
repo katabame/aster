@@ -67,6 +67,33 @@ TypedKeys TypedKeys::ofRequest(std::u32string_view text) {
     return out;
 }
 
+bool joinsN(std::string_view keys, std::vector<TypedChord> &chords, std::string_view pressed) {
+    if (pressed != "n" || chords.empty()) {
+        return false;
+    }
+    TypedChord &last = chords.back();
+    if (last.kept || last.begin + last.romaji.size() != keys.size() ||
+        !last.romaji.ends_with("nn")) {
+        return false;
+    }
+    // (What was pressed, but for one n. A word of the table has other letters.)
+    const std::string once = last.romaji.substr(0, last.romaji.size() - 1);
+    if (!std::is_permutation(once.begin(), once.end(), last.pressed.begin(), last.pressed.end())) {
+        return false;
+    }
+    last.romaji = once;
+    return true;
+}
+
+bool hasN(std::string_view keys, const std::vector<TypedChord> &chords, size_t index) {
+    const TypedChord &chord = chords[index];
+    const size_t end = chord.begin + chord.romaji.size();
+    // (Keys that make no kana may end with n as well, and a chord with n follow: jn, ni.)
+    return !chord.kept && chord.romaji.ends_with('n') && end < keys.size() && keys[end] == 'n' &&
+           chord.romaji.size() == chord.pressed.size() &&
+           (index + 1 == chords.size() || chords[index + 1].begin > end);
+}
+
 std::vector<TypedChord> chordsIn(std::string_view keys, const std::vector<TypedChord> &chords) {
     std::vector<TypedChord> out;
     size_t from = 0;

@@ -843,6 +843,7 @@ private:
     // The chords among them. (Those that it does not have any more are dropped
     // when the next key is typed: chordsIn.)
     std::vector<TypedChord> chords_;
+    bool afterChord_ = false;  // the last key was one of them: N may go on with it (joinsN)
     bool typedEdited_ = false; // some were deleted: looked at, so no slip
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word
