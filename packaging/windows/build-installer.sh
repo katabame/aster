@@ -8,7 +8,8 @@
 # on, too). Builds the 64-bit text service and conversion server and the 32-bit
 # text service (for 32-bit applications), then packs them with the model and the
 # dictionaries. It runs no tests: CI does, on the same sources.
-# $ASTER_MODEL_CACHE: a directory to keep the downloaded model in. It builds in
+# $ASTER_MODEL_CACHE: a directory to keep the downloaded model in, and
+# $ASTER_DATA_CACHE: one for what the dictionaries are made from. It builds in
 # build/ and build32/, as CI does: with ccache, what CI compiled is used again
 # (see build.ps1).
 set -euo pipefail
@@ -57,7 +58,8 @@ pwsh -NoProfile -File "$build" -Arch x86 -BuildDir build32 -Version "$version" -
 echo "Staging..."
 rm -rf "$stage"
 mkdir -p "$stage/x86" "$stage/data" "$stage/licenses"
-python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc"
+python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc" \
+    ${ASTER_DATA_CACHE:+--cache "$ASTER_DATA_CACHE"}
 mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
 mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
 for name in emoji-shortcodes kanji-parts mozc-extras postal-codes romaji-azik synonyms translations wiktionary-meanings; do

@@ -237,6 +237,14 @@ jobs:
           path: ${{ github.workspace }}/.cache/aster-model
           key: zenz-v3.2-small-Q5_K_M-windows
 
+      # (By their addresses: with a new version of one, the others of before are used.)
+      - name: Cache what the dictionaries are made from
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.cache/data-sources
+          key: data-sources-${{ hashFiles('packaging/windows/build-data.py') }}
+          restore-keys: data-sources-
+
       - name: Install ccache
         run: bash packaging/windows/install-ccache.sh
 
@@ -273,6 +281,7 @@ jobs:
       - name: Build installer
         env:
           ASTER_MODEL_CACHE: ${{ github.workspace }}/.cache/aster-model
+          ASTER_DATA_CACHE: ${{ github.workspace }}/.cache/data-sources
         run: bash packaging/windows/build-installer.sh "${{ steps.version.outputs.version }}" dist
 
       # Updates an installation in use: it must not ask for a restart. (There

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the data files bundled with the Windows installer.
 
-    build-data.py <outdir> [--mozc <dir>]
+    build-data.py <outdir> [--mozc <dir>] [--cache <dir>]
 
 Writes to <outdir>:
   dictionary.tsv       words of the Mozc open-source dictionary (IPAdic based)
@@ -25,7 +25,8 @@ Writes to <outdir>:
   ejdict-LICENSE.txt, wordnet-LICENSE.txt, names-LICENSE.txt
 
 The source files are downloaded from pinned revisions unless --mozc names a
-directory that already holds them.
+directory that already holds them. --cache names one to keep the downloads in for the
+next time, by their addresses: another revision of a file has another address.
 """
 
 import argparse
@@ -92,7 +93,7 @@ MEANING_SENSES = 2
 
 def download(url: str) -> bytes:
     # A server that is busy is asked again a little later.
-    for wait in (5, 20, 60, 0):
+    for wait in (5, 20, 60, 120, 0):
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 return response.read()
@@ -105,16 +106,33 @@ def download(url: str) -> bytes:
     raise AssertionError
 
 
-def fetch(src: pathlib.Path) -> None:
+def fetch(src: pathlib.Path, cache: pathlib.Path | None) -> None:
     src.mkdir(parents=True, exist_ok=True)
+    used = set()
     sources = ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES), (EJDICT, EJDICT_FILES),
                (WORDNET, WORDNET_FILES), (NAMES, NAMES_FILES))
     for base, files in sources:
         for name, path in files.items():
             target = src / name
-            if not target.exists():
+            url = f"{base}/{path}"
+            kept = cache and cache / hashlib.sha256(url.encode()).hexdigest()
+            used.add(kept)
+            if target.exists():
+                continue
+            if kept and kept.exists():
+                data = kept.read_bytes()
+            else:
                 print(f"downloading {path}", file=sys.stderr)
-                target.write_bytes(download(f"{base}/{path}"))
+                data = download(url)
+                if kept:
+                    cache.mkdir(parents=True, exist_ok=True)
+                    part = kept.with_suffix(".part")
+                    part.write_bytes(data)
+                    part.replace(kept)
+            target.write_bytes(data)
+    if cache and cache.exists(): # (what this version does not use is of an older one)
+        for old in [file for file in cache.iterdir() if file not in used]:
+            old.unlink()
 
 
 def write_sorted(entries, path: pathlib.Path) -> int:
@@ -283,11 +301,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("outdir", type=pathlib.Path)
     parser.add_argument("--mozc", type=pathlib.Path, help="directory with the Mozc files")
+    parser.add_argument("--cache", type=pathlib.Path, help="directory to keep downloads in")
     args = parser.parse_args()
     out = args.outdir
     out.mkdir(parents=True, exist_ok=True)
     src = args.mozc or out / "mozc-src"
-    fetch(src)
+    fetch(src, args.cache)
     words = build_dictionary(src, out)
     english = build_english(src, out)
     meanings = build_meanings(src, out)
