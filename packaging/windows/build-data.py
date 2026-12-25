@@ -31,9 +31,11 @@ directory that already holds them.
 import argparse
 import gzip
 import hashlib
+import http.client
 import pathlib
 import re
 import sys
+import time
 import urllib.request
 
 MOZC_REV = "777d74052f210f307ebab08d7ae052cdba36da19"
@@ -88,6 +90,21 @@ NAMES_FILES = {"names-skk.txt": f"releases/download/{NAMES_REV}/SKK-JISYO.jawiki
 MEANING_SENSES = 2
 
 
+def download(url: str) -> bytes:
+    # A server that is busy is asked again a little later.
+    for wait in (5, 20, 60, 0):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as error:
+            code = getattr(error, "code", 0) # (of HTTP; 0: there was no answer)
+            if not wait or (code and code != 429 and code < 500):
+                raise
+            print(f"{url}: {error}; again in {wait} seconds", file=sys.stderr)
+            time.sleep(wait)
+    raise AssertionError
+
+
 def fetch(src: pathlib.Path) -> None:
     src.mkdir(parents=True, exist_ok=True)
     sources = ((BASE, FILES), (WORDFREQ, WORDFREQ_FILES), (EJDICT, EJDICT_FILES),
@@ -97,8 +114,7 @@ def fetch(src: pathlib.Path) -> None:
             target = src / name
             if not target.exists():
                 print(f"downloading {path}", file=sys.stderr)
-                with urllib.request.urlopen(f"{base}/{path}") as response:
-                    target.write_bytes(response.read())
+                target.write_bytes(download(f"{base}/{path}"))
 
 
 def write_sorted(entries, path: pathlib.Path) -> int:
