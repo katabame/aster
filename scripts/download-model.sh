@@ -77,6 +77,27 @@ work=$(mktemp -d "$dest/.download.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
+# Downloads $2 to the file $1, quietly unless $3 says how. When the server is busy or the
+# connection fails, it is tried again after a while. (curl could do so by itself, but would
+# not tell. Without a network at all, and for what is not there, it fails at once.)
+get() {
+    for pause in 5 20 60 120 0; do
+        status=0
+        code=$(curl -fL "${3:--sS}" --connect-timeout 30 --speed-limit 1 --speed-time 60 \
+            -w '%{http_code}' -o "$1" "$2") || status=$?
+        case $status:$code in
+        0:*) return 0 ;;
+        22:408 | 22:429 | 22:5??) ;;
+        7:* | 16:* | 18:* | 28:* | 35:* | 52:* | 55:* | 56:* | 92:*) ;;
+        *) return "$status" ;;
+        esac
+        [ "$pause" -gt 0 ] || return "$status"
+        # (The settings window looks for these words.)
+        echo "Trying again in $pause seconds..." >&2
+        sleep "$pause"
+    done
+}
+
 # Notes the version of a part that is in its place.
 fetched() {
     {
@@ -89,7 +110,7 @@ fetched() {
 if wants model; then
 model_url="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/$model_rev/ggml-model-Q5_K_M.gguf"
 echo "Downloading the zenz model..."
-curl -fL --progress-bar -o "$work/model.gguf" "$model_url"
+get "$work/model.gguf" "$model_url" --progress-bar
 mv "$work/model.gguf" "$dest/zenz-v3.2-small.gguf"
 rm -f "$dest/zenz-v3.2-small.gguf.part" # (left by 0.16 and before)
 fetched model
@@ -103,14 +124,14 @@ if wants dictionary; then
 base="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_oss"
 echo "Downloading the Mozc dictionary..."
 for i in 0 1 2 3 4 5 6 7 8 9; do
-    curl -fsSL -o "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
+    get "$work/dictionary0$i.txt" "$base/dictionary0$i.txt"
 done
-curl -fsSL -o "$work/README.txt" "$base/README.txt"
-curl -fsSL -o "$work/connection.txt" "$base/connection_single_column.txt"
-curl -fsSL -o "$work/id.def" "$base/id.def"
+get "$work/README.txt" "$base/README.txt"
+get "$work/connection.txt" "$base/connection_single_column.txt"
+get "$work/id.def" "$base/id.def"
 manual="https://raw.githubusercontent.com/google/mozc/$mozc_rev/src/data/dictionary_manual"
-curl -fsSL -o "$work/manual-words.tsv" "$manual/words.tsv"
-curl -fsSL -o "$work/manual-places.tsv" "$manual/places.tsv"
+get "$work/manual-words.tsv" "$manual/words.tsv"
+get "$work/manual-places.tsv" "$manual/places.tsv"
 
 # Mozc lines are "reading<TAB>left id<TAB>right id<TAB>cost<TAB>word". Write
 # "reading<TAB>word<TAB>cost<TAB>left id<TAB>right id", sorted bytewise by
@@ -157,8 +178,8 @@ fi
 if wants english; then
 wordfreq="https://raw.githubusercontent.com/IlyaSemenov/wikipedia-word-frequency/$wordfreq_rev"
 echo "Downloading English word frequencies..."
-curl -fsSL -o "$work/enwiki.txt" "$wordfreq/results/enwiki-2023-04-13.txt"
-curl -fsSL -o "$work/wordfreq-LICENSE" "$wordfreq/LICENSE"
+get "$work/enwiki.txt" "$wordfreq/results/enwiki-2023-04-13.txt"
+get "$work/wordfreq-LICENSE" "$wordfreq/LICENSE"
 LC_ALL=C awk -v q="'" '
     BEGIN { contraction = "^([a-z]+(n" q "t|" q "re|" q "ve|" q "ll|" q "d|" q "m)|(it|that|he|she|let|what|there|here|who|where)" q "s)$" }
     $1 ~ /^[a-z][a-z][a-z]+$/ || $1 ~ contraction { print $1; if (++n == 50000) exit }
@@ -185,12 +206,12 @@ ejdict="https://raw.githubusercontent.com/kujirahand/EJDict/$ejdict_rev"
 wordnet="https://github.com/bond-lab/wnja"
 echo "Downloading EJDict-hand and Japanese WordNet..."
 for c in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
-    curl -fsSL -o "$work/ejdict-$c.txt" "$ejdict/src/$c.txt"
+    get "$work/ejdict-$c.txt" "$ejdict/src/$c.txt"
 done
-curl -fsSL -o "$work/ejdict-LICENSE" "$ejdict/LICENSE"
-curl -fsSL -o "$work/wnjpn-ok.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-ok.tab.gz"
-curl -fsSL -o "$work/wnjpn-def.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-def.tab.gz"
-curl -fsSL -o "$work/wordnet-LICENSE" "$wordnet/raw/$wordnet_rev/docs/license.txt"
+get "$work/ejdict-LICENSE" "$ejdict/LICENSE"
+get "$work/wnjpn-ok.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-ok.tab.gz"
+get "$work/wnjpn-def.tab.gz" "$wordnet/releases/download/v1.1/wnjpn-def.tab.gz"
+get "$work/wordnet-LICENSE" "$wordnet/raw/$wordnet_rev/docs/license.txt"
 gzip -dc "$work/wnjpn-ok.tab.gz" > "$work/wnjpn-ok.tab"
 gzip -dc "$work/wnjpn-def.tab.gz" > "$work/wnjpn-def.tab"
 echo "Building the meanings..."
@@ -255,7 +276,7 @@ fi
 if wants names; then
 names="https://github.com/tokuhirom/jawiki-kana-kanji-dict"
 echo "Downloading the names..."
-curl -fL --progress-bar -o "$work/names-skk.txt" "$names/releases/download/$names_rev/SKK-JISYO.jawiki"
+get "$work/names-skk.txt" "$names/releases/download/$names_rev/SKK-JISYO.jawiki" --progress-bar
 if command -v sha256sum > /dev/null; then
     echo "$names_sha256  $work/names-skk.txt" | sha256sum -c > /dev/null
 fi

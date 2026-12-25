@@ -125,6 +125,10 @@ case $2 in
 model) printf '### 10.5%%\r##### 42.0%%\r' >&2; echo new > zenz-test.gguf; printf 'model\t2\n' >> data-version.txt ;;
 dictionary) echo started > started; sleep 60 & echo $! > child; wait; echo new > test-dictionary.tsv ;;
 english) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+meanings)
+    printf '%s\n' "curl: (22) The requested URL returned error: 503" "Trying again in 5 seconds..." >&2
+    until [ -e go ]; do sleep 0.02; done
+    printf 'meanings\t1\n' >> data-version.txt ;;
 esac
 )";
     std::filesystem::permissions(program, std::filesystem::perms::owner_all);
@@ -174,6 +178,17 @@ esac
     QApplication::processEvents();
     expect("data-failed", message(),
            "取得できませんでした。今あるデータはそのままです。\ncurl: (6) Could not resolve host");
+
+    // While the server is busy.
+    child<QPushButton>(*page, "meaningsFetch")->click();
+    expect("data-fetching", message(), "意味を取得しています… (1/1)");
+    waitFor([&] { return message().find('\n') != std::string::npos; });
+    expect("data-busy-server", message(),
+           "意味を取得しています… (1/1)\nうまくつながらないので、少し待ってやり直しています。");
+    std::ofstream(data + "/go") << "";
+    waitFor([&] { return !page->busy(); });
+    QApplication::processEvents();
+    expect("data-busy-server-later", message(), "取得しました。");
 
     // Stopped: what was there stays, and nothing it started goes on.
     child<QPushButton>(*page, "dictionaryFetch")->click();

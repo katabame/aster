@@ -235,20 +235,30 @@ void DataPage::fetch(QStringList names) {
 void DataPage::fetchNext() {
     output_.clear();
     progress_->setRange(0, 0); // (how far it is is told for the model only)
+    tellFetching(false);
+    process_.start(program_, {QStringLiteral("--only"), queue_.front()}, QIODevice::ReadOnly);
+    load();
+}
+
+void DataPage::tellFetching(bool again) {
     for (const auto &part : parts_) {
         if (part.name == queue_.front()) {
             message_->setText(QStringLiteral("%1を取得しています… (%2/%3)")
                                   .arg(part.title)
                                   .arg(total_ - queue_.size() + 1)
-                                  .arg(total_));
+                                  .arg(total_) +
+                              (again ? QStringLiteral(
+                                           "\nうまくつながらないので、少し待ってやり直しています。")
+                                     : QString()));
         }
     }
-    process_.start(program_, {QStringLiteral("--only"), queue_.front()}, QIODevice::ReadOnly);
-    load();
 }
 
 void DataPage::read() {
     output_ += process_.readAll();
+    if (!queue_.isEmpty() && output_.contains("Trying again in ")) {
+        tellFetching(true);
+    }
     static const QRegularExpression percent(QStringLiteral("([0-9]+)(?:\\.[0-9]+)?%"));
     const QString last = QString::fromUtf8(output_.right(200));
     auto found = percent.globalMatch(last);

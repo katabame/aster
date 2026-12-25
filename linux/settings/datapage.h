@@ -39,6 +39,7 @@ private:
     void askVersions();
     void fetch(QStringList names);
     void fetchNext();
+    void tellFetching(bool again);
     void read();
     void finished(bool ok);
     void stop();
