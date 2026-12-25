@@ -746,6 +746,11 @@ void settingTests(App &app, Field &field) {
     app.press(VK_RETURN);
     expect("brackets: closed", field, "「あ」");
     check("brackets: the caret", field.whole->selectionStart == 3);
+    // More is typed behind the closing one: the one that was put there goes.
+    field.set(L"前後", 1, 1);
+    app.type("[a]i");
+    app.press(VK_RETURN);
+    expect("brackets: typed on", field, "前「あ」い後");
     // The settings are changed, but cannot be read: all stays as it is until they can.
     app.focus(nullptr);
     app.write("");

@@ -869,6 +869,13 @@ void bracketTests() {
             committed += aster::toU8(text.substr(0, 1));
             after = aster::toU8(text.substr(1));
         }
+        void deleteAround(const std::string &left, const std::string &right) override {
+            expect("bracket-hidden", view.preeditText(), "");
+            deleteBeforeCaret(left);
+            expect("bracket-there", after.substr(0, right.size()), right);
+            after.erase(0, right.size());
+        }
+        std::optional<std::string> surroundingText() override { return committed; }
     };
     aster::SessionConfig config;
     config.enablePrediction = false;
@@ -893,7 +900,29 @@ void bracketTests() {
     expect("bracket-over-next", type("[a]$i"), "「あ」||い");
     expect("bracket-together-own", type("[a[i]$"), "「あ「い」|」|");
     expect("bracket-over-two", type("[(a)]$"), "「(あ)」||");
-    expect("bracket-over-one-of-two", type("[(a)i]$"), "「(あ)い」|)」|");
+    // So it is if more is typed after it.
+    expect("bracket-within-text", type("[a]i$"), "「あ」い||");
+    expect("bracket-within-text-two", type("[(a)i]$"), "「(あ)い」||");
+    expect("bracket-within-text-both", type("[(a)i]u$"), "「(あ)い」う||");
+    expect("bracket-within-text-inner", type("[(a)i$"), "「(あ)い|」|");
+    expect("bracket-within-text-own", type("[a(i)u]e$"), "「あ(い)う」え||");
+    expect("bracket-within-text-next", type("[a$i]u$[e$"), "「あい」う「え|」|");
+    // Between them are some that were not completed: they were typed with other text.
+    expect("bracket-within-text-other", type("(a[i$])u$"), "(あ「い」)う||");
+    expect("bracket-within-text-others", type("([a[i$]])u$"), "(「あ「い」」)う||");
+    expect("bracket-within-text-before-end", type("z[a($[i]u)z]$"), "『あ(「い」う)』||");
+    // Of the same kind: the one that was put there is for the outer one, until that is closed.
+    expect("bracket-within-text-same", type("[a[$i]u$"), "「あ「い」う|」|");
+    expect("bracket-within-text-same-closed", type("[a[$i]u$e]o$"), "「あ「い」うえ」お||");
+    expect("bracket-within-text-same-both", type("[a[$i]u]e$"), "「あ「い」う」え||");
+    expect("bracket-within-text-same-outer", type("a[$[i]u$"), "あ「「い」う|」|");
+    // One that is opened after it is closed by the one that is there.
+    expect("bracket-within-text-opened", type("[a][i$"), "「あ」「い|」|");
+    expect("bracket-within-text-opened-over", type("[a][i$]u$"), "「あ」「い」う||");
+    expect("bracket-within-text-opened-other", type("[a](i$)u$"), "「あ」(い)う||");
+    // A key went to the application: it may be another bracket by now.
+    expect("bracket-within-text-elsewhere", type("[a$$i]u$"), "「あい」う|」|");
+    expect("bracket-within-text-secret", type("[a]i$", true), "「あ」い||");
     expect("bracket-together-alone", type("a]$"), "あ」||");
     expect("bracket-together-secret", type("[a]$", true), "「あ」||");
     {
@@ -1062,6 +1091,51 @@ void bracketTests() {
             return host.committed + "[" + host.view.preeditText() + "]";
         }(), "[「]");
         expect("bracket-around-reconverted", host.committed + "|" + host.after, "「「亜」|」");
+        // A part is committed before the rest, which the bracket is in.
+        auto answer = [&](const std::string &text) {
+            auto result = resultFor(backend.submitted.back(), {text});
+            session.onResult(result);
+        };
+        auto inParts = [&] {
+            answer("秋」");
+            Key shorter = Key::special(S::Left);
+            shorter.shift = true;
+            session.processKey(shorter);
+            answer("秋");
+            session.processKey(Key::special(S::Return));
+            answer("」");
+            session.processKey(Key::special(S::Return));
+            return host.committed + "|" + host.after;
+        };
+        host.committed = "「「";
+        host.after = "」」";
+        typeKeys(session, "aki]");
+        session.processKey(Key::special(S::Return));
+        session.processKey(back);
+        session.processKey(Key::special(S::Space));
+        expect("bracket-around-parts", inParts(), "「「秋」|」");
+        host.committed = "「「";
+        host.selected = "空き」";
+        session.processKey(Key::special(S::Henkan));
+        answer("あき」");
+        expect("bracket-around-parts-reconverted", inParts(), "「「秋」|」");
+        // More was typed after it.
+        host.committed.clear();
+        host.after.clear();
+        typeKeys(session, "[[a]i");
+        session.processKey(Key::special(S::Return));
+        for (int i = 0; i < 2; ++i) {
+            expect("bracket-around-text", host.committed + "|" + host.after, "「「あ」い|」");
+            session.processKey(back);
+            expect("bracket-around-text-undo", host.committed + "|" + host.after, "「「|」");
+            session.processKey(Key::special(S::Return));
+        }
+        // What was there before is the user's.
+        host.committed = "(";
+        host.after = ")う";
+        typeKeys(session, "a)i");
+        session.processKey(Key::special(S::Return));
+        expect("bracket-not-ours", host.committed + "|" + host.after, "(あ)い|)う");
     }
     expect("bracket-two-keys", type("z["), "『|』|");
     expect("bracket-two-keys-over", type("z[z]"), "『』||");

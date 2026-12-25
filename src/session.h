@@ -376,13 +376,18 @@ private:
     bool isChordKey(const Key &key) const;
     void typeChords(const std::vector<ChordKeys> &chords);
     size_t closedBrackets(const std::string &text);
+    size_t closedWithin(const std::string &text);
     // What is composed was in the application with its closing bracket: that
     // right of the caret is another.
     bool ownBracket_ = false;
     // Those that were put right of the caret by keys typed ahead: an application
     // may not tell of them yet.
     std::u32string closing_;
+    // All that were put there, as long as nothing but Aster changed the text or moved the
+    // caret.
+    std::u32string closers_;
     std::u32string rightOfCaret();
+    void passBrackets(const std::u32string &passed);
     bool closedLast_ = false; // what was committed last went over a bracket
     void closeBracket();
     void takeBackBrackets();

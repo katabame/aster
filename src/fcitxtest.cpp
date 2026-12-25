@@ -124,6 +124,10 @@ public:
     }
     std::string text, composed, given; // (the keys that it got)
     int lost = 0;
+    // As Firefox does, it tells of the text without as many characters behind the caret as
+    // are composed, and once more without as many as there are more than before (or with as
+    // many of these as there are fewer).
+    bool leavesOut = false;
 
 private:
     // As GTK 4 does: at once, and again when it has drawn it.
@@ -136,8 +140,19 @@ private:
             after(9000, [this] { send(); });
         });
     }
+    std::string told() const {
+        std::string all = text;
+        if (leavesOut && !composed.empty()) {
+            const size_t now = utf8::length(composed), out = 2 * now - std::min(2 * now, before_);
+            const size_t end = std::min(caret() + out, utf8::length(text) + now);
+            all.insert(utf8::ncharByteLength(all.begin(), caret()), composed);
+            const auto begin = utf8::ncharByteLength(all.begin(), caret());
+            all.erase(begin, utf8::ncharByteLength(all.begin(), end) - begin);
+        }
+        return all;
+    }
     void send() {
-        onTheirWay_.emplace_back(text, caret());
+        onTheirWay_.emplace_back(told(), caret());
         after(8000, [this] {
             const auto [all, caret] = onTheirWay_.front();
             onTheirWay_.pop_front();
@@ -175,12 +190,13 @@ private:
             ++lost;
             return;
         }
-        const auto from = static_cast<int>(caret()) + offset;
-        FCITX_ASSERT(composed.empty() && selected_ == 0 && offset <= 0 && from >= 0 &&
-                     static_cast<int>(size) == -offset)
+        const auto at = static_cast<int>(caret()), from = at + offset, to = from + static_cast<int>(size);
+        FCITX_ASSERT(composed.empty() && selected_ == 0 && offset <= 0 && from >= 0 && to >= at &&
+                     to <= static_cast<int>(utf8::length(text)))
             << text << "|" << composed << " " << offset << " " << size;
         const auto begin = utf8::ncharByteLength(text.begin(), from);
-        text.erase(begin, utf8::ncharByteLength(text.begin(), caret()) - begin);
+        text.erase(begin, utf8::ncharByteLength(text.begin(), to) - begin);
+        behind_ -= static_cast<size_t>(to - at);
         tell();
     }
     void forwardKeyImpl(const ForwardKeyEvent &event) override {
@@ -203,6 +219,7 @@ private:
             if (!now.empty()) {
                 loseSelected();
             }
+            before_ = utf8::length(composed);
             composed = now;
             tell();
         }
@@ -213,6 +230,7 @@ private:
     EventLoop &loop_;
     size_t behind_ = 0;   // characters right of the caret
     size_t selected_ = 0; // of these
+    size_t before_ = 0;   // characters composed before the last change
     std::deque<std::pair<std::string, size_t>> onTheirWay_;
     std::vector<std::unique_ptr<EventSourceTime>> timers_;
     int busy_ = 0, told_ = 0, known_ = 0;
@@ -1352,6 +1370,23 @@ void setup(TestRunner &t) {
         expect("9");
         key(f, u, "space");
         key(f, u, "Return");
+        // More is typed after a closing bracket: the one that is there goes.
+        ic->surroundingText().setText("前後", 1, 1);
+        ic->updateSurroundingText();
+        expect("「」");
+        key(f, u, "bracketleft");
+    }));
+    t.steps.push_back(arrive());
+    t.steps.push_back(step([=, ic = t.ic] {
+        typeString(f, u, "a]i");
+        FCITX_ASSERT(ic->surroundingText().text() == "前「」後") << ic->surroundingText().text();
+        expect("あ」い");
+        key(f, u, "Return");
+    }));
+    t.steps.push_back(arrive());
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(ic->inputPanel().preedit().empty());
+        FCITX_ASSERT(ic->surroundingText().text() == "前「あ」い後") << ic->surroundingText().text();
         // A part of what is converted goes over the bracket. The rest is composed
         // once the caret is there.
         ic->surroundingText().setText("「」", 1, 1);
@@ -1988,6 +2023,42 @@ void setup(TestRunner &t) {
         FCITX_ASSERT((*app)->text == "「ねこ」と" && (*app)->given == "Right " &&
                      (*app)->composed.empty() && (*app)->lost == 0)
             << (*app)->text << " " << (*app)->given << "|" << (*app)->composed;
+        set("AutoCloseBrackets", false);
+        app->reset();
+    }));
+    //     It tells of less text behind the caret than there is, or with the end of what is
+    //     composed. きょう」は gets shorter as it is converted: the bracket that was put
+    //     there goes all the same.
+    t.steps.push_back(step([=, &t] {
+        *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "firefox");
+        (*app)->focusIn();
+        instance->setCurrentInputMethod(app->get(), "aster", false);
+        set("AutoCloseBrackets", true);
+        (*app)->leavesOut = true;
+        (*app)->start("前後", 1);
+        (*app)->type("bracketleft");
+    }));
+    t.steps.push_back(arrive(200000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->text == "前「」後") << (*app)->text;
+        (*app)->type("k y o u bracketright h a space");
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000) << (*app)->composed;
+        return (*app)->inputPanel().candidateList() != nullptr;
+    });
+    t.steps.push_back(arrive(150000));
+    const auto converted = std::make_shared<std::string>();
+    t.steps.push_back(step([=] {
+        *converted = (*app)->composed;
+        FCITX_ASSERT(utf8::length(*converted) < 5) << *converted;
+        (*app)->type("Return");
+    }));
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=, &t] {
+        FCITX_ASSERT((*app)->text == "前「" + *converted + "後" && (*app)->composed.empty() &&
+                     (*app)->lost == 0)
+            << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
         set("AutoCloseBrackets", false);
         app->reset();
     }));

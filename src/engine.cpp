@@ -433,11 +433,20 @@ void FcitxHost::takeOutComposed(const Around &now) {
     std::u32string text = toU32(now.text);
     const bool composing = !composition_[0].text.empty();
     if (firefox() && (composing || dropping()) && !(now == bare_) && now.cursor == now.anchor &&
-        now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_) &&
-        toU32(bare_.text).ends_with(text.substr(std::min<size_t>(now.cursor, text.size())))) {
-        // (It leaves out as many characters behind the caret as are composed.)
-        composed_ = Seen{now, bare_, now.cursor};
-        return;
+        now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_)) {
+        // (It leaves out as many characters behind the caret as are composed, and once more
+        // as many as there are more than before. Where there are fewer, the end of what is
+        // composed is left there: は behind 今日は for きょうは.)
+        const auto rightOf = [&now](const std::u32string &all) {
+            return all.substr(std::min<size_t>(now.cursor, all.size()));
+        };
+        const std::u32string right = rightOf(text), there = rightOf(toU32(bare_.text));
+        if (there.ends_with(right) ||
+            (right.ends_with(there) &&
+             composition_[0].text.ends_with(right.substr(0, right.size() - there.size())))) {
+            composed_ = Seen{now, bare_, now.cursor};
+            return;
+        }
     }
     if (!composing) {
         composed_.reset();

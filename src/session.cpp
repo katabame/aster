@@ -604,6 +604,47 @@ constexpr std::pair<char32_t, char32_t> kPairs[] = {
     {U'「', U'」'}, {U'『', U'』'}, {U'（', U'）'}, {U'【', U'】'}, {U'［', U'］'}, {U'｛', U'｝'},
     {U'(', U')'}, {U'[', U']'}}; // (as romaji input types them)
 
+// The brackets of a text whose other half is not in it.
+struct Unpaired {
+    std::vector<size_t> closing; // where those are that close one left of the text
+    size_t atEnd = 0;            // how many of them nothing follows
+    std::u32string open;         // what would close the ones left open, the last one first
+};
+
+Unpaired unpairedIn(std::u32string_view text) {
+    Unpaired out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char32_t c = text[i];
+        bool closes = false;
+        for (const auto &[left, right] : kPairs) {
+            if (c == left) {
+                out.open.insert(0, 1, right);
+            } else if (c == right) {
+                closes = out.open.empty() || out.open.front() != c;
+                if (!closes) {
+                    out.open.erase(0, 1);
+                }
+            }
+        }
+        out.atEnd = closes ? out.atEnd + 1 : 0;
+        if (closes) {
+            out.closing.push_back(i);
+        }
+    }
+    return out;
+}
+
+// Those of `closing` that do not close any of `open` (what would close the brackets that are
+// open), one after the other.
+std::u32string notClosing(std::u32string closing, const std::u32string &open) {
+    for (const char32_t c : open) {
+        if (closing.starts_with(c)) {
+            closing.erase(0, 1);
+        }
+    }
+    return closing;
+}
+
 } // namespace
 
 bool isBracket(const std::string &text) {
@@ -621,23 +662,7 @@ size_t Session::closedBrackets(const std::string &text) {
         return 0;
     }
     const std::u32string chars = toU32(text);
-    // Those that close nothing within the text.
-    std::u32string open;
-    size_t closing = 0;
-    for (const char32_t c : chars) {
-        bool counts = false;
-        for (const auto &[left, right] : kPairs) {
-            if (c == left) {
-                open += right;
-            } else if (c == right) {
-                counts = open.empty() || open.back() != c;
-                if (!counts) {
-                    open.pop_back();
-                }
-            }
-        }
-        closing = counts ? closing + 1 : 0;
-    }
+    size_t closing = unpairedIn(chars).atEnd;
     if (closing == 0) {
         return 0;
     }
@@ -648,9 +673,46 @@ size_t Session::closedBrackets(const std::string &text) {
     return closing;
 }
 
+// How many of those that were put right of the caret (closers_) have to go because the text
+// closes itself what they are for and goes on (きょう」は was typed): the caret cannot go over
+// them.
+size_t Session::closedWithin(const std::string &text) {
+    if (closers_.empty() || !config_.autoCloseBrackets || host_.sensitive()) {
+        return 0;
+    }
+    rightOfCaret(); // (those that were left out are none)
+    const std::u32string chars = toU32(text);
+    const Unpaired unpaired = unpairedIn(chars);
+    // What is open then, the last one first. Some were committed with other text (東京「の) and
+    // were not completed; some are too far away to be told of.
+    std::u32string open = unpairedIn(toU32(host_.surroundingText().value_or(std::string()))).open;
+    open += notClosing(closers_, open);
+    for (const size_t at : unpaired.closing) {
+        if (const size_t closed = open.find(chars[at]); closed != std::u32string::npos) {
+            open.erase(closed, 1);
+        }
+    }
+    open.insert(0, unpaired.open);
+    size_t count = 0;
+    while (!notClosing(closers_.substr(count), open).empty()) {
+        ++count;
+    }
+    const std::u32string gone = closers_.substr(0, count);
+    const bool over = count <= unpaired.atEnd && chars.ends_with(gone);
+    return over || !toU32(host_.textAfterCaret()).starts_with(gone) ? 0 : count;
+}
+
 std::u32string Session::rightOfCaret() {
-    closing_.erase(0, host_.leftOut());
+    const size_t leftOut = host_.leftOut();
+    closing_.erase(0, leftOut);
+    closers_.erase(0, leftOut);
     return closing_.empty() ? toU32(host_.textAfterCaret()) : closing_;
+}
+
+// The caret is right of these now, or they are gone.
+void Session::passBrackets(const std::u32string &passed) {
+    closing_.erase(0, passed.size());
+    closers_ = closers_.starts_with(passed) ? closers_.substr(passed.size()) : std::u32string();
 }
 
 // A bracket typed with nothing before it goes into the application at once:
@@ -678,6 +740,7 @@ void Session::closeBracket() {
             const std::string left = toU8(typed);
             host_.commitAround(left, toU8(std::u32string(1, close)));
             closing_.insert(0, 1, close);
+            closers_.insert(0, 1, close);
             noteAdded(typed);
             return;
         }
@@ -685,7 +748,7 @@ void Session::closeBracket() {
             if (after.substr(0, 1) == typed) {
                 leave();
                 host_.moveRight();
-                closing_.erase(0, 1);
+                passBrackets(typed);
                 noteAdded(typed);
             }
             return;
@@ -723,6 +786,7 @@ void Session::takeBackBrackets() {
     }
     host_.update(SessionView()); // nothing is composed while the text around it changes
     host_.deleteAround(toU8(left), toU8(right));
+    passBrackets(right);
     closing_.clear();
     noteDeleted(left);
     composer_.insertFront(typed);
@@ -826,6 +890,7 @@ void Session::reset() {
     dismissOffer();
     commitAll();
     queuedKeys_.clear();
+    closers_.clear();
     row_.clear(); // (an application that tells no text may have moved the caret)
 }
 
@@ -3743,8 +3808,10 @@ void Session::commitSelected(bool continueRest) {
     englishTyped_.clear();
     reconverted_.clear(); // part of it is committed
     takenBack_.reset();
+    const bool own = ownBracket_;
     commitText(display, true);
     composer_.eraseFront(length);
+    ownBracket_ = own && !composer_.empty(); // (the bracket may be in the rest)
     candidates_.clear();
     mode_ = Mode::Input;
     if (!composer_.empty() && continueRest) {
@@ -3954,16 +4021,23 @@ void Session::commitAll() {
 void Session::commitText(const std::string &text, bool converted) {
     noteCommit(text);
     const bool own = std::exchange(ownBracket_, false);
-    const size_t closed = own ? 0 : closedBrackets(text);
-    closedLast_ = own || closed != 0;
+    const size_t within = own ? 0 : closedWithin(text);
+    const size_t closed = own || within != 0 ? 0 : closedBrackets(text);
+    closedLast_ = own || within + closed != 0;
     const std::u32string chars = toU32(text);
+    if (within != 0) {
+        host_.update(SessionView()); // nothing is composed while the text around it changes
+        const std::u32string there = closers_.substr(0, within);
+        host_.deleteAround({}, toU8(there));
+        passBrackets(there);
+    }
     if (closed < chars.size()) {
         host_.commit(toU8(chars.substr(0, chars.size() - closed)));
     }
     for (size_t i = 0; i < closed; ++i) {
         host_.moveRight();
     }
-    closing_.erase(0, closed);
+    passBrackets(chars.substr(chars.size() - closed));
     if (!host_.sensitive()) {
         backend_.noteUsage(toU32(text).size(), converted ? 1 : 0);
     }

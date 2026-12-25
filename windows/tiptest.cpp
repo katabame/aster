@@ -1767,6 +1767,13 @@ int main() {
         typist.type("i");
         typist.key(VK_RETURN);
         check("settings: within brackets, at once", edit, L"「あ」い", 5000);
+        // And with more behind that: the one that was put there goes.
+        clear(edit);
+        typist.type("[");
+        check("settings: brackets, for more", edit, L"「」", 5000);
+        typist.type("a]i");
+        typist.key(VK_RETURN);
+        check("settings: brackets, typed on", edit, L"「あ」い", 5000);
         // The caret was moved since the last key: nothing to go over there.
         clear(edit);
         typist.type("[");

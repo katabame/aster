@@ -66,6 +66,7 @@ void Session::noteDeleted(const std::u32string &text) {
 
 // Something else may be left of the caret from now on.
 void Session::forgetRow() {
+    closers_.clear();
     row_.clear();
     former_.clear();
 }
