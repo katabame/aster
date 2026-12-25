@@ -121,7 +121,6 @@ private:
     bool loadOnGpu(std::string *why);
     void unload();
     std::vector<int> tokenize(const std::string &text, bool addSpecial) const;
-    std::string detokenize(const std::vector<int> &tokens) const;
     // Has the model read the prompt: it is in sequence 0 of the KV cache then, alone, and
     // promptLogits_ say what comes next. What is there already is not read again where that
     // changes nothing: the same question always gets the same answer. `on`: it goes on from
@@ -139,6 +138,8 @@ private:
     llama_model *model_ = nullptr;
     llama_context *ctx_ = nullptr;
     const llama_vocab *vocab_ = nullptr;
+    // What each token stands for, in bytes: a part of a character, some of them.
+    std::vector<std::string> pieces_;
     int nSeq_ = 0;
     bool onGpu_ = false;
     std::vector<int> prompt_; // what the model has read (empty: nothing)

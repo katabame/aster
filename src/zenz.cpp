@@ -60,18 +60,62 @@ std::u32string preprocess(std::u32string_view s) {
     return out;
 }
 
-// log P(the next token is `token`)
-float logSoftmax(const float *logits, int nVocab, int token) {
-    float maxLogit = logits[0];
-    for (int t = 1; t < nVocab; ++t) {
-        maxLogit = std::max(maxLogit, logits[t]);
-    }
+// What all tokens are as likely as: the sum of e^(logit - `most`), the largest logit. (Most
+// of them are so unlikely that a float has nothing of them all together.)
+double sumOfAll(const float *logits, int nVocab, float most) {
+    const float least = most - 30.0f;
     double sum = 0.0;
     for (int t = 0; t < nVocab; ++t) {
-        sum += std::exp(static_cast<double>(logits[t] - maxLogit));
+        if (logits[t] > least) {
+            sum += std::exp(static_cast<double>(logits[t] - most));
+        }
     }
-    return logits[token] - maxLogit - static_cast<float>(std::log(sum));
+    return sum;
 }
+
+float largest(const float *logits, int nVocab) {
+    float most = logits[0];
+    for (int t = 1; t < nVocab; ++t) {
+        most = std::max(most, logits[t]);
+    }
+    return most;
+}
+
+// log P(the next token is `token`)
+float logSoftmax(const float *logits, int nVocab, int token) {
+    const float most = largest(logits, nVocab);
+    return logits[token] - most - static_cast<float>(std::log(sumOfAll(logits, nVocab, most)));
+}
+
+// The tokens from the likeliest on. The first few do nearly always: only then are the
+// others put in order, too.
+class Likeliest {
+public:
+    static constexpr int kMost = 512;
+    Likeliest(const float *logits, int nVocab) : logits_(logits), ids_(static_cast<size_t>(nVocab)) {
+        std::iota(ids_.begin(), ids_.end(), 0);
+        sort(kFew);
+    }
+    int operator[](int index) {
+        if (index >= sorted_) {
+            sort(kMost);
+        }
+        return ids_[static_cast<size_t>(index)];
+    }
+
+private:
+    static constexpr int kFew = 32;
+    void sort(int until) {
+        const auto end = ids_.begin() + std::min(until, static_cast<int>(ids_.size()));
+        std::partial_sort(ids_.begin() + sorted_, end, ids_.end(), [this](int a, int b) {
+            return logits_[a] > logits_[b] || (logits_[a] == logits_[b] && a < b);
+        });
+        sorted_ = static_cast<int>(end - ids_.begin());
+    }
+    const float *logits_;
+    std::vector<int> ids_;
+    int sorted_ = 0;
+};
 
 void silentLog(ggml_log_level level, const char *text, void *) {
     if (level == GGML_LOG_LEVEL_ERROR) {
@@ -81,6 +125,7 @@ void silentLog(ggml_log_level level, const char *text, void *) {
 
 struct Beam {
     std::vector<int> tokens; // generated tokens
+    std::string text;        // and what they stand for
     float logProb = 0.0f;
     int seq = 0;             // KV cache sequence holding prompt + tokens[0..n-1)
     int logitsIndex = -1;    // index in the last batch whose logits belong to this beam
@@ -141,6 +186,7 @@ void Zenz::unload() {
     gpuName_.clear();
     prompt_.clear();
     answers_.clear();
+    pieces_.clear();
 }
 
 // Models before zenz-v3.2 do not know the right context. (Not by way of
@@ -285,6 +331,13 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
         model_ = nullptr;
         return false;
     }
+    pieces_.resize(static_cast<size_t>(llama_vocab_n_tokens(vocab_)));
+    for (size_t t = 0; t < pieces_.size(); ++t) {
+        char piece[256]; // (nothing for a control token)
+        const int size = llama_token_to_piece(vocab_, static_cast<llama_token>(t), piece,
+                                              static_cast<int32_t>(sizeof(piece)), 0, false);
+        pieces_[t].assign(piece, static_cast<size_t>(std::max(size, 0)));
+    }
     return true;
 }
 
@@ -352,21 +405,6 @@ std::vector<int> Zenz::tokenize(const std::string &text, bool addSpecial) const 
     }
     tokens.resize(std::max(n, 0));
     return {tokens.begin(), tokens.end()};
-}
-
-std::string Zenz::detokenize(const std::vector<int> &tokens) const {
-    // Detokenize all at once so that multi-byte characters split across
-    // byte-level BPE tokens are reassembled correctly.
-    std::string out(tokens.size() * 16 + 16, '\0');
-    int n = llama_detokenize(vocab_, tokens.data(), static_cast<int32_t>(tokens.size()),
-                             out.data(), static_cast<int32_t>(out.size()), false, false);
-    if (n < 0) {
-        out.resize(-n);
-        n = llama_detokenize(vocab_, tokens.data(), static_cast<int32_t>(tokens.size()),
-                             out.data(), static_cast<int32_t>(out.size()), false, false);
-    }
-    out.resize(std::max(n, 0));
-    return out;
 }
 
 bool Zenz::decodeBatch(const std::vector<int> &tokens,
@@ -530,31 +568,18 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             if (!logits) {
                 continue;
             }
-            float maxLogit = -std::numeric_limits<float>::infinity();
-            for (int t = 0; t < nVocab; ++t) {
-                maxLogit = std::max(maxLogit, logits[t]);
-            }
-            double sum = 0.0;
-            for (int t = 0; t < nVocab; ++t) {
-                sum += std::exp(static_cast<double>(logits[t] - maxLogit));
-            }
-            const float logSum = maxLogit + static_cast<float>(std::log(sum));
+            const float most = largest(logits, nVocab);
+            const float logSum =
+                most + static_cast<float>(std::log(sumOfAll(logits, nVocab, most)));
             // Take the most likely tokens whose text stays consistent with
-            // the reading (constrained decoding).
-            std::vector<int> ids(nVocab);
-            for (int t = 0; t < nVocab; ++t) {
-                ids[t] = t;
-            }
-            // Look further down the list than the beam width: the model may put
-            // most of its mass on outputs we reject (e.g. emoji for えもじ).
-            const int k = std::min(512, nVocab);
-            std::partial_sort(ids.begin(), ids.begin() + k, ids.end(),
-                              [logits](int a, int c) { return logits[a] > logits[c]; });
+            // the reading (constrained decoding). Look further down the list than
+            // the beam width: the model may put most of its mass on outputs we
+            // reject (e.g. emoji for えもじ).
+            Likeliest likeliest(logits, nVocab);
+            const int k = std::min(Likeliest::kMost, nVocab);
             int accepted = 0;
-            std::vector<int> work = beams[b].tokens;
-            work.push_back(0);
             for (int i = 0; i < k && accepted <= beamWidth; ++i) {
-                const int token = ids[i];
+                const int token = likeliest[i];
                 const float lp = beams[b].logProb + logits[token] - logSum;
                 if (token == eos || llama_vocab_is_eog(vocab_, token)) {
                     expansions.push_back({b, token, lp});
@@ -564,8 +589,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                 if (llama_vocab_is_control(vocab_, token)) {
                     continue;
                 }
-                work.back() = token;
-                const std::string partial = detokenize(work);
+                const std::string partial = beams[b].text + pieces_[static_cast<size_t>(token)];
                 const auto state = checkUtf8(partial);
                 if (state == Utf8State::Invalid) {
                     continue;
@@ -602,7 +626,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             }
             const Beam &parent = beams[e.parent];
             if (e.token == eos || llama_vocab_is_eog(vocab_, e.token)) {
-                std::string text = detokenize(parent.tokens);
+                std::string text = parent.text;
                 const auto u32 = toU32(text);
                 const bool hasTag = std::any_of(u32.begin(), u32.end(), [](char32_t c) {
                     return c >= 0xEE00 && c <= 0xEEFF;
@@ -630,6 +654,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             Beam child;
             child.tokens = parent.tokens;
             child.tokens.push_back(e.token);
+            child.text = parent.text + pieces_[static_cast<size_t>(e.token)];
             child.logProb = e.logProb;
             child.seq = seqBase + static_cast<int>(next.size());
             // Record the parent's sequence for copying below.
@@ -700,7 +725,7 @@ std::vector<Zenz::Next> Zenz::predictNext(const ZenzCondition &condition, int co
     auto kanaOf = [this](int token) {
         std::u32string piece;
         if (!llama_vocab_is_eog(vocab_, token) && !llama_vocab_is_control(vocab_, token)) {
-            piece = toU32(detokenize({token}));
+            piece = toU32(pieces_[static_cast<size_t>(token)]);
         }
         const bool kana = std::all_of(piece.begin(), piece.end(), [](char32_t c) {
             return (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
@@ -712,11 +737,8 @@ std::vector<Zenz::Next> Zenz::predictNext(const ZenzCondition &condition, int co
         if (!logits) {
             return out;
         }
-        const float most = *std::max_element(logits, logits + nVocab);
-        double sum = 0.0;
-        for (int t = 0; t < nVocab; ++t) {
-            sum += std::exp(static_cast<double>(logits[t] - most));
-        }
+        const float most = largest(logits, nVocab);
+        const double sum = sumOfAll(logits, nVocab, most);
         for (int t = 0; t < nVocab; ++t) {
             const auto p = static_cast<float>(std::exp(static_cast<double>(logits[t] - most)) / sum);
             if (p >= std::min(minFirst, minProbability)) {
@@ -791,24 +813,13 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
             break;
         }
         const float *logits = promptLogits_.data();
-        int best = 0;
-        float maxLogit = logits[0];
-        for (int t = 1; t < nVocab; ++t) {
-            if (logits[t] > maxLogit) {
-                maxLogit = logits[t];
-                best = t;
-            }
-        }
-        double sum = 0.0;
-        for (int t = 0; t < nVocab; ++t) {
-            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
-        }
-        const double probability = 1.0 / sum;
+        const int best = static_cast<int>(std::max_element(logits, logits + nVocab) - logits);
+        const double probability = 1.0 / sumOfAll(logits, nVocab, logits[best]);
         if (probability < minProbability || llama_vocab_is_eog(vocab_, best) ||
             llama_vocab_is_control(vocab_, best)) {
             break;
         }
-        const auto piece = toU32(detokenize({best}));
+        const auto piece = toU32(pieces_[static_cast<size_t>(best)]);
         // Only katakana continues the reading; anything else (the output tag,
         // punctuation, ...) ends the prediction.
         const bool kana = !piece.empty() && std::all_of(piece.begin(), piece.end(), [](char32_t c) {
@@ -890,19 +901,12 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     auto *mem = llama_get_memory(ctx_);
     // log P(the output ends here)
     auto logEnd = [nVocab, &ends](const float *logits) {
-        float maxLogit = logits[0];
-        for (int t = 1; t < nVocab; ++t) {
-            maxLogit = std::max(maxLogit, logits[t]);
-        }
-        double sum = 0.0;
-        for (int t = 0; t < nVocab; ++t) {
-            sum += std::exp(static_cast<double>(logits[t] - maxLogit));
-        }
+        const float most = largest(logits, nVocab);
         double end = 0.0;
         for (llama_token t : ends) {
-            end += std::exp(static_cast<double>(logits[t] - maxLogit));
+            end += std::exp(static_cast<double>(logits[t] - most));
         }
-        return static_cast<float>(std::log(end / sum));
+        return static_cast<float>(std::log(end / sumOfAll(logits, nVocab, most)));
     };
     // Evaluate candidates in groups, one KV sequence each (copied from the
     // prompt in sequence 0). A group's tokens share the KV cache with the
@@ -969,7 +973,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                                : llama_get_logits_ith(ctx_, first + static_cast<int>(i) - 1);
                     const float token = logSoftmax(logits, nVocab, ct[i]);
                     lp += token;
-                    addToken(ofCharacters[c], detokenize({ct[i]}), token);
+                    addToken(ofCharacters[c], pieces_[static_cast<size_t>(ct[i])], token);
                 }
                 lp += logEnd(llama_get_logits_ith(ctx_, first + static_cast<int>(ct.size()) - 1));
                 scores[c] = lp;
