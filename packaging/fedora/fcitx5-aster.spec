@@ -1,7 +1,7 @@
 # LTO took minutes to link the tests and gains little: the conversion itself
 # runs in the llama.cpp of Fedora.
 %global _lto_cflags %{nil}
-%global aster_version %{?version_override}%{!?version_override:0.24.0}
+%global aster_version %{?version_override}%{!?version_override:0.24.1}
 
 Name:           fcitx5-aster
 Version:        %{aster_version}
