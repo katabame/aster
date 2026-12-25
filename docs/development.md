@@ -36,7 +36,7 @@ fcitx5 -rd                      # Fcitx5 を再起動
 | `-DASTER_BUILD_SETTINGS=ON` | 設定画面 `aster-settings` も作る（`qt6-qtbase-devel` が必要） |
 | `-DASTER_BUNDLED_LLAMA=OFF` | システムの llama.cpp（`llama-cpp-devel`）を使う |
 
-llama.cpp は、固定版のソースを取得してビルドし、静的に組み込みます。Fedora の `llama-cpp` は、どの x86-64 の CPU でも動くように高速な命令（AVX）を使わないので、CPU での変換が 3 倍ほど遅く、GPU を使わなくても ROCm を読み込みます（AMD の GPU を ROCm で使えるのは、こちらだけです）。0.24.1 までに作った `build/` では、システムのものを使う設定が残っているので、`-DASTER_BUNDLED_LLAMA=ON` を付けて `cmake` を実行し直してください。
+llama.cpp は、固定版のソースを取得して、Aster 専用のものをビルドします（Windows では静的に組み込み、Linux では `lib64/aster/` に入れます）。Fedora の `llama-cpp` は、どの x86-64 の CPU でも動くように高速な命令（AVX）を使わないので、CPU での変換が 3 倍ほど遅く、GPU を使わなくても ROCm を読み込みます（AMD の GPU を ROCm で使えるのは、こちらだけです）。0.24.1 までに作った `build/` では、システムのものを使う設定が残っているので、`-DASTER_BUNDLED_LLAMA=ON` を付けて `cmake` を実行し直してください。
 
 ### Windows
 

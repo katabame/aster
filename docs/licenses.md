@@ -38,7 +38,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 
 ## Linux のパッケージ
 
-llama.cpp（MIT）を静的に組み込んでいます。ライセンス表記は `/usr/share/aster/llama.cpp-LICENSE.txt` にあります。
+Aster 専用の llama.cpp（MIT）が入っています。ライセンス表記は `/usr/share/aster/llama.cpp-LICENSE.txt` にあります。
 
 ## Windows のインストーラ
 
