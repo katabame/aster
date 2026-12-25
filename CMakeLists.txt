@@ -202,12 +202,15 @@ add_library(aster-input STATIC
   src/wordsuggest.cpp
   src/sync.cpp
   src/gpustate.cpp
+  src/secret.cpp
+  src/synckey.cpp
+  third_party/monocypher/monocypher.c
 )
-target_include_directories(aster-input PUBLIC src)
+target_include_directories(aster-input PUBLIC src PRIVATE third_party/monocypher)
 set_source_files_properties(src/update.cpp PROPERTIES
   COMPILE_DEFINITIONS "ASTER_VERSION_STRING=\"${ASTER_VERSION}\"")
 if(WIN32)
-  target_link_libraries(aster-input PUBLIC winhttp)
+  target_link_libraries(aster-input PUBLIC winhttp bcrypt)
 endif()
 
 target_compile_options(aster-input PRIVATE ${ASTER_WARNINGS})
@@ -252,7 +255,7 @@ if(NOT ASTER_TIP_ONLY)
     target_link_libraries(aster-testserver PUBLIC ws2_32)
   endif()
   add_executable(aster-test src/test.cpp src/testinput.cpp src/testsession.cpp
-    src/testselection.cpp src/testdata.cpp src/testconvert.cpp)
+    src/testselection.cpp src/testdata.cpp src/testsecret.cpp src/testconvert.cpp)
   target_link_libraries(aster-test PRIVATE aster-core aster-testserver)
   target_compile_definitions(aster-test PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-test COMMAND aster-test)
@@ -323,7 +326,8 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/textwordswindow.cpp windows/settings/usagegraph.cpp)
+      windows/settings/passphrasewindow.cpp windows/settings/textwordswindow.cpp
+      windows/settings/usagegraph.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
     target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)
@@ -401,7 +405,8 @@ if(ASTER_BUILD_SETTINGS)
   find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
-    linux/settings/keyspage.cpp linux/settings/romajidialog.cpp
+    linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
+    linux/settings/romajidialog.cpp
     linux/settings/textwordsdialog.cpp linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
   target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)
@@ -445,6 +450,8 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
     install(FILES ${ASTER_LLAMA_LICENSE} DESTINATION ${CMAKE_INSTALL_DATADIR}/aster
       RENAME llama.cpp-LICENSE.txt)
   endif()
+  install(FILES third_party/monocypher/LICENCE.md DESTINATION ${CMAKE_INSTALL_DATADIR}/aster
+    RENAME monocypher-LICENSE.txt)
   install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt

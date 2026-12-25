@@ -145,6 +145,7 @@ private:
     bool keepContexts_ = true;
 
     std::string syncFolder_;
+    std::optional<secret::Key> syncKey_; // as setSyncFolder found it
     std::chrono::milliseconds syncInterval_{};
     std::unique_ptr<Sync> sync_;
     bool syncDue_ = false;

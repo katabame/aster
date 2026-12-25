@@ -36,10 +36,14 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | `emoji-shortcodes.tsv`（絵文字コード） | [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と、GitHub の [gemoji](https://github.com/github/gemoji) の別名、[emojibase-data](https://github.com/milesj/emojibase) の JoyPixels（Discord と同じコード）・emojibase・CLDR のコード。どれにもない絵文字は、Unicode の [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) の英語名から | MIT、[Unicode License v3](https://www.unicode.org/license.txt) | `build-shortcodes.py` |
 | `wiktionary-meanings.tsv`（日本語の意味） | [ウィクショナリー日本語版](https://ja.wiktionary.org/)（2026 年 12 月 1 日のダンプ） | CC BY-SA 4.0 | `build-wiktionary.py` |
 
+## 組み込んだライブラリ
+
+バックアップと共有の暗号化に、[Monocypher](https://monocypher.org/) 4.0.3（BSD 2-Clause と CC0 1.0 のどちらか。無改変）を使っています。ソースは `third_party/monocypher/` にあり、ライセンス表記は `/usr/share/aster/monocypher-LICENSE.txt` にも入ります。
+
 ## Linux のパッケージ
 
 Aster 専用の llama.cpp（MIT）が入っています。ライセンス表記は `/usr/share/aster/llama.cpp-LICENSE.txt` にあります。
 
 ## Windows のインストーラ
 
-上のデータのほかに、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）、Vulkan と SPIR-V のヘッダーのライセンスは、`licenses\` に入っています。
+上のデータのほかに、それぞれのライセンス表記と、静的に組み込んだ llama.cpp（MIT）と Monocypher、Vulkan と SPIR-V のヘッダーのライセンスは、`licenses\` に入っています。

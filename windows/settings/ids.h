@@ -10,6 +10,7 @@ constexpr wchar_t kRomajiClass[] = L"AsterSettingsRomaji";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
+constexpr wchar_t kPassphraseClass[] = L"AsterSettingsPassphrase";
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
@@ -61,6 +62,9 @@ enum SettingsControl : int {
     kIdUsageGraph,
     kIdUsageList,
     kIdUsageClear,
+    kIdEncryption,
+    kIdEncrypt,
+    kIdStopEncrypting,
     // The window of one word.
     kIdReading = 200,
     kIdText,
@@ -87,6 +91,9 @@ enum SettingsControl : int {
     kIdTextProgress,
     kIdTextAll,
     kIdTextList,
+    // The window of a passphrase.
+    kIdPassphrase = 500,
+    kIdPassphraseMake,
     // The settings, in the order of kFields (main.cpp).
     kIdFirstField = 1000,
     kIdFirstLabel = 2000,

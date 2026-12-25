@@ -19,6 +19,7 @@
 #include "reading.h"
 #include "respell.h"
 #include "restyle.h"
+#include "secret.h"
 #include "segments.h"
 #include "typedkeys.h"
 #include "typo.h"
@@ -37,6 +38,11 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+
+#ifndef _WIN32
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -269,8 +275,54 @@ int learnFromTexts(const std::vector<std::string> &files, aster::Zenz *zenz,
     return 0;
 }
 
+// Asks for a line on the terminal without showing it; from elsewhere it is read as it is.
+std::string askSecretly(const std::string &question) {
+    std::string line;
+#ifndef _WIN32
+    termios before{};
+    const bool terminal = isatty(STDIN_FILENO) != 0 && tcgetattr(STDIN_FILENO, &before) == 0;
+    if (terminal) {
+        termios hidden = before;
+        hidden.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden);
+        std::cerr << question;
+    }
+    std::getline(std::cin, line);
+    if (terminal) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &before);
+        std::cerr << "\n";
+    }
+#else
+    std::cerr << question;
+    std::getline(std::cin, line);
+#endif
+    return aster::secret::passphraseOf(line);
+}
+
+// The passphrase for a new file ("": none that would do).
+std::string newPassphrase() {
+    std::string passphrase = askSecretly("passphrase (empty: make one up): ");
+    if (passphrase.empty()) {
+        passphrase = aster::secret::newPassphrase();
+        std::cerr << "the passphrase is: " << passphrase << "\n";
+        return passphrase;
+    }
+    if (aster::toU32(passphrase).size() < aster::secret::kShortestPassphrase) {
+        std::cerr << "too short: it needs " << aster::secret::kShortestPassphrase
+                  << " characters or more\n";
+        return {};
+    }
+#ifndef _WIN32
+    if (isatty(STDIN_FILENO) && askSecretly("again: ") != passphrase) {
+        std::cerr << "that was another one\n";
+        return {};
+    }
+#endif
+    return passphrase;
+}
+
 // Saves the user's settings and data to a file, or puts them back.
-int backUp(const std::string &file, bool restore) {
+int backUp(const std::string &file, bool restore, bool encrypt = false) {
 #ifdef _WIN32
     const aster::backup::Paths paths; // (the settings window does it there)
 #else
@@ -280,9 +332,16 @@ int backUp(const std::string &file, bool restore) {
         std::cerr << "no data directory (HOME is not set)\n";
         return 1;
     }
+    std::string passphrase;
+    if (restore ? aster::backup::isEncrypted(file) : encrypt) {
+        passphrase = restore ? askSecretly("passphrase: ") : newPassphrase();
+        if (passphrase.empty()) {
+            return 1;
+        }
+    }
     aster::backup::Restored done;
-    switch (restore ? aster::backup::restore(paths, file, &done)
-                    : aster::backup::save(paths, file)) {
+    switch (restore ? aster::backup::restore(paths, file, &done, passphrase)
+                    : aster::backup::save(paths, file, passphrase)) {
     case aster::backup::Error::None: break;
     case aster::backup::Error::CannotRead:
         std::cerr << (restore ? "cannot read " + file + ", or a file of Aster\n"
@@ -297,10 +356,17 @@ int backUp(const std::string &file, bool restore) {
     case aster::backup::Error::CannotWrite:
         std::cerr << (restore ? "not everything could be written\n" : "cannot write " + file + "\n");
         return 1;
+    case aster::backup::Error::Encrypted:
+    case aster::backup::Error::WrongPassphrase:
+        std::cerr << "that is not the passphrase of " << file
+                  << ", or the file is damaged; nothing was changed\n";
+        return 1;
     }
     if (!restore) {
         std::cout << "saved to " << file
-                  << "\nIt is not encrypted, and has what you typed (the learned texts).\n";
+                  << (encrypt ? "\nIt is encrypted: keep the passphrase, without which nobody can read it.\n"
+                              : "\nIt is not encrypted (see --encrypt), and has what you typed (the "
+                                "learned texts).\n");
         return 0;
     }
     std::cout << "added: " << done.words << " words, " << done.dictionaries << " dictionaries, "
@@ -400,6 +466,7 @@ void usage() {
                  "  --rank NAME=VALUE  a weight of the ranking (the fields of Ranking, worker.h)\n"
                  "  --segments FILE  the answers of FILE (as for --eval) cut into segments\n"
                  "  --backup FILE    save the settings, dictionaries and learned texts to a file\n"
+                 "  --encrypt        --backup encrypted with a passphrase, which is asked for\n"
                  "  --restore FILE   put them back: added to what is there, settings replaced\n"
                  "  --notation LIST  spellings to prefer (such as ください,できる; see data/notation.tsv)\n"
                  "  --add-word           add a word to the user dictionary\n"
@@ -692,7 +759,14 @@ int main(int argc, char **argv) {
         }
         else if (a == "--learn-from") learnFrom = true;
         else if (a == "--text-words") showTextWords = true;
-        else if (a == "--backup") return backUp(next(), false);
+        else if (a == "--backup") {
+            // (Also if that comes after it.)
+            const bool encrypt = std::any_of(argv + 1, argv + argc, [](const char *option) {
+                return std::strcmp(option, "--encrypt") == 0;
+            });
+            return backUp(next(), false, encrypt);
+        }
+        else if (a == "--encrypt") {} // (see --backup)
         else if (a == "--restore") return backUp(next(), true);
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--check-update") {

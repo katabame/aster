@@ -56,7 +56,7 @@ EnableEmoji=false
 | [GPU で変換する](#gpu) | `UseGpu` |
 | [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
 | [語を 1 回で入れる](input.md#語を-1-回で入れる): 同時押しで D+S → です | `ChordTable` |
-| [ほかの端末との共有](dictionary.md#ほかの端末との共有) | `SyncFolder` |
+| [ほかの端末との共有](dictionary.md#ほかの端末との共有)と、その[暗号化](dictionary.md#共有するファイルの暗号化) | `SyncFolder` |
 | [入力の記録](#入力の記録): 1 日ごとの文字数、変換の回数、打つ速さを残し、グラフで見る | `KeepUsage` |
 | [Discord への表示](#discord-への表示) | `DiscordPresence` |
 

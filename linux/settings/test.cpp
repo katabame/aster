@@ -9,6 +9,7 @@
 #include "keyspage.h"
 #include "settingfields.h"
 #include "textwordsdialog.h"
+#include "synckey.h"
 #include "usagepage.h"
 #include "window.h"
 
@@ -727,6 +728,127 @@ void fieldTests(const std::string &pictures) {
     expect("search-back", found->isVisible() ? "found" : list_->currentItem()->text().toStdString(), "キー");
 }
 
+// The passphrase of the files to share, and of the backup.
+void encryptionTests(const std::string &pictures) {
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString(), shared = dir + "/shared";
+    const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
+                                     dir + "/history.tsv", dir + "/blocked.tsv",
+                                     dir + "/romaji.tsv", dir + "/chords.txt"};
+    std::ofstream(paths.settings) << "PageSize=5\n";
+    std::ofstream(paths.history) << "きょう\t今日\t100\t5\n";
+    aster::SettingsWindow window(paths, {});
+    window.show();
+    window.showPage(aster::SettingsPage::Learning);
+    QApplication::processEvents();
+    auto *status = child<QLabel>(window, "encryption");
+    auto *encrypt = child<QPushButton>(window, "encrypt"), *stop = child<QPushButton>(window, "stopEncrypting");
+    auto state = [&] {
+        return status->text().toStdString() + (encrypt->isEnabled() ? " +" : " -") +
+               (stop->isVisible() ? "+" : "-");
+    };
+    expect("encryption-no-folder", state().substr(state().size() - 3), " --");
+    // As another device wrote it.
+    std::filesystem::create_directories(shared + "/other");
+    const std::string other = shared + "/other/history.tsv";
+    const aster::secret::Cost little{64, 1};
+    aster::joinSync(other, shared, "correct horse", false, little);
+    const auto key = aster::readSyncKey(other);
+    std::ofstream(shared + "/aster-0123456789ab.enc", std::ios::binary)
+        << *aster::secret::encrypt("# aster-sync 1\n", *key);
+    auto *folder = child<QLineEdit>(window, "SyncFolder");
+    folder->setText(QString::fromStdString(shared));
+    emit folder->editingFinished();
+    expect("encryption-locked", state(),
+           "ほかの端末のファイルが暗号化されています。合言葉を入れるまで、この端末は共有しません。 +-");
+    if (!pictures.empty()) {
+        window.grab().save(QString::fromStdString(pictures + "/encryption.png"));
+    }
+    // Too short; then one that does not fit, and not that one after all; then the right one.
+    std::string told;
+    withDialog([&](QDialog *dialog) {
+        fill(dialog, "passphrase", "short");
+        withDialog([&](QDialog *box) {
+            told = static_cast<QMessageBox *>(box)->text().left(4).toStdString();
+            box->reject();
+        });
+        dialog->accept();
+        child<QPushButton>(*dialog, "passphraseMake")->click();
+        told += std::to_string(child<QLineEdit>(*dialog, "passphrase")->text().size());
+        if (!pictures.empty()) {
+            dialog->grab().save(QString::fromStdString(pictures + "/passphrase.png"));
+        }
+        fill(dialog, "passphrase", "correct house");
+        QTimer::singleShot(0, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            told += box ? "?" : "-";
+            if (box && !pictures.empty()) {
+                box->grab().save(QString::fromStdString(pictures + "/passphrase-wrong.png"));
+            }
+            for (auto *button : box ? box->buttons() : QList<QAbstractButton *>()) {
+                if (button->text().contains(QStringLiteral("入れ直す"))) {
+                    withDialog([&](QDialog *again) {
+                        fill(again, "passphrase", " correct horse\n");
+                        again->accept();
+                    });
+                    button->click();
+                    return;
+                }
+            }
+        });
+        dialog->accept();
+    });
+    encrypt->click();
+    expect("encryption-asked", told, "8 文字24?");
+    expect("encryption-joined", state(), "共有するファイルを暗号化しています。 ++");
+    expect("encryption-key", aster::readSyncKey(paths.history) == key ? "y" : "n", "y");
+    if (!pictures.empty()) {
+        window.grab().save(QString::fromStdString(pictures + "/encryption-on.png"));
+    }
+    withDialog([](QDialog *dialog) { dialog->reject(); });
+    stop->click();
+    expect("encryption-kept", aster::readSyncKey(paths.history) ? "y" : "n", "y");
+    withDialog(answerOk);
+    stop->click();
+    expect("encryption-stopped", std::string(aster::readSyncKey(paths.history) ? "y" : "n") + state().substr(state().size() - 3),
+           "n +-");
+
+    // The backup, encrypted and not.
+    std::string file;
+    window.chooseBackup = [&](const QString &name) {
+        file = name.isEmpty() ? file : dir + "/" + name.toStdString();
+        return QString::fromStdString(file);
+    };
+    auto save = [&](const char *passphrase) {
+        withDialog([passphrase](QDialog *dialog) {
+            fill(dialog, "passphrase", passphrase);
+            withDialog(answerOk);
+            dialog->accept();
+        });
+        child<QPushButton>(window, "backUp")->click();
+        return std::filesystem::path(file).filename().string() + (aster::backup::isEncrypted(file) ? " encrypted" : "");
+    };
+    expect("backup-plain", save(""), "aster-backup.txt");
+    expect("backup-encrypted", save("correct horse"), "aster-backup.enc encrypted");
+    std::ofstream(paths.settings) << "PageSize=9\n";
+    std::string asked;
+    withDialog([&](QDialog *box) { // (whether to put it back at all)
+        withDialog([&](QDialog *dialog) {
+            fill(dialog, "passphrase", "wrong");
+            withDialog([&](QDialog *again) {
+                asked = again->findChild<QLabel *>()->text().left(12).toStdString();
+                fill(again, "passphrase", "correct horse");
+                withDialog(answerOk);
+                again->accept();
+            });
+            dialog->accept();
+        });
+        answerOk(box);
+    });
+    child<QPushButton>(window, "restore")->click();
+    expect("backup-restored", asked + " " + read(paths.settings), "この合言葉では読めません PageSize=5\n");
+}
+
 // How much was written on each day.
 void usageTests(const std::string &pictures) {
     using std::chrono::days;
@@ -859,6 +981,7 @@ int main(int argc, char **argv) {
     textWordTests(dir, pictures);
     fieldTests(pictures);
     usageTests(pictures);
+    encryptionTests(pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt"};

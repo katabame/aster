@@ -40,11 +40,13 @@
 #include "protocol.h"
 #include "notation.h"
 #include "backup.h"
+#include "secret.h"
 #include "segments.h"
 #include "romajiedit.h"
 #include "session.h"
 #include "settingfields.h"
 #include "shortcodes.h"
+#include "synckey.h"
 #include "testserver.h"
 #include "tokens.h"
 #include "wordlist.h"
@@ -409,6 +411,9 @@ void usageTests();
 void discordTests();
 void userDictionaryTests();
 void backupTests();
+void secretTests();
+void encryptedSyncTests();
+void encryptedBackupTests();
 void longHistoryTests();
 void unreadableTests();
 void historyChangesTests();

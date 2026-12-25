@@ -88,6 +88,8 @@ public:
     // (Replaced in tests.)
     std::function<bool(const std::string &path)> openText;
     std::function<QStringList()> chooseTexts;
+    // Asks where to write a backup of this name, or for one to read ("").
+    std::function<QString(const QString &name)> chooseBackup;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -118,6 +120,7 @@ private:
     QWidget *assistantPage();
     QWidget *appsPage();
     QWidget *otherPage();
+    QWidget *encryptionRow();
 
     void load(); // what changed since
     void loadWords(bool force = false);
@@ -147,6 +150,11 @@ private:
     bool chooseTable(const char *key, const std::string &name);
     void backUp();
     void restoreBackup();
+    // The files to share, encrypted or not.
+    std::string sharedFolder() const;
+    void loadEncryption();
+    void encrypt();
+    void stopEncrypting();
     void cannotSave(const std::string &path);
 
     const backup::Paths paths_;
@@ -178,6 +186,8 @@ private:
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;
     QLabel *chordStatus_;
+    QLabel *encryption_;
+    QPushButton *encrypt_, *stopEncrypting_;
 };
 
 } // namespace aster

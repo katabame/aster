@@ -7,8 +7,10 @@
 #include "fields.h"
 #include "gpustate.h"
 #include "keyspage.h"
+#include "passphrasedialog.h"
 #include "romajidialog.h"
 #include "settingsearch.h"
+#include "synckey.h"
 #include "textwordsdialog.h"
 #include "update.h"
 #include "usagepage.h"
@@ -247,6 +249,13 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
               QStringLiteral("テキスト (*.txt *.md *.org *.tex *.csv *.tsv *.html);;"
                              "すべてのファイル (*)"));
       }),
+      chooseBackup([this](const QString &name) {
+          return name.isEmpty()
+                     ? QFileDialog::getOpenFileName(this, QStringLiteral("戻すバックアップ"),
+                                                    QDir::homePath())
+                     : QFileDialog::getSaveFileName(this, QStringLiteral("バックアップの保存先"),
+                                                    QDir::homePath() + QLatin1Char('/') + name);
+      }),
       paths_(std::move(paths)), notationFile_(files.notation), azikFile_(files.azik),
       chordsFile_(files.chords), search_(new QLineEdit), list_(new QListWidget),
       pages_(new QStackedWidget), found_(new QTableWidget(0, 2)) {
@@ -271,6 +280,12 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     addPage(P::Words, above(wordsPage(), fieldsOf(P::Words)));
     addPage(P::Blocked, blockedPage());
     addPage(P::Learning, above(learnedPage(), fieldsOf(P::Learning), true));
+    fields_[P::Learning]->addBelow("SyncFolder", encryptionRow());
+    fields_[P::Learning]->saved = [this](const std::string &key) {
+        if (key == "SyncFolder") {
+            loadEncryption();
+        }
+    };
     addPage(P::Assistant, assistantPage());
     addPage(P::Apps, appsPage());
     usage_ = new UsagePage((pathFromUtf8(paths_.history).parent_path() / "usage.tsv").string());
@@ -344,6 +359,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     loadNotation();
     loadRomaji();
     loadChords();
+    loadEncryption();
 }
 
 FieldsWidget *SettingsWindow::fieldsOf(SettingsPage page, std::map<std::string, QWidget *> own) {
@@ -375,6 +391,7 @@ void SettingsWindow::load() {
     loadNotation();
     loadRomaji();
     loadChords();
+    loadEncryption();
     data_->load();
     usage_->load();
 }
@@ -405,7 +422,8 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"学習した候補を探して削除する、よく選ぶ候補を見る", P::Learning, learnedTable_->search},
              {"入力した文字数と変換の回数を見る、記録を消す", P::Usage, usage_},
              {"モデルと辞書を取得する、新しくする（ダウンロード）", P::Data, data_},
-             {"バックアップをファイルに保存する", P::Other, backUp_},
+             {"共有するファイルを暗号化する合言葉を決める", P::Learning, encrypt_},
+             {"バックアップをファイルに保存する（暗号化もできる）", P::Other, backUp_},
              {"バックアップをファイルから戻す", P::Other, restore_}}) {
         all.push_back({QString::fromUtf8(label), {}, page, target, {}});
     }
@@ -1062,7 +1080,7 @@ QWidget *SettingsWindow::otherPage() {
     inner->addWidget(note(QStringLiteral(
         "設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（ローマ字、同時押し）を、1 つのファイルに保存します。"
         "ほかのパソコンに移すときや、入れ直すときに使えます。\n\n"
-        "ファイルは暗号化されません。打った言葉（学習した候補）が入るので、置き場所に注意してください。")));
+        "打った言葉（学習した候補）が入ります。合言葉を決めると暗号化して、合言葉なしでは読めなくします。")));
     backUp_ = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
     restore_ = button("restore", QStringLiteral("バックアップから戻す(&R)..."));
     connect(backUp_, &QPushButton::clicked, this, [this] { backUp(); });
@@ -1080,15 +1098,27 @@ QWidget *SettingsWindow::otherPage() {
 // Backup ----------------------------------------------------------------------
 
 void SettingsWindow::backUp() {
-    const QString path = QFileDialog::getSaveFileName(
-        this, QStringLiteral("バックアップの保存先"),
-        QDir::homePath() + QStringLiteral("/aster-backup.txt"));
+    PassphraseDialog asked(
+        PassphraseDialog::Kind::NewOrNone, QStringLiteral("バックアップの保存"),
+        QStringLiteral("暗号化するときは、合言葉を入れてください。忘れると、戻せなくなります。\n"
+                       "空のままにすると、暗号化せずに保存します。"),
+        this);
+    if (asked.exec() != QDialog::Accepted) {
+        return;
+    }
+    const std::string passphrase = asked.passphrase();
+    const QString path = chooseBackup(passphrase.empty() ? QStringLiteral("aster-backup.txt")
+                                                         : QStringLiteral("aster-backup.enc"));
     if (path.isEmpty()) {
         return;
     }
-    switch (backup::save(paths_, path.toStdString())) {
+    switch (backup::save(paths_, path.toStdString(), passphrase)) {
     case backup::Error::None:
-        QMessageBox::information(this, kTitle, QStringLiteral("バックアップを保存しました。"));
+        QMessageBox::information(
+            this, kTitle,
+            passphrase.empty()
+                ? QStringLiteral("バックアップを保存しました。暗号化していないので、置き場所に注意してください。")
+                : QStringLiteral("バックアップを暗号化して保存しました。戻すときに、合言葉が要ります。"));
         break;
     case backup::Error::CannotWrite:
         QMessageBox::critical(this, kTitle, QStringLiteral("ファイルに書き込めません。"));
@@ -1101,8 +1131,7 @@ void SettingsWindow::backUp() {
 }
 
 void SettingsWindow::restoreBackup() {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("戻すバックアップ"),
-                                                      QDir::homePath());
+    const QString path = chooseBackup({});
     if (path.isEmpty() ||
         QMessageBox::question(
             this, kTitle,
@@ -1114,7 +1143,16 @@ void SettingsWindow::restoreBackup() {
         return;
     }
     backup::Restored done;
-    const auto error = backup::restore(paths_, path.toStdString(), &done);
+    auto error = backup::restore(paths_, path.toStdString(), &done);
+    QString about = QStringLiteral("このバックアップは暗号化されています。合言葉を入れてください。");
+    while (error == backup::Error::Encrypted || error == backup::Error::WrongPassphrase) {
+        PassphraseDialog asked(PassphraseDialog::Kind::Known, QStringLiteral("バックアップから戻す"), about, this);
+        if (asked.exec() != QDialog::Accepted) {
+            return;
+        }
+        error = backup::restore(paths_, path.toStdString(), &done, asked.passphrase());
+        about = QStringLiteral("この合言葉では読めません（合言葉が違うか、ファイルが壊れています）。もう一度入れてください。");
+    }
     if (done.settings || done.romaji || done.chords) {
         reloadFcitx();
     }
@@ -1152,7 +1190,105 @@ void SettingsWindow::restoreBackup() {
         QMessageBox::critical(this, kTitle,
                               QStringLiteral("一部のファイルに書き込めませんでした。"));
         break;
+    case backup::Error::Encrypted:
+    case backup::Error::WrongPassphrase: break; // (asked for above)
     }
+}
+
+// The encryption of the files to share --------------------------------------------
+
+QWidget *SettingsWindow::encryptionRow() {
+    auto *widget = new QWidget;
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(24, 0, 24, 0);
+    encryption_ = note({});
+    encryption_->setObjectName(QStringLiteral("encryption"));
+    layout->addWidget(encryption_);
+    encrypt_ = button("encrypt", {});
+    stopEncrypting_ = button("stopEncrypting", QStringLiteral("暗号化をやめる..."));
+    connect(encrypt_, &QPushButton::clicked, this, [this] { encrypt(); });
+    connect(stopEncrypting_, &QPushButton::clicked, this, [this] { stopEncrypting(); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(encrypt_);
+    row->addWidget(stopEncrypting_);
+    row->addStretch(1);
+    layout->addLayout(row);
+    return widget;
+}
+
+std::string SettingsWindow::sharedFolder() const {
+    const std::string folder = confValue(readFile(paths_.settings).value_or(""), "SyncFolder");
+    return folder.starts_with("~/") ? QDir::homePath().toStdString() + folder.substr(1) : folder;
+}
+
+void SettingsWindow::loadEncryption() {
+    const SyncLook look = lookAtSync(paths_.history, sharedFolder());
+    encryption_->setText(qs(syncLookText(look)));
+    encrypt_->setText(look.encrypted    ? QStringLiteral("合言葉を変える(&W)...")
+                      : look.locked > 0 ? QStringLiteral("合言葉を入れる(&W)...")
+                                        : QStringLiteral("合言葉を決めて暗号化する(&W)..."));
+    encrypt_->setEnabled(look.folder);
+    stopEncrypting_->setVisible(look.encrypted);
+}
+
+void SettingsWindow::encrypt() {
+    const std::string folder = sharedFolder();
+    const QString title = QStringLiteral("共有するファイルの暗号化");
+    while (true) {
+        PassphraseDialog asked(
+            PassphraseDialog::Kind::New, title,
+            QStringLiteral("学習とユーザー辞書を共有するファイルを、合言葉なしでは読めなくします。\n"
+                           "ほかの端末で決めた合言葉があれば、同じものを入れてください。共有するすべての"
+                           "端末に、Aster 0.26 以降と、同じ合言葉が要ります。"),
+            this);
+        if (asked.exec() != QDialog::Accepted) {
+            return;
+        }
+        auto joined = joinSync(paths_.history, folder, asked.passphrase());
+        if (joined == SyncJoin::Wrong) {
+            QMessageBox box(QMessageBox::Question, title,
+                            QStringLiteral("この合言葉では、ほかの端末のファイルを読めません。\n\n"
+                                           "新しい合言葉に変えるなら、ほかの端末でも同じように変えてください。"
+                                           "変えるまで、その端末とは共有できません。"),
+                            QMessageBox::Cancel, this);
+            auto *again = box.addButton(QStringLiteral("入れ直す"), QMessageBox::RejectRole);
+            const auto *change = box.addButton(QStringLiteral("この合言葉に変える"), QMessageBox::AcceptRole);
+            box.button(QMessageBox::Cancel)->setText(QStringLiteral("キャンセル"));
+            box.setDefaultButton(again);
+            box.exec();
+            if (box.clickedButton() == again) {
+                continue;
+            }
+            if (box.clickedButton() != change) {
+                return;
+            }
+            joined = joinSync(paths_.history, folder, asked.passphrase(), true);
+        }
+        if (joined == SyncJoin::NoFolder) {
+            QMessageBox::critical(this, title, QStringLiteral("共有するフォルダーがありません。\n") + qs(folder));
+        } else if (joined != SyncJoin::Done) {
+            QMessageBox::critical(this, title, QStringLiteral("鍵を保存できません。\n") +
+                                                   qs(syncKeyPath(paths_.history)));
+        }
+        break;
+    }
+    reloadFcitx();
+    loadEncryption();
+}
+
+void SettingsWindow::stopEncrypting() {
+    if (QMessageBox::question(
+            this, kTitle,
+            QStringLiteral("共有するファイルの暗号化をやめます。フォルダーを見られる人が、学習した語とユーザー辞書を"
+                           "読めるようになります。\n\nほかの端末でもやめるまで、この端末は共有しません。"),
+            QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
+        return;
+    }
+    if (!leaveSync(paths_.history, sharedFolder())) {
+        cannotSave(syncKeyPath(paths_.history));
+    }
+    reloadFcitx();
+    loadEncryption();
 }
 
 // The wheel goes through the list, not through the forms of the word under

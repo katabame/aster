@@ -1,6 +1,7 @@
 #pragma once
 
 #include "history.h"
+#include "secret.h"
 #include "userdictionary.h"
 
 #include <cstdint>
@@ -56,9 +57,11 @@ public:
     explicit Sync(std::string statePath);
 
     const std::string &id() const { return id_; }
-    // The name of the file this device writes.
+    // The name of the file this device writes, and of the same if it is encrypted.
     std::string fileName() const { return "aster-" + id_ + ".tsv"; }
-    static bool isSyncFile(const std::string &name);
+    static std::string encryptedName(const std::string &name);
+    static bool isSyncFile(const std::string &name); // either of them
+    static bool isEncryptedFile(const std::string &name);
 
     // What the user did to the history. `timeFor` is the time to record a
     // text with (later than its deletion, also if a clock is wrong).
@@ -108,11 +111,19 @@ private:
 // Reads the files of a folder again only when they changed.
 class SyncFolder {
 public:
+    // What the files of this device are encrypted with (nullopt: they are not), and those of
+    // the others are read with. Returns whether that is new.
+    bool setKey(const std::optional<secret::Key> &key);
+    // Whether other devices encrypt their files while this one has no key, by the last
+    // read(): its own would tell what they hide. `own`: Sync::fileName().
+    bool needsKey(const std::string &own) const;
     // What all files say together. nullopt: there is no such folder.
     std::optional<SyncData> read(const std::filesystem::path &folder);
     // Whether the last read() found something else than the one before (what
     // writeOwn() wrote is nothing new).
     bool changed() const { return changed_; }
+    // The file of this device, `path` being that of Sync::fileName(): encrypted under another
+    // name if there is a key. The other one goes.
     bool writeOwn(const std::filesystem::path &path, const std::string &contents);
     // Writes a file unless it has these contents already.
     static bool write(const std::filesystem::path &path, const std::string &contents);
@@ -121,11 +132,12 @@ private:
     struct File {
         std::filesystem::file_time_type time{};
         uintmax_t size = 0;
-        size_t hash = 0; // of the contents
+        size_t hash = 0; // of the contents, decrypted if they can be
         std::optional<SyncData> data;
     };
     bool changed_ = false;
     std::map<std::filesystem::path, File> files_;
+    std::optional<secret::Key> key_;
 };
 
 } // namespace aster

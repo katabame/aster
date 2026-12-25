@@ -5,6 +5,7 @@
 #include "dictionaries.h"
 #include "history.h"
 #include "romajiedit.h"
+#include "secret.h"
 #include "userdictionary.h"
 #include "utf8.h"
 
@@ -278,7 +279,14 @@ Paths pathsHere() {
 }
 #endif
 
-Error save(const Paths &paths, const std::string &file) {
+bool isEncrypted(const std::string &file) {
+    std::ifstream in(pathFromUtf8(file), std::ios::binary);
+    char begin[64] = {};
+    in.read(begin, sizeof(begin));
+    return secret::isEncrypted({begin, static_cast<size_t>(in.gcount())});
+}
+
+Error save(const Paths &paths, const std::string &file, const std::string &passphrase) {
     std::vector<File> files;
     const auto settings = read(pathFromUtf8(paths.settings));
     const auto words = read(pathFromUtf8(paths.userDictionary));
@@ -320,18 +328,41 @@ Error save(const Paths &paths, const std::string &file) {
                 f.contents + '\n';
     }
     text += "end\t" + checksum(text) + '\n';
+    if (!passphrase.empty()) {
+        const auto key = secret::newKey(passphrase);
+        auto encrypted = key ? secret::encrypt(text, *key) : std::nullopt;
+        if (!encrypted) {
+            return Error::CannotWrite;
+        }
+        text = std::move(*encrypted);
+    }
     return write(pathFromUtf8(file), text, true) ? Error::None : Error::CannotWrite;
 }
 
-Error restore(const Paths &paths, const std::string &file, Restored *restored) {
+Error restore(const Paths &paths, const std::string &file, Restored *restored,
+              const std::string &passphrase) {
     Restored done;
     std::error_code ec;
     if (!fs::exists(pathFromUtf8(file), ec)) {
         return Error::CannotRead;
     }
-    const auto text = read(pathFromUtf8(file));
+    auto text = read(pathFromUtf8(file));
     if (!text) {
         return Error::CannotRead;
+    }
+    if (secret::isEncrypted(*text)) {
+        const auto head = secret::keyOf(*text);
+        if (!head) {
+            return secret::isOfLaterVersion(*text) ? Error::Newer : Error::Damaged;
+        }
+        if (passphrase.empty()) {
+            return Error::Encrypted;
+        }
+        const auto key = secret::keyFor(passphrase, head->salt, head->cost);
+        text = key ? secret::decrypt(*text, *key) : std::nullopt;
+        if (!text) {
+            return Error::WrongPassphrase;
+        }
     }
     std::vector<File> files;
     if (const Error error = parse(*text, files); error != Error::None) {

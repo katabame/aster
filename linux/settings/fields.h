@@ -32,6 +32,8 @@ public:
     void load(); // what is in the file by now
     // What is told below a setting (""), asked again with each load().
     void tell(const char *key, std::function<QString()> note);
+    // Puts something that belongs to a setting below it.
+    void addBelow(std::string_view key, QWidget *widget);
     // Called after a setting was saved.
     std::function<void(const std::string &key)> saved;
     // What the keyboard goes to for a setting. nullptr: it is not here.

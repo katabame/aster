@@ -314,8 +314,16 @@ Sync::Sync(std::string statePath) : path_(std::move(statePath)) {
 }
 
 bool Sync::isSyncFile(const std::string &name) {
-    return name.size() > 10 && name.compare(0, 6, "aster-") == 0 &&
-           name.compare(name.size() - 4, 4, ".tsv") == 0;
+    return name.size() > 10 && name.starts_with("aster-") &&
+           (name.ends_with(".tsv") || name.ends_with(".enc"));
+}
+
+bool Sync::isEncryptedFile(const std::string &name) {
+    return isSyncFile(name) && name.ends_with(".enc");
+}
+
+std::string Sync::encryptedName(const std::string &name) {
+    return name.substr(0, name.rfind('.')) + ".enc";
 }
 
 int64_t Sync::timeFor(const std::string &reading, const std::string &text, int64_t now) const {
@@ -659,6 +667,22 @@ bool Sync::save() {
     return true;
 }
 
+bool SyncFolder::setKey(const std::optional<secret::Key> &key) {
+    if (key == key_) {
+        return false;
+    }
+    key_ = key;
+    files_.clear(); // (they may be readable now)
+    return true;
+}
+
+bool SyncFolder::needsKey(const std::string &own) const {
+    return !key_ && std::any_of(files_.begin(), files_.end(), [&](const auto &file) {
+        const std::string name = toU8Path(file.first.filename());
+        return Sync::isEncryptedFile(name) && name != Sync::encryptedName(own);
+    });
+}
+
 std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
     std::error_code ec;
     changed_ = false;
@@ -686,7 +710,11 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
             known->second.size == file.size) {
             file.hash = known->second.hash;
             file.data = std::move(known->second.data);
-        } else if (const auto text = fileContents(it->path())) {
+        } else if (auto text = fileContents(it->path())) {
+            if (Sync::isEncryptedFile(toU8Path(it->path().filename()))) {
+                auto plain = key_ ? secret::decrypt(*text, *key_) : std::nullopt;
+                text = plain ? std::move(plain) : std::move(text); // (else it is none that parses)
+            }
             file.hash = std::hash<std::string>()(*text);
             file.data = SyncData::parse(*text);
             changed_ = changed_ || known == files_.end() || known->second.hash != file.hash;
@@ -707,10 +735,29 @@ std::optional<SyncData> SyncFolder::read(const fs::path &folder) {
 }
 
 bool SyncFolder::writeOwn(const fs::path &path, const std::string &contents) {
-    if (!write(path, contents)) {
-        return false;
+    fs::path encrypted = path;
+    encrypted.replace_extension(".enc");
+    const fs::path &own = key_ ? encrypted : path, &other = key_ ? path : encrypted;
+    if (!key_) {
+        if (!write(own, contents)) {
+            return false;
+        }
+    } else {
+        // (Each time it is encrypted it is another file: only if there is something new.)
+        const auto there = fileContents(own);
+        const auto known = there ? secret::decrypt(*there, *key_) : std::nullopt;
+        if (known != contents) {
+            const auto file = secret::encrypt(contents, *key_);
+            if (!file || !write(own, *file)) {
+                return false;
+            }
+        }
     }
-    File &file = files_[path];
+    std::error_code ec;
+    if (fs::remove(other, ec)) {
+        files_.erase(other);
+    }
+    File &file = files_[own];
     file.time = {}; // to be read again
     file.hash = std::hash<std::string>()(contents);
     return true;

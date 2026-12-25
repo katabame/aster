@@ -201,6 +201,15 @@ void FieldsWidget::addRow(const SettingField &field, QWidget *own) {
     layout->addWidget(row.problem);
 }
 
+void FieldsWidget::addBelow(std::string_view key, QWidget *widget) {
+    auto *layout = static_cast<QVBoxLayout *>(this->layout());
+    for (const Row &row : rows_) {
+        if (key == row.field->key) {
+            layout->insertWidget(layout->indexOf(row.problem) + 1, widget);
+        }
+    }
+}
+
 // What is in the window, as `value` of a row.
 std::string FieldsWidget::shown(const Row &row) const {
     if (const auto *box = qobject_cast<QCheckBox *>(row.control)) {

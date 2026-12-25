@@ -274,6 +274,9 @@ int main() {
     modelTests();
     historyContextTests();
     backupTests();
+    secretTests();
+    encryptedSyncTests();
+    encryptedBackupTests();
     notationDataTests();
     respellTests();
     segmentTests();

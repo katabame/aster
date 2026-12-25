@@ -7,7 +7,9 @@
 
 #include "common.h"
 #include "history.h"
+#include "secret.h"
 #include "settings/ids.h"
+#include "synckey.h"
 #include "textwords.h"
 #include "usage.h"
 #include "userdictionary.h"
@@ -642,6 +644,69 @@ int wmain(int argc, wchar_t **argv) {
         }
         press(run.window, IDCANCEL);
         expect("usage-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // The files to share, encrypted with the passphrase of another device.
+        const auto shared = dir / "shared";
+        const std::string mine = narrow(history.wstring());
+        std::filesystem::create_directories(shared / "other");
+        const std::string other = narrow((shared / "other" / "history.tsv").wstring());
+        joinSync(other, narrow(shared.wstring()), "correct horse", false, {64, 1});
+        const auto key = readSyncKey(other);
+        write(shared / "aster-0123456789ab.enc", *secret::encrypt("# aster-sync 1\n", *key));
+        Run run(program);
+        showPage(run.window, L"学習");
+        auto textOf = [](HWND window, int id) {
+            wchar_t text[300] = {};
+            SendMessageW(GetDlgItem(window, id), WM_GETTEXT, 300, reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        auto enabled = [&](int id) { return IsWindowEnabled(GetDlgItem(run.window, id)) ? "+" : "-"; };
+        auto state = [&] { return std::string(enabled(kIdEncrypt)) + enabled(kIdStopEncrypting); };
+        expect("encryption-no-folder", state(), "--");
+        SendMessageW(field(run.window, L"学習とユーザー辞書をほかの端末と共有"), WM_SETTEXT, 0,
+                     reinterpret_cast<LPARAM>(shared.wstring().c_str()));
+        waitFor([&] { return state() == "+-" ? run.window : nullptr; });
+        expect("encryption-locked", state() + textOf(run.window, kIdEncryption),
+               "+-ほかの端末のファイルが暗号化されています。合言葉を入れるまで、この端末は共有しません。");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-encryption.bmp");
+        }
+        press(run.window, kIdEncrypt);
+        HWND asked = run.dialog(kPassphraseClass);
+        press(asked, kIdPassphraseMake);
+        waitFor([&] { return textOf(asked, kIdPassphrase).size() == 24 ? asked : nullptr; });
+        expect("passphrase-made", std::to_string(textOf(asked, kIdPassphrase).size()), "24");
+        if (argc > 1) {
+            capture(asked, std::filesystem::path(argv[1]) / "settings-passphrase.bmp");
+        }
+        // One that is too short, one that does not fit, and then the right one.
+        setText(asked, kIdPassphrase, L"short");
+        press(asked, IDOK);
+        HWND box = run.dialog();
+        expect("passphrase-short", box ? "y" : "n", "y");
+        press(box, IDOK);
+        waitFor([&] { return IsWindow(box) ? nullptr : asked; });
+        setText(asked, kIdPassphrase, L"correct house");
+        press(asked, IDOK);
+        box = run.dialog();
+        expect("passphrase-wrong", box ? "y" : "n", "y");
+        press(box, IDNO);
+        waitFor([&] { return IsWindow(box) ? nullptr : run.window; });
+        asked = run.dialog(kPassphraseClass);
+        setText(asked, kIdPassphrase, L"correct horse");
+        press(asked, IDOK);
+        waitFor([&] { return state() == "++" ? run.window : nullptr; });
+        expect("encryption-on", state() + textOf(run.window, kIdEncryption),
+               "++共有するファイルを暗号化しています。");
+        expect("encryption-key", readSyncKey(mine) == key ? "y" : "n", "y");
+        press(run.window, kIdStopEncrypting);
+        press(run.dialog(), IDOK);
+        waitFor([&] { return state() == "+-" ? run.window : nullptr; });
+        expect("encryption-off", state() + (readSyncKey(mine) ? "?" : ""), "+-");
+        press(run.window, IDCANCEL);
+        expect("encryption-closes", run.ended() ? "y" : "n", "y");
+        std::filesystem::remove_all(shared);
     }
     {
         // The romaji table, from AZIK to one of the user's own.

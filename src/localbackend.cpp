@@ -1,5 +1,7 @@
 #include "localbackend.h"
 
+#include "synckey.h"
+
 #include "kana.h"
 #include "segments.h"
 #include "utf8.h"
@@ -74,7 +76,13 @@ LocalBackend::~LocalBackend() {
 
 void LocalBackend::setSyncFolder(const std::string &folder, std::chrono::milliseconds interval) {
     std::lock_guard lock(mutex_);
+    const auto key = folder.empty() ? std::nullopt : readSyncKey(historyPath_);
+    const bool sameKey = key == syncKey_;
+    syncKey_ = key;
     if (folder == syncFolder_) {
+        if (!sameKey) {
+            syncSoon(); // (the settings window changed it just now)
+        }
         return;
     }
     syncFolder_ = folder;
@@ -125,11 +133,14 @@ void LocalBackend::syncLoop() {
     while (!stopping_ || (syncDue_ && !again)) {
         const bool last = stopping_;
         const bool due = std::exchange(syncDue_, false) || again;
-        const std::string folder = syncFolder_;
+        const std::string folder = syncFolder_, history = historyPath_;
         std::string error;
         if (sync()) {
             // The folder may be slow: conversions do not wait for it.
             lock.unlock();
+            const auto key = readSyncKey(history);
+            const bool lost = !key && isSyncKeyLost(history);
+            const bool newKey = !lost && files.setKey(key);
             const auto others = files.read(pathFromUtf8(folder));
             lock.lock();
             if (stopping_ && !last) {
@@ -142,8 +153,13 @@ void LocalBackend::syncLoop() {
             }
             if (!others) {
                 error = "no sync folder " + folder;
-            } else if (const bool words =
-                           again || files.changed() || sync->dictionaryChanged(userDictionaryPath_);
+            } else if (lost) {
+                error = "cannot read " + syncKeyPath(history) + ": nothing is shared";
+            } else if (files.needsKey(sync->fileName())) {
+                error = "the files in the sync folder are encrypted: this device needs the "
+                        "passphrase (see the settings window)";
+            } else if (const bool words = again || newKey || files.changed() ||
+                                          sync->dictionaryChanged(userDictionaryPath_);
                        due || words || sync->blockedChanged()) {
                 if ((sync->update(history_, userDictionaryPath_, *others, nowSeconds(), words) ||
                      historyUnsaved_) &&

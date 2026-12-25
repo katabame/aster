@@ -19,11 +19,13 @@
 #include "pipe.h"
 #include "romaji.h"
 #include "romajiedit.h"
+#include "passphrasewindow.h"
 #include "romajiwindow.h"
 #include "resource.h"
 #include "settingfields.h"
 #include "settingsearch.h"
 #include "sharedfile.h"
+#include "synckey.h"
 #include "textwordswindow.h"
 #include "update.h"
 #include "usagegraph.h"
@@ -638,6 +640,11 @@ private:
             kIdBlockedStatus);
 
         // Learning.
+        add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 8, kInner, 36, kIdEncryption);
+        add(kLearning, L"BUTTON", L"", WS_TABSTOP, kLeft, y[kLearning] + 48, 220, 28, kIdEncrypt);
+        add(kLearning, L"BUTTON", L"暗号化をやめる...", WS_TABSTOP, kLeft + 230, y[kLearning] + 48,
+            150, 28, kIdStopEncrypting);
+        y[kLearning] += 76;
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 14, kInner, 20, kIdHistoryStatus);
         add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
             28, kIdClearHistory);
@@ -700,7 +707,7 @@ private:
             240, 28, kIdOpenFolder);
         add(kOther, L"STATIC",
             L"バックアップ: 設定、ユーザー辞書、用途別の辞書、学習した候補、候補に出さない語、自分の表（ローマ字、同時押し）を 1 つの"
-            L"ファイルにします。暗号化しません。入力した語句が入るので、人に渡さないでください。",
+            L"ファイルにします。入力した語句が入ります。合言葉を決めると暗号化します。",
             0, kLeft, y[kOther] + 58, kInner, 40, -1);
         add(kOther, L"BUTTON", L"ファイルに保存...", WS_TABSTOP, kLeft, y[kOther] + 102, 180, 28,
             kIdBackup);
@@ -789,6 +796,7 @@ private:
             loadBlocked(); // (blocked while the window was open)
         } else if (page == kLearning) {
             showHistory(); // (learned meanwhile)
+            loadEncryption();
         } else if (page == kUsage) {
             loadUsage();
         }
@@ -1891,21 +1899,36 @@ private:
     }
 
     void backUp() {
-        wchar_t path[MAX_PATH] = L"aster-backup.txt";
+        const auto passphrase =
+            askPassphrase(hwnd_, font_, dpi_, PassphraseKind::NewOrNone, L"バックアップの保存",
+                          L"暗号化するときは、合言葉を入れてください。忘れると、戻せなくなります。\n"
+                          L"空のままにすると、暗号化せずに保存します。");
+        if (!passphrase) {
+            return;
+        }
+        const bool plain = passphrase->empty();
+        wchar_t path[MAX_PATH] = L"";
+        lstrcpyW(path, plain ? L"aster-backup.txt" : L"aster-backup.enc");
         OPENFILENAMEW file{};
         file.lStructSize = sizeof(file);
         file.hwndOwner = hwnd_;
-        file.lpstrFilter = L"テキスト (*.txt)\0*.txt\0すべてのファイル\0*.*\0";
+        file.lpstrFilter = plain ? L"テキスト (*.txt)\0*.txt\0すべてのファイル\0*.*\0"
+                                 : L"暗号化したもの (*.enc)\0*.enc\0すべてのファイル\0*.*\0";
         file.lpstrFile = path;
         file.nMaxFile = MAX_PATH;
         file.lpstrTitle = L"バックアップの保存先";
-        file.lpstrDefExt = L"txt";
+        file.lpstrDefExt = plain ? L"txt" : L"enc";
         file.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
         if (!GetSaveFileNameW(&file)) {
             return;
         }
-        switch (backup::save(backupPaths(), narrow(path))) {
-        case backup::Error::None: tell(L"バックアップを保存しました。", MB_ICONINFORMATION); break;
+        switch (backup::save(backupPaths(), narrow(path), *passphrase)) {
+        case backup::Error::None:
+            tell(passphrase->empty()
+                     ? L"バックアップを保存しました。暗号化していないので、置き場所に注意してください。"
+                     : L"バックアップを暗号化して保存しました。戻すときに、合言葉が要ります。",
+                 MB_ICONINFORMATION);
+            break;
         case backup::Error::CannotWrite:
             tell(L"ファイルに書き込めません。", MB_ICONERROR);
             break;
@@ -1925,7 +1948,17 @@ private:
             return;
         }
         backup::Restored done;
-        const auto error = backup::restore(backupPaths(), narrow(path), &done);
+        auto error = backup::restore(backupPaths(), narrow(path), &done);
+        std::wstring about = L"このバックアップは暗号化されています。合言葉を入れてください。";
+        while (error == backup::Error::Encrypted || error == backup::Error::WrongPassphrase) {
+            const auto passphrase = askPassphrase(hwnd_, font_, dpi_, PassphraseKind::Known,
+                                                  L"バックアップから戻す", about);
+            if (!passphrase) {
+                return;
+            }
+            error = backup::restore(backupPaths(), narrow(path), &done, *passphrase);
+            about = L"この合言葉では読めません（合言葉が違うか、ファイルが壊れています）。もう一度入れてください。";
+        }
         if (error == backup::Error::None || error == backup::Error::CannotWrite) {
             tellServer(protocol::Type::Preload);
             if (done.settings) {
@@ -1965,7 +1998,77 @@ private:
         case backup::Error::CannotWrite:
             tell(L"一部のファイルに書き込めませんでした。", MB_ICONERROR);
             break;
+        case backup::Error::Encrypted:
+        case backup::Error::WrongPassphrase: break; // (asked for above)
         }
+    }
+
+    // The encryption of the files to share --------------------------------------------
+
+    // (As it is in the window, which may not be saved yet.)
+    std::string sharedFolder() const { return trimmed(windowText(fieldNamed("SyncFolder"))); }
+
+    void loadEncryption() {
+        const SyncLook look = lookAtSync(narrow(historyPath()), sharedFolder());
+        SetWindowTextW(item(kIdEncryption), widen(syncLookText(look)).c_str());
+        SetWindowTextW(item(kIdEncrypt), look.encrypted    ? L"合言葉を変える(&W)..."
+                                         : look.locked > 0 ? L"合言葉を入れる(&W)..."
+                                                           : L"合言葉を決めて暗号化する(&W)...");
+        EnableWindow(item(kIdEncrypt), look.folder);
+        EnableWindow(item(kIdStopEncrypting), look.encrypted);
+    }
+
+    void encrypt() {
+        constexpr const wchar_t *title = L"共有するファイルの暗号化";
+        const std::string history = narrow(historyPath()), folder = sharedFolder();
+        SyncJoin joined = SyncJoin::Wrong;
+        while (joined == SyncJoin::Wrong) {
+            const auto passphrase = askPassphrase(
+                hwnd_, font_, dpi_, PassphraseKind::New, title,
+                L"学習とユーザー辞書を共有するファイルを、合言葉なしでは読めなくします。"
+                L"ほかの端末で決めた合言葉があれば、同じものを入れてください。\n"
+                L"共有するすべての端末に、Aster 0.26 以降と、同じ合言葉が要ります。");
+            if (!passphrase) {
+                return;
+            }
+            joined = joinSync(history, folder, *passphrase);
+            if (joined == SyncJoin::Wrong) {
+                const int answer = MessageBoxW(
+                    hwnd_,
+                    L"この合言葉では、ほかの端末のファイルを読めません。この合言葉に変えますか？\n\n"
+                    L"「はい」: 変えます。ほかの端末でも同じように変えてください。変えるまで、その端末とは"
+                    L"共有できません。\n「いいえ」: 合言葉を入れ直します。",
+                    title, MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
+                if (answer == IDCANCEL) {
+                    return;
+                }
+                if (answer == IDYES) {
+                    joined = joinSync(history, folder, *passphrase, true);
+                }
+            }
+        }
+        if (joined == SyncJoin::NoFolder) {
+            tell(L"共有するフォルダーがありません。\n" + widen(folder), MB_ICONERROR);
+        } else if (joined != SyncJoin::Done) {
+            tell(L"鍵を保存できません。\n" + widen(syncKeyPath(history)), MB_ICONERROR);
+        }
+        tellServer(protocol::Type::Preload); // (reads the key)
+        loadEncryption();
+    }
+
+    void stopEncrypting() {
+        if (MessageBoxW(hwnd_,
+                        L"共有するファイルの暗号化をやめます。フォルダーを見られる人が、学習した語とユーザー辞書を"
+                        L"読めるようになります。\n\nほかの端末でもやめるまで、この端末は共有しません。",
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
+            return;
+        }
+        const std::string history = narrow(historyPath());
+        if (!leaveSync(history, sharedFolder())) {
+            tell(L"鍵を削除できません。\n" + widen(syncKeyPath(history)), MB_ICONERROR);
+        }
+        tellServer(protocol::Type::Preload);
+        loadEncryption();
     }
 
     void clearHistory() {
@@ -2014,6 +2117,11 @@ private:
                  std::string_view(kFields[id - kIdFirstField].key) == "CandidateFontSize")) {
                 // (The text is there only after the choice.)
                 PostMessageW(hwnd_, kShowPreview, 0, 0);
+            }
+            if ((code == EN_KILLFOCUS || code == EN_CHANGE) &&
+                std::string_view(kFields[id - kIdFirstField].key) == "SyncFolder" &&
+                (code == EN_KILLFOCUS || GetFocus() != item(id)) && page_ == kLearning) {
+                loadEncryption(); // (written, or put there by a button)
             }
             if (code == EN_CHANGE && std::string_view(kFields[id - kIdFirstField].key) == "Notation") {
                 showNotation();
@@ -2071,6 +2179,8 @@ private:
         case kIdHistoryRemove: forgetSelected(); break;
         case kIdLearnFrom: learnFromTexts(); break;
         case kIdUsageClear: clearUsage(); break;
+        case kIdEncrypt: encrypt(); break;
+        case kIdStopEncrypting: stopEncrypting(); break;
         case kIdUsageMeasure:
             if (code == CBN_SELCHANGE) {
                 showGraph();

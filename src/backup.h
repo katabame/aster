@@ -16,7 +16,7 @@ namespace aster::backup {
 // Kinds: settings (its name is the system: they differ), words (the user
 // dictionary), dictionary (one for a purpose, by its file name), history,
 // blocked, romaji and chords (the user's own tables). Kinds that are not known
-// are passed over. Nothing is encrypted.
+// are passed over. With a passphrase all of it is encrypted (secret.h).
 struct Paths {
     std::string system;         // "linux" or "windows"
     std::string settings;       // the file of the settings
@@ -38,11 +38,17 @@ enum class Error {
     Damaged,     // or not a backup at all
     Newer,       // of a format this version does not know
     CannotWrite,
+    Encrypted,   // and no passphrase was given
+    WrongPassphrase, // or it was changed since it was written
 };
 
-// Writes the backup to `file`. What is only for this computer (the folder to
-// share with, the paths of the model and so on) is left out.
-Error save(const Paths &paths, const std::string &file);
+// Writes the backup to `file`, encrypted if there is a passphrase. What is only
+// for this computer (the folder to share with, the paths of the model and so on)
+// is left out.
+Error save(const Paths &paths, const std::string &file, const std::string &passphrase = {});
+
+// Whether a passphrase is needed to put it back.
+bool isEncrypted(const std::string &file);
 
 struct Restored {
     int words = 0;        // added to the user dictionary
@@ -61,7 +67,8 @@ struct Restored {
 // .bak); those of another system only where there are none.
 // The history is left for the input method to take (see HistoryChanges).
 // Nothing is written unless the whole backup can be read.
-Error restore(const Paths &paths, const std::string &file, Restored *restored = nullptr);
+Error restore(const Paths &paths, const std::string &file, Restored *restored = nullptr,
+              const std::string &passphrase = {});
 
 // The settings of a backup for this computer: with what is only for it as in
 // `current`. (Exposed for tests.)

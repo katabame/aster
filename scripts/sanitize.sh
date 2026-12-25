@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 mkdir -p "$out"
 out=$(realpath "$out")
 sources="$(sed -n '/add_library(aster-input/,/)/p; /add_library(aster-core/,/)/p' CMakeLists.txt |
-    grep -o 'src/[a-z0-9]*\.cpp') $(echo src/test*.cpp)"
+    grep -o 'src/[a-z0-9]*\.cpp\|third_party/[a-z/]*\.c') $(echo src/test*.cpp)"
 kinds="address,undefined thread"
 flags() { echo "-std=c++20 -g -O1 -fsanitize=$1 -fno-sanitize-recover=undefined"; }
 
@@ -25,7 +25,7 @@ done | xargs -P "$(nproc)" -L 1 sh -c '
     out=$1 llama=$2 kind=$3 source=$4
     # shellcheck disable=SC2086
     exec ${CXX:-g++} -std=c++20 -g -O1 -fsanitize="$kind" -fno-sanitize-recover=undefined \
-        -Isrc -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
+        -Isrc -Ithird_party/monocypher -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
         -c "$source" -o "$out/${kind%%,*}/$(basename "$source" .cpp).o"' sh "$out" "$llama"
 
 failed=0
