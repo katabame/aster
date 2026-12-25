@@ -76,6 +76,13 @@ void press(HWND window, int id) { // without waiting (a dialog may open)
                  reinterpret_cast<LPARAM>(GetDlgItem(window, id)));
 }
 
+// Closes a message box that has nothing but OK. (On Windows, but not in Wine, the number of
+// that button is the one of Cancel, for the Escape key: IDOK alone does nothing.)
+void dismiss(HWND box) {
+    press(box, IDOK);
+    PostMessageW(box, WM_CLOSE, 0, 0);
+}
+
 void setText(HWND window, int id, const wchar_t *text) {
     SendMessageW(GetDlgItem(window, id), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
 }
@@ -314,8 +321,7 @@ int wmain(int argc, wchar_t **argv) {
         HWND box = run.dialog();
         expect("out-of-range", box ? "told" : "", "told");
         if (box) {
-            press(box, IDOK);
-            PostMessageW(box, WM_CLOSE, 0, 0);
+            dismiss(box);
         }
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
         expect("out-of-range-unchanged", contents(config), before);
@@ -326,8 +332,7 @@ int wmain(int argc, wchar_t **argv) {
         box = run.dialog();
         expect("bad-color", box ? "told" : "", "told");
         if (box) {
-            press(box, IDOK);
-            PostMessageW(box, WM_CLOSE, 0, 0);
+            dismiss(box);
         }
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
         expect("bad-color-unchanged", contents(config), before);
@@ -344,8 +349,7 @@ int wmain(int argc, wchar_t **argv) {
                 wchar_t text[500] = {};
                 SendMessageW(GetDlgItem(box, 0xFFFF), WM_GETTEXT, 500, reinterpret_cast<LPARAM>(text));
                 told = narrow(text);
-                press(box, IDOK);
-                PostMessageW(box, WM_CLOSE, 0, 0);
+                dismiss(box);
             }
             waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
             return told.substr(0, std::min(told.find("が"), told.find("は")));
@@ -685,7 +689,7 @@ int wmain(int argc, wchar_t **argv) {
         press(asked, IDOK);
         HWND box = run.dialog();
         expect("passphrase-short", box ? "y" : "n", "y");
-        press(box, IDOK);
+        dismiss(box);
         waitFor([&] { return IsWindow(box) ? nullptr : asked; });
         setText(asked, kIdPassphrase, L"correct house");
         press(asked, IDOK);
@@ -742,8 +746,7 @@ int wmain(int argc, wchar_t **argv) {
         HWND box = run.dialog();
         expect("romaji-taken", box ? "told" : "", "told");
         if (box) {
-            press(box, IDOK);
-            PostMessageW(box, WM_CLOSE, 0, 0);
+            dismiss(box);
         }
         waitFor([&] { return IsWindowEnabled(rule) ? rule : nullptr; });
         setText(rule, kIdRuleKeys, L"KQ");
@@ -918,7 +921,7 @@ int wmain(int argc, wchar_t **argv) {
                 if (std::wstring(file) == L"bad.txt") { // (told which)
                     HWND box = run.dialog();
                     expect("texts-unreadable", box ? "told" : "", "told");
-                    press(box, IDOK);
+                    dismiss(box);
                     waitFor([&] { return IsWindowEnabled(window) ? window : nullptr; });
                 }
                 press(window, IDCANCEL);
