@@ -1,6 +1,13 @@
 // Unit tests: what is kept: dictionaries, learning, backups and sharing.
 #include "tests.h"
 
+#ifdef _WIN32
+#include <cstdio>
+#include <share.h>
+#else
+#include <sys/prctl.h>
+#endif
+
 // How much is written on each day.
 void usageTests() {
     using namespace std::chrono_literals;
@@ -1082,6 +1089,265 @@ void longHistoryTests() {
         expect("history-file", wrong, "");
         expect("history-file-whole", whole > 3 && whole < 120 ? "now and then" : std::to_string(whole),
                "now and then");
+    }
+    fs::remove_all(dir);
+}
+
+namespace {
+
+// While it lives, nobody can read the file: another program has it, say.
+class Unreadable {
+public:
+    explicit Unreadable(const std::filesystem::path &path) : path_(path) {
+#ifdef _WIN32
+        file_ = _wfsopen(path.c_str(), L"rb", _SH_DENYRW);
+#else
+        std::filesystem::permissions(path, std::filesystem::perms::none);
+        root_ = geteuid() == 0 && seteuid(65534) == 0; // (root reads it all the same)
+#endif
+    }
+    ~Unreadable() {
+#ifdef _WIN32
+        if (file_) {
+            std::fclose(file_);
+        }
+#else
+        // (Nothing could look into this process any more, as the leak sanitizer does.)
+        if (root_ && (seteuid(0) != 0 || prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) != 0)) {
+            std::cerr << "FAIL unreadable-root\n";
+            ++failures;
+        }
+        std::error_code ec;
+        std::filesystem::permissions(
+            path_, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);
+#endif
+    }
+    Unreadable(const Unreadable &) = delete;
+    Unreadable &operator=(const Unreadable &) = delete;
+
+private:
+    std::filesystem::path path_;
+#ifdef _WIN32
+    FILE *file_ = nullptr;
+#else
+    bool root_ = false;
+#endif
+};
+
+} // namespace
+
+// Files that cannot be read, for a moment or at all: nothing of them is lost, and nothing
+// goes down.
+void unreadableTests() {
+    namespace fs = std::filesystem;
+    using aster::toU8Path;
+    const fs::path dir =
+        fs::temp_directory_path() / ("aster-unreadable-" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "history.tsv";
+    const std::string path = toU8Path(file);
+    const std::string old = "きょう\t今日\t100\t3\nはし\t橋\t50\t1\n";
+    auto write = [](const fs::path &to, const std::string &text) {
+        std::ofstream(to, std::ios::binary | std::ios::trunc) << text;
+    };
+    auto read = [](const fs::path &from) {
+        std::ostringstream out;
+        out << std::ifstream(from, std::ios::binary).rdbuf();
+        return out.str();
+    };
+    auto texts = [&path] {
+        aster::UserHistory history;
+        history.load(path);
+        std::string out;
+        for (const auto &entry : history.entries()) {
+            out += entry.text;
+        }
+        return out;
+    };
+    auto yes = [](bool is) { return std::string(is ? "y" : "n"); };
+    {
+        // What was learned cannot be read when it is loaded. What is chosen since then is
+        // added to it, once it can.
+        write(file, old);
+        aster::UserHistory history;
+        {
+            const Unreadable now(file);
+            expect("unreadable-load", yes(history.load(path)), "n");
+            history.record("あめ", "雨", "", 200);
+            expect("unreadable-save", yes(history.saveLatest(path)), "n");
+        }
+        expect("unreadable-kept", read(file), old);
+        history.record("かさ", "傘", "", 300);
+        expect("unreadable-saved", yes(history.saveLatest(path)), "y");
+        expect("unreadable-saved-all", texts(), "傘雨今日橋");
+        history.record("くも", "雲", "", 400);
+        expect("unreadable-added", yes(history.saveLatest(path)), "y");
+        expect("unreadable-added-all", texts(), "雲傘雨今日橋");
+    }
+    {
+        // Cleared: nothing of it is wanted any more.
+        write(file, old);
+        aster::UserHistory history;
+        {
+            const Unreadable now(file);
+            history.load(path);
+        }
+        history.clear();
+        expect("unreadable-cleared", yes(history.save(path)), "y");
+        expect("unreadable-cleared-all", read(file), "");
+    }
+    {
+        // There was none, and one is put there: from another computer, say.
+        fs::remove(file);
+        aster::UserHistory history;
+        expect("unreadable-none", yes(history.load(path)), "n");
+        write(file, old);
+        history.record("あめ", "雨", "", 200);
+        expect("unreadable-put-there", yes(history.saveLatest(path)), "y");
+        expect("unreadable-put-there-all", texts(), "雨今日橋");
+    }
+    {
+        // The same as it is used, with what another program wants to have forgotten.
+        write(file, old);
+        aster::HistoryChanges changes;
+        changes.forgotten = {{"はし", "橋", 60}};
+        changes.leave(path);
+        std::atomic<int> failed{0};
+        aster::LocalBackend backend([](aster::ConversionResult) {},
+                                    [&](const std::string &error) { failed += error == "failed to save " + path; });
+        {
+            const Unreadable now(file);
+            backend.setHistoryPath(path);
+            backend.record("あめ", "雨");
+            backend.preload();
+        }
+        expect("unreadable-told", std::to_string(failed), "1");
+        expect("unreadable-backend-kept", read(file), old);
+        backend.preload();
+        backend.record("かさ", "傘");
+        expect("unreadable-backend", texts(), "傘雨今日");
+    }
+    {
+        // A dictionary: its words stay until it can be read again.
+        const fs::path words = dir / "user-dictionary.tsv";
+        write(words, "あすたー\tAster\t名詞\n");
+        aster::Dictionaries dictionaries;
+        dictionaries.setPath(toU8Path(words));
+        std::vector<std::string> errors;
+        auto found = [&] {
+            dictionaries.refresh(errors);
+            const auto all = dictionaries.forProgram("");
+            std::string out;
+            for (const char *reading : {"あすたー", "ほし"}) {
+                for (const auto &text : all ? all->lookup(reading) : std::vector<std::string>{}) {
+                    out += text + " ";
+                }
+            }
+            return out + std::to_string(errors.size());
+        };
+        expect("unreadable-words-before", found(), "Aster 0");
+        write(words, "あすたー\tAster\t名詞\nほし\t星\t名詞\n");
+        {
+            const Unreadable now(words);
+            expect("unreadable-words", found(), "Aster 1");
+            expect("unreadable-words-still", found(), "Aster 1"); // (told once)
+        }
+        expect("unreadable-words-again", found(), "Aster 星 1");
+        write(words, "\x82\xa0\t\x82\n"); // (it can be read, but is no dictionary)
+        expect("unreadable-words-broken", found(), "2");
+        fs::remove(words);
+        expect("unreadable-words-none", found(), "2");
+    }
+    {
+        // The small files that are written again as a whole.
+        const fs::path blocked = dir / "blocked.tsv", counts = dir / "word-counts.tsv";
+        write(blocked, "きょう\t凶\n");
+        write(counts, "きょうと\t京都\t2\t100\n");
+        aster::BlockList list;
+        list.setPath(toU8Path(blocked));
+        aster::WordCounts words;
+        {
+            const Unreadable one(blocked);
+            expect("unreadable-blocked", yes(list.refresh()), "n");
+            expect("unreadable-blocked-add", yes(list.add("あ", "亜")), "n");
+        }
+        {
+            const Unreadable one(counts);
+            words.setPath(toU8Path(counts));
+        }
+        expect("unreadable-counts", yes(words.count("おおさか", "大阪", 200)), "n");
+        expect("unreadable-blocked-kept", read(blocked), "きょう\t凶\n");
+        expect("unreadable-counts-kept", read(counts), "きょうと\t京都\t2\t100\n");
+        expect("unreadable-blocked-again", yes(list.add("あ", "亜")), "y");
+        expect("unreadable-blocked-all", yes(list.blocks("きょう", "凶")), "y");
+    }
+    {
+        // What is known of the sharing: it goes on as the same device.
+        const fs::path shared = dir / "shared", device = dir / "device";
+        fs::create_directories(shared);
+        fs::create_directories(device);
+        auto start = [&] {
+            auto backend = std::make_unique<aster::LocalBackend>([](aster::ConversionResult) {},
+                                                                 [](const std::string &) {});
+            backend->setHistoryPath(toU8Path(device / "history.tsv"));
+            backend->setSyncFolder(toU8Path(shared), std::chrono::milliseconds(5));
+            return backend;
+        };
+        auto told = [&](const std::string &text) { // by how many devices
+            size_t devices = 0;
+            for (const auto &entry : fs::directory_iterator(shared)) {
+                devices += read(entry.path()).find(text) != std::string::npos;
+            }
+            return devices;
+        };
+        auto wait = [&](const std::string &text) {
+            for (int i = 0; i < 1000 && told(text) == 0; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return std::to_string(told(text));
+        };
+        auto backend = start();
+        backend->record("うし", "牛");
+        expect("unreadable-shared", wait("牛"), "1");
+        backend.reset();
+        {
+            const Unreadable now(device / "sync-state.tsv");
+            backend = start();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        backend->record("うま", "馬");
+        expect("unreadable-shared-again", wait("馬"), "1");
+        backend.reset();
+        expect("unreadable-shared-device", std::to_string(told("牛")), "1");
+    }
+    {
+        // A folder in the place of a file. (On Linux it is opened like one.)
+        const std::string folder = toU8Path(dir);
+        auto tried = [](const std::function<bool()> &load) {
+            try {
+                return load() ? "read" : "no";
+            } catch (const std::exception &) {
+                return "threw";
+            }
+        };
+        expect("folder-contents", tried([&] { return aster::fileContents(dir).has_value(); }), "no");
+        expect("folder-romaji", tried([&] { return aster::RomajiTable::load(folder) != nullptr; }), "no");
+        expect("folder-chords", tried([&] { return aster::ChordTable::load(folder) != nullptr; }), "no");
+        expect("folder-words", tried([&] { return aster::UserDictionary().load(folder); }), "no");
+        expect("folder-add-word", tried([&] { return aster::addUserWords(folder, {{"あ", "亜", "", ""}}) > 0; }), "no");
+        expect("folder-notation", tried([&] { return aster::Notation().load(folder); }), "no");
+        expect("folder-history", tried([&] { return aster::UserHistory().load(folder); }), "no");
+        expect("folder-dictionary", tried([&] { return aster::Dictionary().load(folder); }), "no");
+        std::string long_;
+        for (int i = 0; i < 40000; ++i) {
+            long_ += std::to_string(i) + "\r\n";
+        }
+        write(dir / "long", long_);
+        write(dir / "empty", "");
+        expect("file-contents", yes(aster::fileContents(dir / "long") == long_) +
+                                    yes(aster::fileContents(dir / "empty") == "") +
+                                    yes(aster::fileContents(dir / "none").has_value()),
+               "yyn");
     }
     fs::remove_all(dir);
 }

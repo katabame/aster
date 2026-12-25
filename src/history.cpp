@@ -378,6 +378,7 @@ bool UserHistory::load(const std::string &path) {
     fileSize_ = 0;
     added_ = 0;
     const auto text = fileContents(pathFromUtf8(path));
+    unread_ = !text;
     if (!text) {
         return false;
     }
@@ -393,6 +394,22 @@ bool UserHistory::load(const std::string &path) {
                      : static_cast<size_t>(std::count(text->begin() + static_cast<std::ptrdiff_t>(
                                                                          later + kLater.size() + 2),
                                                       text->end(), '\n'));
+    }
+    return true;
+}
+
+bool UserHistory::catchUp(const std::string &path) {
+    if (!unread_) {
+        return true;
+    }
+    const std::vector<Entry> chosen(entries_.begin(), entries_.end());
+    if (!load(path)) {
+        std::error_code ec;
+        return !std::filesystem::exists(pathFromUtf8(path), ec) && !ec; // (there is none)
+    }
+    if (!chosen.empty()) {
+        merge(chosen);
+        fileSize_ = 0; // (the file does not have these: it is written whole next)
     }
     return true;
 }
@@ -474,6 +491,9 @@ std::string UserHistory::text() const {
 
 bool UserHistory::save(const std::string &path) {
     namespace fs = std::filesystem;
+    if (!catchUp(path)) {
+        return false;
+    }
     fileSize_ = 0;
     added_ = 0;
     std::error_code ec;
@@ -492,11 +512,15 @@ bool UserHistory::save(const std::string &path) {
         return false;
     }
     fileSize_ = all.size();
+    unread_ = false;
     return true;
 }
 
 bool UserHistory::saveLatest(const std::string &path) {
     namespace fs = std::filesystem;
+    if (unread_) {
+        return save(path);
+    }
     const fs::path target = linkTarget(pathFromUtf8(path));
     std::error_code ec;
     const uintmax_t size = fs::file_size(target, ec);

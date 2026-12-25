@@ -94,11 +94,14 @@ Sync *LocalBackend::sync() {
         return nullptr;
     }
     if (!sync_) {
-        const auto path = pathFromUtf8(historyPath_);
-        sync_ = std::make_unique<Sync>(toU8Path(path.parent_path() / "sync-state.tsv"));
+        const auto path = pathFromUtf8(historyPath_), state = path.parent_path() / "sync-state.tsv";
+        std::error_code ec;
+        if (std::filesystem::exists(state, ec) && !fileContents(state)) {
+            return nullptr; // (another program has it: this would be taken for another device)
+        }
+        sync_ = std::make_unique<Sync>(toU8Path(state));
         sync_->setBlockedPath(blockedPath_);
         // Emptying the file is how to clear the history by hand.
-        std::error_code ec;
         if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) == 0 && !ec &&
             history_.size() == 0) {
             sync_->foundEmpty(nowSeconds());
@@ -295,7 +298,8 @@ bool LocalBackend::saveHistory() {
 }
 
 void LocalBackend::takeHistoryChanges() {
-    if (historyPath_.empty()) {
+    // (The changes are for what is in the file: they wait until it can be read.)
+    if (historyPath_.empty() || !history_.catchUp(historyPath_)) {
         return;
     }
     // (A new file changes the time of its directory.)

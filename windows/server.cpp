@@ -257,7 +257,11 @@ private:
     };
 
     void configure() {
+        std::lock_guard one(configureMutex_); // (each client has a thread)
         const Settings settings = Settings::load();
+        if (settings.unreadable() && gpu_) {
+            return; // (all stays as it is)
+        }
         // Whether a program uses Vulkan is decided once: to change it, this
         // server ends. The text services start another.
         const bool gpu = settings.getBool("UseGpu", false);
@@ -501,6 +505,7 @@ private:
     }
 
     HANDLE shutdown_;
+    std::mutex configureMutex_; // taken before the others
     std::optional<bool> gpu_; // as this server was started
     std::atomic<uint64_t> nextId_{1};
     std::mutex requestMutex_; // taken before mutex_

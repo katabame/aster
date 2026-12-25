@@ -1,6 +1,7 @@
 #include "discord.h"
 
 #include "json.h"
+#include "utf8.h"
 
 #include <cstdio>
 #include <cstring>
@@ -17,8 +18,6 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
 #endif
 
 namespace aster::discord {
@@ -76,9 +75,8 @@ System currentSystem() {
     return {"windows", "Windows"};
 #else
     for (const char *path : {"/etc/os-release", "/usr/lib/os-release"}) {
-        if (std::ifstream file(path); file) {
-            return systemFromOsRelease(
-                std::string(std::istreambuf_iterator<char>(file), {}));
+        if (const auto text = fileContents(path)) {
+            return systemFromOsRelease(*text);
         }
     }
     return {};

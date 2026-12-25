@@ -42,7 +42,8 @@ inline std::filesystem::path linkTarget(const std::filesystem::path &path) {
     return ec ? path : target;
 }
 
-// All that is in a file. nullopt: it cannot be read.
+// All that is in a file. nullopt: it cannot be read (now), or is a folder. Files that are
+// read whole are read with this: it does not throw.
 std::optional<std::string> fileContents(const std::filesystem::path &path);
 // The text in `bytes`, of a file in UTF-8 or UTF-16 (with a byte order mark).
 // nullopt: it is in another encoding, or no text.

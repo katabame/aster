@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <fstream>
 #include <iterator>
 
 namespace aster {
@@ -120,9 +119,8 @@ std::string respelled(const Notation::Group &group, std::string word, const std:
 } // namespace
 
 bool Notation::load(const std::string &path) {
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    return in && assign(std::string((std::istreambuf_iterator<char>(in)),
-                                    std::istreambuf_iterator<char>()));
+    const auto text = fileContents(pathFromUtf8(path));
+    return text && assign(*text);
 }
 
 bool Notation::assign(std::string_view text) {

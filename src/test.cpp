@@ -274,6 +274,7 @@ int main() {
     respellTests();
     segmentTests();
     longHistoryTests();
+    unreadableTests();
     historyChangesTests();
     inflectionTests();
     alphaTests();

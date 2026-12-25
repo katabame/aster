@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <utility>
@@ -67,12 +66,8 @@ std::string normalizeUserReading(std::string_view reading) {
 }
 
 bool UserDictionary::load(const std::string &path) {
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
-        return false;
-    }
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return assign(bytes);
+    const auto bytes = fileContents(pathFromUtf8(path));
+    return bytes && assign(*bytes);
 }
 
 bool UserDictionary::assign(std::string_view bytes) {
@@ -205,12 +200,8 @@ std::optional<std::string> readText(const std::filesystem::path &path) {
     if (!std::filesystem::exists(path, ec)) {
         return ec ? std::nullopt : std::optional<std::string>("");
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto text = decodeText(bytes);
+    const auto bytes = fileContents(path);
+    auto text = bytes ? decodeText(*bytes) : std::nullopt;
     if (text && !text->empty() && text->back() != '\n') {
         *text += '\n';
     }

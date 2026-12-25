@@ -1,8 +1,9 @@
 #include "utf8.h"
 
 #include <chrono>
+#include <cstdint>
 #include <fstream>
-#include <iterator>
+#include <system_error>
 #include <thread>
 
 namespace aster {
@@ -164,7 +165,24 @@ std::optional<std::string> fileContents(const std::filesystem::path &path) {
     if (!in) {
         return std::nullopt;
     }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // (Not with an istreambuf_iterator, which throws where reading fails. That is so for a
+    // folder on Linux: it can be opened like a file.)
+    constexpr size_t kPart = 1 << 16;
+    std::string contents;
+    size_t size = 0;
+    while (in) {
+        contents.resize(size + kPart);
+        in.read(contents.data() + size, kPart);
+        size += static_cast<size_t>(in.gcount());
+    }
+    contents.resize(size);
+    // (Windows takes an error for the end.)
+    std::error_code ec;
+    const uintmax_t whole = std::filesystem::file_size(path, ec);
+    if (in.bad() || (!ec && size < whole)) {
+        return std::nullopt;
+    }
+    return contents;
 }
 
 bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &target) {

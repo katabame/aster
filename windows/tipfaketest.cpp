@@ -433,6 +433,10 @@ public:
     // The settings are read when a field gets the focus.
     void configure(const std::string &settings, Field *to) {
         focus(nullptr);
+        write(settings);
+        focus(to);
+    }
+    void write(const std::string &settings) {
         std::ofstream(config_, std::ios::binary)
             << "[Aster]\r\nEnableLearning=false\r\nShowMode=false\r\n" << settings;
         // (Not the time that it had before.)
@@ -441,7 +445,10 @@ public:
                                          std::filesystem::file_time_type::clock::now() +
                                              std::chrono::seconds(++written_),
                                          ignored);
-        focus(to);
+    }
+    // Another program has the file with the settings until this is closed.
+    HANDLE hold() const {
+        return CreateFileW(config_.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     }
     bool on() const { return manager->compartments->number(kCompartmentOpenClose) != 0; }
 
@@ -739,6 +746,26 @@ void settingTests(App &app, Field &field) {
     app.press(VK_RETURN);
     expect("brackets: closed", field, "「あ」");
     check("brackets: the caret", field.whole->selectionStart == 3);
+    // The settings are changed, but cannot be read: all stays as it is until they can.
+    app.focus(nullptr);
+    app.write("");
+    const HANDLE held = app.hold();
+    check("settings: held", held != INVALID_HANDLE_VALUE);
+    for (const bool can : {false, true}) {
+        if (can) {
+            CloseHandle(held);
+        }
+        app.focus(nullptr);
+        app.focus(&field);
+        field.set(L"", 0, 0);
+        app.type("[");
+        const bool still = closes && !can;
+        check(can ? "settings: read again" : "settings: not to be read",
+              field.shown() == (still ? "「」" : closes ? "「" : "") &&
+                  field.composing() == (still ? "-" : "「"),
+              field.shown() + field.composing());
+        app.press(VK_RETURN);
+    }
     // A space is put before the number, also when all of it is typed ahead.
     app.configure("SpaceAroundAlnum=true\r\n", &field);
     field.set(L"", 0, 0);

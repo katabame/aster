@@ -9,6 +9,7 @@
 #include "composer.h"
 #include "conjugation.h"
 #include "cpushare.h"
+#include "dictionaries.h"
 #include "dictionary.h"
 #include "evaluation.h"
 #include "discord.h"
@@ -388,6 +389,7 @@ void discordTests();
 void userDictionaryTests();
 void backupTests();
 void longHistoryTests();
+void unreadableTests();
 void historyChangesTests();
 void syncTests();
 void phraseTests();

@@ -45,17 +45,11 @@ SharedFile::Read SharedFile::read(std::string &text) {
     if (read_ && time == time_ && size == size_ && !recent) {
         return Read::Same;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    auto all = fileContents(path);
+    if (!all) {
         return Read::Failed;
     }
-    std::string all(static_cast<size_t>(size), '\0');
-    in.read(all.data(), static_cast<std::streamsize>(all.size()));
-    all.resize(static_cast<size_t>(in.gcount()));
-    if (in.bad()) {
-        return Read::Failed;
-    }
-    text = std::move(all);
+    text = std::move(*all);
     read_ = true;
     time_ = time;
     size_ = size;

@@ -694,8 +694,13 @@ bool TextService::openSettings(const std::wstring &arguments) {
 }
 
 void TextService::loadConfig() {
-    configTime_ = fileTime(Settings::path());
+    const auto time = fileTime(Settings::path());
     const Settings s = Settings::load();
+    if (s.unreadable() && configLoaded_) {
+        return; // (all stays as it is: it is read again when the focus moves)
+    }
+    configLoaded_ = true;
+    configTime_ = s.unreadable() ? std::filesystem::file_time_type() : time;
     config_.profile = s.get("Profile");
     config_.useContext = s.getBool("UseContext", true);
     config_.numCandidates = s.getInt("NumCandidates", 6, 1, 16);

@@ -116,12 +116,22 @@ bool Dictionaries::refreshFile(const std::filesystem::path &path, File &file,
     if (time == file.time && size == file.size) {
         return false;
     }
+    auto loaded = std::make_shared<UserDictionary>();
+    if (!ec) {
+        const auto bytes = fileContents(path);
+        if (!bytes) { // (another program has it: it is tried again)
+            if (!std::exchange(file.unreadable, true)) {
+                errors.push_back("cannot read " + toU8Path(path));
+            }
+            return false;
+        }
+        if (!loaded->assign(*bytes)) {
+            errors.push_back("cannot read " + toU8Path(path) + " (it must be UTF-8 or UTF-16)");
+        }
+    }
     file.time = time;
     file.size = size;
-    auto loaded = std::make_shared<UserDictionary>();
-    if (!ec && !loaded->load(toU8Path(path))) {
-        errors.push_back("cannot read " + toU8Path(path) + " (it must be UTF-8 or UTF-16)");
-    }
+    file.unreadable = false;
     file.words = loaded->empty() ? nullptr : std::move(loaded);
     return true;
 }

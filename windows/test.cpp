@@ -252,6 +252,35 @@ void settingsTests() {
                             symOf('A') == Key::Sym::Other);
 }
 
+// Another program has the file with the settings, for a moment or for longer.
+void heldSettingsTests() {
+    const auto busy = std::filesystem::temp_directory_path() / "aster-win-test-busy.ini";
+    std::ofstream(busy, std::ios::binary) << "[Aster]\r\nProfile=先生\r\n";
+    SetEnvironmentVariableW(L"ASTER_CONFIG", busy.c_str());
+    auto hold = [&busy] {
+        return CreateFileW(busy.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    };
+    HANDLE held = hold();
+    expect("settings-held", held != INVALID_HANDLE_VALUE);
+    std::thread later([&held] {
+        Sleep(60);
+        CloseHandle(held);
+    });
+    const Settings waited = Settings::load();
+    later.join();
+    expect("settings-busy", !waited.unreadable() && waited.get("Profile") == "先生");
+    held = hold();
+    const Settings none = Settings::load();
+    expect("settings-unreadable", none.unreadable() && none.get("Profile").empty());
+    expect("settings-not-lost", !Settings::save({{"PageSize", "5"}}));
+    CloseHandle(held);
+    const Settings after = Settings::load();
+    expect("settings-again", !after.unreadable() && after.get("Profile") == "先生");
+    std::filesystem::remove(busy);
+    expect("settings-no-file", !Settings::load().unreadable());
+    SetEnvironmentVariableW(L"ASTER_CONFIG", nullptr);
+}
+
 // Collects results from the backend's thread.
 class Results {
 public:
@@ -492,6 +521,20 @@ void serverTests(const std::wstring &server) {
                std::count(result.candidates.begin(), result.candidates.end(), "湯水橋") == 1 &&
                    std::count(result.candidates.begin(), result.candidates.end(), "他所橋") == 0,
                join(result.candidates));
+
+        // The settings cannot be read for a while: it goes on with those it has.
+        {
+            const HANDLE held = CreateFileW(config.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                            0, nullptr);
+            backend.preload();
+            backend.submit(request(1021, U"ゆみずばし"));
+            expect("server-settings-held",
+                   held != INVALID_HANDLE_VALUE && results.waitFor(1021, result, 30) &&
+                       std::count(result.candidates.begin(), result.candidates.end(), "湯水橋") == 1 &&
+                       std::count(result.candidates.begin(), result.candidates.end(), "他所橋") == 0,
+                   join(result.candidates));
+            CloseHandle(held);
+        }
 
         // A word added to it.
         backend.addWord("ずんだもち", "豆打餅");
@@ -833,6 +876,7 @@ int main() {
     LocalFree(argv);
 
     settingsTests();
+    heldSettingsTests();
     lineFeedTests();
     colorTests();
     discordTests();

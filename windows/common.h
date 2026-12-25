@@ -109,7 +109,10 @@ bool inAppContainer();
 // Settings: %APPDATA%\Aster\config.ini, section [Aster], UTF-8 key=value.
 class Settings {
 public:
+    // Waits a moment if another program has the file.
     static Settings load();
+    // It is there, but could not be read all the same: nothing is set here.
+    bool unreadable() const { return unreadable_; }
     std::string get(const std::string &key, const std::string &fallback = {}) const;
     int getInt(const std::string &key, int fallback, int min, int max) const;
     bool getBool(const std::string &key, bool fallback) const;
@@ -127,6 +130,7 @@ public:
 
 private:
     std::map<std::string, std::string> values_;
+    bool unreadable_ = false;
 };
 
 // A key that turns the input method on or off (config.ini: KeyToggle,

@@ -66,6 +66,7 @@ public:
     void clear() {
         entries_.clear();
         ++revision_;
+        unread_ = false; // (nor is what a file has wanted any more)
     }
     size_t size() const { return entries_.size(); }
     const std::list<Entry> &entries() const { return entries_; }
@@ -86,6 +87,10 @@ public:
     // "# later" come those chosen since then, the latest one last: each stands
     // for what was there of it before.
     bool load(const std::string &path);
+    // If load() could not read the file (another program had it, or there was none): takes
+    // what it has now, with what was chosen since then. False: it still cannot be read.
+    bool catchUp(const std::string &path);
+    // False: it cannot be written, or what is there cannot be read and would be lost.
     bool save(const std::string &path);
     // After record(): the same, but only adds that entry to the file, unless
     // much was added already. If another program wrote the file since it was
@@ -112,6 +117,7 @@ private:
     // were added to it.
     uintmax_t fileSize_ = 0;
     size_t added_ = 0;
+    bool unread_ = false; // there may be a file with entries that are not known here
 };
 
 // Changes to the history by another program (aster-cli, the settings window).

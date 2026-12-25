@@ -7,7 +7,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <system_error>
 
 namespace aster {
@@ -20,13 +19,10 @@ std::string trimmed(const QString &text) {
 }
 
 std::optional<std::string> readFile(const std::string &path) {
+    const fs::path file = pathFromUtf8(path);
+    auto text = fileContents(file);
     std::error_code ec;
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
-        return fs::exists(pathFromUtf8(path), ec) || ec ? std::nullopt
-                                                        : std::optional<std::string>("");
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return text || fs::exists(file, ec) || ec ? text : std::optional<std::string>("");
 }
 
 bool writeFile(const std::string &path, const std::string &text) {

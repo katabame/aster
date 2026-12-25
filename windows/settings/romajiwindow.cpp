@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -369,8 +368,7 @@ void editRomajiTable(HWND owner, HFONT font, int dpi, RomajiEditor &editor,
 }
 
 std::string readTable(const std::wstring &path) {
-    std::ifstream in(std::filesystem::path(path), std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return fileContents(path).value_or(std::string());
 }
 
 bool writeTable(const std::wstring &path, const std::string &text) {

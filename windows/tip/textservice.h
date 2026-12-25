@@ -223,6 +223,7 @@ private:
 
     SessionConfig config_;
     std::filesystem::file_time_type configTime_{}; // of config.ini when it was read
+    bool configLoaded_ = false;
     std::wstring romajiPath_;                      // the table in use ("": the standard one)
     std::filesystem::file_time_type romajiTime_{}; // and of it
     std::wstring chordsPath_;                      // the same for the table of chords

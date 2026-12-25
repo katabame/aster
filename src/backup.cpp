@@ -60,12 +60,7 @@ std::optional<std::string> read(const fs::path &path) {
     if (!fs::exists(path, ec)) {
         return ec ? std::nullopt : std::optional<std::string>("");
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in || fs::is_directory(path, ec)) {
-        return std::nullopt;
-    }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return in.bad() ? std::nullopt : std::optional<std::string>(std::move(text));
+    return fileContents(path);
 }
 
 // `secret`: only for the user to read.

@@ -11,6 +11,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <sstream>
+#include <system_error>
 
 namespace aster {
 
@@ -128,7 +131,13 @@ std::optional<CompoundWord> compoundOf(std::u32string_view text, std::u32string_
 void WordCounts::setPath(const std::string &path) {
     path_ = path;
     items_.clear();
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
+    const auto file = pathFromUtf8(path);
+    const auto text = path.empty() ? std::nullopt : fileContents(file);
+    std::error_code ec;
+    if (!text && std::filesystem::exists(file, ec)) {
+        path_.clear(); // (it cannot be read now: what is in it would be lost)
+    }
+    std::istringstream in(text.value_or(std::string()));
     for (std::string line; std::getline(in, line);) {
         std::vector<std::string> fields(1);
         for (const char c : line) {

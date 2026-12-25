@@ -44,6 +44,7 @@ private:
         std::filesystem::file_time_type time{};
         uintmax_t size = 0;
         std::shared_ptr<const UserDictionary> words; // null: none
+        bool unreadable = false; // as it is now: the words are those of before
     };
     // Whether `file` changed, and was read again.
     static bool refreshFile(const std::filesystem::path &path, File &file,

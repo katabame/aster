@@ -4,8 +4,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <tuple>
 
@@ -171,12 +169,8 @@ const RomajiTable &RomajiTable::standard() {
 
 std::shared_ptr<const RomajiTable> RomajiTable::load(const std::string &path,
                                                      bool keepRepeats) {
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
-        return nullptr;
-    }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto table = parse(text);
+    const auto text = fileContents(pathFromUtf8(path));
+    auto table = text ? parse(*text) : nullptr;
     if (table && keepRepeats) {
         auto keeping = std::make_shared<RomajiTable>(*table);
         keeping->keepRepeats();

@@ -11,11 +11,15 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cwctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace aster::win {
@@ -373,11 +377,11 @@ bool Settings::save(const std::map<std::string, std::string> &changes) {
     std::error_code ec;
     std::string text;
     if (std::filesystem::exists(target, ec)) {
-        std::ifstream in(target, std::ios::binary);
-        if (!in) {
+        auto now = fileContents(target);
+        if (!now) {
             return false; // do not lose what is there
         }
-        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        text = std::move(*now);
     }
     text = change(text, changes);
     std::filesystem::create_directories(target.parent_path(), ec);
@@ -394,12 +398,20 @@ bool Settings::save(const std::map<std::string, std::string> &changes) {
 }
 
 Settings Settings::load() {
-    std::ifstream in(std::filesystem::path(path()), std::ios::binary);
-    if (!in) {
-        return {};
+    const std::filesystem::path file(path());
+    std::error_code ec;
+    for (int tries = 0;; ++tries) {
+        if (const auto text = fileContents(file)) {
+            return parse(*text);
+        }
+        const bool there = std::filesystem::exists(file, ec);
+        if (!there || tries == 10) {
+            Settings none;
+            none.unreadable_ = there;
+            return none;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return parse(text);
 }
 
 std::string Settings::get(const std::string &key, const std::string &fallback) const {
