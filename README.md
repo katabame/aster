@@ -70,7 +70,7 @@ Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator �
 
 3. `fcitx5-configtool` で、入力メソッドに「Aster」を追加します。
 
-Ubuntu と Arch のパッケージには、AVX2 に対応した CPU が必要です。ARM 用の Ubuntu のパッケージには、ARMv8.2 の dotprod 命令に対応した CPU が必要です（Raspberry Pi 5 は使えます。Pi 4 ではモデルが動かず、辞書だけの変換になります）。Fedora のパッケージは、システムの llama-cpp を使います。
+Intel・AMD では AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）、ARM では ARMv8.2 の dotprod 命令に対応した CPU（Raspberry Pi 5 など）が必要です。対応していない CPU（Raspberry Pi 4 など）ではモデルが動かず、辞書だけの変換になります。
 
 ほかの環境では、[ソースからビルド](docs/development.md)できます。
 

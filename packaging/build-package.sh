@@ -6,8 +6,8 @@
 # Run it from a git checkout of Aster as root (it installs build
 # dependencies). The source tarball is made with `git archive HEAD`.
 #
-# $CCACHE_DIR: where to keep what the compiler made (most of all llama.cpp,
-# for Ubuntu and Arch), to be used again by a later run.
+# $CCACHE_DIR: where to keep what the compiler made (most of all llama.cpp),
+# to be used again by a later run. $SHADER_CACHE_DIR: the same for the shaders.
 set -eu
 
 distro=$1
@@ -25,10 +25,19 @@ work=/var/tmp/aster-package
 rm -rf "$work"
 mkdir -p "$work" "$out"
 ccache=
-if [ -n "${CCACHE_DIR:-}" ] && [ "$distro" != fedora ]; then
+if [ -n "${CCACHE_DIR:-}" ]; then
     ccache=ccache
     mkdir -p "$CCACHE_DIR"
     export CCACHE_DIR CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+# The GPU, through Vulkan. (ARM boards have few that are faster than their processor.)
+vulkan=
+[ "$(uname -m)" != x86_64 ] || vulkan=1
+if [ -n "$vulkan" ] && [ -n "${SHADER_CACHE_DIR:-}" ]; then
+    mkdir -p "$SHADER_CACHE_DIR" "$work/bin"
+    cp "$src/packaging/glslc-cached.sh" "$work/bin/glslc"
+    touch "$work/started"
+    export SHADER_CACHE_DIR VULKAN_SDK="$work" # (CMake looks for glslc in its bin first)
 fi
 tarball="aster-${version}.tar.gz"
 
@@ -41,8 +50,9 @@ make_tarball() {
 
 build_fedora() {
     dnf install -y --setopt=install_weak_deps=False \
-        git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel \
-        qt6-qtbase-devel desktop-file-utils
+        git rpm-build cmake gcc-c++ extra-cmake-modules fcitx5-devel \
+        qt6-qtbase-devel desktop-file-utils $ccache \
+        ${vulkan:+vulkan-headers vulkan-loader-devel glslc spirv-headers-devel}
     make_tarball "$work"
     mkdir -p "$work/rpmbuild/SOURCES"
     cp "$work/$tarball" "$work/rpmbuild/SOURCES/"
@@ -56,20 +66,18 @@ build_fedora() {
     done
 }
 
-# Debian/Ubuntu ship llama.cpp in a private directory (not meant for other
-# programs) and an older release, so the package bundles llama.cpp like Arch.
 build_ubuntu() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends \
         git ca-certificates curl cmake g++ pkg-config extra-cmake-modules dpkg-dev file \
         libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev \
-        qt6-base-dev $ccache
+        qt6-base-dev $ccache ${vulkan:+libvulkan-dev glslc spirv-headers}
     make_tarball "$work"
     tar -xzf "$work/$tarball" -C "$work"
     cmake -S "$work/aster-${version}" -B "$work/build" \
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION="${version}" \
-        -DASTER_BUNDLED_LLAMA=ON -DASTER_BUILD_SETTINGS=ON
+        -DASTER_VULKAN="${vulkan:-OFF}" -DASTER_BUILD_SETTINGS=ON
     cmake --build "$work/build" -j"$(nproc)"
     "$work/build/aster-test"
     QT_QPA_PLATFORM=offscreen "$work/build/aster-settings-test"
@@ -83,12 +91,13 @@ build_ubuntu() {
 }
 
 build_arch() {
-    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl qt6-base $ccache
+    pacman -Syu --noconfirm --needed git base-devel cmake extra-cmake-modules fcitx5 curl qt6-base $ccache \
+        vulkan-headers vulkan-icd-loader shaderc spirv-headers
     id builder >/dev/null 2>&1 || useradd -m builder
     mkdir -p "$work/pkg"
     make_tarball "$work/pkg"
     sed "s/^pkgver=.*/pkgver=${version}/" "$src/packaging/arch/PKGBUILD" > "$work/pkg/PKGBUILD"
-    chown -R builder "$work/pkg" ${ccache:+"$CCACHE_DIR"}
+    chown -R builder "$work/pkg" ${ccache:+"$CCACHE_DIR"} ${SHADER_CACHE_DIR:+"$SHADER_CACHE_DIR"}
     (cd "$work/pkg" && su builder -c "MAKEFLAGS=-j$(nproc) makepkg --noconfirm")
     cp "$work"/pkg/*.pkg.tar.zst "$out/"
 }
@@ -101,4 +110,8 @@ arch) build_arch ;;
 esac
 
 [ -z "$ccache" ] || ccache --show-stats
+if [ -e "$work/started" ]; then # (what this version does not use is of an older one)
+    find "$SHADER_CACHE_DIR" -type f ! -newer "$work/started" -delete
+    echo "shaders kept: $(find "$SHADER_CACHE_DIR" -type f | wc -l), $(du -sh "$SHADER_CACHE_DIR" | cut -f1)"
+fi
 ls -l "$out"

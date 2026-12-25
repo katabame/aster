@@ -79,15 +79,11 @@ EnableEmoji=false
 
 ### GPU
 
-`UseGpu` を有効にすると、モデルを GPU で動かします。手元の Radeon 8060S では、変換 1 回の時間がおよそ 3 分の 1 になりました。
+`UseGpu` を有効にすると、モデルを GPU（Vulkan で動くもの）で動かします。手元の Radeon 8060S では、長い文（16 文字以上）の変換が、CPU のおよそ半分の時間になりました。短い読みでは、ほとんど変わりません。Intel・AMD（x86_64）の Windows と Linux で使えます。ARM では CPU だけです。
 
-| 環境 | 使える GPU |
-|---|---|
-| Windows（Intel・AMD） | Vulkan で動くもの |
-| Fedora | AMD（ROCm。Fedora の llama.cpp を使う） |
-| Arch、Ubuntu、ARM 版の Windows | なし（CPU だけ） |
+Linux では、GPU の Vulkan のドライバーが必要です（多くの環境で最初から入っています。Fedora は `mesa-vulkan-drivers`、Ubuntu は `mesa-vulkan-drivers`、Arch は `vulkan-radeon`・`vulkan-intel` など、NVIDIA は専用のドライバー）。
 
-GPU で読み込めないときや、正しく変換できないときは CPU で動きます。Windows では、どちらで動いているかを設定画面の「変換」に表示します。GPU を使っている間に変換サーバーが落ちたときは、次から CPU で動かします。もう一度試すには、いったん無効にして適用し、有効に戻します。
+GPU で読み込めないときや、正しく変換できないときは CPU で動きます。どちらで動いているかは、設定画面に表示します（Windows は「変換」、Linux は「Aster の設定」の「データ」）。GPU を試している間に Aster が落ちたときは、次から CPU で動かします。もう一度試すには、いったん無効にして適用し、有効に戻します。
 
 ## 候補
 

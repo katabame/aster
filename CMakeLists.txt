@@ -54,8 +54,10 @@ else()
   set(ASTER_WARNINGS -Wall -Wextra)
 endif()
 
+# (Those of distributions may be several times slower: Fedora's is for any x86-64, without
+# AVX. It has ROCm as well, which takes 100 MB even when the GPU is not used.)
 option(ASTER_BUNDLED_LLAMA
-  "Build llama.cpp from source and link it statically (for systems without a llama.cpp package)" OFF)
+  "Build llama.cpp from source, for Aster alone (OFF: use that of the system)" ON)
 
 option(ASTER_VULKAN
   "With ASTER_BUNDLED_LLAMA: let llama.cpp run the model on a GPU, through Vulkan" OFF)
@@ -71,7 +73,13 @@ elseif(ASTER_BUNDLED_LLAMA)
     URL_HASH SHA256=6a786175a32873ec25ef66be623fca5d74636cf5128574e1caf6f1e13f43780d
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     EXCLUDE_FROM_ALL)
-  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  if(WIN32)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  else()
+    # Libraries of our own, for the addon and aster-cli: with its shaders the one for
+    # Vulkan has 50 MB.
+    set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+  endif()
   set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
   set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -93,6 +101,7 @@ elseif(ASTER_BUNDLED_LLAMA)
     foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
       set(GGML_${ext} ON CACHE BOOL "" FORCE)
     endforeach()
+    set(ASTER_NEEDS_AVX2 ON) # (Zenz::load looks whether the processor has it)
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
     # The same for ARM: the dot products of ARMv8.2 (2018 and newer; not the
     # Raspberry Pi 4). Without them conversion would be several times slower.
@@ -103,7 +112,11 @@ elseif(ASTER_BUNDLED_LLAMA)
   set(CMAKE_CXX_STANDARD 17)
   FetchContent_MakeAvailable(llama)
   set(CMAKE_CXX_STANDARD 20)
-  set(ASTER_LLAMA_TARGET llama)
+  set(ASTER_LLAMA_TARGET llama ggml-cpu)
+  if(ASTER_VULKAN)
+    list(APPEND ASTER_LLAMA_TARGET ggml-vulkan)
+  endif()
+  set(ASTER_LLAMA_LICENSE "${llama_SOURCE_DIR}/LICENSE")
   if(ASTER_NEEDS_DOTPROD AND NOT HAVE_DOTPROD) # (ggml looked)
     message(FATAL_ERROR "The compiler does not take -march=${GGML_CPU_ARM_ARCH}")
   endif()
@@ -214,9 +227,11 @@ if(NOT ASTER_TIP_ONLY)
       target_link_options(aster-core INTERFACE /DELAYLOAD:vulkan-1.dll)
     endif()
   endif()
-  if(ASTER_NEEDS_DOTPROD)
-    target_compile_definitions(aster-core PRIVATE ASTER_NEEDS_DOTPROD)
-  endif()
+  foreach(has ASTER_NEEDS_DOTPROD ASTER_NEEDS_AVX2)
+    if(${has})
+      target_compile_definitions(aster-core PRIVATE ${has})
+    endif()
+  endforeach()
   target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})
 
   # Command line tool for testing conversion -------------------------------
@@ -402,9 +417,27 @@ endif()
 
 if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(TARGETS aster-cli DESTINATION ${CMAKE_INSTALL_BINDIR})
+  if(ASTER_LLAMA_LICENSE)
+    # llama.cpp of our own, where nothing else looks for it.
+    foreach(library llama ggml ggml-base ggml-cpu ggml-vulkan)
+      if(TARGET ${library})
+        set_target_properties(${library} PROPERTIES INSTALL_RPATH "$ORIGIN" PUBLIC_HEADER "")
+        install(TARGETS ${library} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/aster NAMELINK_SKIP)
+      endif()
+    endforeach()
+    file(RELATIVE_PATH from_bin "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/aster")
+    set_target_properties(aster-cli PROPERTIES INSTALL_RPATH "$ORIGIN/${from_bin}")
+    if(TARGET aster) # (in lib/fcitx5)
+      set_target_properties(aster PROPERTIES INSTALL_RPATH "$ORIGIN/../aster")
+    endif()
+  endif()
   install(PROGRAMS scripts/download-model.sh
           DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME aster-download-model)
   install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  if(ASTER_LLAMA_LICENSE)
+    install(FILES ${ASTER_LLAMA_LICENSE} DESTINATION ${CMAKE_INSTALL_DATADIR}/aster
+      RENAME llama.cpp-LICENSE.txt)
+  endif()
   install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt

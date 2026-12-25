@@ -12,7 +12,7 @@
 ### 必要なもの
 
 ```sh
-sudo dnf install cmake gcc-c++ extra-cmake-modules fcitx5-devel llama-cpp-devel
+sudo dnf install cmake gcc-c++ extra-cmake-modules fcitx5-devel
 ```
 
 ### ビルドとインストール
@@ -30,7 +30,13 @@ fcitx5 -rd                      # Fcitx5 を再起動
 
 その後 `fcitx5-configtool` で入力メソッド「Aster」を追加します。
 
-`-DASTER_BUNDLED_LLAMA=ON` を付けると、システムの llama.cpp の代わりに固定版の llama.cpp をソースからビルドして静的に組み込みます。`-DASTER_BUILD_SETTINGS=ON` を付けると、設定画面 `aster-settings` も作ります（`qt6-qtbase-devel` が必要）。
+| `cmake` のオプション | 内容 |
+|---|---|
+| `-DASTER_VULKAN=ON` | [GPU](settings.md#gpu) でも動くようにする（`vulkan-headers vulkan-loader-devel glslc spirv-headers-devel` が必要。シェーダーを作るので、ビルドが数分長くなる） |
+| `-DASTER_BUILD_SETTINGS=ON` | 設定画面 `aster-settings` も作る（`qt6-qtbase-devel` が必要） |
+| `-DASTER_BUNDLED_LLAMA=OFF` | システムの llama.cpp（`llama-cpp-devel`）を使う |
+
+llama.cpp は、固定版のソースを取得してビルドし、静的に組み込みます。Fedora の `llama-cpp` は、どの x86-64 の CPU でも動くように高速な命令（AVX）を使わないので、CPU での変換が 3 倍ほど遅く、GPU を使わなくても ROCm を読み込みます（AMD の GPU を ROCm で使えるのは、こちらだけです）。0.24.1 までに作った `build/` では、システムのものを使う設定が残っているので、`-DASTER_BUNDLED_LLAMA=ON` を付けて `cmake` を実行し直してください。
 
 ### Windows
 

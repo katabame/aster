@@ -918,25 +918,7 @@ private:
     void showGpu() {
         std::wstring text;
         if (Settings::load().getBool("UseGpu", false)) {
-            const GpuState state = readGpuState(narrow(gpuStatePath()));
-            switch (state.kind) {
-            case GpuState::Kind::None: text = L"次に入力を始めたときに GPU を試します。"; break;
-            case GpuState::Kind::Trying: text = L"GPU を試しています..."; break;
-            case GpuState::Kind::Gpu:
-                text = L"GPU で動いています: " + widen(state.detail);
-                break;
-            case GpuState::Kind::Cpu:
-                text = L"CPU で動いています。";
-                if (state.detail == kGpuCrashed) {
-                    text += L"GPU を使っている間に止まったためです。もう一度試すには、"
-                            L"いったん無効にして適用し、有効に戻します。";
-                } else if (state.detail == kGpuNotFound) {
-                    text += L"Vulkan で使える GPU が見つかりません。";
-                } else {
-                    text += L"GPU で正しく動きませんでした。";
-                }
-                break;
-            }
+            text = widen(gpuStateText(readGpuState(narrow(gpuStatePath()))));
         }
         HWND label = item(kIdGpuStatus);
         if (windowText(label) != text) {

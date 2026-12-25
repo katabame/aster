@@ -65,4 +65,20 @@ bool writeGpuState(const std::string &path, const GpuState &state) {
     return std::fclose(file) == 0 && ok;
 }
 
+std::string gpuStateText(const GpuState &state) {
+    switch (state.kind) {
+    case GpuState::Kind::None: break;
+    case GpuState::Kind::Trying: return "GPU を試しています...";
+    case GpuState::Kind::Gpu: return "GPU で動いています: " + state.detail;
+    case GpuState::Kind::Cpu:
+        return "CPU で動いています。" +
+               std::string(state.detail == kGpuCrashed
+                               ? "GPU を使っている間に止まったためです。もう一度試すには、"
+                                 "いったん無効にして適用し、有効に戻します。"
+                           : state.detail == kGpuNotFound ? "Vulkan で使える GPU が見つかりません。"
+                                                          : "GPU で正しく動きませんでした。");
+    }
+    return "次に入力を始めたときに GPU を試します。";
+}
+
 } // namespace aster

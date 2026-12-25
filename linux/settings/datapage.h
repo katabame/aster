@@ -54,7 +54,7 @@ private:
     QProcess process_;
     QPushButton *fetchAll_, *stop_;
     QProgressBar *progress_;
-    QLabel *message_;
+    QLabel *message_, *gpu_;
 };
 
 } // namespace aster

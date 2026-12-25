@@ -1,7 +1,10 @@
-# LTO took minutes to link the tests and gains little: the conversion itself
-# runs in the llama.cpp of Fedora.
+# LTO took minutes to link and gains little.
 %global _lto_cflags %{nil}
 %global aster_version %{?version_override}%{!?version_override:0.24.1}
+
+# Only Aster uses the llama.cpp in here.
+%global __provides_exclude_from ^%{_libdir}/aster/.*$
+%global __requires_exclude ^lib(llama|ggml).*\\.so.*$
 
 Name:           fcitx5-aster
 Version:        %{aster_version}
@@ -15,7 +18,14 @@ BuildRequires:  cmake
 BuildRequires:  gcc-c++
 BuildRequires:  extra-cmake-modules
 BuildRequires:  fcitx5-devel
-BuildRequires:  llama-cpp-devel
+# (llama.cpp is built in: that of Fedora is for any x86-64 and three times slower, and
+# brings ROCm with it, 2 GiB.)
+%ifarch x86_64
+BuildRequires:  vulkan-headers
+BuildRequires:  vulkan-loader-devel
+BuildRequires:  glslc
+BuildRequires:  spirv-headers-devel
+%endif
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  curl
@@ -36,7 +46,10 @@ settings window.
 
 %build
 # (Without the integration test, which needs a model and is not run here.)
-%cmake -DASTER_VERSION=%{version} -DASTER_BUILD_SETTINGS=ON \
+%cmake -DCMAKE_BUILD_TYPE=Release -DASTER_VERSION=%{version} -DASTER_BUILD_SETTINGS=ON \
+%ifarch x86_64
+    -DASTER_VULKAN=ON \
+%endif
     -DCMAKE_DISABLE_FIND_PACKAGE_Fcitx5ModuleTestFrontend=ON
 %cmake_build
 
@@ -56,6 +69,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/aster-settings.deskto
 %{_bindir}/aster-download-model
 %{_bindir}/aster-settings
 %{_libdir}/fcitx5/aster.so
+%{_libdir}/aster/
 %{_datadir}/fcitx5/addon/aster.conf
 %{_datadir}/fcitx5/inputmethod/aster.conf
 %{_datadir}/icons/hicolor/scalable/apps/fcitx-aster.svg

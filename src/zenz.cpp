@@ -17,8 +17,14 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 #elif defined(ASTER_NEEDS_DOTPROD)
 #include <sys/auxv.h>
+#endif
+#if defined(ASTER_VULKAN) && !defined(_WIN32)
+#include <ggml-vulkan.h>
 #endif
 
 namespace aster {
@@ -131,20 +137,77 @@ struct Beam {
     int logitsIndex = -1;    // index in the last batch whose logits belong to this beam
 };
 
-// Before llama.cpp looks for its backends. Merely asking Vulkan for the GPUs
-// loads every driver: only for those who want it.
-void chooseBackends([[maybe_unused]] bool gpu) {
-#ifdef ASTER_VULKAN
-#ifdef _WIN32
+#if defined(ASTER_NEEDS_DOTPROD) || defined(ASTER_NEEDS_AVX2)
+// Whether the processor has what the llama.cpp in here is compiled for. (Without it, it would
+// take the application or Fcitx down.)
+bool processorFits() {
+#if defined(ASTER_NEEDS_AVX2) && defined(_MSC_VER)
+    int info[4]; // eax, ebx, ecx, edx
+    __cpuid(info, 0);
+    if (info[0] < 7) {
+        return false;
+    }
+    __cpuid(info, 1);
+    constexpr int kFma = 1 << 12, kSaved = 1 << 27, kF16c = 1 << 29;
+    if ((info[2] & kFma) == 0 || (info[2] & kSaved) == 0 || (info[2] & kF16c) == 0 ||
+        (_xgetbv(0) & 6) != 6) { // (the system keeps the registers)
+        return false;
+    }
+    __cpuidex(info, 7, 0);
+    constexpr int kAvx2 = 1 << 5, kBmi2 = 1 << 8;
+    return (info[1] & kAvx2) != 0 && (info[1] & kBmi2) != 0;
+#elif defined(ASTER_NEEDS_AVX2)
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
+           __builtin_cpu_supports("bmi2"); // (all that have these have F16C)
+#elif defined(_WIN32)
+    constexpr DWORD kDotProduct = 43; // PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
+    return IsProcessorFeaturePresent(kDotProduct);
+#else
+    constexpr unsigned long kDotProduct = 1UL << 20; // HWCAP_ASIMDDP
+    return (getauxval(AT_HWCAP) & kDotProduct) != 0;
+#endif
+}
+
+#ifdef ASTER_NEEDS_AVX2
+constexpr const char *kNeeded = "AVX2";
+#else
+constexpr const char *kNeeded = "ARMv8.2 dot products";
+#endif
+#endif
+
+[[maybe_unused]] constexpr const char *kNoVulkan = "GGML_DISABLE_VULKAN"; // (of llama.cpp)
+
+// Has llama.cpp look for its backends. Merely asking Vulkan for the GPUs loads every
+// driver: only for those who want it.
+void findBackends([[maybe_unused]] bool gpu) {
+    llama_log_set(silentLog, nullptr);
+#if defined(ASTER_VULKAN) && defined(_WIN32)
     // (From the system, so that no other is loaded later.)
     if (!gpu || !LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
-        _putenv_s("GGML_DISABLE_VULKAN", "1");
+        _putenv_s(kNoVulkan, "1");
     }
-#else
-    if (!gpu) {
-        setenv("GGML_DISABLE_VULKAN", "1", 1);
+#elif defined(ASTER_VULKAN)
+    // (addVulkan() does it, once it is wanted: Fcitx goes on when the setting is changed.
+    // Programs that it starts are not to have the variable.)
+    const bool theirs = std::getenv(kNoVulkan) != nullptr;
+    if (!theirs) {
+        setenv(kNoVulkan, "1", 1);
+    }
+    ggml_backend_reg_count(); // (they are looked for)
+    if (!theirs) {
+        unsetenv(kNoVulkan);
     }
 #endif
+    llama_backend_init();
+}
+
+void addVulkan() {
+#if defined(ASTER_VULKAN) && !defined(_WIN32)
+    if (!ggml_backend_reg_by_name(GGML_VK_NAME) && !std::getenv(kNoVulkan)) {
+        if (ggml_backend_reg_t vulkan = ggml_backend_vk_reg()) {
+            ggml_backend_register(vulkan);
+        }
+    }
 #endif
 }
 
@@ -175,14 +238,16 @@ Zenz::Zenz() = default;
 Zenz::~Zenz() { unload(); }
 
 void Zenz::unload() {
-    if (ctx_) {
+    // (What a driver that failed still has is left to it: to give it back may fail as well.)
+    if (ctx_ && !lost_) {
         llama_free(ctx_);
-        ctx_ = nullptr;
     }
-    if (model_) {
+    if (model_ && !lost_) {
         llama_model_free(model_);
-        model_ = nullptr;
     }
+    ctx_ = nullptr;
+    model_ = nullptr;
+    lost_ = false;
     gpuName_.clear();
     prompt_.clear();
     answers_.clear();
@@ -204,27 +269,17 @@ bool Zenz::takesRightContext(std::string_view modelPath) {
 
 bool Zenz::load(const ZenzOptions &options, std::string *error) {
     std::unique_lock lock(mutex_);
-#ifdef ASTER_NEEDS_DOTPROD
-    // (It would take the application or Fcitx down.)
-#ifdef _WIN32
-    constexpr DWORD kDotProduct = 43; // PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
-    const bool able = IsProcessorFeaturePresent(kDotProduct);
-#else
-    constexpr unsigned long kDotProduct = 1UL << 20; // HWCAP_ASIMDDP
-    const bool able = (getauxval(AT_HWCAP) & kDotProduct) != 0;
-#endif
-    if (!able) {
+#if defined(ASTER_NEEDS_DOTPROD) || defined(ASTER_NEEDS_AVX2)
+    if (!processorFits()) {
         unload();
         if (error) {
-            *error = "this processor is too old for the model (it needs ARMv8.2 dot products)";
+            *error = std::string("this processor is too old for the model (it needs ") + kNeeded + ")";
         }
         return false;
     }
 #endif
     static const bool backendReady = [&options] {
-        llama_log_set(silentLog, nullptr);
-        chooseBackends(options.gpu);
-        llama_backend_init();
+        findBackends(options.gpu);
         return true;
     }();
     (void)backendReady;
@@ -247,12 +302,22 @@ bool Zenz::load(const ZenzOptions &options, std::string *error) {
     return loadOn(false, error);
 }
 
+bool Zenz::goOnWithoutGpu(std::string *error) {
+    std::lock_guard lock(mutex_);
+    unload();
+    if (!options_.gpuState.empty()) {
+        writeGpuState(options_.gpuState, {GpuState::Kind::Cpu, kGpuFailed});
+    }
+    return loadOn(false, error);
+}
+
 bool Zenz::loadOnGpu(std::string *why) {
     const std::string &state = options_.gpuState;
     if (!state.empty() && readGpuState(state).unsafe()) {
         *why = kGpuCrashed;
         return false;
     }
+    addVulkan();
     const std::string name = findGpu();
     if (name.empty()) {
         *why = kGpuNotFound;
@@ -285,9 +350,9 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
     auto mparams = llama_model_default_params();
     mparams.n_gpu_layers = gpu ? 999 : 0;
     // Without layers on it, llama.cpp still uses a GPU it found for large
-    // batches: not one that just failed.
+    // batches: not one that just failed, or is not wanted any more.
     ggml_backend_dev_t none[] = {nullptr};
-    if (!gpu && options.gpu) {
+    if (!gpu && (options.gpu || ggml_backend_reg_by_name("Vulkan") != nullptr)) {
         mparams.devices = none;
     }
     // zenz declares a custom pre-tokenizer ("gpt2-small-japanese-char") that
@@ -429,7 +494,16 @@ bool Zenz::decodeBatch(const std::vector<int> &tokens,
         const int threads = threadsBeside(othersRunning(), cpus_, threads_);
         llama_set_n_threads(ctx_, threads, threads);
     }
-    const int ret = llama_decode(ctx_, batch);
+    int ret = -1;
+    try {
+        ret = llama_decode(ctx_, batch);
+        if (ret == 0 && onGpu_) {
+            llama_synchronize(ctx_); // (only then is it known whether it went well)
+        }
+    } catch (const std::exception &) { // of Vulkan: the GPU was reset, or is gone
+        ret = -2;
+    }
+    lost_ = lost_ || (onGpu_ && ret < -1);
     llama_batch_free(batch);
     return ret == 0;
 }
@@ -504,7 +578,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                                          const std::function<bool()> &cancelled) {
     std::lock_guard lock(mutex_);
     std::vector<ZenzCandidate> results;
-    if (!ctx_ || reading.empty() || maxCandidates <= 0) {
+    if (!ctx_ || lost_ || reading.empty() || maxCandidates <= 0) {
         return results;
     }
 
@@ -708,7 +782,7 @@ std::vector<Zenz::Next> Zenz::predictNext(const ZenzCondition &condition, int co
                                           int maxChars, float minFirst, float minProbability,
                                           const std::function<bool()> &cancelled) {
     std::lock_guard lock(mutex_);
-    if (!ctx_ || condition.leftContext.empty() || count <= 0 || maxChars <= 0) {
+    if (!ctx_ || lost_ || condition.leftContext.empty() || count <= 0 || maxChars <= 0) {
         return {};
     }
     const std::vector<int> prompt = tokenize(promptFor("", condition, false), true);
@@ -797,7 +871,7 @@ std::string Zenz::predictReading(const std::string &reading, const ZenzCondition
                                  int maxChars, float minProbability,
                                  const std::function<bool()> &cancelled) {
     std::lock_guard lock(mutex_);
-    if (!ctx_ || reading.empty() || maxChars <= 0) {
+    if (!ctx_ || lost_ || reading.empty() || maxChars <= 0) {
         return {};
     }
     std::vector<int> tokens = tokenize(promptFor(reading, condition, false), true);
@@ -865,7 +939,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
     if (characters) {
         *characters = ofCharacters;
     }
-    if (!ctx_ || candidates.empty()) {
+    if (!ctx_ || lost_ || candidates.empty()) {
         return scores;
     }
     const std::string asked = promptFor(reading, condition);

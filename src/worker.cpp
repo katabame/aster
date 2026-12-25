@@ -247,6 +247,9 @@ bool ConversionWorker::ensureModel() {
         generation = optionsGeneration_;
     }
     if (generation == loadedGeneration_) {
+        if (std::string error; zenz_ && zenz_->lost() && !zenz_->goOnWithoutGpu(&error)) {
+            onError_(error);
+        }
         return zenz_ && zenz_->loaded();
     }
     loadedGeneration_ = generation;
@@ -516,6 +519,14 @@ void ConversionWorker::run() {
                 applyNotation(result.candidates,
                               std::u32string_view(request->kana).substr(0, request->length), data);
             }
+        }
+        if (zenz_ && zenz_->lost()) {
+            // The GPU failed meanwhile: the same once more, on the CPU.
+            std::lock_guard lock(mutex_);
+            if (!pending_ && !cancelled()) {
+                pending_ = std::move(request);
+            }
+            continue;
         }
         if (!cancelled()) {
             onResult_(std::move(result));

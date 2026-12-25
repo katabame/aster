@@ -32,5 +32,7 @@ inline constexpr const char *kGpuUnknown = "unknown";      // the state could no
 GpuState readGpuState(const std::string &path);
 // Written through to the disk: the machine may go down next.
 bool writeGpuState(const std::string &path, const GpuState &state);
+// What the settings windows say about it.
+std::string gpuStateText(const GpuState &state);
 
 } // namespace aster

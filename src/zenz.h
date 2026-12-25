@@ -55,6 +55,11 @@ public:
     Zenz &operator=(const Zenz &) = delete;
 
     bool load(const ZenzOptions &options, std::string *error = nullptr);
+    // The driver of the GPU failed (it was reset, say): nothing more comes from there.
+    bool lost() const { return lost_; }
+    // Then: loads the same on the CPU.
+    bool goOnWithoutGpu(std::string *error = nullptr);
+    void lose() { lost_ = true; } // (for tests)
     bool loaded() const { return ctx_ != nullptr; }
     // Whether the model takes the right context (zenz-v3.2 and later).
     bool knowsRightContext() const { return rightContext_; }
@@ -142,6 +147,7 @@ private:
     std::vector<std::string> pieces_;
     int nSeq_ = 0;
     bool onGpu_ = false;
+    bool lost_ = false;
     std::vector<int> prompt_; // what the model has read (empty: nothing)
     bool asWhole_ = false;    // it is there as if it had been read at once
     std::vector<float> promptLogits_;

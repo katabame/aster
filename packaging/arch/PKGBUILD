@@ -1,5 +1,4 @@
-# Arch Linux has no llama.cpp package in its official repositories, so this
-# package builds a pinned llama.cpp release and links it statically.
+# Builds a pinned llama.cpp release and links it statically.
 pkgname=fcitx5-aster
 pkgver=0.24.1
 pkgrel=1
@@ -7,8 +6,9 @@ pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
 arch=('x86_64')
 url="https://github.com/katabame/aster"
 license=('MIT')
-depends=('fcitx5' 'curl' 'qt6-base' 'gcc-libs' 'glibc')
-makedepends=('cmake' 'extra-cmake-modules')
+depends=('fcitx5' 'curl' 'qt6-base' 'gcc-libs' 'glibc' 'vulkan-icd-loader')
+makedepends=('cmake' 'extra-cmake-modules' 'vulkan-headers' 'shaderc' 'spirv-headers')
+optdepends=('vulkan-driver: conversion on the GPU (UseGpu)')
 # Until 0.18.0 the settings window was a package of its own.
 provides=("fcitx5-aster-settings=${pkgver}")
 conflicts=('fcitx5-aster-settings')
@@ -25,7 +25,7 @@ build() {
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_BUILD_TYPE=Release \
     -DASTER_VERSION="${pkgver}" \
-    -DASTER_BUNDLED_LLAMA=ON \
+    -DASTER_VULKAN=ON \
     -DASTER_BUILD_SETTINGS=ON \
     -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
     -DFETCHCONTENT_SOURCE_DIR_LLAMA="${srcdir}/llama.cpp-${_llama}"

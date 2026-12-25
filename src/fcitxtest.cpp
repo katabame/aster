@@ -1795,6 +1795,34 @@ void setup(TestRunner &t) {
         set("CommitOnPeriod", false);
         set("LiveConversion", false);
     }));
+    //     The GPU is wanted, and not any more, while Fcitx goes on. There may be none, but
+    //     Aster converts either way, and keeps what became of it as long as it is wanted.
+    const auto gpuState = [] {
+        std::ifstream in(std::filesystem::path(getenv("XDG_DATA_HOME")) / "aster" / "gpu-state.txt");
+        std::string kind;
+        std::getline(in, kind, '\t');
+        return kind;
+    };
+    for (const bool wanted : {true, false}) {
+        t.steps.push_back(arrive(150000));
+        t.steps.push_back(step([=] {
+            set("UseGpu", wanted);
+            FCITX_ASSERT(gpuState().empty()) << gpuState();
+            (*app)->start("前");
+            (*app)->type("n i h o n g o space");
+        }));
+        t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+            FCITX_ASSERT(++*tries < 8000) << (*app)->composed;
+            return (*app)->composed == "日本語";
+        });
+        t.steps.push_back(step([=] {
+            const std::string state = gpuState();
+            FCITX_ASSERT(wanted ? state == "gpu" || state == "cpu" : state.empty()) << state;
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+        }));
+    }
     //     A closing bracket that is put behind the caret, and the arrow key for
     //     that, wait until Shift is up, which ( is typed with: along with it, the
     //     key would select the bracket. What is typed until then goes there at

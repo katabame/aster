@@ -147,6 +147,18 @@ esac
     expect("data-none", status("modelStatus"), "なし/取得");
     expect("data-newer", status("dictionaryStatus"), "あり（3 bytes）。新しいものがあります/更新");
     expect("data-unknown", status("meaningsStatus"), "あり（3 bytes）。版は不明/取得し直す");
+    // What became of the GPU, as long as it is wanted.
+    auto gpu = [&] {
+        const auto *label = child<QLabel>(*page, "gpuStatus");
+        return label->isHidden() ? std::string() : label->text().toStdString();
+    };
+    expect("data-no-gpu", gpu(), "");
+    std::ofstream(data + "/gpu-state.txt") << "gpu\tRadeon\n";
+    page->load();
+    expect("data-gpu", gpu(), "GPU で動いています: Radeon");
+    std::filesystem::remove(data + "/gpu-state.txt");
+    page->load();
+    expect("data-gpu-off", gpu(), "");
 
     child<QPushButton>(*page, "modelFetch")->click();
     expect("data-busy", child<QPushButton>(*page, "dictionaryFetch")->isEnabled() ? "y" : "n", "n");

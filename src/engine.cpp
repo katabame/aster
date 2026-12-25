@@ -1976,6 +1976,12 @@ void AsterEngine::applyConfig() {
     options.threads = *config_.threads;
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
+    if (const auto state = statePathOf("gpu-state.txt"); options.gpu) {
+        options.gpuState = state; // (the settings window shows it)
+    } else if (!state.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(state, ec); // (chosen again, it is tried again)
+    }
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
                     stampOf(options.englishPath) + stampOf(options.englishNamesPath) +
                     stampOf(options.namesPath);

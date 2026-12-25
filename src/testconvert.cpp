@@ -83,6 +83,8 @@ void gpuStateTests() {
         expect("gpu-state-write", aster::writeGpuState(path, state) ? "y" : "n", "y");
         expect("gpu-state", show(), want);
     }
+    expect("gpu-state-text", aster::gpuStateText({GpuState::Kind::Cpu, aster::kGpuNotFound}),
+           "CPU で動いています。Vulkan で使える GPU が見つかりません。");
     std::ofstream(path, std::ios::binary) << "something else\n";
     expect("gpu-state-other", show(), "0");
     std::filesystem::remove(path);
@@ -187,6 +189,16 @@ void modelTests() {
                gpu.gpuName());
         const auto there = gpu.convert("しゅくだいをわすれた", {}, 3);
         expect("model-gpu-convert", there.empty() ? "" : there.front().text, "宿題を忘れた");
+        // Its driver fails: nothing comes from there any more, but from the CPU.
+        gpu.lose();
+        expect("model-gpu-lost", std::to_string(gpu.convert("しゅくだいを", {}, 3).size()) +
+                                     std::to_string(gpu.score("しゅくだいを", {}, {"宿題を"})[0] < -1000.0f),
+               "01");
+        expect("model-gpu-go-on", gpu.goOnWithoutGpu(&error) ? "ok" : error, "ok");
+        const auto after = gpu.convert("しゅくだいをわすれた", {}, 3);
+        expect("model-gpu-go-on-convert", (after.empty() ? "" : after.front().text) + gpu.gpuName() +
+                                              "/" + aster::readGpuState(state).detail,
+               std::string("宿題を忘れた/") + aster::kGpuFailed);
         aster::writeGpuState(state, {aster::GpuState::Kind::Trying, {}});
         expect("model-gpu-unsafe-load", gpu.load(options, &error) ? "ok" : error, "ok");
         expect("model-gpu-unsafe", gpu.gpuName() + "/" + aster::readGpuState(state).detail,
