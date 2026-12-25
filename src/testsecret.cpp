@@ -2,6 +2,9 @@
 
 #include "tests.h"
 
+#include <mutex>
+#include <numeric>
+
 namespace fs = std::filesystem;
 namespace secret = aster::secret;
 

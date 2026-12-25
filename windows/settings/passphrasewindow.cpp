@@ -6,6 +6,8 @@
 #include "secret.h"
 #include "utf8.h"
 
+#include <utility>
+
 namespace aster::win {
 
 namespace {
