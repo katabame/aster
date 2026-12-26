@@ -21,10 +21,10 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #17101f); --ink: light-dark(#21182f, #efeaf6);
-  --soft: light-dark(#5d5370, #b9aecb); --line: light-dark(#ddd4ec, #3b2f50);
-  --code: light-dark(#f4f0fb, #241a33); --link: light-dark(#5a31b0, #c3a9ff);
-  --night: #2b1458; --petal: #d2bfff; --disc: #f6c234;
+  --bg: light-dark(#f9f6ff, #1a1030); --ink: light-dark(#21182f, #efeaf6);
+  --soft: light-dark(#5d5370, #b9aecb); --line: light-dark(#d6c8f0, #463766);
+  --code: light-dark(#ede5fc, #281a47); --link: light-dark(#5a31b0, #c3a9ff);
+  --night: #2b1458; --petal: #d2bfff; --violet: #5a31b0;
 }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; }
@@ -36,7 +36,8 @@ h2 { font-size: clamp(1.7rem, 3.4vw, 2.4rem); }
 h3 { font-size: 1.2rem; }
 p { margin: .7rem 0; }
 a { color: var(--link); }
-a:focus-visible, button:focus-visible { outline: 3px solid var(--disc); outline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 3px solid light-dark(var(--violet), var(--petal)); outline-offset: 3px; }
+:is(.top, .here, footer) a:focus-visible { outline-color: var(--petal); }
 code, kbd, pre { font-family: "Cascadia Mono", Consolas, "SF Mono", "Noto Sans Mono CJK JP", monospace; }
 .band { padding: clamp(3rem, 7vw, 6rem) max(5vw, 20px, calc(50vw - 580px)); }
 
@@ -52,11 +53,12 @@ nav a { text-decoration: none; padding: .5rem 0; }
 h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
 .first p { max-width: 30rem; font-size: 1.08rem; color: #e9e0fb; }
 .buttons { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.8rem; }
-.go { display: inline-block; padding: .8rem 1.5rem; border-radius: .6rem; font-weight: 700; text-decoration: none; background: var(--disc); color: #2a1a00; }
-.go:hover { background: #ffd659; }
-.top .go { color: #2a1a00; }
-.top .go.second { background: #fff; color: #3a1d78; }
-.top .go.second:hover { background: var(--petal); }
+.go { display: inline-block; padding: .8rem 1.5rem; border-radius: .6rem; font-weight: 700; text-decoration: none; background: light-dark(var(--violet), var(--petal)); color: light-dark(#fff, var(--night)); }
+.go:hover { background: light-dark(#6f45c9, #e6dbff); }
+.top .go { background: var(--petal); color: var(--night); border: 2px solid var(--petal); }
+.top .go:hover { background: #e6dbff; }
+.top .go.second { background: var(--night); color: #fff; }
+.top .go.second:hover { background: #45268a; }
 .first small { display: block; margin-top: 1rem; font-size: .9rem; color: #d9cbf5; }
 
 /* What typing looks like: the colours are those of the candidate window (windows/colors.cpp). */
@@ -80,7 +82,7 @@ h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
 .does dd + dt { margin-top: .5rem; }
 .does code { font-size: .95em; overflow-wrap: anywhere; }
 
-.here { background: var(--disc); color: #2a1a00; display: grid; grid-template-columns: 1fr 1.1fr; gap: 1rem 4rem; align-items: center; padding-block: clamp(2.6rem, 5vw, 4.2rem); }
+.here { background: var(--violet); color: #fff; display: grid; grid-template-columns: 1fr 1.1fr; gap: 1rem 4rem; align-items: center; padding-block: clamp(2.6rem, 5vw, 4.2rem); }
 .here a { color: inherit; }
 .here p { margin: 0; }
 
