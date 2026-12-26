@@ -4,58 +4,369 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aster - 手元で動く日本語入力</title>
-<meta name="description" content="ニューラルかな漢字変換 Zenzai を手元のパソコンで動かす日本語入力。Windows と Linux で使えます。">
+<meta name="description" content="前後の文章を読んで変換する日本語入力。変換はすべて手元のパソコンの中で行います。Windows と Linux で、無料で使えます。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aster">
+<meta property="og:title" content="Aster - 手元で動く日本語入力">
+<meta property="og:description" content="前後の文章を読んで変換する日本語入力。変換はすべて手元のパソコンの中で行います。Windows と Linux で、無料で使えます。">
+<meta property="og:url" content="https://aster.kataba.me/">
+<meta property="og:image" content="https://aster.kataba.me/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#2b1458">
+<link rel="icon" href="fcitx-aster.svg" type="image/svg+xml">
+<!-- packaging/test-repository.sh runs the commands in the three <pre id> below, and
+     packaging/build-repository.sh puts in the version. Nothing is loaded from elsewhere. -->
 <style>
-:root { color-scheme: light dark; }
-body { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.2rem; font-family: system-ui, sans-serif; line-height: 1.8; }
-h1 { font-size: 1.6rem; }
-h2 { font-size: 1.3rem; margin-top: 2.6rem; }
-h3 { font-size: 1.05rem; margin-top: 1.8rem; }
-.download { display: inline-block; padding: .5rem 1.2rem; border-radius: .5rem; background: #2563c9; color: #fff; text-decoration: none; }
-pre { padding: .9rem 1rem; overflow-x: auto; border-radius: .5rem; line-height: 1.6; background: light-dark(#f2f3f5, #24272c); }
-code { overflow-wrap: anywhere; }
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #17101f); --ink: light-dark(#21182f, #efeaf6);
+  --soft: light-dark(#5d5370, #b9aecb); --line: light-dark(#ddd4ec, #3b2f50);
+  --code: light-dark(#f4f0fb, #241a33); --link: light-dark(#5a31b0, #c3a9ff);
+  --night: #2b1458; --petal: #d2bfff; --disc: #f6c234;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); overflow-x: clip; line-height: 1.8;
+  font-family: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+h1, h2, h3 { line-height: 1.35; margin: 0; text-wrap: balance; }
+h1 span { display: inline-block; }
+h2 { font-size: clamp(1.7rem, 3.4vw, 2.4rem); }
+h3 { font-size: 1.2rem; }
+p { margin: .7rem 0; }
+a { color: var(--link); }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--disc); outline-offset: 3px; }
+code, kbd, pre { font-family: "Cascadia Mono", Consolas, "SF Mono", "Noto Sans Mono CJK JP", monospace; }
+.band { padding: clamp(3rem, 7vw, 6rem) max(5vw, 20px, calc(50vw - 580px)); }
+
+/* The first screen, dark in both themes. */
+.top { position: relative; overflow: hidden; background: var(--night); color: #fff; padding-block: 1.4rem clamp(3rem, 6vw, 5rem); }
+.top a { color: inherit; }
+.top a:not(.go):hover { color: var(--petal); }
+.flower { position: absolute; width: max(70vw, 860px); right: max(-22vw, -330px); top: 50%; translate: 0 -50%; }
+nav { position: relative; display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; align-items: center; }
+nav b { font-size: 1.45rem; margin-right: 1rem; }
+nav a { text-decoration: none; padding: .5rem 0; }
+.first { position: relative; display: grid; grid-template-columns: 1.08fr 1fr; gap: 3rem; align-items: center; min-height: min(620px, 74vh); }
+h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
+.first p { max-width: 30rem; font-size: 1.08rem; color: #e9e0fb; }
+.buttons { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.8rem; }
+.go { display: inline-block; padding: .8rem 1.5rem; border-radius: .6rem; font-weight: 700; text-decoration: none; background: var(--disc); color: #2a1a00; }
+.go:hover { background: #ffd659; }
+.top .go { color: #2a1a00; }
+.top .go.second { background: #fff; color: #3a1d78; }
+.top .go.second:hover { background: var(--petal); }
+.first small { display: block; margin-top: 1rem; font-size: .9rem; color: #d9cbf5; }
+
+/* What typing looks like: the colours are those of the candidate window (windows/colors.cpp). */
+.demo { color: light-dark(#1f1f1f, #f0f0f0); font-size: 1.25rem; width: 100%; max-width: 27rem; justify-self: end; height: 21.5rem; }
+.field { background: light-dark(#fff, #1b1922); border-radius: .7rem; padding: 1rem 1.2rem; min-height: 4.2rem; box-shadow: 0 14px 40px #12052f73; }
+.field u { text-underline-offset: .3em; text-decoration-thickness: 1.5px; }
+.field i { display: inline-block; width: 2px; height: 1.25em; margin-left: 1px; vertical-align: -.2em; background: currentColor; }
+.demo ol { list-style: none; margin: .5rem 0 0 1.2rem; padding: .3rem 0; width: max-content; max-width: calc(100% - 1.2rem); font-size: 1.1rem;
+  background: light-dark(#fff, #26242b); border: 1px solid light-dark(#b4a8cc, #5f5576); box-shadow: 0 14px 40px #12052f73; }
+.demo li { display: flex; gap: .8rem; padding: .12rem 1.2rem .12rem .7rem; }
+.demo li span { color: light-dark(#766e84, #c4bcd2); }
+.demo li.on { background: light-dark(#e4daf6, #4d3f6e); color: light-dark(#1f1f1f, #fff); }
+.demo li.on span { color: light-dark(#5d5370, #d9cfe8); }
+
+.does { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.2rem 2.6rem; margin-top: 2.8rem; }
+.does div { display: flex; flex-direction: column; }
+.does p { margin: .5rem 0 0; color: var(--soft); }
+.does dl { margin: 0 0 1.1rem; overflow-wrap: anywhere; padding-bottom: 1.1rem; border-bottom: 2px solid var(--line); font-size: 1.18rem; line-height: 1.65; min-height: 9.6rem; display: flex; flex-direction: column; justify-content: end; }
+.does dt { color: var(--soft); font-size: 1rem; }
+.does dd { margin: 0; font-weight: 700; }
+.does dd + dt { margin-top: .5rem; }
+.does code { font-size: .95em; overflow-wrap: anywhere; }
+
+.here { background: var(--disc); color: #2a1a00; display: grid; grid-template-columns: 1fr 1.1fr; gap: 1rem 4rem; align-items: center; padding-block: clamp(2.6rem, 5vw, 4.2rem); }
+.here a { color: inherit; }
+.here p { margin: 0; }
+
+.install { display: grid; grid-template-columns: 1fr 1.45fr; gap: 3.5rem 5rem; align-items: start; }
+.install h3 { margin-top: 2rem; }
+.install ol { padding-left: 1.4rem; }
+.install li { margin: .5rem 0; }
+.install .go { margin: 1.4rem 0 .4rem; }
+.note { color: var(--soft); font-size: .93rem; }
+.copy { position: relative; margin: .7rem 0; }
+.copy button { position: absolute; top: .45rem; right: .45rem; font: inherit; font-size: .85rem; padding: .2rem .8rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--bg); color: var(--link); cursor: pointer; }
+.copy button:hover { border-color: currentColor; }
+.scripted .copy pre { padding-top: 3rem; }
+pre { margin: 0; padding: 1rem 1.1rem; overflow-x: auto; border-radius: .6rem; line-height: 1.7; font-size: .9rem; background: var(--code); }
+kbd { font-size: .88em; padding: .1em .45em; border: 1px solid var(--line); border-radius: .3em; background: var(--code); }
+
+footer { background: var(--night); color: #e9e0fb; padding-block: 2.6rem; }
+footer a { color: #fff; }
+footer p { margin: .4rem 0; }
+footer .links { display: flex; flex-wrap: wrap; gap: .3rem 1.8rem; margin-bottom: 1.2rem; }
+footer code { overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .first { grid-template-columns: 1fr; gap: 2.4rem; padding-top: 2.6rem; }
+  .flower { width: 820px; right: 50%; translate: 50% 0; top: auto; bottom: -390px; }
+  .demo { justify-self: center; }
+  .does { grid-template-columns: repeat(2, 1fr); }
+  .here, .install { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .does { grid-template-columns: 1fr; gap: 2.4rem; }
+  .does dl { min-height: 0; }
+  .demo { font-size: 1.1rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<h1>Aster</h1>
-<p>Windows と Linux（Fcitx5）で使える、無料の日本語入力です。ニューラルかな漢字変換 Zenzai を手元のパソコンの中で動かし、前後の文章を読んで変換します。入力した内容を外に送ることはありません。</p>
-<p>できることと使い方は、<a href="https://github.com/katabame/aster#readme">GitHub</a> にあります。</p>
+<header class="top band">
+<svg class="flower" viewBox="-30 -30 60 60" aria-hidden="true">
+<defs>
+<linearGradient id="outer" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#5a31b0"/><stop offset="1" stop-color="#a47ff0"/></linearGradient>
+<linearGradient id="inner" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#7f55d6"/><stop offset="1" stop-color="#d2bfff"/></linearGradient>
+<radialGradient id="disc" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#ffe680"/><stop offset=".6" stop-color="#f6c234"/><stop offset="1" stop-color="#d98e12"/></radialGradient>
+<path id="long" d="M0,-6C2.6,-12 2.9,-22 0,-29C-2.9,-22 -2.6,-12 0,-6Z"/>
+<path id="short" d="M0,-6C2.3,-11 2.5,-18 0,-23.5C-2.5,-18 -2.3,-11 0,-6Z"/>
+</defs>
+<g fill="url(#outer)" stroke="#4b2a94" stroke-width=".25">
+<use href="#long" transform="rotate(0)"/>
+<use href="#long" transform="rotate(20)"/>
+<use href="#long" transform="rotate(40)"/>
+<use href="#long" transform="rotate(60)"/>
+<use href="#long" transform="rotate(80)"/>
+<use href="#long" transform="rotate(100)"/>
+<use href="#long" transform="rotate(120)"/>
+<use href="#long" transform="rotate(140)"/>
+<use href="#long" transform="rotate(160)"/>
+<use href="#long" transform="rotate(180)"/>
+<use href="#long" transform="rotate(200)"/>
+<use href="#long" transform="rotate(220)"/>
+<use href="#long" transform="rotate(240)"/>
+<use href="#long" transform="rotate(260)"/>
+<use href="#long" transform="rotate(280)"/>
+<use href="#long" transform="rotate(300)"/>
+<use href="#long" transform="rotate(320)"/>
+<use href="#long" transform="rotate(340)"/>
+</g>
+<g fill="url(#inner)" stroke="#6a3fc4" stroke-width=".2">
+<use href="#short" transform="rotate(10)"/>
+<use href="#short" transform="rotate(30)"/>
+<use href="#short" transform="rotate(50)"/>
+<use href="#short" transform="rotate(70)"/>
+<use href="#short" transform="rotate(90)"/>
+<use href="#short" transform="rotate(110)"/>
+<use href="#short" transform="rotate(130)"/>
+<use href="#short" transform="rotate(150)"/>
+<use href="#short" transform="rotate(170)"/>
+<use href="#short" transform="rotate(190)"/>
+<use href="#short" transform="rotate(210)"/>
+<use href="#short" transform="rotate(230)"/>
+<use href="#short" transform="rotate(250)"/>
+<use href="#short" transform="rotate(270)"/>
+<use href="#short" transform="rotate(290)"/>
+<use href="#short" transform="rotate(310)"/>
+<use href="#short" transform="rotate(330)"/>
+<use href="#short" transform="rotate(350)"/>
+</g>
+<circle r="8.2" fill="url(#disc)" stroke="#b8730c" stroke-width=".3"/>
+<g fill="#c97f0a"><circle r=".7"/><circle cx="2.60" cy="0.00" r=".62"/><circle cx="1.30" cy="2.25" r=".62"/><circle cx="-1.30" cy="2.25" r=".62"/><circle cx="-2.60" cy="0.00" r=".62"/><circle cx="-1.30" cy="-2.25" r=".62"/><circle cx="1.30" cy="-2.25" r=".62"/><circle cx="4.93" cy="1.32" r=".62"/><circle cx="3.61" cy="3.61" r=".62"/><circle cx="1.32" cy="4.93" r=".62"/><circle cx="-1.32" cy="4.93" r=".62"/><circle cx="-3.61" cy="3.61" r=".62"/><circle cx="-4.93" cy="1.32" r=".62"/><circle cx="-4.93" cy="-1.32" r=".62"/><circle cx="-3.61" cy="-3.61" r=".62"/><circle cx="-1.32" cy="-4.93" r=".62"/><circle cx="1.32" cy="-4.93" r=".62"/><circle cx="3.61" cy="-3.61" r=".62"/><circle cx="4.93" cy="-1.32" r=".62"/></g>
+</svg>
+<nav>
+<b>Aster</b>
+<a href="#windows">Windows</a>
+<a href="#linux">Linux</a>
+<a href="https://github.com/katabame/aster">GitHub</a>
+</nav>
+<div class="first">
+<div>
+<h1><span>前後の文章を</span><span>読んで変換する</span><span>日本語入力</span></h1>
+<p>ニューラルかな漢字変換 Zenzai を、手元のパソコンの中で動かします。Windows と Linux で、無料で使えます。</p>
+<div class="buttons">
+<a class="go" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Windows 版をダウンロード</a>
+<a class="go second" href="#linux">Linux に入れる</a>
+</div>
+<small>最新版は @VERSION@。<a href="#windows">ARM 版の Windows と、必要な CPU</a></small>
+</div>
+<div class="demo" id="demo" role="img" aria-label="「きょうはいいてんきですね」を変換すると、「今日はいい天気ですね」が最初の候補に出る様子">
+<div class="field"><span></span><u>今日はいい天気ですね</u><i></i></div>
+<ol><li class="on"><span>1</span>今日はいい天気ですね</li><li><span>2</span>今日は良い天気ですね</li><li><span>3</span>きょうはいい天気ですね</li><li><span>4</span>今日はイイ天気ですね</li><li><span>5</span>きょうはいいてんきですね</li></ol>
+</div>
+</div>
+</header>
 
-<h2 id="windows">Windows 10 / 11</h2>
-<p><a class="download" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Aster @VERSION@ をダウンロード</a></p>
-<p>ダウンロードしたファイルを実行してください。モデルと辞書も入っています（約 110 MB）。</p>
-<p>ARM 版の Windows 11 では、<a href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-arm64-setup.exe">ARM 版</a>を使います。<a href="https://github.com/katabame/aster/releases">変更点と前の版</a>、<a href="https://github.com/katabame/aster#windows-10--11">インストールの説明</a>もあります。</p>
+<main>
+<section class="band">
+<h2>できること</h2>
+<div class="does">
+<div>
+<dl><dt>犯人を｜おう</dt><dd>犯人を追う</dd><dt>責任を｜おう</dt><dd>責任を負う</dd></dl>
+<h3>前後の文章で選ぶ</h3>
+<p>同じ読みの語も、前後の文章に合うものが先に出ます。候補の横に短い意味も並びます。</p>
+</div>
+<div>
+<dl><dt><code>kyouhagithubnipushsuru</code></dt><dd>今日はgithubにpushする</dd><dt><code>git push origin main</code></dt><dd>git push origin main</dd></dl>
+<h3>英語もそのまま打つ</h3>
+<p>ローマ字に混ざった英単語を見分けます。英文、URL、ファイル名、端末のコマンドも、オンのまま打てます。</p>
+</div>
+<div>
+<dl><dt><code>arigatuo</code></dt><dd>もしかして: ありがとう</dd><dt><code>otukaersamadesu</code></dt><dd>もしかして: おつかれさまです</dd></dl>
+<h3>打ち間違いを直す</h3>
+<p>キーの順番が入れ替わったり、隣のキーを打ったりしても、直した読みを候補に出します。</p>
+</div>
+<div>
+<dl><dt><code>14:35-15:10</code></dt><dd>35分</dd><dt>すし</dt><dd>🍣</dd></dl>
+<h3>計算、日付、絵文字</h3>
+<p>「3えいぎょうびご」で日付、郵便番号で住所、「りんご」で apple。調べに行かずに入れられます。</p>
+</div>
+<div>
+<dl><dt>これは重要な本だ。昨日、図書館で読んだ。</dt><dd>これは重要な本です。昨日、図書館で読みました。</dd></dl>
+<h3>書いた文章を整える</h3>
+<p>文章を選んで、文体や表記をそろえたり、語を言い換えたり、誤変換を探したりできます。</p>
+</div>
+<div>
+<dl><dt>「齋藤」を 1 度選ぶと</dt><dd>齋藤さんに贈る</dd></dl>
+<h3>選んだ語を覚える</h3>
+<p>選んだ候補は、ほかの文でも先に出ます。Mozc、Google 日本語入力、MS-IME の辞書も取り込めます。</p>
+</div>
+</div>
+</section>
 
-<h2 id="linux">Linux</h2>
+<section class="here band">
+<h2>入力した内容を、外に送りません</h2>
+<p>変換も学習も、手元のパソコンの中だけで行います。通信するのは、更新の確認と、Linux でモデルと辞書を取得するときだけです。<a href="https://github.com/katabame/aster#プライバシー">プライバシー</a></p>
+</section>
+
+<section class="band install">
+<div id="windows">
+<h2>Windows 10 / 11</h2>
+<a class="go" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Aster @VERSION@ をダウンロード</a>
+<p class="note">約 110 MB。ARM 版の Windows 11 では、<a href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-arm64-setup.exe">ARM 版</a>を使います。</p>
+<ol>
+<li>ダウンロードしたファイルを実行します。モデルと辞書も入っています。</li>
+<li><kbd>Win</kbd> + <kbd>Space</kbd> で「Aster」に切り替えます。</li>
+<li><kbd>半角/全角</kbd>（US キーボードでは <kbd>Alt</kbd> + <kbd>`</kbd>）でオンにします。</li>
+</ol>
+<p class="note">Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以降）が必要です。</p>
+</div>
+<div id="linux">
+<h2>Linux（Fcitx5）</h2>
 <p>1 度登録すると、いつものシステムの更新で、Aster も新しくなります。</p>
-
 <h3>Fedora 45</h3>
+<div class="copy">
 <pre id="fedora">
 sudo dnf config-manager addrepo --from-repofile=https://aster.kataba.me/aster.repo
 sudo dnf install fcitx5-aster
 </pre>
-<p>途中で、下の指紋の鍵を使うかどうかを聞かれます。</p>
-
+</div>
+<p class="note">途中で、<a href="#key">下の指紋の鍵</a>を使うかどうかを聞かれます。</p>
 <h3>Ubuntu 26.04、26.10</h3>
+<div class="copy">
 <pre id="ubuntu">
 sudo wget -O /etc/apt/sources.list.d/aster.sources https://aster.kataba.me/ubuntu/$(lsb_release -cs).sources
 sudo apt update
 sudo apt install fcitx5-aster
 </pre>
-<p>Ubuntu を新しい版にした後は、同じコマンドをもう一度実行してください。</p>
-
-<h3>Arch Linux</h3>
+</div>
+<p class="note">Ubuntu を新しい版にした後は、同じコマンドをもう一度実行してください。</p>
+<h3>Arch Linux（Intel・AMD）</h3>
+<div class="copy">
 <pre id="arch">
 curl -fsS https://aster.kataba.me/aster.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key BD23B96CFF46383CA7BE5E71709E1FE3CB9EAD2B
 printf '\n[aster]\nServer = https://aster.kataba.me/arch/$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu fcitx5-aster
 </pre>
-
+</div>
 <h3>入れた後にすること</h3>
-<p>モデルと辞書の取得と、Fcitx5 への追加が必要です。<a href="https://github.com/katabame/aster#linuxfcitx5">README</a> を見てください。</p>
+<p>モデルと辞書（約 180 MB）を取得し、Fcitx5 を再起動します。</p>
+<div class="copy">
+<pre>
+aster-download-model
+fcitx5 -rd
+</pre>
+</div>
+<p>その後、<code>fcitx5-configtool</code> で、入力メソッドに「Aster」を追加します。</p>
+<p class="note">Intel・AMD では AVX2、ARM では dotprod 命令に対応した CPU（Raspberry Pi 5 など）が必要です。ほかの CPU では、辞書だけの変換になります。</p>
+</div>
+</section>
+</main>
 
-<h3>署名の鍵</h3>
-<p><a href="aster.asc">aster.asc</a>。指紋は <code>BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B</code> です。</p>
+<footer class="band">
+<p class="links">
+<a href="https://github.com/katabame/aster">GitHub</a>
+<a href="https://github.com/katabame/aster#基本の使い方">使い方</a>
+<a href="https://github.com/katabame/aster/releases">変更点と前の版</a>
+<a href="https://github.com/katabame/aster/issues">不具合と要望</a>
+<a href="https://github.com/katabame/aster/blob/main/docs/licenses.md">データの出典とライセンス</a>
+</p>
+<p id="key">パッケージの<a href="aster.asc">署名の鍵</a>の指紋: <code>BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B</code></p>
+<p>Aster のソースコードは MIT License です。</p>
+</footer>
+
+<script>
+{
+  document.documentElement.classList.add('scripted');
+  for (const box of document.querySelectorAll('.copy')) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'コピー';
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(box.querySelector('pre').textContent.trim() + '\n');
+        button.textContent = 'コピーしました';
+      } catch {
+        getSelection().selectAllChildren(box.querySelector('pre'));
+        button.textContent = '選択しました';
+      }
+      setTimeout(() => button.textContent = 'コピー', 2000);
+    };
+    box.append(button);
+  }
+
+  // [what is left of the caret, what each key shows, the candidates]: as aster-cli gives them.
+  const examples = [
+    ['', 'k ky きょ きょう きょうh きょうは きょうはい きょうはいい きょうはいいt きょうはいいて きょうはいいてn きょうはいいてんk きょうはいいてんき きょうはいいてんきd きょうはいいてんきで きょうはいいてんきでs きょうはいいてんきです きょうはいいてんきですn きょうはいいてんきですね',
+      ['今日はいい天気ですね', '今日は良い天気ですね', 'きょうはいい天気ですね', '今日はイイ天気ですね', 'きょうはいいてんきですね']],
+    ['', 'k ky きょ きょう きょうh きょうは きょうはg きょうはぎ きょうはぎt きょうはぎth きょうはぎてゅ きょうはぎてゅb きょうはぎてゅbn きょうはぎてゅbに きょうはぎてゅbにp きょうはぎてゅbにぷ きょうはぎてゅbにぷs きょうはぎてゅbにぷsh きょうはぎてゅbにぷshs きょうはぎてゅbにぷshす きょうはぎてゅbにぷshすr きょうはぎてゅbにぷshする',
+      ['今日はgithubにpushする', 'きょうはgithubにpushする', 'キョウはgithubにpushする']],
+    ['責任を', 'お おう', ['負う', 'おう', '追う', '応', '王']],
+  ];
+  const demo = document.getElementById('demo');
+  const [before, typed] = demo.querySelectorAll('.field span, .field u');
+  const list = demo.querySelector('ol');
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const show = (left, text, candidates = []) => {
+    before.textContent = left;
+    typed.textContent = text;
+    list.hidden = !candidates.length;
+    list.replaceChildren(...candidates.map((candidate, i) => {
+      const row = document.createElement('li');
+      const number = document.createElement('span');
+      number.textContent = i + 1;
+      row.append(number, candidate);
+      row.className = i ? '' : 'on';
+      return row;
+    }));
+  };
+  const run = async () => {
+    await wait(2500);
+    for (let i = 1; ; i = (i + 1) % examples.length) {
+      const [left, keys, candidates] = examples[i];
+      show(left, '');
+      await wait(700);
+      for (const text of keys.split(' ')) {
+        show(left, text);
+        await wait(110);
+      }
+      await wait(500);
+      show(left, candidates[0], candidates);
+      await wait(2600);
+      show(left + candidates[0], '');
+      await wait(1500);
+    }
+  };
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) run();
+}
+</script>
 </body>
 </html>

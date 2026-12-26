@@ -35,7 +35,7 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-install -m 644 "$files"/{aster.asc,aster.repo,index.html} "$out/"
+install -m 644 "$files"/{aster.asc,aster.repo,index.html,preview.png} "$files/../../data/fcitx-aster.svg" "$out/"
 # (The page links to the installers for Windows of the newest release.)
 version=$(basename -a "$releases"/*/ | sort -V | tail -1)
 sed -i "s/@VERSION@/$version/g" "$out/index.html"
