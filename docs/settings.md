@@ -326,7 +326,7 @@ Linux では、モデルと辞書はパッケージに入っていません。�
 - 数はその日のもので、日付が変わると 0 に戻ります。Fcitx5 や `aster-server` を再起動したときも 0 に戻りますが、[入力の記録](#入力の記録)（`KeepUsage`）を有効にしていれば、その日の続きから数えます。
 - 同じパソコンで動いている Discord のデスクトップアプリとだけやり取りします（Linux は `$XDG_RUNTIME_DIR/discord-ipc-0` など、Windows は `\\.\pipe\discord-ipc-0`）。Flatpak と Snap の Discord にも対応しています。
 - Aster の画像の右下に、使っている OS のロゴ（Windows、Arch、Fedora、Ubuntu）が小さく付きます。ほかのディストリビューション（派生版を含む）では付きません。送るのは OS の名前だけで、バージョンは送りません。
-- 表示には、このリポジトリを開く「GitHub」ボタンが付きます（Discord の仕様で、ボタンはほかの人からだけ見えます）。
+- 表示には、[Aster のサイト](https://aster.kataba.me)を開く「Asterを使ってみる」と、このリポジトリを開く「GitHub」の 2 つのボタンが付きます（Discord の仕様で、ボタンはほかの人からだけ見えます）。
 - 入力していないときも表示し続けるには、`DiscordAlways` も有効にします。5 分以上入力していない間は「待機中」と表示し、経過時間は表示を始めてからの時間になります。Windows では `aster-server` が動いている間（Aster を使ったアプリがある間）表示します。
 - 自分で作った Discord のアプリケーションを使う場合は、`DiscordClientId` にその Application ID を設定します。
 

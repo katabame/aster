@@ -102,7 +102,9 @@ std::string setActivityCommand(const Activity &activity, uint64_t pid, uint64_t 
         command += ",\"small_image\":" + json::quote(activity.system.image) +
                    ",\"small_text\":" + json::quote(activity.system.name);
     }
-    command += "},\"buttons\":[{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
+    // (Discord shows two at most.)
+    command += "},\"buttons\":[{\"label\":\"Asterを使ってみる\",\"url\":\"https://aster.kataba.me\"},"
+               "{\"label\":\"GitHub\",\"url\":\"https://github.com/katabame/aster\"}]"
                "}},\"nonce\":\"" + std::to_string(nonce) + "\"}";
     return command;
 }

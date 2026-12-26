@@ -3,28 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aster のパッケージ</title>
+<title>Aster - 手元で動く日本語入力</title>
+<meta name="description" content="ニューラルかな漢字変換 Zenzai を手元のパソコンで動かす日本語入力。Windows と Linux で使えます。">
 <style>
 :root { color-scheme: light dark; }
 body { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.2rem; font-family: system-ui, sans-serif; line-height: 1.8; }
 h1 { font-size: 1.6rem; }
-h2 { font-size: 1.15rem; margin-top: 2.2rem; }
+h2 { font-size: 1.3rem; margin-top: 2.6rem; }
+h3 { font-size: 1.05rem; margin-top: 1.8rem; }
+.download { display: inline-block; padding: .5rem 1.2rem; border-radius: .5rem; background: #2563c9; color: #fff; text-decoration: none; }
 pre { padding: .9rem 1rem; overflow-x: auto; border-radius: .5rem; line-height: 1.6; background: light-dark(#f2f3f5, #24272c); }
 code { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-<h1>Aster のパッケージ</h1>
-<p><a href="https://github.com/katabame/aster">Aster</a> は、Linux（Fcitx5）と Windows で使える日本語入力です。ここには Linux 用のパッケージがあります。1 度登録すると、いつものシステムの更新で、Aster も新しくなります。</p>
+<h1>Aster</h1>
+<p>Windows と Linux（Fcitx5）で使える、無料の日本語入力です。ニューラルかな漢字変換 Zenzai を手元のパソコンの中で動かし、前後の文章を読んで変換します。入力した内容を外に送ることはありません。</p>
+<p>できることと使い方は、<a href="https://github.com/katabame/aster#readme">GitHub</a> にあります。</p>
 
-<h2>Fedora 45</h2>
+<h2 id="windows">Windows 10 / 11</h2>
+<p><a class="download" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Aster @VERSION@ をダウンロード</a></p>
+<p>ダウンロードしたファイルを実行してください。モデルと辞書も入っています（約 110 MB）。</p>
+<p>ARM 版の Windows 11 では、<a href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-arm64-setup.exe">ARM 版</a>を使います。<a href="https://github.com/katabame/aster/releases">変更点と前の版</a>、<a href="https://github.com/katabame/aster#windows-10--11">インストールの説明</a>もあります。</p>
+
+<h2 id="linux">Linux</h2>
+<p>1 度登録すると、いつものシステムの更新で、Aster も新しくなります。</p>
+
+<h3>Fedora 45</h3>
 <pre id="fedora">
 sudo dnf config-manager addrepo --from-repofile=https://aster.kataba.me/aster.repo
 sudo dnf install fcitx5-aster
 </pre>
 <p>途中で、下の指紋の鍵を使うかどうかを聞かれます。</p>
 
-<h2>Ubuntu 26.04、26.10</h2>
+<h3>Ubuntu 26.04、26.10</h3>
 <pre id="ubuntu">
 sudo wget -O /etc/apt/sources.list.d/aster.sources https://aster.kataba.me/ubuntu/$(lsb_release -cs).sources
 sudo apt update
@@ -32,7 +44,7 @@ sudo apt install fcitx5-aster
 </pre>
 <p>Ubuntu を新しい版にした後は、同じコマンドをもう一度実行してください。</p>
 
-<h2>Arch Linux</h2>
+<h3>Arch Linux</h3>
 <pre id="arch">
 curl -fsS https://aster.kataba.me/aster.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key BD23B96CFF46383CA7BE5E71709E1FE3CB9EAD2B
@@ -40,10 +52,10 @@ printf '\n[aster]\nServer = https://aster.kataba.me/arch/$arch\n' | sudo tee -a 
 sudo pacman -Syu fcitx5-aster
 </pre>
 
-<h2>入れた後にすること</h2>
+<h3>入れた後にすること</h3>
 <p>モデルと辞書の取得と、Fcitx5 への追加が必要です。<a href="https://github.com/katabame/aster#linuxfcitx5">README</a> を見てください。</p>
 
-<h2>署名の鍵</h2>
+<h3>署名の鍵</h3>
 <p><a href="aster.asc">aster.asc</a>。指紋は <code>BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B</code> です。</p>
 </body>
 </html>
