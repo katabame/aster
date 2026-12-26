@@ -4,7 +4,7 @@
 # many processors as there are pack the other one.
 %global debug_package %{nil}
 %global _binary_payload w19T0.zstdio
-%global aster_version %{?version_override}%{!?version_override:0.26.0}
+%global aster_version %{?version_override}%{!?version_override:0.26.1}
 
 # Only Aster uses the llama.cpp in here.
 %global __provides_exclude_from ^%{_libdir}/aster/.*$
