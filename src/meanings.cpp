@@ -26,6 +26,20 @@ std::string Meanings::compare(std::string_view text) const {
 }
 
 std::string Meanings::describe(std::string_view text, size_t maxChars) const {
+    std::string joined;
+    for (const std::string &sense : senses(text, 2)) {
+        joined += (joined.empty() ? "" : " / ") + sense;
+    }
+    std::u32string chars = toU32(joined);
+    if (chars.size() > maxChars) {
+        chars.resize(maxChars > 0 ? maxChars - 1 : 0);
+        chars += U'…';
+        return toU8(chars);
+    }
+    return joined;
+}
+
+std::vector<std::string> Meanings::senses(std::string_view text, size_t limit) const {
     if (text.empty() || !loaded()) {
         return {};
     }
@@ -40,36 +54,33 @@ std::string Meanings::describe(std::string_view text, size_t maxChars) const {
             }
         }
     }
+    std::vector<std::string> out;
+    // (What only names the word again tells nothing: 網膜炎 is 網膜炎, おねがいの漢字表記.)
+    auto look = [&](const Dictionary &dictionary) {
+        if (!out.empty()) {
+            return;
+        }
+        for (auto &entry : dictionary.lookup(key, limit)) {
+            if (entry.word != key && !entry.word.ends_with("漢字表記")) {
+                out.push_back(std::move(entry.word));
+            }
+        }
+    };
     // The dictionaries give every way to write a word of Japanese origin what its reading
     // means (変える: a frog). The words from Chinese have entries of their own, which tell more
     // than the notes.
-    std::vector<Dictionary::Entry> entries;
-    if (!ascii && !isCompound(text)) {
-        entries = notes_.lookup(key, 1);
+    const bool compound = isCompound(text);
+    if (!ascii && !compound) {
+        look(notes_);
     }
-    if (!ascii && entries.empty()) {
-        entries = japanese_.lookup(key, 2);
+    if (!ascii) {
+        look(japanese_);
     }
-    if (entries.empty()) {
-        entries = dictionary_.lookup(key, 2);
+    if (compound) {
+        look(notes_);
     }
-    if (!ascii && entries.empty()) {
-        entries = notes_.lookup(key, 1);
-    }
-    std::string joined;
-    for (const auto &entry : entries) {
-        if (!joined.empty()) {
-            joined += " / ";
-        }
-        joined += entry.word;
-    }
-    std::u32string chars = toU32(joined);
-    if (chars.size() > maxChars) {
-        chars.resize(maxChars > 0 ? maxChars - 1 : 0);
-        chars += U'…';
-        return toU8(chars);
-    }
-    return joined;
+    look(dictionary_);
+    return out;
 }
 
 } // namespace aster

@@ -376,6 +376,9 @@ public:
     }
     std::string describe(const std::string &text) override { return meanings().describe(text); }
     std::string compare(const std::string &text) override { return meanings().compare(text); }
+    std::vector<std::string> senses(const std::string &text, size_t limit) override {
+        return meanings().senses(text, limit);
+    }
     const Meanings &meanings() {
         if (!service_->meaningsLoaded_) {
             service_->meaningsLoaded_ = true;

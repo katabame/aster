@@ -58,6 +58,11 @@ size_t missingBrackets(std::u32string_view reading);
 // Other ways to write a number (1234 → 1,234, 千二百三十四).
 std::vector<Computed> numberCandidates(std::u32string_view reading);
 
+// Other ways to write a date, a time, a year, a number (with what is counted) or an amount
+// that stands in a text: 2026/12/27, 令和8年12月27日, 午後2時, 1234円, 千二百, 5km. Empty if
+// `text` is not one of them, as a whole.
+std::vector<Computed> rewritings(std::string_view text, const std::tm &now);
+
 // The seven digits of a postal code typed as 1000001 or 100-0001, or empty.
 std::string postalCode(std::u32string_view reading);
 

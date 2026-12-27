@@ -556,4 +556,59 @@ std::vector<Rephrasing> rephrase(std::u32string_view text, std::u32string_view a
     return std::move(out.found());
 }
 
+std::vector<std::string> dictionaryForms(std::u32string_view text,
+                                         const std::function<bool(const std::string &)> &known) {
+    std::vector<std::string> found;
+    if (text.empty() || text.size() > kMaxRephrased) {
+        return found;
+    }
+    auto add = [&](std::u32string word) {
+        const std::string text8 = toU8(word);
+        if (word != U"行る" && // (やる, hardly ever written so: 行った)
+            std::find(found.begin(), found.end(), text8) == found.end() && known(text8)) {
+            found.push_back(text8);
+        }
+    };
+    add(std::u32string(text));
+    // The more of it that is in the word, the better: 見直した is of 見直す, not of 見る. What is
+    // written in hiragana alone would be too many words.
+    for (size_t stem = text.size() - 1; stem > 0 && found.empty(); --stem) {
+        const std::u32string_view kept = text.substr(0, stem), rest = text.substr(stem);
+        if (!isHiragana(rest) || isHiragana(kept)) {
+            continue;
+        }
+        for (const char type : kVerbTypes) {
+            for (size_t i = 0; i < kVerbForms; ++i) {
+                const VerbForm form = static_cast<VerbForm>(i);
+                std::vector<std::u32string_view> endings = otherVerbEndings(type, form);
+                if (const auto ending = verbEnding(type, form)) {
+                    endings.push_back(*ending);
+                }
+                for (const std::u32string_view ending : endings) {
+                    bool sure = true;
+                    const std::u32string_view next =
+                        rest.starts_with(ending) ? rest.substr(ending.size()) : std::u32string_view();
+                    if (rest.starts_with(ending) &&
+                        (next.empty() ? !ending.empty() && form != VerbForm::Past
+                                      : follows(next, type, form, ending, sure))) {
+                        add(std::u32string(kept) + std::u32string(*verbEnding(type, VerbForm::Base)));
+                    }
+                }
+            }
+        }
+        for (const std::u32string_view ending :
+             {U"く", U"かっ", U"けれ", U"さ", U"そう", U"すぎ", U"くない"}) {
+            if (rest.starts_with(ending)) {
+                add(std::u32string(kept) + U"い");
+            }
+        }
+    }
+    for (size_t length = text.size() - 1; length > 0 && found.empty(); --length) {
+        if (isHiragana(text.substr(length)) && !isHiragana(text.substr(0, length))) {
+            add(std::u32string(text.substr(0, length))); // 重要な, 会議を
+        }
+    }
+    return found;
+}
+
 } // namespace aster

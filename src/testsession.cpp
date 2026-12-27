@@ -638,7 +638,7 @@ void sessionTests() {
         {
             std::ofstream out(path, std::ios::binary);
             out << "beautiful\t《形》美しい\t0\nbeautiful\t《形》みごとな\t1\n"
-                   "記者\t新聞や雑誌の記者\t0\n長い\tあいうえおかきくけこさしすせそ\t0\n";
+                   "網膜炎\t網膜炎\t0\n記者\t新聞や雑誌の記者\t0\n長い\tあいうえおかきくけこさしすせそ\t0\n";
         }
         {
             aster::Meanings meanings; // unmapped before the file is removed
@@ -646,6 +646,7 @@ void sessionTests() {
             expect("meanings-english", meanings.describe("Beautiful"),
                    "《形》美しい / 《形》みごとな");
             expect("meanings-japanese", meanings.describe("記者"), "新聞や雑誌の記者");
+            expect("meanings-same", meanings.describe("網膜炎"), "");
             expect("meanings-unknown", meanings.describe("汽車"), "");
             expect("meanings-truncate", meanings.describe("長い", 10), "あいうえおかきくけ…");
             // Wiktionary's meanings come first for Japanese words, never for

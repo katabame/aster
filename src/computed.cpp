@@ -1168,4 +1168,367 @@ std::tm localTime() {
     return out;
 }
 
+namespace {
+
+// 27日（日）: the weekday at the end is taken away (0: Sunday).
+std::optional<unsigned> takeWeekday(std::string_view &text) {
+    for (unsigned d = 0; d < 7; ++d) {
+        const std::string name = kWeekdays[d];
+        for (const std::string &written :
+             {"（" + name + "）", "(" + name + ")", name + "曜日", name + "曜"}) {
+            if (text.size() > written.size() && text.ends_with(written)) {
+                text.remove_suffix(written.size());
+                while (text.ends_with(" ")) {
+                    text.remove_suffix(1);
+                }
+                return d;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// The year of 令和8年 or R8. at the start.
+std::optional<int> takeEraYear(std::string_view &text, std::string_view &after) {
+    static constexpr std::pair<const char *, const char *> kLetters[] = {
+        {"令和", "R"}, {"平成", "H"}, {"昭和", "S"}, {"大正", "T"}, {"明治", "M"}};
+    for (const auto &[name, letter] : kLetters) {
+        std::string_view rest = text;
+        const bool named = take(rest, name);
+        if (!named && !take(rest, letter)) {
+            continue;
+        }
+        const auto year = named && take(rest, "元") ? std::optional<int>(1) : takeDigits(rest);
+        const auto era = std::find_if(std::begin(kEras), std::end(kEras),
+                                      [&](const Era &e) { return e.name == std::string_view(name); });
+        if (!year || *year < 1 || era->first + *year - 1 > era->last) {
+            return std::nullopt;
+        }
+        for (const std::string_view way : {"年", ".", "/", "-"}) {
+            if (take(rest, way)) {
+                if (named != (way == "年")) {
+                    return std::nullopt;
+                }
+                after = way;
+                text = rest;
+                return era->first + *year - 1;
+            }
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::vector<Computed> dateWritings(std::string_view text, const std::tm &now) {
+    const auto weekday = takeWeekday(text);
+    std::string_view way;
+    std::optional<int> year = takeEraYear(text, way);
+    int digits = 0;
+    if (!year) {
+        std::string_view rest = text;
+        if (const auto first = takeDigits(rest, &digits); first && digits == 4) {
+            for (const std::string_view each : {"年", "/", "-", "."}) {
+                if (take(rest, each)) {
+                    way = each;
+                    year = first;
+                    text = rest;
+                    break;
+                }
+            }
+            if (!year) {
+                return {};
+            }
+        }
+    }
+    const auto month = takeDigits(text);
+    const bool kanji = way.empty() ? text.starts_with("月") : way == "年";
+    if (!month || !take(text, kanji ? "月" : way.empty() ? "/" : way)) {
+        return {};
+    }
+    const auto day = takeDigits(text);
+    if (!day || (kanji && !take(text, "日")) || !text.empty()) {
+        return {};
+    }
+    const chrono::sys_days today = dayOf(now);
+    std::optional<chrono::sys_days> found;
+    const int thisYear = now.tm_year + 1900;
+    for (int y = year.value_or(thisYear - 8); y <= year.value_or(thisYear + 8); ++y) {
+        const auto date = chrono::year(y) / *month / *day;
+        if (!date.ok()) {
+            continue;
+        }
+        const chrono::sys_days at = date;
+        // (Without a year, the weekday tells which one is meant.)
+        if (!year && weekday && chrono::weekday(at).c_encoding() != *weekday) {
+            continue;
+        }
+        if (!found || chrono::abs(at - today) < chrono::abs(*found - today)) {
+            found = at;
+        }
+    }
+    if (!found) {
+        return {};
+    }
+    const std::string written = kWeekdays[chrono::weekday(*found).c_encoding()];
+    const std::string told = weekday && kWeekdays[*weekday] != written ? "本当は" : "";
+    auto forms = dayForms(*found, year ? told + written + "曜日"
+                                       : number(static_cast<int>(
+                                             chrono::year_month_day(*found).year())) + "年");
+    const std::string full = forms[3].text;
+    forms.insert(forms.begin() + 4, {full + "（" + written + "）", forms[3].comment});
+    // The two that text has most, first.
+    std::rotate(forms.begin(), forms.begin() + 3, forms.begin() + 5);
+    return forms;
+}
+
+std::vector<Computed> timeWritings(std::string_view text) {
+    const bool afternoon = take(text, "午後");
+    const bool half = !afternoon && take(text, "午前");
+    int digits = 0;
+    const auto hour = takeDigits(text, &digits);
+    if (!hour || digits > 2 || *hour > ((afternoon || half) ? 12 : 23)) {
+        return {};
+    }
+    int minute = 0;
+    if (take(text, "時")) {
+        if (text == "半") {
+            minute = 30;
+        } else if (!text.empty()) {
+            const auto some = takeDigits(text);
+            if (!some || text != "分") {
+                return {};
+            }
+            minute = *some;
+        }
+    } else if (take(text, ":")) {
+        const auto some = takeDigits(text, &digits);
+        if (!some || digits != 2 || !text.empty()) {
+            return {};
+        }
+        minute = *some;
+    } else {
+        return {};
+    }
+    if (minute > 59) {
+        return {};
+    }
+    return timeForms(*hour % (afternoon || half ? 12 : 24) + (afternoon ? 12 : 0), minute, "時刻");
+}
+
+// The year of the western calendar or of an era: 2026年, 令和8年.
+std::vector<Computed> yearWritings(std::string_view text) {
+    std::string key;
+    std::string_view rest = text;
+    for (const auto &era : kEras) {
+        if (take(rest, era.name)) {
+            key = era.reading;
+            break;
+        }
+    }
+    if (!key.empty() && take(rest, "元")) {
+        key += "がん";
+    } else {
+        const std::string_view from = rest;
+        int digits = 0;
+        if (!takeDigits(rest, &digits) || digits > 4 || (key.empty() && digits != 4)) {
+            return {};
+        }
+        key += from.substr(0, from.size() - rest.size());
+    }
+    return rest == "年" ? yearCandidates(key + "ねん") : std::vector<Computed>{};
+}
+
+int kanjiDigit(char32_t c) {
+    const size_t at = std::u32string_view(kDigits).find(c);
+    return at != std::u32string_view::npos ? static_cast<int>(at) : c == U'零' ? 0 : -1;
+}
+
+// A whole number at the start of the text in any way it is written: 1,234, 千二百, 二〇二六,
+// 1億2000万. Its digits.
+std::optional<std::string> takeWritten(std::u32string_view &text) {
+    constexpr std::uint64_t kMost = 1'000'000'000'000'000'000ULL;
+    std::uint64_t all = 0, group = 0, digits = 0;
+    std::uint64_t last = 0; // the last of 億 and 万 (each only once, the larger first)
+    size_t run = 0, at = 0; // of digits
+    std::uint64_t place = 0; // the last of 千, 百 and 十
+    bool any = false, arabic = false;
+    size_t since = 0; // digits since a comma
+    bool comma = false;
+    for (; at < text.size(); ++at) {
+        const char32_t c = text[at];
+        const bool plain = c >= U'0' && c <= U'9';
+        const int digit = plain ? static_cast<int>(c - U'0') : kanjiDigit(c);
+        if (digit >= 0) {
+            if (run > 0 && plain != arabic) {
+                return std::nullopt; // 1二
+            }
+            if (run >= 18 || (comma && since == 3)) {
+                return std::nullopt;
+            }
+            arabic = plain;
+            digits = digits * 10 + static_cast<std::uint64_t>(digit);
+            ++run;
+            ++since;
+            any = true;
+            continue;
+        }
+        if (c == U',' && arabic && run > 0 && at + 3 < text.size() && (comma ? since == 3 : run <= 3) &&
+            std::all_of(text.begin() + static_cast<std::ptrdiff_t>(at) + 1,
+                        text.begin() + static_cast<std::ptrdiff_t>(at) + 4,
+                        [](char32_t d) { return d >= U'0' && d <= U'9'; })) {
+            comma = true;
+            since = 0;
+            continue;
+        }
+        const std::uint64_t small = c == U'十' ? 10 : c == U'百' ? 100 : c == U'千' ? 1000 : 0;
+        const std::uint64_t large = c == U'万'   ? 10'000
+                                    : c == U'億' ? 100'000'000
+                                    : c == U'兆' ? 1'000'000'000'000
+                                                 : 0;
+        if (small > 0) {
+            if ((place > 0 && small >= place) || run > 1) {
+                return std::nullopt;
+            }
+            group += (run > 0 ? digits : 1) * small;
+            place = small;
+            any = true;
+        } else if (large > 0 && (group > 0 || run > 0)) {
+            group += digits;
+            if ((last > 0 && large >= last) || group == 0 || group >= kMost / large) {
+                return std::nullopt;
+            }
+            all += group * large;
+            last = large;
+            group = 0;
+            place = 0;
+        } else {
+            break;
+        }
+        digits = 0;
+        run = since = 0;
+        comma = false;
+    }
+    if (!any || (place > 0 && run > 1)) {
+        return std::nullopt;
+    }
+    text.remove_prefix(at);
+    return std::to_string(all + group + digits);
+}
+
+// 120000000 → 1億2,000万.
+std::string mixedNumber(const std::string &digits) {
+    static const char *const kLarge[] = {"", "万", "億", "兆", "京"};
+    std::string out;
+    for (size_t left = digits.size(); left > 0;) {
+        const size_t some = (left - 1) % 4 + 1;
+        const std::string part = digits.substr(digits.size() - left, some);
+        left -= some;
+        if (const size_t start = part.find_first_not_of('0'); start != std::string::npos) {
+            out += grouped(part.substr(start)) + kLarge[left / 4];
+        }
+    }
+    return out;
+}
+
+std::vector<Computed> numberWritings(std::u32string_view text) {
+    static constexpr std::u32string_view kCounted[] = {
+        U"", U"円", U"人", U"個", U"件", U"回", U"年", U"月", U"日", U"時", U"分", U"秒", U"歳", U"才",
+        U"名", U"枚", U"本", U"冊", U"台", U"階", U"番", U"倍", U"度", U"匹", U"点", U"位", U"%", U"割",
+        U"つ", U"頭", U"羽", U"杯", U"軒", U"戸", U"社", U"校", U"県", U"章", U"節", U"行", U"字", U"文字",
+        U"語", U"曲", U"話", U"巻", U"号", U"期", U"代", U"世紀", U"周年", U"年間", U"年生", U"か月",
+        U"ヶ月", U"カ月", U"ヵ月", U"箇月", U"か所", U"ヶ所", U"カ所", U"ヵ所", U"箇所", U"か国", U"ヶ国",
+        U"カ国", U"週間", U"日間", U"時間", U"時間半", U"分間", U"秒間", U"人前", U"番目", U"回目", U"種類",
+        U"ドル", U"ユーロ", U"ポンド", U"ページ", U"キロ", U"メートル", U"グラム", U"パーセント", U"ポイント"};
+    const std::u32string_view whole = text;
+    const std::string before = !text.empty() && (text[0] == U'¥' || text[0] == U'￥') ? "¥" : "";
+    if (!before.empty()) {
+        text.remove_prefix(1);
+    }
+    const auto digits = takeWritten(text);
+    if (!digits || std::find(std::begin(kCounted), std::end(kCounted), text) == std::end(kCounted)) {
+        return {};
+    }
+    // (007 and 0120 are names rather than numbers.)
+    const size_t written = whole.size() - text.size() - (before.empty() ? 0 : 1);
+    if (whole[before.empty() ? 0 : 1] == U'0' && written > 1) {
+        return {};
+    }
+    const std::string after = toU8(text);
+    std::vector<Computed> out;
+    if (digits->size() > 3) {
+        out.push_back({before + grouped(*digits) + after, "桁区切り"});
+    }
+    out.push_back({before + *digits + after, "数字"});
+    if (digits->size() > 4) {
+        out.push_back({before + mixedNumber(*digits) + after, "万・億"});
+    }
+    if (before.empty()) {
+        out.push_back({kanjiNumber(*digits) + after, "漢数字"});
+        std::u32string plain;
+        for (const char c : *digits) {
+            plain += kDigits[c - '0'];
+        }
+        if (digits->size() > 1) {
+            out.push_back({toU8(plain) + after, "漢数字"});
+        }
+    }
+    return out;
+}
+
+// 5km, 30坪, 20℃.
+std::vector<Computed> unitWritings(std::string_view text) {
+    size_t end = 0;
+    while (end < text.size() && (isDigit(text[end]) || text[end] == '.' || text[end] == ',')) {
+        ++end;
+    }
+    std::string amount(text.substr(0, end)), unit(text.substr(end));
+    std::erase(amount, ',');
+    while (unit.starts_with(" ")) {
+        unit.erase(0, 1);
+    }
+    static constexpr std::pair<std::string_view, std::string_view> kUnits[] = {
+        {"坪", "つぼ"},   {"㎡", "へいべい"}, {"平米", "へいべい"}, {"平方メートル", "へいべい"},
+        {"m²", "へいべい"}, {"℃", "c"},       {"°C", "c"},         {"度", ""},
+        {"°F", "f"},      {"℉", "f"},        {"㎞", "km"},        {"㎝", "cm"},
+        {"㎜", "mm"},     {"㎏", "kg"},       {"キロメートル", "km"}, {"キログラム", "kg"},
+        {"センチ", "cm"}, {"メートル", "m"},  {"グラム", "g"},     {"リットル", "l"}};
+    for (const auto &[written, known] : kUnits) {
+        if (unit == written) {
+            unit = known;
+            break;
+        }
+    }
+    return amount.empty() || unit.empty()
+               ? std::vector<Computed>{}
+               : unitCandidates(amount + toU8(katakanaToHiragana(toU32(unit))));
+}
+
+} // namespace
+
+std::vector<Computed> rewritings(std::string_view text, const std::tm &now) {
+    constexpr size_t kMaxLength = 32;
+    std::u32string chars = toHalfWidthAscii(toU32(text));
+    if (chars.empty() || chars.size() > kMaxLength) {
+        return {};
+    }
+    const std::string plain = toU8(chars);
+    std::vector<Computed> out = dateWritings(plain, now);
+    for (const auto &more : {timeWritings(plain), yearWritings(plain), numberWritings(chars),
+                             unitWritings(plain)}) {
+        // (2026年 is a year, and no number of them; 12/27 is no more than a day.)
+        if (out.empty()) {
+            out = more;
+        }
+    }
+    std::vector<Computed> others;
+    for (auto &one : out) {
+        if (one.text != text && std::none_of(others.begin(), others.end(), [&](const Computed &other) {
+                return other.text == one.text;
+            })) {
+            others.push_back(std::move(one));
+        }
+    }
+    return others;
+}
+
 } // namespace aster

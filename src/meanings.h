@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aster {
 
@@ -25,6 +26,8 @@ public:
     // The meaning of `text` in one line (at most `maxChars` characters), or
     // empty if it is not a known word.
     std::string describe(std::string_view text, size_t maxChars = 60) const;
+    // Every meaning of it that is known, one by one, at most `limit`.
+    std::vector<std::string> senses(std::string_view text, size_t limit) const;
     // The same to tell it from the words next to it: its note, if it has one.
     std::string compare(std::string_view text) const;
 

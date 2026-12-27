@@ -1288,6 +1288,10 @@ std::string FcitxHost::compare(const std::string &text) {
     return engine_->meanings().compare(text);
 }
 
+std::vector<std::string> FcitxHost::senses(const std::string &text, size_t limit) {
+    return engine_->meanings().senses(text, limit);
+}
+
 std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, size_t limit) {
     return engine_->englishWords().complete(prefix, limit);
 }
@@ -1780,6 +1784,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::Restyle, &keys.restyle},
         {KeyAction::Respell, &keys.respell},
         {KeyAction::Rephrase, &keys.rephrase},
+        {KeyAction::Rewrite, &keys.rewrite},
+        {KeyAction::LookUp, &keys.lookUp},
         {KeyAction::Assist, &keys.assist},
         {KeyAction::EditSelection, &keys.editSelection},
         {KeyAction::RecentCommits, &keys.recentCommits},

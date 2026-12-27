@@ -1,7 +1,9 @@
 // Unit tests: what is kept: dictionaries, learning, backups and sharing.
+#include "rephrase.h"
 #include "tests.h"
 
 #ifdef _WIN32
+#include <set>
 #include <cstdio>
 #include <share.h>
 #else
@@ -1955,6 +1957,55 @@ void phraseTests() {
     expect("relative-huge",
            std::to_string(aster::relativeDateCandidates(U"65000ねんご", host.now()).size() +
                           aster::relativeDateCandidates(U"99999かげつまえ", host.now()).size()), "0");
+    auto written = [&](const std::string &text) {
+        std::string out;
+        for (const auto &one : aster::rewritings(text, host.now())) {
+            out += (out.empty() ? "" : " ") + one.text;
+        }
+        return out;
+    };
+    expect("rewrite-date", written("2026年12月27日（日）"),
+           "2026年12月27日 2026/12/27 2026-12-27 12月27日（日） 令和8年12月27日 12月27日");
+    expect("rewrite-date-era", written("平成元年1月8日").substr(0, 15), "1989年1月8日");
+    expect("rewrite-date-letter", written("R8.12.27").substr(0, 17), "2026年12月27日");
+    expect("rewrite-date-wide", written("２０２６／１２／２７").substr(0, 17), "2026年12月27日");
+    // (Without a year: the nearest, or the one that has the weekday.)
+    expect("rewrite-date-near", written("1/5").substr(0, 15), "2027年1月5日");
+    expect("rewrite-date-weekday", written("12月27日(金)").substr(0, 17), "2024年12月27日");
+    expect("rewrite-date-wrong", aster::rewritings("2026/12/27(月)", host.now())[0].comment, "本当は日曜日");
+    expect("rewrite-date-none", written("2026/13/1") + written("2月30日") + written("12/27に"), "");
+    expect("rewrite-time", written("14:05") + "|" + written("午後2時半") + "|" + written("9時"),
+           "14時5分 午後2時5分|14:30 14時30分 午後2時30分|09:00 9時0分 午前9時0分");
+    expect("rewrite-year", written("2026年") + "|" + written("令和元年"),
+           "令和8年 2026年（令和8年）|2019年 令和元年（2019年）");
+    expect("rewrite-number", written("1234円") + "|" + written("1,234") + "|" + written("三人"),
+           "1,234円 千二百三十四円 一二三四円|1234 千二百三十四 一二三四|3人");
+    expect("rewrite-number-large", written("1億2000万円"),
+           "120,000,000円 120000000円 1億2,000万円 一億二千万円 一二〇〇〇〇〇〇〇円");
+    expect("rewrite-number-kanji", written("二〇五〇") + "|" + written("¥1500") + "|" + written("千"),
+           "2,050 2050 二千五十|¥1,500|1,000 1000 一〇〇〇");
+    expect("rewrite-number-none", written("0120") + written("1二") + written("百千") + written("一生") +
+           written("千葉") + written("12,34") + written("万") + written("1,23") + written("二十三百"), "");
+    expect("rewrite-unit", written("5km") + "|" + written("30坪") + "|" + written("20℃"),
+           "5000m 3.107mi|99.17㎡|68°F");
+    expect("rewrite-none", written("") + written("かな") + written("ABC") + written("円"), "");
+    // The words in a text, of a few that are known.
+    auto forms = [](const std::string &text) {
+        static const std::set<std::string> words = {"見る", "見直す", "見直し", "考える", "行く", "行う",
+                                                    "重要", "美しい", "走る", "検討する", "検討", "食べる", "食べ"};
+        std::string out;
+        for (const auto &word : aster::dictionaryForms(
+                 aster::toU32(text), [&](const std::string &w) { return words.count(w) > 0; })) {
+            out += (out.empty() ? "" : " ") + word;
+        }
+        return out;
+    };
+    expect("forms", forms("見直した") + "|" + forms("見直し") + "|" + forms("考えました") + "|" +
+                        forms("重要な") + "|" + forms("美しかった") + "|" + forms("走っている") + "|" +
+                        forms("検討しない") + "|" + forms("食べて"),
+           "見直す|見直し|考える|重要|美しい|走る|検討する|食べる");
+    expect("forms-both", forms("行った"), "行く 行う");
+    expect("forms-none", forms("した") + forms("") + forms("登った"), "");
     expect("template", aster::expandTemplate("日報 {date:年}（{weekday}）{br}{x}", host.now()).value_or("-"),
            "日報 2026年12月16日（水）\n{x}");
     expect("template-none", aster::expandTemplate("{^o^}", host.now()).value_or("-"), "-");

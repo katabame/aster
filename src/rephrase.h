@@ -38,4 +38,9 @@ using SynonymsOf = std::function<std::vector<Synonym>(const std::string &word)>;
 std::vector<Rephrasing> rephrase(std::u32string_view text, std::u32string_view after,
                                  const SynonymsOf &synonyms);
 
+// The words, as they are in a dictionary, that `text` may be (考えました: 考える, 行った: 行く,
+// 行う, 重要な: 重要), of those that are `known`. Itself, if it is one.
+std::vector<std::string> dictionaryForms(std::u32string_view text,
+                                         const std::function<bool(const std::string &)> &known);
+
 } // namespace aster

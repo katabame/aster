@@ -49,6 +49,8 @@ enum class KeyAction {
     Restyle,       // text selected: its sentences in the other style (です・ます, だ・である)
     Respell,       // text selected: its marks and words as the settings have them
     Rephrase,      // word selected: choose another one for it
+    Rewrite,       // date or number selected: choose another way to write it
+    LookUp,        // word selected: show how it is read and what it means
     Assist,        // text selected: choose what a language model is to make of it
     EditSelection, // text selected: choose what to make of it (kana, width, furigana, style);
                    // nothing selected: Reconvert
@@ -67,7 +69,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 37;
+constexpr size_t kKeyActionCount = 39;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

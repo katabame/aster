@@ -7,6 +7,7 @@
 
 #include "session.h"
 
+#include "computed.h"
 #include "furigana.h"
 #include "kana.h"
 #include "letters.h"
@@ -334,6 +335,13 @@ std::vector<KeyAction> Session::selectionActions() {
     if (!assistable(text).empty()) {
         actions.push_back(A::Assist);
     }
+    // (New ones go to the end: those who choose by the digits know where the others are.)
+    if (!rewritable(text).empty()) {
+        actions.push_back(A::Rewrite);
+    }
+    if (canLookUp(text)) {
+        actions.push_back(A::LookUp);
+    }
     return actions;
 }
 
@@ -356,9 +364,100 @@ bool Session::openRephrasings() {
     dismissAfterCommit();
     menu_ = Menu{};
     menu_->text = std::move(text);
+    menu_->chosen = KeyAction::Rephrase;
     menu_->words = std::move(words);
     updateUI();
     return true;
+}
+
+// The other ways to write the text, if it is a date or a number (`word`: what is told of it).
+std::vector<Rephrasing> Session::rewritable(const std::string &text) const {
+    std::vector<Rephrasing> out;
+    if (!composing() && !host_.sensitive()) {
+        for (auto &one : rewritings(text, host_.now())) {
+            out.push_back({std::move(one.text), std::move(one.comment)});
+        }
+    }
+    return out;
+}
+
+bool Session::openRewritings() {
+    std::string text = host_.selectedText();
+    std::vector<Rephrasing> words = rewritable(text);
+    if (words.empty()) {
+        return false;
+    }
+    dismissAfterCommit();
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    menu_->chosen = KeyAction::Rewrite;
+    menu_->words = std::move(words);
+    updateUI();
+    return true;
+}
+
+std::vector<std::string> Session::wordsToLookUp(const std::string &text) {
+    const std::u32string chars = toU32(text);
+    if (composing() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
+        return {};
+    }
+    return dictionaryForms(
+        chars, [this](const std::string &word) { return !host_.senses(word, 1).empty(); });
+}
+
+bool Session::canLookUp(const std::string &text) {
+    // (What has kanji can at least be read.)
+    return !composing() && !host_.sensitive() &&
+           ((hasKanji(toU32(text)) && !wordIn(text).empty()) || !wordsToLookUp(text).empty());
+}
+
+bool Session::openLookUp() {
+    std::string text = host_.selectedText();
+    if (!canLookUp(text)) {
+        return false;
+    }
+    dismissAfterCommit();
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    lookUp();
+    return true;
+}
+
+// Shows what the text of the menu means, and how it is read once that is known.
+void Session::lookUp() {
+    constexpr size_t kSenses = 5; // of a word
+    menu_->chosen = KeyAction::LookUp;
+    menu_->selected = 0;
+    for (const std::string &word : wordsToLookUp(menu_->text)) {
+        for (std::string &sense : host_.senses(word, kSenses)) {
+            menu_->senses.push_back({std::move(sense), word == menu_->text ? "" : word});
+        }
+    }
+    const std::string word = wordIn(menu_->text);
+    if (!word.empty() && hasKanji(toU32(word))) {
+        ConversionRequest request;
+        request.id = newRequestId();
+        request.kind = RequestKind::Reading;
+        request.kana = toU32(word);
+        request.length = request.kana.size();
+        request.useHistory = canLearn();
+        menu_->asked = true;
+        lookUpId_ = request.id; // (keys do not wait for it)
+        submit(std::move(request));
+    }
+    updateUI();
+}
+
+void Session::onLookedUp(const ConversionResult &result) {
+    lookUpId_ = 0;
+    if (!menu_ || menu_->chosen != KeyAction::LookUp) {
+        return; // (closed meanwhile)
+    }
+    menu_->asked = false;
+    if (result.kind == RequestKind::Reading && !result.candidates.empty()) {
+        menu_->reading = result.candidates.front();
+    }
+    updateUI();
 }
 
 bool Session::openSelectionMenu() {
@@ -445,9 +544,12 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
     case MenuKey::Forget: forgetRecent(index); break;
     case MenuKey::Back:
         if (menu_->further() && !menu_->actions.empty()) { // to what may be done
-            const KeyAction from = menu_->words.empty() ? KeyAction::Assist : KeyAction::Rephrase;
+            const KeyAction from = std::exchange(menu_->chosen, KeyAction::EditSelection);
             menu_->words.clear();
             menu_->commands.clear();
+            menu_->senses.clear();
+            menu_->reading.clear();
+            lookUpId_ = 0;
             menu_->selected = static_cast<size_t>(
                 std::find(menu_->actions.begin(), menu_->actions.end(), from) -
                 menu_->actions.begin());
@@ -466,14 +568,27 @@ void Session::chooseFromMenu(size_t index) {
         commitRecent(menu_->recent[index]);
         return;
     }
+    if (menu_->chosen == KeyAction::LookUp) { // (there is nothing to do with it)
+        lookUpId_ = 0;
+        menu_.reset();
+        updateUI();
+        return;
+    }
     if (const KeyAction action = menu_->further() ? KeyAction::Convert : menu_->actions[index];
-        action == KeyAction::Rephrase || action == KeyAction::Assist) {
+        action == KeyAction::LookUp) {
+        lookUp();
+        return;
+    } else if (action == KeyAction::Rephrase || action == KeyAction::Rewrite ||
+               action == KeyAction::Assist) {
         // (The list stays, with words or commands in it.)
         if (action == KeyAction::Rephrase) {
             menu_->words = rephrasings(menu_->text);
+        } else if (action == KeyAction::Rewrite) {
+            menu_->words = rewritable(menu_->text);
         } else {
             menu_->commands = config_.assistantCommands;
         }
+        menu_->chosen = action;
         menu_->selected = 0;
         if (!menu_->further()) {
             menu_.reset(); // (what follows the text has changed, or the setting)
@@ -530,6 +645,31 @@ void Session::viewMenu(SessionView &view) const {
         view.aux = "最近の確定" + hint(KeyAction::Forget, " で一覧から消す）", "（") + page;
         return;
     }
+    if (menu_->chosen == KeyAction::LookUp) {
+        constexpr size_t kSense = 40; // characters of one in the list
+        for (const auto &sense : menu_->senses) {
+            view.candidates.push_back({inALine(sense.text, kSense), sense.word});
+        }
+        if (menu_->senses.empty()) {
+            view.candidates.push_back({"意味は辞書にありません", ""});
+        } else if (const std::string &sense = menu_->senses[menu_->selected].text;
+                   toU32(sense).size() > kSense) {
+            view.description = sense;
+        }
+        view.aux = "「" + cut(text) + "」" +
+                   (!menu_->reading.empty() ? "（" + menu_->reading + "）"
+                    : menu_->asked          ? "（…）"
+                                            : "") +
+                   page;
+        return;
+    }
+    if (menu_->chosen == KeyAction::Rewrite) {
+        for (const auto &word : menu_->words) {
+            view.candidates.push_back({word.text, word.word});
+        }
+        view.aux = "「" + cut(text) + "」の書き方" + page;
+        return;
+    }
     if (!menu_->words.empty()) {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, ""});
@@ -565,6 +705,8 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Restyle: name = "文体をそろえる（です・ます / だ・である）"; break;
         case KeyAction::Respell: name = "表記をそろえる（設定のとおりに）"; break;
         case KeyAction::Assist: name = "LLM で書き換える"; break;
+        case KeyAction::Rewrite: name = "書き方を変える"; break;
+        case KeyAction::LookUp: name = "調べる"; break;
         default: name = "言い換え"; break;
         }
         if (action == KeyAction::Reconvert) {
@@ -573,6 +715,15 @@ void Session::viewMenu(SessionView &view) const {
             becomes = std::to_string(respellMarks(text, config_).changed) + " か所";
         } else if (action == KeyAction::Rephrase) {
             becomes = menu_->said;
+        } else if (action == KeyAction::Rewrite) {
+            for (const auto &word : rewritable(menu_->text)) {
+                if (toU32(becomes + word.text).size() > 2 * kShown && !becomes.empty()) {
+                    break;
+                }
+                becomes += (becomes.empty() ? "" : "、") + word.text;
+            }
+        } else if (action == KeyAction::LookUp) {
+            becomes = "読みと意味";
         } else if (changesSelection(action) && action != KeyAction::Furigana &&
                    !(isKanaAction(action) && hasKanji(text))) {
             becomes = cut(changed(action, text)); // (with kanji, it is to be read first)

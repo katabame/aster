@@ -144,6 +144,10 @@ FCITX_CONFIGURATION(
                                  defaultKeys(KeyAction::Respell), keyConstrain()};
     fcitx::KeyListOption rephrase{this, "Rephrase", keyActionDescription(KeyAction::Rephrase),
                                   defaultKeys(KeyAction::Rephrase), keyConstrain()};
+    fcitx::KeyListOption rewrite{this, "Rewrite", keyActionDescription(KeyAction::Rewrite),
+                                 defaultKeys(KeyAction::Rewrite), keyConstrain()};
+    fcitx::KeyListOption lookUp{this, "LookUp", keyActionDescription(KeyAction::LookUp),
+                                defaultKeys(KeyAction::LookUp), keyConstrain()};
     fcitx::KeyListOption assist{this, "Assist", keyActionDescription(KeyAction::Assist),
                                 defaultKeys(KeyAction::Assist), keyConstrain()};
     fcitx::KeyListOption editSelection{this, "EditSelection",
@@ -374,6 +378,7 @@ public:
     bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
     std::string compare(const std::string &text) override;
+    std::vector<std::string> senses(const std::string &text, size_t limit) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::pair<std::string, std::string>>
     lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;

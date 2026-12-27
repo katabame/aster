@@ -94,7 +94,7 @@ void selectionTests() {
              {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
              {"ABC", "全角英数"},
              {"kyouha", "再変換 全角英数"},
-             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である）"},
+             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる"},
              {"", ""},
              {"二\n行", ""}}) {
         Case c(config, text);
@@ -206,6 +206,77 @@ void selectionTests() {
         old.kind = RequestKind::Conversion;
         c.session.onResult(old);
         expect("selection-furigana-old", c.state(), "前。学校に行く学校（がっこう）|");
+    }
+    // Another way to write a date or a number.
+    {
+        Case c(config, "2026/12/27");
+        c.session.processKey(edit);
+        expect("rewrite-listed", c.menu(), "全角英数 書き方を変える");
+        expect("rewrite-shown", c.host.view.candidates.back().comment, "2026年12月27日");
+        c.session.processKey(Key::character('2'));
+        expect("rewrite-aux", c.host.view.aux, "「2026/12/27」の書き方");
+        expect("rewrite-list", c.menu(),
+               "2026年12月27日 2026年12月27日（日） 2026-12-27 12月27日（日） 令和8年12月27日 12月27日");
+        c.session.processKey(Key::special(S::Escape)); // (to the first list, and back)
+        expect("rewrite-back", c.menu() + " " + std::to_string(c.host.view.selected),
+               "全角英数 書き方を変える 1");
+        c.session.processKey(Key::special(S::Return));
+        c.session.processKey(Key::character('5'));
+        expect("rewrite-done", c.state(), "前。令和8年12月27日|");
+        c.session.processKey(undo);
+        expect("rewrite-undone", c.state(), "前。2026/12/27|");
+    }
+    // What a word means. Nothing is changed.
+    {
+        Case c(config, "考えた");
+        c.host.meanings = {{"考える", "頭を働かせる"}, {"考", "x"}};
+        expect("look-up-wants", c.choose("調べる", edit) ? "y" : "n", "y");
+        expect("look-up-asked", c.asked(), "reading 考えた");
+        expect("look-up-waits", c.host.view.aux + " " + c.menu(), "「考えた」（…） 頭を働かせる");
+        expect("look-up-word", c.host.view.candidates[0].comment, "考える");
+        c.answer({"かんがえた"});
+        expect("look-up-read", c.host.view.aux, "「考えた」（かんがえた）");
+        c.session.processKey(Key::special(S::Escape));
+        expect("look-up-back", c.menu().substr(0, 9), "再変換");
+        c.session.processKey(Key::special(S::Return)); // (it is still the one that is chosen)
+        expect("look-up-again", c.menu(), "頭を働かせる");
+        c.session.processKey(Key::special(S::Return));
+        expect("look-up-closed", c.state() + " " + c.menu(), "前。|考えた ");
+        // The answer comes when it is closed, or not at all.
+        c.answer({"かんがえた"});
+        expect("look-up-late", c.state() + " " + c.menu(), "前。|考えた ");
+        Case d(config, "網膜");
+        d.choose("調べる", edit);
+        d.answer({});
+        expect("look-up-unknown", d.host.view.aux + " " + d.menu(), "「網膜」 意味は辞書にありません");
+        // English is not read.
+        Case e(config, "retina");
+        e.host.meanings = {{"retina", "網膜"}};
+        const size_t asked = e.backend.submitted.size();
+        e.choose("調べる", edit);
+        expect("look-up-english", e.host.view.aux + " " + e.menu(), "「retina」 網膜");
+        expect("look-up-english-asks", std::to_string(e.backend.submitted.size() - asked), "0");
+        Case f(config, "かな");
+        f.host.isSensitive = true;
+        expect("look-up-sensitive", f.session.wantsKey(edit) ? "y" : "n", "n");
+    }
+    {
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::LookUp, {*aster::parseKeyBinding("Alt+l")});
+        own.keymap.set(aster::KeyAction::Rewrite, {*aster::parseKeyBinding("Alt+r")});
+        Key look = Key::character('l'), rewrite = Key::character('r');
+        look.alt = rewrite.alt = true;
+        Case c(own, "千二百円");
+        expect("rewrite-own-key", c.session.wantsKey(rewrite) ? "y" : "n", "y");
+        c.session.processKey(rewrite);
+        expect("rewrite-own-list", c.menu(), "1,200円 1200円 一二〇〇円");
+        c.session.processKey(Key::special(S::Escape));
+        expect("rewrite-own-closed", c.menu(), "");
+        c.session.processKey(look);
+        expect("look-up-own-key", c.menu(), "意味は辞書にありません");
+        Case d(own, "です");
+        expect("look-up-not-wanted", std::string(d.session.wantsKey(look) ? "y" : "n") +
+                                         (d.session.wantsKey(rewrite) ? "y" : "n"), "nn");
     }
     // The style of the sentences (Restyle has no key by default).
     {
@@ -677,6 +748,12 @@ void rephraseTests() {
             }
             return names;
         }
+        size_t place() const { // of 言い換え in the list
+            const auto &list = host.view.candidates;
+            return static_cast<size_t>(std::find_if(list.begin(), list.end(), [](const auto &one) {
+                                           return one.text == "言い換え";
+                                       }) - list.begin()) % std::max<size_t>(list.size(), 1);
+        }
         void digit(size_t number) {
             session.processKey(Key::character(static_cast<char>('0' + number)));
         }
@@ -687,9 +764,9 @@ void rephraseTests() {
         expect("rephrase-wants", c.session.wantsKey(edit) ? "y" : "n", "y");
         c.session.processKey(edit);
         const std::string first = c.menu();
-        const size_t count = c.host.view.candidates.size();
-        expect("rephrase-listed", c.host.view.candidates.back().text + " " +
-                                      c.host.view.candidates.back().comment,
+        const size_t count = c.place() + 1;
+        expect("rephrase-listed", c.host.view.candidates[c.place()].text + " " +
+                                      c.host.view.candidates[c.place()].comment,
                "言い換え 大切な、必要な、意義深い");
         c.digit(count);
         expect("rephrase-words", c.menu(), "大切な 必要な 意義深い");
@@ -729,11 +806,11 @@ void rephraseTests() {
         Case c(config, "使う", words);
         c.host.synonyms["使う"] = {"用いる", "使用する", "役立てたりする"};
         c.session.processKey(edit);
-        expect("rephrase-listed-some", c.host.view.candidates.back().comment, "用いる、使用する…");
+        expect("rephrase-listed-some", c.host.view.candidates[c.place()].comment, "用いる、使用する…");
         c.session.processKey(edit);
         c.host.synonyms = words;
         c.session.processKey(edit);
-        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        c.session.selectCandidate(static_cast<int>(c.place()));
         expect("rephrase-clicked", c.menu(), "用いる 使用する");
         c.session.processKey(Key::special(S::Down));
         expect("rephrase-suru-meaning", c.host.view.description, "つかうこと");
@@ -748,7 +825,7 @@ void rephraseTests() {
         Case c(config, "使う", words);
         c.host.synonyms["使う"] = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "壱", "弐"};
         c.session.processKey(edit);
-        c.session.selectCandidate(static_cast<int>(c.host.view.candidates.size()) - 1);
+        c.session.selectCandidate(static_cast<int>(c.place()));
         auto shown = [&] {
             return std::to_string(c.host.view.candidates.size()) + " " +
                    std::to_string(c.host.view.pageSize) + " " + std::to_string(c.host.view.selected) +
@@ -797,7 +874,7 @@ void rephraseTests() {
         c.host.synonyms = {{"使う", {"用いる w1", "使用する wS", "働かせる w1"}}};
         c.host.after = "ている";
         c.session.processKey(edit);
-        c.digit(c.host.view.candidates.size());
+        c.digit(c.place() + 1);
         expect("rephrase-verb-form", c.menu(), "用い 使用し 働かせ");
         c.session.processKey(Key::special(S::Down));
         expect("rephrase-verb-meaning", c.host.view.description, "つかうこと");
@@ -1482,7 +1559,11 @@ void assistTests() {
         // From the list to what is asked.
         void choose(const Key &edit, char number) {
             key(edit);
-            key(Key::special(S::Up)); // (the last one)
+            do {
+                key(Key::special(S::Up));
+            } while (host.view.selected > 0 &&
+                     host.view.candidates[static_cast<size_t>(host.view.selected)].text !=
+                         "LLM で書き換える");
             key(Key::special(S::Return));
             key(Key::character(number));
         }
@@ -1503,9 +1584,10 @@ void assistTests() {
     {
         Case c(config, "検当した。");
         c.key(edit);
-        expect("assist-listed", c.host.view.candidates.back().text, "LLM で書き換える");
-        const size_t count = c.host.view.candidates.size();
+        const size_t count = c.host.view.candidates.size() - 1; // (調べる is behind it)
+        expect("assist-listed", c.host.view.candidates[count - 1].text, "LLM で書き換える");
         const std::string first = c.lines();
+        c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
         c.key(Key::special(S::Return));
         expect("assist-commands", c.lines() + " " + c.host.view.aux,
@@ -1632,19 +1714,19 @@ void assistTests() {
             return std::to_string(view.candidates.size()) + "/" + std::to_string(view.pageSize) + " " +
                    view.candidates[static_cast<size_t>(std::max(view.selected, 0))].text;
         };
-        expect("menu-eleven", shown(), "11/10 再変換");
+        expect("menu-eleven", shown(), "12/10 再変換");
         const Key down = Key::special(S::PageDown), up = Key::special(S::PageUp);
         expect("menu-page-wants", session.wantsKey(down) && session.wantsKey(up) ? "y" : "n", "y");
         session.processKey(down);
-        expect("menu-page", shown(), "11/10 LLM で書き換える");
+        expect("menu-page", shown(), "12/10 LLM で書き換える");
         session.processKey(down);
-        expect("menu-page-last", shown(), "11/10 LLM で書き換える");
-        session.processKey(Key::character('2')); // (there is no twelfth)
-        expect("menu-page-none", shown(), "11/10 LLM で書き換える");
+        expect("menu-page-last", shown(), "12/10 調べる");
+        session.processKey(Key::character('3')); // (there is no thirteenth)
+        expect("menu-page-none", shown(), "12/10 調べる");
         session.processKey(up);
-        expect("menu-page-first", shown(), "11/10 再変換");
+        expect("menu-page-first", shown(), "12/10 再変換");
         session.processKey(up);
-        expect("menu-page-stays", shown(), "11/10 再変換");
+        expect("menu-page-stays", shown(), "12/10 再変換");
         session.processKey(down);
         session.processKey(Key::character('1'));
         expect("menu-page-digit", c.lines() + c.host.view.aux, "直す/英語にするLLM で書き換える: Ａb書く");
@@ -1735,6 +1817,7 @@ void assistTests() {
             aster::Session session(backend, host, config);
             session.processKey(edit);
             session.processKey(Key::special(S::Up));
+            session.processKey(Key::special(S::Up)); // (over 調べる)
             session.processKey(Key::special(S::Return));
             session.processKey(Key::character('1'));
         }

@@ -1085,15 +1085,15 @@ void setup(TestRunner &t) {
         ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Preedit));
         return true;
     });
-    // 25b. Alt+; with a word selected: other words for it, the last in the list.
+    // 25b. Alt+; with a word selected: other words for it, before what it means.
     t.steps.push_back(step([=, ic = t.ic] {
         ic->surroundingText().setText("前。重要な点。後", 5, 2);
         ic->updateSurroundingText();
         altKey(f, u, "semicolon");
         const auto list = ic->inputPanel().candidateList();
         FCITX_ASSERT(list && list->size() > 1 &&
-                     list->candidate(list->size() - 1).text().toString().find("言い換え") == 0);
-        key(f, u, std::to_string(list->size()).c_str());
+                     list->candidate(list->size() - 2).text().toString().find("言い換え") == 0);
+        key(f, u, std::to_string(list->size() - 1).c_str());
         FCITX_ASSERT(ic->inputPanel().auxUp().toString() == "「重要な」の言い換え")
             << ic->inputPanel().auxUp().toString();
         FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 2);
@@ -1150,7 +1150,8 @@ void setup(TestRunner &t) {
         altKey(f, u, "semicolon");
         const auto list = ic->inputPanel().candidateList();
         FCITX_ASSERT(list && list->size() > 1 &&
-                     list->candidate(list->size() - 1).text().toString() == "LLM で書き換える");
+                     list->candidate(list->size() - 2).text().toString() == "LLM で書き換える");
+        key(f, u, "Up");
         key(f, u, "Up");
         key(f, u, "Return");
         FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 4 &&

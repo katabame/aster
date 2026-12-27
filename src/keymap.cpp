@@ -122,6 +122,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Respell, "Respell", "",
          "選択した文章の表記を設定のとおりにそろえる", false, false, true),
     info(A::Rephrase, "Rephrase", "", "選択した語の言い換えを選ぶ", false, false, true),
+    info(A::Rewrite, "Rewrite", "", "選択した日付や数の書き方を選ぶ", false, false, true),
+    info(A::LookUp, "LookUp", "", "選択した語の読みと意味を見る", false, false, true),
     info(A::Assist, "Assist", "", "選択した文章を LLM で書き換える", false, false, true),
     // (Alt+;: hardly any application uses it. Of those that tell what is in
     // them, only Excel does: leavesKey leaves it that.)

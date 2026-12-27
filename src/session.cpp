@@ -142,6 +142,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Restyle && !self.restylable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Respell && !self.respellable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Rephrase && !self.rephrasings(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Rewrite && !self.rewritable(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::LookUp && self.canLookUp(self.host_.selectedText())) ||
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
         (reconvertsLeft(key, action) &&
@@ -611,6 +613,8 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::Restyle && restyleSelection()) ||
         (action == KeyAction::Respell && respellSelection()) ||
         (action == KeyAction::Rephrase && openRephrasings()) ||
+        (action == KeyAction::Rewrite && openRewritings()) ||
+        (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Assist && openAssistant()) ||
         (action == KeyAction::EditSelection && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft())) {
@@ -1006,6 +1010,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (wordId_ != 0 && result.id == wordId_) {
         onWord(result);
+        return true;
+    }
+    if (lookUpId_ != 0 && result.id == lookUpId_) {
+        onLookedUp(result);
         return true;
     }
     if (selectionId_ != 0 && result.id == selectionId_) {

@@ -269,6 +269,11 @@ public:
     virtual std::string describe(const std::string & /*text*/) { return {}; }
     // The same, short, to tell it from other words of the same reading.
     virtual std::string compare(const std::string &text) { return describe(text); }
+    // Every meaning, one by one.
+    virtual std::vector<std::string> senses(const std::string &text, size_t /*limit*/) {
+        const std::string one = describe(text);
+        return one.empty() ? std::vector<std::string>{} : std::vector{one};
+    }
     // Emoji shortcodes starting with `prefix` (code without colons, emoji):
     // an exact match first.
     virtual std::vector<std::pair<std::string, std::string>>
@@ -759,6 +764,14 @@ private:
     void commitRecent(const std::string &text);
     std::vector<Rephrasing> rephrasings(const std::string &text);
     bool openRephrasings();
+    std::vector<Rephrasing> rewritable(const std::string &text) const;
+    bool openRewritings();
+    // The words that a selected text may be, if anything can be told about it.
+    std::vector<std::string> wordsToLookUp(const std::string &text);
+    bool canLookUp(const std::string &text);
+    bool openLookUp();
+    void lookUp(); // the text of the menu
+    void onLookedUp(const ConversionResult &result);
     enum class MenuKey { Choose, Next, Prev, NextPage, PrevPage, Forget, Back, Stop, Nothing };
     std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
     void handleMenuKey(MenuKey key, size_t index);
@@ -985,13 +998,25 @@ private:
         std::string text;                // selected
         std::vector<KeyAction> actions;  // what may be made of it
         std::string said;                // the first of the words for it
-        std::vector<Rephrasing> words;   // to choose one, once Rephrase is chosen
+        KeyAction chosen = KeyAction::EditSelection; // the one that has a list of its own:
+        std::vector<Rephrasing> words;   // to choose one (Rephrase, and Rewrite: with comments)
+        struct Sense {
+            std::string text;
+            std::string word; // that has it, if it is not the text itself
+        };
+        std::vector<Sense> senses; // to be read (LookUp)
+        std::string reading;       // the same
+        bool asked = false;        // the reading is waited for
         std::vector<AssistantCommand> commands; // the same, for Assist
         std::vector<std::string> recent; // or a list of its own: the last commits
         size_t selected = 0;
-        bool further() const { return !words.empty() || !commands.empty(); }
+        bool further() const {
+            return !words.empty() || !commands.empty() || chosen == KeyAction::LookUp;
+        }
         size_t size() const {
-            return further() ? words.size() + commands.size() : actions.size() + recent.size();
+            return chosen == KeyAction::LookUp ? std::max<size_t>(senses.size(), 1)
+                   : further() ? words.size() + commands.size()
+                               : actions.size() + recent.size();
         }
     };
     std::optional<Menu> menu_; // what to do with a selected text (or what to put in), being chosen
@@ -1013,6 +1038,7 @@ private:
     };
     std::optional<SelectionChange> selectionChange_;
     uint64_t selectionId_ = 0;      // request for its reading, or its segments
+    uint64_t lookUpId_ = 0;         // request for the reading of a text that is looked up
     struct Rewriting {
         RequestKind kind = RequestKind::Restyle; // or Respell
         std::string text;                        // as it was selected
