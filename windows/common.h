@@ -64,6 +64,8 @@ std::wstring moduleDirectory(const void *address);
 // Where Aster is installed: the directory of the server. The 32-bit DLL lives
 // in its x86 subdirectory.
 std::wstring installDirectory(const void *moduleAddress);
+// Opens the settings window that is installed next to this program or DLL.
+bool openSettings(const std::wstring &arguments = {});
 
 // %APPDATA%\Aster (settings, learned history) and %LOCALAPPDATA%\Aster (log).
 std::wstring roamingDirectory();

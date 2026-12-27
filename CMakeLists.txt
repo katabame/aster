@@ -219,6 +219,14 @@ find_package(Threads REQUIRED)
 target_link_libraries(aster-input PUBLIC Threads::Threads) # the Discord presence
 enable_testing()
 
+# What stands in for other servers in the tests.
+add_library(aster-testserver STATIC EXCLUDE_FROM_ALL src/testserver.cpp)
+target_include_directories(aster-testserver PUBLIC src)
+target_link_libraries(aster-testserver PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(aster-testserver PUBLIC ws2_32)
+endif()
+
 if(NOT ASTER_TIP_ONLY)
   # Converter core: zenz on llama.cpp ----------------------------------------
   add_library(aster-core STATIC
@@ -250,11 +258,6 @@ if(NOT ASTER_TIP_ONLY)
   target_compile_definitions(aster-cli PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
   # Unit tests ---------------------------------------------------------------
-  add_library(aster-testserver STATIC src/testserver.cpp)
-  target_link_libraries(aster-testserver PUBLIC Threads::Threads)
-  if(WIN32)
-    target_link_libraries(aster-testserver PUBLIC ws2_32)
-  endif()
   add_executable(aster-test src/test.cpp src/testinput.cpp src/testsession.cpp
     src/testselection.cpp src/testdata.cpp src/testsecret.cpp src/testupdate.cpp
     src/testconvert.cpp)
@@ -282,6 +285,7 @@ if(ASTER_BUILD_WINDOWS)
     windows/colors.cpp
     windows/pipe.cpp
     windows/pipebackend.cpp
+    windows/sha256.cpp
   )
   target_include_directories(aster-win PUBLIC windows)
   target_link_libraries(aster-win PUBLIC aster-input Threads::Threads
@@ -328,8 +332,9 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/passphrasewindow.cpp windows/settings/textwordswindow.cpp
-      windows/settings/usagegraph.cpp)
+      windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
+      windows/settings/textwordswindow.cpp windows/settings/updater.cpp
+      windows/settings/updatespage.cpp windows/settings/usagegraph.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
     target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)
@@ -340,7 +345,7 @@ if(ASTER_BUILD_WINDOWS)
 
     # Works the settings window (needs a desktop: run explicitly).
     add_executable(aster-settings-test windows/settingstest.cpp)
-    target_link_libraries(aster-settings-test PRIVATE aster-win gdi32)
+    target_link_libraries(aster-settings-test PRIVATE aster-win aster-testserver gdi32)
     target_compile_definitions(aster-settings-test PRIVATE
       ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     if(MINGW)
@@ -409,7 +414,8 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
     linux/settings/romajidialog.cpp
-    linux/settings/textwordsdialog.cpp linux/settings/usagepage.cpp linux/settings/window.cpp)
+    linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
+    linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
   target_link_libraries(aster-settings-window PUBLIC aster-input Qt6::Widgets Qt6::DBus)
   target_compile_options(aster-settings-window PRIVATE ${ASTER_WARNINGS})
@@ -422,7 +428,7 @@ if(ASTER_BUILD_SETTINGS)
 
   # Works the window (an argument: where to put pictures of the pages).
   add_executable(aster-settings-test linux/settings/test.cpp)
-  target_link_libraries(aster-settings-test PRIVATE aster-settings-window)
+  target_link_libraries(aster-settings-test PRIVATE aster-settings-window aster-testserver)
   target_compile_definitions(aster-settings-test PRIVATE
     ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-settings-test COMMAND aster-settings-test)

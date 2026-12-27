@@ -10,10 +10,13 @@
 #include "settingfields.h"
 #include "textwordsdialog.h"
 #include "synckey.h"
+#include "testserver.h"
+#include "updatespage.h"
 #include "usagepage.h"
 #include "window.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QCheckBox>
 #include <QMessageBox>
@@ -38,6 +41,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 
 namespace {
 
@@ -965,6 +969,162 @@ void usageTests(const std::string &pictures) {
            "0 文字/変換 0 回/0 文字/変換 0 回0");
 }
 
+// Handles what comes until `done` (or for ten seconds).
+bool waitUntil(const std::function<bool()> &done) {
+    for (int i = 0; i < 500 && !done(); ++i) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(20);
+    }
+    return done();
+}
+
+// New versions, from a server that stands in for GitHub.
+void updatesTests(const std::string &pictures) {
+    {
+        // How each system gets them.
+        QTemporaryDir root;
+        const std::string dir = root.path().toStdString();
+        auto way = [&](const char *system) {
+            const auto found = aster::updateWay(system, dir);
+            return found.command.toStdString() + (found.text.contains(QStringLiteral("登録のしかた")) ? "register" : "") +
+                   (found.text.contains(QStringLiteral("README")) ? "README" : "");
+        };
+        auto file = [&](const std::string &path, const std::string &text) {
+            std::filesystem::create_directories(std::filesystem::path(dir + path).parent_path());
+            std::ofstream(dir + path) << text;
+        };
+        expect("update-way-not-registered", way("fedora") + way("ubuntu") + way("arch") + way(""),
+               "registerregisterregisterREADME");
+        file("/etc/yum.repos.d/aster.repo", "[aster]\n");
+        file("/etc/apt/sources.list.d/aster.sources", "Types: deb\n");
+        file("/etc/pacman.conf", "[options]\n#[aster]\n[extra]\n");
+        expect("update-way-fedora", way("fedora"), "sudo dnf upgrade --refresh fcitx5-aster\nfcitx5 -rd");
+        expect("update-way-ubuntu", way("ubuntu"),
+               "sudo apt update\nsudo apt install --only-upgrade fcitx5-aster\nfcitx5 -rd");
+        expect("update-way-arch-not", way("arch"), "register");
+        file("/etc/pacman.conf", "[options]\n[extra]\nServer = x\n\n[aster]\nServer = y\n");
+        expect("update-way-arch", way("arch"), "sudo pacman -Syu\nfcitx5 -rd");
+        expect("update-way-other", way("debian"), "README");
+    }
+    const std::string current = aster::update::currentVersion();
+    auto release = [](const std::string &version, const std::string &notes) {
+        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T03:00:00Z","body":")" + notes + "\"}";
+    };
+    std::mutex mutex; // (the server answers on a thread of its own)
+    std::string releases =
+        "[" + release("99.0.0", "Windows でも、Aster の中で更新できるようになりました。\\r\\n\\r\\n## 新しい機能\\r\\n\\r\\n"
+                                "- **更新**: `aster-settings` の「更新」で、[リリースノート](https://example.com/a)を読めます。"
+                                "<b>x</b>\\r\\n  - その中\\r\\n\\r\\n| | 前 | 今 |\\r\\n|---|---|---|\\r\\n| 変換 | 106 ms | 5 ms |") +
+        "," + release(current, "今の版の **説明**。") + "," + release("0.1.0", "最初の版") + "]";
+    size_t asked = 0;
+    aster::TestServer server([&](const aster::TestServer::Request &) -> aster::TestServer::Reply {
+        std::lock_guard lock(mutex);
+        ++asked;
+        return {200, releases};
+    });
+    auto set = [&](const std::string &to) {
+        std::lock_guard lock(mutex);
+        releases = to;
+    };
+    const auto source = *aster::update::testSource(server.address());
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString();
+    aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv", dir + "/history.tsv",
+                               dir + "/blocked.tsv", dir + "/romaji.tsv", dir + "/chords.txt"};
+    {
+        std::ofstream(paths.settings) << "CheckForUpdates=False\n";
+        aster::SettingsWindow window(paths, {}, source);
+        window.show();
+        auto *status = child<QLabel>(window, "updateStatus");
+        auto *look = child<QPushButton>(window, "updateLook");
+        auto *list = child<QComboBox>(window, "releases");
+        auto *notes = child<QTextBrowser>(window, "releaseNotes");
+        window.showPage(aster::SettingsPage::Updates);
+        QApplication::processEvents();
+        // Who does not want Aster to look for new versions: only when asked to.
+        expect("update-off", status->text().toStdString() + (look->isVisible() ? " look" : ""),
+               "今の版は " + current + " です。 look");
+        expect("update-off-asked", std::to_string(server.requests().size()), "0");
+        look->click();
+        expect("update-looking", status->text().toStdString() + (look->isEnabled() ? " again" : ""),
+               "新しい版があるか、GitHub で確かめています…");
+        const std::string there = "新しい版 99.0.0 があります（今の版は " + current + "）。";
+        waitUntil([&] { return status->text().toStdString() == there; });
+        expect("update-there", status->text().toStdString() + (look->isVisible() ? " look" : ""), there);
+        expect("update-way-shown", child<QLabel>(window, "updateWay")->isVisible() ? "y" : "n", "y");
+        expect("update-releases", std::to_string(list->count()) + " " + list->currentText().toStdString(),
+               "3 99.0.0　2026年12月26日（土）　新しい版");
+        const std::string text = notes->toPlainText().toStdString();
+        expect("update-notes", text.find("新しい機能\n更新: aster-settings の「更新」で、リリースノートを読めます。") !=
+                                           std::string::npos && text.find("**") == std::string::npos ? "y" : text, "y");
+        list->setCurrentIndex(1);
+        expect("update-notes-now", list->currentText().toStdString() + " " + notes->toPlainText().toStdString(),
+               current + "　2026年12月26日（土）　今の版 今の版の 説明。");
+        // Known now: it is not asked for again.
+        window.showPage(aster::SettingsPage::Other);
+        window.showPage(aster::SettingsPage::Updates);
+        QApplication::processEvents();
+        expect("update-asked-once", std::to_string(server.requests().size()), "1");
+    }
+    {
+        // On a system with a command, and with the page alone.
+        aster::UpdatesPage page(source, {QStringLiteral("端末で"), QStringLiteral("sudo x\nfcitx5 -rd")});
+        page.show();
+        page.open(true);
+        auto *command = child<QLabel>(page, "updateCommand");
+        waitUntil([&] { return command->isVisible(); });
+        expect("update-command", command->isVisible() ? command->text().toStdString() : "", "sudo x\nfcitx5 -rd");
+        child<QPushButton>(page, "updateCopy")->click();
+        expect("update-copied", QGuiApplication::clipboard()->text().toStdString(), "sudo x\nfcitx5 -rd\n");
+    }
+    {
+        set("[" + release(current, "a") + "]");
+        std::ofstream(paths.settings) << "\n";
+        aster::SettingsWindow window(paths, {}, source);
+        window.show();
+        auto *status = child<QLabel>(window, "updateStatus");
+        auto *look = child<QPushButton>(window, "updateLook");
+        window.showPage(aster::SettingsPage::Updates); // (looks by itself)
+        waitUntil([&] { return status->text().toStdString() == "Aster " + current + " は最新です。"; });
+        expect("update-newest", status->text().toStdString() + (look->isVisible() && look->isEnabled() ? " look" : ""),
+               "Aster " + current + " は最新です。 look");
+        expect("update-newest-way", child<QLabel>(window, "updateWay")->isVisible() ? "y" : "n", "n");
+        set(R"({"message":"API rate limit exceeded"})");
+        const size_t before = server.requests().size();
+        look->click();
+        waitUntil([&] { return server.requests().size() > before && look->isEnabled(); });
+        expect("update-known-stays", status->text().toStdString(), "Aster " + current + " は最新です。");
+    }
+    {
+        aster::UpdatesPage page(*aster::update::testSource("http://127.0.0.1:1"), aster::updateWay("fedora"));
+        page.show();
+        page.open(true);
+        auto *status = child<QLabel>(page, "updateStatus");
+        const std::string want = "今の版は " + current + " です。\nGitHub に問い合わせられませんでした。ネットワークの接続を確かめて、もう一度試してください。";
+        waitUntil([&] { return status->text().toStdString() == want; });
+        expect("update-not-reached", status->text().toStdString(), want);
+        page.open(true); // (and gone while it looks)
+    }
+    if (!pictures.empty()) {
+        set("[" + release("99.0.0", "Windows でも、Aster の中で更新できるようになりました。\\r\\n\\r\\n## 新しい機能\\r\\n\\r\\n"
+                                    "- **更新**: `aster-settings` の「更新」で、[リリースノート](https://example.com/a)を"
+                                    "読めます。\\r\\n  - その中\\r\\n\\r\\n| | 前 | 今 |\\r\\n|---|---|---|\\r\\n| 変換 | 106 ms | 5 ms |") + "]");
+        aster::SettingsWindow window(paths, {}, source);
+        window.show();
+        window.showPage(aster::SettingsPage::Updates);
+        waitUntil([&] { return child<QLabel>(window, "updateWay")->isVisible(); });
+        window.grab().save(QString::fromStdString(pictures + "/updates.png"));
+        aster::UpdatesPage page(source, {QStringLiteral("いつものシステムの更新で、新しい版になります。すぐに更新するには、"
+                                                        "端末で次のコマンドを実行してください。"),
+                                         QStringLiteral("sudo dnf upgrade --refresh fcitx5-aster\nfcitx5 -rd")});
+        page.resize(700, 560);
+        page.show();
+        page.open(true);
+        waitUntil([&] { return child<QLabel>(page, "updateCommand")->isVisible(); });
+        page.grab().save(QString::fromStdString(pictures + "/updates-command.png"));
+    }
+}
+
 int main(int argc, char **argv) {
     // (It takes a second. A window that nobody closes is a failure, too.)
     ::alarm(120);
@@ -982,6 +1142,7 @@ int main(int argc, char **argv) {
     fieldTests(pictures);
     usageTests(pictures);
     encryptionTests(pictures);
+    updatesTests(pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt"};
@@ -994,7 +1155,8 @@ int main(int argc, char **argv) {
     aster::SettingsWindow window(
         paths, {QString::fromUtf8(ASTER_SOURCE_DIR "/data/notation.tsv"),
                 QString::fromUtf8(ASTER_SOURCE_DIR "/data/romaji-azik.tsv"),
-                QString::fromUtf8(ASTER_SOURCE_DIR "/data/chords-standard.tsv")});
+                QString::fromUtf8(ASTER_SOURCE_DIR "/data/chords-standard.tsv")},
+        *aster::update::testSource("http://127.0.0.1:1")); // (nobody answers there)
     window.show();
     QApplication::processEvents();
     auto *words = child<QTableView>(window, "words");

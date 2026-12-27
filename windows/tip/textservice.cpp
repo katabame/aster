@@ -678,16 +678,7 @@ void TextService::refreshConfig() {
 }
 
 bool TextService::openSettings(const std::wstring &arguments) {
-    const std::wstring path =
-        installDirectory(reinterpret_cast<const void *>(&dllAddRef)) + L"\\aster-settings.exe";
-    std::wstring commandLine = L"\"" + path + L"\" " + arguments;
-    STARTUPINFOW si{sizeof(si)};
-    PROCESS_INFORMATION pi{};
-    if (CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                       nullptr, &si, &pi)) {
-        AllowSetForegroundWindow(pi.dwProcessId);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    if (win::openSettings(arguments)) {
         return true;
     }
     log(L"tip", "cannot start aster-settings.exe");

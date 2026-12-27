@@ -6,6 +6,7 @@
 #include "notation.h"
 #include "romajiedit.h"
 #include "settingfields.h"
+#include "update.h"
 #include "userdictionary.h"
 
 #include <QAbstractTableModel>
@@ -34,6 +35,7 @@ namespace aster {
 class DataPage;
 class FieldsWidget;
 class KeysPage;
+class UpdatesPage;
 class UsagePage;
 
 // Asks for a word: a new one, or what to change about one.
@@ -73,7 +75,7 @@ private:
 
 // All settings of Aster, those that fcitx5-configtool has as well, and the user's words, what
 // was learned, the words never to offer, the ways to write words, the tables of romaji and of
-// chords, the data to convert with, how much was written, and the backup.
+// chords, the data to convert with, how much was written, new versions, and the backup.
 class SettingsWindow : public QMainWindow {
 public:
     // Files that come with Aster.
@@ -81,7 +83,8 @@ public:
         QString notation, azik, chords;
     };
 
-    explicit SettingsWindow(backup::Paths paths, const DataFiles &files);
+    // `source`: of new versions.
+    SettingsWindow(backup::Paths paths, const DataFiles &files, update::Source source = {});
     void showPage(SettingsPage page);
 
     // Opens a file in the text editor, and asks for the texts to learn from.
@@ -170,6 +173,7 @@ private:
     KeysPage *keys_;
     DataPage *data_;
     UsagePage *usage_;
+    UpdatesPage *updates_;
     Table *wordTable_, *learnedTable_, *blockedTable_;
     QLabel *wordStatus_, *learnedStatus_, *blockedStatus_;
     QPushButton *wordAdd_, *wordImport_, *wordEdit_, *wordRemove_, *forget_, *learnFrom_,

@@ -4,6 +4,7 @@
 #include "common.h"
 #include "conf.h"
 #include "datapage.h"
+#include "discord.h"
 #include "fields.h"
 #include "gpustate.h"
 #include "keyspage.h"
@@ -12,7 +13,7 @@
 #include "settingsearch.h"
 #include "synckey.h"
 #include "textwordsdialog.h"
-#include "update.h"
+#include "updatespage.h"
 #include "usagepage.h"
 #include "utf8.h"
 
@@ -239,7 +240,7 @@ std::string namedPath(const std::string &name) {
 
 } // namespace
 
-SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
+SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, update::Source source)
     : openText([](const std::string &path) {
           return QDesktopServices::openUrl(QUrl::fromLocalFile(qs(path)));
       }),
@@ -293,7 +294,15 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files)
     const QString data = qs(pathFromUtf8(paths_.userDictionary).parent_path().string());
     data_ = new DataPage(data, [] { reloadFcitx(); });
     addPage(P::Data, data_);
+    updates_ = new UpdatesPage(std::move(source), updateWay(discord::currentSystem().image));
+    addPage(P::Updates, above(updates_, fieldsOf(P::Updates), true));
     addPage(P::Other, otherPage());
+    // (Who does not want Aster to look for them is not to be surprised, either.)
+    connect(pages_, &QStackedWidget::currentChanged, this, [this](int row) {
+        if (row == rows_[P::Updates]) {
+            updates_->open(confValue(readFile(paths_.settings).value_or(""), "CheckForUpdates") != "False");
+        }
+    });
 
     // What became of the GPU, as long as it is wanted. (It takes a moment.)
     fields_[P::Conversion]->tell("UseGpu", [data] {
@@ -422,6 +431,8 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"学習した候補を探して削除する、よく選ぶ候補を見る", P::Learning, learnedTable_->search},
              {"入力した文字数と変換の回数を見る、記録を消す", P::Usage, usage_},
              {"モデルと辞書を取得する、新しくする（ダウンロード）", P::Data, data_},
+             {"Aster を新しい版に更新する（アップデート、バージョン）", P::Updates, updates_},
+             {"リリースノートを読む（変更点、更新履歴）", P::Updates, updates_},
              {"共有するファイルを暗号化する合言葉を決める", P::Learning, encrypt_},
              {"バックアップをファイルに保存する（暗号化もできる）", P::Other, backUp_},
              {"バックアップをファイルから戻す", P::Other, restore_}}) {
@@ -1091,7 +1102,6 @@ QWidget *SettingsWindow::otherPage() {
     row->addStretch(1);
     inner->addLayout(row);
     layout->addWidget(box);
-    layout->addWidget(note(QStringLiteral("Aster ") + qs(update::currentVersion())));
     return scrolled(widget);
 }
 

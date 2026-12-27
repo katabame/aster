@@ -28,6 +28,7 @@
 #include "synckey.h"
 #include "textwordswindow.h"
 #include "update.h"
+#include "updatespage.h"
 #include "usagegraph.h"
 #include "userdictionary.h"
 #include "utf8.h"
@@ -47,6 +48,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aster::win {
@@ -55,7 +57,7 @@ namespace {
 // Those of SettingsPage. (The last is what a search found, not in the list.)
 enum Page {
     kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
-    kLearning, kAssistant, kApps, kUsage, kOther, kFound, kPageCount
+    kLearning, kAssistant, kApps, kUsage, kUpdates, kOther, kFound, kPageCount
 };
 static_assert(kOther == static_cast<int>(SettingsPage::Other));
 
@@ -308,7 +310,11 @@ bool changeWord(HWND owner, const UserWord &old, const UserWord &now) {
 
 class SettingsWindow {
 public:
-    bool create() {
+    // `source`: of new versions.
+    explicit SettingsWindow(update::Source source) : source_(std::move(source)) {}
+
+    // `page`: the one that is shown first.
+    bool create(int page) {
         dpi_ = screenDpi();
         font_ = messageFont();
         largeFont_ = messageFont(true);
@@ -331,12 +337,14 @@ public:
         if (!hwnd_) {
             return false;
         }
+        updates_.emplace(hwnd_, source_, [this] { return closeForUpdate(); });
         createControls();
+        updates_->attach(font_, dpi_);
         load();
         loadWords();
         loadBlocked();
         showHistory();
-        showPage(0);
+        showPage(page);
         ShowWindow(hwnd_, SW_SHOWDEFAULT);
         return true;
     }
@@ -347,9 +355,10 @@ public:
     }
 
     HWND hwnd() const { return hwnd_; }
+    // Another version is in place, whose window is to be opened.
+    bool updated() const { return updated_; }
 
 private:
-    static constexpr UINT_PTR kGpuTimer = 1;
     static constexpr UINT kShowPreview = WM_APP + 1, kGoToFound = WM_APP + 2,
                           kShowChords = WM_APP + 3;
     static constexpr int kWidth = 822;
@@ -363,7 +372,8 @@ private:
 
     HWND add(int page, const wchar_t *type, const std::wstring &text, DWORD style, int x, int y,
              int w, int h, int id) {
-        const bool sunken = lstrcmpW(type, L"EDIT") == 0 || lstrcmpW(type, WC_LISTVIEWW) == 0;
+        const bool sunken = lstrcmpW(type, L"EDIT") == 0 || lstrcmpW(type, WC_LISTVIEWW) == 0 ||
+                            id == kIdReleaseNotes;
         HWND hwnd = CreateWindowExW(sunken ? WS_EX_CLIENTEDGE : 0, type, text.c_str(),
                                     WS_CHILD | style | (page < 0 ? WS_VISIBLE : 0), px(x), px(y),
                                     px(w), px(h), hwnd_,
@@ -702,6 +712,22 @@ private:
         add(kUsage, L"STATIC", L"数だけを、このパソコンに残します。", SS_CENTERIMAGE, kLeft + 152,
             kHeight - 94, kInner - 152, 28, -1);
 
+        // New versions.
+        const int updates = y[kUpdates] + 10;
+        add(kUpdates, L"STATIC", L"", SS_NOPREFIX, kLeft, updates, kInner, 48, kIdUpdateStatus);
+        add(kUpdates, L"BUTTON", L"", WS_TABSTOP, kLeft, updates + 52, 220, 30, kIdUpdate);
+        add(kUpdates, PROGRESS_CLASSW, L"", 0, kLeft + 232, updates + 58, kInner - 232, 18,
+            kIdUpdateProgress);
+        add(kUpdates, L"STATIC", L"リリースノート(&N)", SS_CENTERIMAGE, kLeft, updates + 98, 120, 24, -1);
+        add(kUpdates, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, kLeft + 124,
+            updates + 98, 310, 300, kIdReleases);
+        add(kUpdates, L"BUTTON", L"ブラウザーで開く(&B)", WS_TABSTOP, kLeft + kInner - 140, updates + 97,
+            140, 26, kIdReleasePage);
+        if (const wchar_t *notes = ReleaseNotesView::className()) {
+            add(kUpdates, notes, L"", ReleaseNotesView::kStyle, kLeft, updates + 132, kInner,
+                kHeight - 62 - (updates + 132), kIdReleaseNotes);
+        }
+
         // Other.
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
@@ -713,8 +739,6 @@ private:
             kIdBackup);
         add(kOther, L"BUTTON", L"ファイルから戻す...", WS_TABSTOP, kLeft + 190, y[kOther] + 102,
             180, 28, kIdRestore);
-        add(kOther, L"STATIC", L"Aster " + widen(update::currentVersion()), 0, kLeft,
-            y[kOther] + 146, kInner, 20, -1);
 
         add(-1, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, kWidth - 304, kHeight - 40, 92, 28,
             IDOK);
@@ -810,6 +834,33 @@ private:
                 ShowWindow(control, i == page ? SW_SHOW : SW_HIDE);
             }
         }
+        if (page == kUpdates) {
+            // (Who does not want Aster to look for them is not to be surprised, either.)
+            updates_->open(SendMessageW(fieldNamed("CheckForUpdates"), BM_GETCHECK, 0, 0) == BST_CHECKED);
+        }
+    }
+
+    // Whether something in the window has not been saved.
+    bool changed() const {
+        for (int i = 0; i < kFieldCount; ++i) {
+            if (value(i) != loaded_[i]) {
+                return true;
+            }
+        }
+        return std::any_of(keys_.begin(), keys_.end(), [this](const KeyRow &key) {
+            const auto loaded = loadedKeys_.find(key.key);
+            return loaded == loadedKeys_.end() || loaded->second != key.value;
+        });
+    }
+
+    // Closes the window, for that of the version that was installed. False: it has to stay.
+    bool closeForUpdate() {
+        if (!IsWindowEnabled(hwnd_) || changed()) { // (or another one is open over it)
+            return false;
+        }
+        updated_ = true;
+        DestroyWindow(hwnd_);
+        return true;
     }
 
     // Searching -----------------------------------------------------------------
@@ -838,6 +889,8 @@ private:
               {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
               {L"入力の記録を消す", kUsage, kIdUsageClear},
+              {L"Aster を新しい版に更新する（アップデート、バージョン）", kUpdates, kIdUpdate},
+              {L"リリースノートを読む（変更点、更新履歴）", kUpdates, kIdReleases},
               {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
               {L"バックアップをファイルに保存する", kOther, kIdBackup},
               {L"バックアップをファイルから戻す", kOther, kIdRestore}}) {
@@ -2186,6 +2239,9 @@ private:
                 showGraph();
             }
             break;
+        case kIdUpdate:
+        case kIdReleases:
+        case kIdReleasePage: updates_->command(id, code); break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdNotationForm:
@@ -2233,6 +2289,8 @@ private:
             showHistoryButton();
         } else if (header.idFrom == kIdNotationList && header.code == LVN_ITEMCHANGED) {
             showNotationForms();
+        } else if (header.idFrom == kIdReleaseNotes && header.code == EN_LINK) {
+            updates_->notify(reinterpret_cast<const ENLINK &>(header));
         }
     }
 
@@ -2258,6 +2316,15 @@ private:
         case WM_TIMER:
             if (self && wParam == kGpuTimer) {
                 self->showGpu();
+            } else if (self && wParam == kUpdatesTimer) {
+                self->updates_->tick();
+            }
+            return 0;
+        case kShowUpdates:
+            if (self) {
+                SetWindowTextW(self->item(kIdSearch), L"");
+                self->showPage(kUpdates);
+                self->updates_->lookAgain();
             }
             return 0;
         case WM_DRAWITEM:
@@ -2295,6 +2362,9 @@ private:
         }
     }
 
+    const update::Source source_;
+    std::optional<UpdatesPage> updates_;
+    bool updated_ = false;
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     HFONT largeFont_ = nullptr;
@@ -2346,9 +2416,15 @@ int editWord(const std::string &typed, const std::string &text) {
     return result;
 }
 
+// aster-settings --updates: begins with the page of new versions. (Tests have a server of
+// their own, http://127.0.0.1:<port>, whose address follows.)
 int run() {
     int count = 0;
+    bool updates = false;
+    std::wstring address;
     if (wchar_t **arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        updates = count >= 2 && lstrcmpW(arguments[1], L"--updates") == 0;
+        address = updates && count >= 3 ? arguments[2] : L"";
         const bool edit = count == 4 && lstrcmpW(arguments[1], L"--edit-word") == 0;
         const std::string reading = edit ? fromHex(narrow(arguments[2])) : std::string();
         const std::string text = edit ? fromHex(narrow(arguments[3])) : std::string();
@@ -2363,15 +2439,22 @@ int run() {
             if (IsIconic(open)) {
                 ShowWindow(open, SW_RESTORE);
             }
+            if (updates) {
+                PostMessageW(open, kShowUpdates, 0, 0);
+            }
             SetForegroundWindow(open);
             return 0;
         }
     }
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES |
+    const auto source = address.empty() ? update::Source() : update::testSource(narrow(address));
+    if (!source) {
+        return 2;
+    }
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS |
                                                         ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
-    SettingsWindow window;
-    if (!window.create()) {
+    SettingsWindow window(*source);
+    if (!window.create(updates ? kUpdates : 0)) {
         return 1;
     }
     MSG msg;
@@ -2380,6 +2463,9 @@ int run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+    if (window.updated()) {
+        openSettings(L"--updates" + (address.empty() ? L"" : L" " + address));
     }
     return 0;
 }

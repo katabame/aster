@@ -163,11 +163,12 @@ constexpr Row kRows[] = {
     {{P::Usage, K::Check, "KeepUsage",
       "入力した文字数、変換の回数、打つ速さを日ごとに記録する（文章は記録しない）", "false"}},
 
+    {{P::Updates, K::Check, "CheckForUpdates",
+      "新しい版を確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"}},
+
     {{P::Other, K::Check, "ShowMode",
       "オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
      On::Windows},
-    {{P::Other, K::Check, "CheckForUpdates",
-      "新しいリリースを確認して知らせる（1 時間に 1 回、GitHub に問い合わせる）", "true"}},
     {{P::Other, K::Check, "DiscordPresence",
       "Discord のプロフィールに Aster を使っていることを表示する（今日の回数つき。文章は送らない）",
       "false"}},
@@ -223,6 +224,7 @@ const char *nameOf(SettingsPage page) {
     case P::Assistant: return "LLM で書き換え";
     case P::Apps: return "アプリごと";
     case P::Usage: return "入力の記録";
+    case P::Updates: return "更新";
     case P::Other: return "その他";
     case P::Data: return "データ";
     }

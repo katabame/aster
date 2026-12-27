@@ -593,8 +593,9 @@ private:
             }
             const auto latest = fetcher_.fetchLatest();
             const std::string state = narrow(localDirectory() + L"\\update-notified.txt");
-            if (latest && update::shouldNotify(*latest, update::currentVersion(),
-                                               update::readNotified(state))) {
+            // (Without its installer, which comes a few minutes later: told next time.)
+            if (latest && latest->installer &&
+                update::shouldNotify(*latest, update::currentVersion(), update::readNotified(state))) {
                 log(kLogName, "new release " + latest->version);
                 if (show(*latest)) {
                     update::writeNotified(state, latest->version);
@@ -610,7 +611,10 @@ private:
             case NIN_BALLOONUSERCLICK:
             case NIN_SELECT:
             case NIN_KEYSELECT:
-                ShellExecuteW(nullptr, L"open", shown->url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                if (!openSettings(L"--updates")) {
+                    ShellExecuteW(nullptr, L"open", shown->url.c_str(), nullptr, nullptr,
+                                  SW_SHOWNORMAL);
+                }
                 shown->done = true;
                 break;
             case NIN_BALLOONTIMEOUT:
@@ -659,7 +663,7 @@ private:
                   ARRAYSIZE(icon.szInfoTitle));
         lstrcpynW(icon.szInfo,
                   widen(std::string("お使いのバージョンは ") + update::currentVersion() +
-                        " です。クリックするとリリースのページを開きます。")
+                        " です。クリックすると、変わったところを見て更新できます。")
                       .c_str(),
                   ARRAYSIZE(icon.szInfo));
         icon.dwInfoFlags = NIIF_INFO;

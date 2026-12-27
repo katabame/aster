@@ -1,5 +1,7 @@
 #pragma once
 
+#include <windows.h>
+
 // Controls of the settings window (its test works them by these numbers).
 
 namespace aster::win {
@@ -11,6 +13,11 @@ constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
 constexpr wchar_t kPassphraseClass[] = L"AsterSettingsPassphrase";
+
+// To the window: shows the page of new versions (aster-settings --updates, when one is open).
+constexpr UINT kShowUpdates = WM_APP + 4;
+// Its timers.
+constexpr UINT_PTR kGpuTimer = 1, kUpdatesTimer = 2;
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
@@ -65,6 +72,12 @@ enum SettingsControl : int {
     kIdEncryption,
     kIdEncrypt,
     kIdStopEncrypting,
+    kIdUpdateStatus,
+    kIdUpdate,
+    kIdUpdateProgress,
+    kIdReleases,
+    kIdReleasePage,
+    kIdReleaseNotes,
     // The window of one word.
     kIdReading = 200,
     kIdText,

@@ -9,8 +9,11 @@
 #include "history.h"
 #include "secret.h"
 #include "settings/ids.h"
+#include "sha256.h"
 #include "synckey.h"
+#include "testserver.h"
 #include "textwords.h"
+#include "update.h"
 #include "usage.h"
 #include "userdictionary.h"
 
@@ -18,11 +21,13 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <string>
 
 using namespace aster;
@@ -205,9 +210,275 @@ int findWordsIn(const std::wstring &file) {
     return 0;
 }
 
+// Where the installer of a new version, which is this program, tells how it was started, and
+// where it reads what it is to return.
+std::filesystem::path setupFile(const wchar_t *name) {
+    return std::filesystem::temp_directory_path() / L"aster-settings-test" / name;
+}
+
+int installAs(const std::wstring &commandLine) {
+    write(setupFile(L"setup.txt"), narrow(commandLine));
+    return std::atoi(contents(setupFile(L"setup-returns.txt")).c_str());
+}
+
+// New versions, from a server that stands in for GitHub.
+void updateTests(const std::wstring &program, const std::wstring &self, const std::filesystem::path &config,
+                 const std::wstring &pictures) {
+    const std::string installer = contents(self);
+    std::string sum;
+    {
+        const HANDLE file = CreateFileW(self.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        sum = sha256Of(file);
+        CloseHandle(file);
+    }
+    expect("sha256", std::to_string(sum.size()), "64");
+    const std::string name = std::string("aster-99.0.0-windows-") + update::installerKind() + "-setup.exe";
+    auto release = [](const std::string &version, const std::string &notes, const std::string &assets = "") {
+        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T03:00:00Z","body":")" + notes +
+               R"(","assets":[)" + assets + "]}";
+    };
+    auto asset = [&](const std::string &digest) {
+        return R"({"name":")" + name + R"(","state":"uploaded","size":)" + std::to_string(installer.size()) +
+               R"(,"digest":"sha256:)" + digest + "\"}";
+    };
+    const std::string rest = "," + release(update::currentVersion(), "今の版の **説明**。") + "," +
+                             release("0.1.0", "## 最初の版\\n\\n- `a`") + "]";
+    const std::string notes = "## 新しい機能\\r\\n\\r\\n- **速い変換**: `a b` を [くわしい説明](https://example.com/a)。\\r\\n"
+                              "  - その中\\r\\n\\r\\n## 変わること\\r\\n\\r\\nありません。";
+    std::mutex mutex; // (the server answers on a thread of its own)
+    std::string releases = "[" + release("99.0.0", notes, asset(sum)) + rest;
+    TestServer::Reply file{200, installer};
+    size_t asked = 0; // for the releases
+    TestServer server([&](const TestServer::Request &request) -> TestServer::Reply {
+        std::lock_guard lock(mutex);
+        if (request.line == "GET /releases?per_page=30 HTTP/1.1") {
+            ++asked;
+            return {200, releases};
+        }
+        return request.line == "GET /v99.0.0/" + name + " HTTP/1.1" ? file : TestServer::Reply{404, "Not Found"};
+    });
+    auto set = [&](auto &what, const auto &to) {
+        std::lock_guard lock(mutex);
+        what = to;
+    };
+    const std::wstring updates = L"--updates " + widen(server.address());
+    const std::filesystem::path directory = localDirectory() + L"\\update";
+    const std::string current = update::currentVersion();
+    auto text = [](HWND window, int id) {
+        std::wstring all(4000, L'\0');
+        all.resize(static_cast<size_t>(SendMessageW(GetDlgItem(window, id), WM_GETTEXT, all.size(),
+                                                    reinterpret_cast<LPARAM>(all.data()))));
+        return narrow(all);
+    };
+    // Waits for the text of the page.
+    auto tells = [&](const std::string &what, HWND window, const std::string &want) {
+        waitFor([&] { return text(window, kIdUpdateStatus) == want ? window : nullptr; });
+        expect(what, text(window, kIdUpdateStatus), want);
+    };
+    auto button = [&](HWND window) {
+        return text(window, kIdUpdate) + (IsWindowEnabled(GetDlgItem(window, kIdUpdate)) ? "" : " -");
+    };
+    auto close = [&](Run &run) {
+        press(run.window, IDCANCEL);
+        expect("update-closes", run.ended() ? "y" : "n", "y");
+    };
+    const std::string megabytes = std::to_string((installer.size() + 500'000) / 1'000'000);
+    const std::string there = "新しい版 99.0.0 があります（今の版は " + current + "）。\nダウンロードは " + megabytes +
+                              " MB。再起動は要りません。";
+    auto plain = [](std::string all) { // (as the control has its lines)
+        all.erase(std::remove(all.begin(), all.end(), '\r'), all.end());
+        return all;
+    };
+    write(setupFile(L"setup-returns.txt"), "0");
+    {
+        Run run(program, updates);
+        tells("update-there", run.window, there);
+        expect("update-page", IsWindowVisible(GetDlgItem(run.window, kIdReleaseNotes)) ? "y" : "n", "y");
+        expect("update-button", button(run.window), "99.0.0 に更新する(&U)");
+        HWND list = GetDlgItem(run.window, kIdReleases);
+        expect("update-releases", std::to_string(SendMessageW(list, CB_GETCOUNT, 0, 0)), "3");
+        expect("update-release", text(run.window, kIdReleases), "99.0.0　2026年12月26日（土）　新しい版");
+        expect("update-notes", plain(text(run.window, kIdReleaseNotes)),
+               "新しい機能\n速い変換: a b を くわしい説明。\nその中\n変わること\nありません。");
+        if (!pictures.empty()) {
+            capture(run.window, std::filesystem::path(pictures) / "settings-updates.bmp");
+        }
+        SendMessageW(list, CB_SETCURSEL, 1, 0);
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdReleases, CBN_SELCHANGE), reinterpret_cast<LPARAM>(list));
+        expect("update-release-now", text(run.window, kIdReleases), current + "　2026年12月26日（土）　今の版");
+        expect("update-notes-now", plain(text(run.window, kIdReleaseNotes)), "今の版の 説明。");
+        // Fetched, checked and run; then the window of the new version is opened.
+        press(run.window, kIdUpdate);
+        const DWORD before = run.process.dwProcessId;
+        expect("update-restarts", run.ended() ? "y" : "n", "y");
+        HWND next = waitFor([&] {
+            HWND found = FindWindowW(kSettingsClass, nullptr);
+            DWORD process = 0;
+            GetWindowThreadProcessId(found, &process);
+            return found && process != before && IsWindowVisible(found) ? found : nullptr;
+        });
+        expect("update-next-window", next ? "y" : "n", "y");
+        tells("update-next-page", next, there);
+        const std::string started = contents(setupFile(L"setup.txt"));
+        const size_t options = started.find(" /");
+        expect("update-started", options == std::string::npos ? started : started.substr(options),
+               " /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /RESTARTEXITCODE=3010");
+        expect("update-started-file", started.find("\\Aster\\update\\" + name + "\"") != std::string::npos ? "y" : started, "y");
+        expect("update-tidy", std::filesystem::exists(directory) ? "y" : "n", "n");
+        // A second one shows the page of that which is open, and leaves.
+        showPage(next, L"入力");
+        set(releases, "[" + release("99.0.1", "a") + rest); // (published since it was opened)
+        SendMessageW(next, kShowUpdates, 0, 0);
+        expect("update-shows-page", IsWindowVisible(GetDlgItem(next, kIdUpdateStatus)) ? "y" : "n", "y");
+        tells("update-looks-again", next,
+              "新しい版 99.0.1 があります（今の版は " + current + "）。\nインストーラは準備中です。数分後に、もう一度確かめてください。");
+        set(releases, "[" + release("99.0.0", notes, asset(sum)) + rest);
+        expect("update-no-bar", IsWindowVisible(GetDlgItem(next, kIdUpdateProgress)) ? "y" : "n", "n");
+        press(next, IDCANCEL);
+        waitFor([&] { return IsWindow(next) ? nullptr : GetDesktopWindow(); });
+    }
+    {
+        // Stopped on the way, and what can go wrong. (The window stays.)
+        Run run(program, updates);
+        tells("update-there-again", run.window, there);
+        TestServer::Reply slow = file;
+        slow.milliseconds = 3000;
+        set(file, slow);
+        press(run.window, kIdUpdate);
+        waitFor([&] { return button(run.window) == "中止(&U)" ? run.window : nullptr; });
+        expect("update-stop", button(run.window), "中止(&U)");
+        expect("update-fetching",
+               text(run.window, kIdUpdateStatus).rfind("Aster 99.0.0 をダウンロードしています… ", 0) == 0 ? "y" : "n", "y");
+        HWND bar = GetDlgItem(run.window, kIdUpdateProgress);
+        waitFor([&] { return SendMessageW(bar, PBM_GETPOS, 0, 0) > 200 ? bar : nullptr; });
+        expect("update-bar", IsWindowVisible(bar) && SendMessageW(bar, PBM_GETPOS, 0, 0) > 200 ? "y" : "n", "y");
+        if (!pictures.empty()) {
+            capture(run.window, std::filesystem::path(pictures) / "settings-updating.bmp");
+        }
+        showPage(run.window, L"入力"); // (elsewhere meanwhile)
+        expect("update-bar-elsewhere", IsWindowVisible(bar) ? "y" : "n", "n");
+        Sleep(300);
+        expect("update-bar-still", IsWindowVisible(bar) ? "y" : "n", "n");
+        showPage(run.window, L"更新");
+        press(run.window, kIdUpdate);
+        tells("update-stopped", run.window, "ダウンロードを中止しました。");
+        expect("update-stopped-button", button(run.window), "99.0.0 に更新する(&U)");
+        expect("update-stopped-tidy", std::filesystem::exists(directory) ? "y" : "n", "n");
+
+        TestServer::Reply cut{200, installer};
+        cut.missing = 1000;
+        set(file, cut);
+        press(run.window, kIdUpdate);
+        tells("update-cut", run.window,
+              "ダウンロードできませんでした。ネットワークの接続を確かめて、もう一度試してください。");
+        std::string other = installer;
+        other[other.size() / 2] ^= 1;
+        write(setupFile(L"setup.txt"), "not started");
+        set(file, TestServer::Reply{200, other});
+        press(run.window, kIdUpdate);
+        tells("update-wrong", run.window,
+              "ダウンロードしたファイルが GitHub にあるものと違うので、使わずに消しました。もう一度試してください。");
+        expect("update-wrong-not-run", contents(setupFile(L"setup.txt")), "not started");
+        set(file, TestServer::Reply{200, installer + "x"});
+        press(run.window, kIdUpdate);
+        waitFor([&] { return button(run.window) == "99.0.0 に更新する(&U)" ? nullptr : run.window; });
+        tells("update-longer", run.window,
+              "ダウンロードしたファイルが GitHub にあるものと違うので、使わずに消しました。もう一度試してください。");
+        expect("update-longer-not-run", contents(setupFile(L"setup.txt")), "not started");
+
+        set(file, TestServer::Reply{200, installer});
+        write(setupFile(L"setup-returns.txt"), "2");
+        press(run.window, kIdUpdate);
+        tells("update-refused", run.window, "許可されなかったので、更新していません。");
+        write(setupFile(L"setup-returns.txt"), "5");
+        press(run.window, kIdUpdate);
+        tells("update-failed", run.window,
+              "インストールできませんでした（コード 5）。「ブラウザーで開く」から、これまでの方法で更新できます。");
+        expect("update-failed-button", button(run.window), "99.0.0 に更新する(&U)");
+        // With something that has not been saved, the window stays, too.
+        SendMessageW(field(run.window, L"ライブ変換"), BM_CLICK, 0, 0);
+        write(setupFile(L"setup-returns.txt"), "0");
+        press(run.window, kIdUpdate);
+        tells("update-unsaved", run.window,
+              "更新しました。変えた設定を保存できるように、この画面はそのまま残しています。閉じて開き直すと、"
+              "新しい版の画面になります。");
+        expect("update-unsaved-button", button(run.window), "更新済み -");
+        expect("update-tidy-again", std::filesystem::exists(directory) ? "y" : "n", "n");
+        close(run);
+    }
+    {
+        Run run(program, updates);
+        tells("update-there-restart", run.window, there);
+        write(setupFile(L"setup-returns.txt"), "3010");
+        press(run.window, kIdUpdate);
+        tells("update-restart", run.window, "更新しました。Windows を再起動すると、新しい版になります。");
+        close(run);
+    }
+    {
+        // The installer is not there yet; and nothing newer.
+        set(releases, "[" + release("99.0.0", "a") + rest);
+        Run run(program, updates);
+        tells("update-not-ready", run.window,
+              "新しい版 99.0.0 があります（今の版は " + current + "）。\nインストーラは準備中です。数分後に、もう一度確かめてください。");
+        expect("update-not-ready-button", button(run.window), "GitHub で確かめる(&U)");
+        set(releases, "[" + rest.substr(1));
+        press(run.window, kIdUpdate);
+        tells("update-newest", run.window, "Aster " + current + " は最新です。");
+        set(releases, std::string(R"({"message":"API rate limit exceeded"})"));
+        press(run.window, kIdUpdate);
+        Sleep(500);
+        expect("update-known-stays", text(run.window, kIdUpdateStatus), "Aster " + current + " は最新です。");
+        close(run);
+    }
+    {
+        // Who does not want Aster to look for new versions: only when asked to.
+        const std::string saved = contents(config);
+        write(config, saved + "CheckForUpdates=false\r\n");
+        size_t before = 0;
+        {
+            std::lock_guard lock(mutex);
+            before = asked;
+        }
+        Run run(program, updates);
+        Sleep(500);
+        expect("update-off", text(run.window, kIdUpdateStatus) + " " + button(run.window),
+               "今の版は " + current + " です。 GitHub で確かめる(&U)");
+        {
+            std::lock_guard lock(mutex);
+            expect("update-off-asked", std::to_string(asked - before), "0");
+        }
+        press(run.window, kIdUpdate);
+        tells("update-not-reached", run.window,
+              "今の版は " + current + " です。\nGitHub に問い合わせられませんでした。ネットワークの接続を確かめて、もう一度試してください。");
+        set(releases, "[" + release("99.0.0", notes, asset(sum)) + rest);
+        press(run.window, kIdUpdate);
+        tells("update-reached", run.window, there);
+        close(run);
+        write(config, saved);
+    }
+    {
+        // Only a server on this computer can be named.
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION started{};
+        std::wstring commandLine = L"\"" + program + L"\" --updates http://example.com:80";
+        DWORD code = 0;
+        if (CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si,
+                           &started)) {
+            WaitForSingleObject(started.hProcess, 10000);
+            GetExitCodeProcess(started.hProcess, &code);
+            CloseHandle(started.hThread);
+            CloseHandle(started.hProcess);
+        }
+        expect("update-elsewhere", std::to_string(code), "2");
+    }
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc >= 2 && std::wstring(argv[1]) == L"/SILENT") {
+        return installAs(GetCommandLineW());
+    }
     if (argc == 3 && std::wstring(argv[1]) == L"--learn-from") {
         return findWordsIn(argv[2]);
     }
@@ -295,6 +566,10 @@ int wmain(int argc, wchar_t **argv) {
             HWND pages = GetDlgItem(run.window, kIdPages);
             for (int page = 0; page < static_cast<int>(SendMessageW(pages, LB_GETCOUNT, 0, 0));
                  ++page) {
+                if (page == SendMessageW(pages, LB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                         reinterpret_cast<LPARAM>(L"更新"))) {
+                    continue; // (it would ask GitHub: see updateTests)
+                }
                 SendMessageW(pages, LB_SETCURSEL, static_cast<WPARAM>(page), 0);
                 SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdPages, LBN_SELCHANGE),
                              reinterpret_cast<LPARAM>(pages));
@@ -937,6 +1212,7 @@ int wmain(int argc, wchar_t **argv) {
         SetEnvironmentVariableW(L"ASTER_SERVER", nullptr);
         SetEnvironmentVariableW(L"ASTER_TEXTS", nullptr);
     }
+    updateTests(program, self, config, argc > 1 ? argv[1] : L"");
     {
         // Only the window of a word that was just added.
         Run run(program, L"--edit-word " + widen(toHex("かたばめ")) + L" " + widen(toHex("片喰")),

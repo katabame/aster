@@ -1557,12 +1557,15 @@ void AsterEngine::notifyUpdate(const update::Release &release) {
         return; // told next time, when there may be a way to tell
     }
     const std::string url = release.url;
+    const bool window = inPath("aster-settings");
     addon->call<fcitx::INotifications::sendNotification>(
         "Aster", 0, "fcitx-aster", "Aster " + release.version + " が公開されました",
         std::string("お使いのバージョンは ") + update::currentVersion() + " です。",
-        std::vector<std::string>{"open", "リリースを開く"}, -1,
-        [url](const std::string &action) {
-            if (action == "open") {
+        std::vector<std::string>{"open", window ? "変更点と更新のしかた" : "リリースを開く"}, -1,
+        [url, window](const std::string &action) {
+            if (action == "open" && window) {
+                fcitx::startProcess({"aster-settings", "--updates"});
+            } else if (action == "open") {
                 fcitx::startProcess({"xdg-open", url});
             }
         },

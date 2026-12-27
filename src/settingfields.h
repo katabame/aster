@@ -25,6 +25,7 @@ enum class SettingsPage {
     Assistant,
     Apps,
     Usage,
+    Updates,
     Other,
     Data,
 };

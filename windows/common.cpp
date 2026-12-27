@@ -109,6 +109,22 @@ std::wstring installDirectory(const void *moduleAddress) {
     return dir;
 }
 
+bool openSettings(const std::wstring &arguments) {
+    const std::wstring path =
+        installDirectory(reinterpret_cast<const void *>(&openSettings)) + L"\\aster-settings.exe";
+    std::wstring commandLine = L"\"" + path + L"\" " + arguments;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        nullptr, &si, &pi)) {
+        return false;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
 static std::wstring knownFolder(REFKNOWNFOLDERID id) {
     PWSTR path = nullptr;
     std::wstring out;

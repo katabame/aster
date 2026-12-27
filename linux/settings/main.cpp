@@ -3,6 +3,7 @@
 //
 //   aster-settings               the window
 //   aster-settings --data        the same, with the data to convert with
+//   aster-settings --updates     the same, with new versions and the release notes
 //   aster-settings --edit-word   only changes a word of the user's dictionary:
 //                                its reading and text come on standard input,
 //                                with a tab between them (arguments could be
@@ -53,8 +54,9 @@ int editWord(const std::string &path) {
 int main(int argc, char **argv) {
     const bool edit = argc == 2 && std::strcmp(argv[1], "--edit-word") == 0;
     const bool data = argc == 2 && std::strcmp(argv[1], "--data") == 0;
-    if (argc > 1 && !edit && !data && argv[1][0] == '-' && argv[1][1] == '-') {
-        std::cerr << "usage: aster-settings [--data | --edit-word]\n";
+    const bool updates = argc == 2 && std::strcmp(argv[1], "--updates") == 0;
+    if (argc > 1 && !edit && !data && !updates && argv[1][0] == '-' && argv[1][1] == '-') {
+        std::cerr << "usage: aster-settings [--data | --updates | --edit-word]\n";
         return 2;
     }
     QApplication app(argc, argv);
@@ -79,8 +81,8 @@ int main(int argc, char **argv) {
         paths, {dataFile("ASTER_NOTATION", QStringLiteral("notation.tsv")),
                 dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")),
                 dataFile("ASTER_CHORDS", QStringLiteral("chords-standard.tsv"))});
-    if (data) {
-        window.showPage(aster::SettingsPage::Data);
+    if (data || updates) {
+        window.showPage(data ? aster::SettingsPage::Data : aster::SettingsPage::Updates);
     }
     window.show();
     return QApplication::exec();
