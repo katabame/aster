@@ -1007,8 +1007,11 @@ void updatesTests(const std::string &pictures) {
         expect("update-way-other", way("debian"), "README");
     }
     const std::string current = aster::update::currentVersion();
+    // (When the releases were published, by the clock of this computer.)
+    const std::string day = aster::longDate(
+        aster::localDay(std::chrono::sys_days(std::chrono::year(2026) / 12 / 26) + std::chrono::hours(12)));
     auto release = [](const std::string &version, const std::string &notes) {
-        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T03:00:00Z","body":")" + notes + "\"}";
+        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T12:00:00Z","body":")" + notes + "\"}";
     };
     std::mutex mutex; // (the server answers on a thread of its own)
     std::string releases =
@@ -1053,13 +1056,13 @@ void updatesTests(const std::string &pictures) {
         expect("update-there", status->text().toStdString() + (look->isVisible() ? " look" : ""), there);
         expect("update-way-shown", child<QLabel>(window, "updateWay")->isVisible() ? "y" : "n", "y");
         expect("update-releases", std::to_string(list->count()) + " " + list->currentText().toStdString(),
-               "3 99.0.0　2026年12月26日（土）　新しい版");
+               "3 99.0.0　" + day + "　新しい版");
         const std::string text = notes->toPlainText().toStdString();
         expect("update-notes", text.find("新しい機能\n更新: aster-settings の「更新」で、リリースノートを読めます。") !=
                                            std::string::npos && text.find("**") == std::string::npos ? "y" : text, "y");
         list->setCurrentIndex(1);
         expect("update-notes-now", list->currentText().toStdString() + " " + notes->toPlainText().toStdString(),
-               current + "　2026年12月26日（土）　今の版 今の版の 説明。");
+               current + "　" + day + "　今の版 今の版の 説明。");
         // Known now: it is not asked for again.
         window.showPage(aster::SettingsPage::Other);
         window.showPage(aster::SettingsPage::Updates);

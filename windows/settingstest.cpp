@@ -21,6 +21,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -234,7 +235,7 @@ void updateTests(const std::wstring &program, const std::wstring &self, const st
     expect("sha256", std::to_string(sum.size()), "64");
     const std::string name = std::string("aster-99.0.0-windows-") + update::installerKind() + "-setup.exe";
     auto release = [](const std::string &version, const std::string &notes, const std::string &assets = "") {
-        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T03:00:00Z","body":")" + notes +
+        return R"({"tag_name":"v)" + version + R"(","published_at":"2026-12-26T12:00:00Z","body":")" + notes +
                R"(","assets":[)" + assets + "]}";
     };
     auto asset = [&](const std::string &digest) {
@@ -264,6 +265,9 @@ void updateTests(const std::wstring &program, const std::wstring &self, const st
     const std::wstring updates = L"--updates " + widen(server.address());
     const std::filesystem::path directory = localDirectory() + L"\\update";
     const std::string current = update::currentVersion();
+    // (When the releases were published, by the clock of this computer.)
+    const std::string day =
+        longDate(localDay(std::chrono::sys_days(std::chrono::year(2026) / 12 / 26) + std::chrono::hours(12)));
     auto text = [](HWND window, int id) {
         std::wstring all(4000, L'\0');
         all.resize(static_cast<size_t>(SendMessageW(GetDlgItem(window, id), WM_GETTEXT, all.size(),
@@ -297,7 +301,7 @@ void updateTests(const std::wstring &program, const std::wstring &self, const st
         expect("update-button", button(run.window), "99.0.0 に更新する(&U)");
         HWND list = GetDlgItem(run.window, kIdReleases);
         expect("update-releases", std::to_string(SendMessageW(list, CB_GETCOUNT, 0, 0)), "3");
-        expect("update-release", text(run.window, kIdReleases), "99.0.0　2026年12月26日（土）　新しい版");
+        expect("update-release", text(run.window, kIdReleases), "99.0.0　" + day + "　新しい版");
         expect("update-notes", plain(text(run.window, kIdReleaseNotes)),
                "新しい機能\n速い変換: a b を くわしい説明。\nその中\n変わること\nありません。");
         if (!pictures.empty()) {
@@ -305,7 +309,7 @@ void updateTests(const std::wstring &program, const std::wstring &self, const st
         }
         SendMessageW(list, CB_SETCURSEL, 1, 0);
         SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdReleases, CBN_SELCHANGE), reinterpret_cast<LPARAM>(list));
-        expect("update-release-now", text(run.window, kIdReleases), current + "　2026年12月26日（土）　今の版");
+        expect("update-release-now", text(run.window, kIdReleases), current + "　" + day + "　今の版");
         expect("update-notes-now", plain(text(run.window, kIdReleaseNotes)), "今の版の 説明。");
         // Fetched, checked and run; then the window of the new version is opened.
         press(run.window, kIdUpdate);
