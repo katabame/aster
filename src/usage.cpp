@@ -75,12 +75,16 @@ UsageDay on(const std::vector<UsageDay> &days, chrono::sys_days day) {
 } // namespace
 
 chrono::sys_days localToday() {
-    const std::time_t now = std::time(nullptr);
+    return localDay(chrono::floor<chrono::seconds>(chrono::system_clock::now()));
+}
+
+chrono::sys_days localDay(chrono::sys_seconds time) {
+    const auto when = static_cast<std::time_t>(time.time_since_epoch().count());
     std::tm tm{};
 #ifdef _WIN32
-    localtime_s(&tm, &now);
+    localtime_s(&tm, &when);
 #else
-    localtime_r(&now, &tm);
+    localtime_r(&when, &tm);
 #endif
     return chrono::sys_days(chrono::year_month_day{
         chrono::year(tm.tm_year + 1900), chrono::month(static_cast<unsigned>(tm.tm_mon + 1)),

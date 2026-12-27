@@ -47,6 +47,7 @@
 #include "settingfields.h"
 #include "shortcodes.h"
 #include "synckey.h"
+#include "releasenotes.h"
 #include "testserver.h"
 #include "tokens.h"
 #include "wordlist.h"
@@ -97,6 +98,24 @@ inline void expect(const std::string &name, const std::string &got, const std::s
         std::cerr << "FAIL " << name << ": got '" << got << "' want '" << want << "'\n";
         ++failures;
     }
+}
+
+// What sends something over the network does so with curl (on Windows, with WinHTTP).
+inline bool haveCurl() {
+#ifdef _WIN32
+    return true;
+#else
+    std::string_view path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    while (!path.empty()) {
+        const size_t end = path.find(':');
+        if (const std::string directory(path.substr(0, end));
+            !directory.empty() && access((directory + "/curl").c_str(), X_OK) == 0) {
+            return true;
+        }
+        path.remove_prefix(end == std::string_view::npos ? path.size() : end + 1);
+    }
+    return false;
+#endif
 }
 
 inline std::string romaji(const std::string &in) {
@@ -423,6 +442,10 @@ void historyContextTests();
 void learningTests();
 void textWordTests();
 void learnedWordTests();
+// testupdate.cpp
+void updateTests();
+void releaseNotesTests();
+void downloadTests();
 // testconvert.cpp
 void deletedLetterTests();
 void evaluationTests();

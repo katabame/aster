@@ -28,8 +28,9 @@ struct UsageDay {
     bool operator==(const UsageDay &) const = default;
 };
 
-// The day it is, by the local clock.
+// The day it is, by the local clock, and the one it was at a time.
 std::chrono::sys_days localToday();
+std::chrono::sys_days localDay(std::chrono::sys_seconds time);
 
 // The file of the setting KeepUsage (usage.tsv, next to history.tsv): a line for each day,
 // 2026-12-24<TAB>characters<TAB>conversions, the oldest first, and if it is known the four

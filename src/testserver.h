@@ -24,7 +24,9 @@ public:
     struct Reply {
         int status = 200;
         std::string body;
-        std::string headers; // "Location: …\r\n"
+        std::string headers{};   // "Location: …\r\n"
+        size_t missing = 0;      // bytes at the end of the body that never come
+        int milliseconds = 0;    // how long it takes to send the body
     };
     using Handler = std::function<Reply(const Request &)>;
 

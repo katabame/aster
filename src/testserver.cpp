@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -136,17 +137,24 @@ void TestServer::run() {
                 return readable(client, milliseconds) && recv(client, &next, 1, MSG_PEEK) <= 0;
             };
             const Reply reply = handler_(request);
-            const std::string answer = "HTTP/1.1 " + std::to_string(reply.status) +
-                                       " Test\r\nContent-Type: application/json\r\nContent-Length: " +
-                                       std::to_string(reply.body.size()) + "\r\n" + reply.headers +
-                                       "Connection: close\r\n\r\n" + reply.body;
-            for (size_t done = 0; done < answer.size();) {
+            const std::string answer =
+                "HTTP/1.1 " + std::to_string(reply.status) +
+                " Test\r\nContent-Type: application/json\r\nContent-Length: " +
+                std::to_string(reply.body.size()) + "\r\n" + reply.headers + "Connection: close\r\n\r\n" +
+                reply.body.substr(0, reply.body.size() - std::min(reply.missing, reply.body.size()));
+            // (Slowly: in so many pieces, one after the other.)
+            constexpr int kPieces = 20;
+            const size_t most = reply.milliseconds > 0 ? answer.size() / kPieces + 1 : answer.size();
+            for (size_t done = 0; done < answer.size() && !stopping_;) {
                 const auto n = send(client, answer.data() + done,
-                                    static_cast<int>(answer.size() - done), kNoSignal);
+                                    static_cast<int>(std::min(answer.size() - done, most)), kNoSignal);
                 if (n <= 0) {
                     break;
                 }
                 done += static_cast<size_t>(n);
+                if (reply.milliseconds > 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(reply.milliseconds / kPieces));
+                }
             }
         }
         closeSocket(client);

@@ -164,6 +164,7 @@ add_library(aster-input STATIC
   src/assistanttext.cpp
   src/assistant.cpp
   src/update.cpp
+  src/releasenotes.cpp
   src/usage.cpp
   src/kanjiparts.cpp src/kanjireadings.cpp
   src/lattice.cpp
@@ -255,7 +256,8 @@ if(NOT ASTER_TIP_ONLY)
     target_link_libraries(aster-testserver PUBLIC ws2_32)
   endif()
   add_executable(aster-test src/test.cpp src/testinput.cpp src/testsession.cpp
-    src/testselection.cpp src/testdata.cpp src/testsecret.cpp src/testconvert.cpp)
+    src/testselection.cpp src/testdata.cpp src/testsecret.cpp src/testupdate.cpp
+    src/testconvert.cpp)
   target_link_libraries(aster-test PRIVATE aster-core aster-testserver)
   target_compile_definitions(aster-test PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-test COMMAND aster-test)

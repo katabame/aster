@@ -24,7 +24,7 @@ namespace aster {
 
 namespace {
 
-constexpr size_t kMaxAnswer = 4 << 20;
+constexpr size_t kMaxAnswer = 4 << 20; // (of what is kept in memory)
 
 #ifdef _WIN32
 
@@ -59,7 +59,10 @@ bool writeAll(int file, const std::string &data) {
     return true;
 }
 
-// Takes what curl wrote after the answer (its status, and how curl ended) off it.
+// Longer than what curl writes after the answer.
+constexpr size_t kAfterAnswer = 32;
+
+// Takes that (the status, and how curl ended) off what it wrote.
 std::optional<HttpAnswer> answerOf(std::string output) {
     const size_t line = output.rfind('\n');
     if (line == std::string::npos) {
@@ -146,10 +149,15 @@ std::optional<HttpAnswer> Http::send(const HttpRequest &asked) {
                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                                    WINHTTP_NO_HEADER_INDEX);
     answer.status = static_cast<int>(status);
-    char buffer[8192];
+    std::vector<char> buffer(1 << 16);
     for (DWORD read = 1; ok && read > 0;) {
-        ok = WinHttpReadData(request, buffer, sizeof(buffer), &read) != FALSE;
-        answer.body.append(buffer, ok ? read : 0);
+        ok = WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &read) != FALSE;
+        const std::string_view piece(buffer.data(), ok ? read : 0);
+        if (asked.take) { // (WinHTTP looks at how long it takes until more comes)
+            ok = ok && (piece.empty() || asked.take(piece));
+            continue;
+        }
+        answer.body += piece;
         ok = ok && answer.body.size() <= kMaxAnswer &&
              std::chrono::steady_clock::now() - began < std::chrono::seconds(asked.seconds);
     }
@@ -202,8 +210,9 @@ std::optional<HttpAnswer> Http::send(const HttpRequest &asked) {
         args.push_back("-L");
     }
     args.insert(args.end(), {"-sS", "--globoff", "--connect-timeout",
-                             std::to_string(asked.connectSeconds), "--max-time",
-                             std::to_string(asked.seconds), "-w", "\n%{http_code} %{exitcode}"});
+                             std::to_string(asked.connectSeconds), "-w", "\n%{http_code} %{exitcode}"});
+    // (Less than a byte a second for so long: nothing comes any more.)
+    args.insert(args.end(), {asked.take ? "--speed-time" : "--max-time", std::to_string(asked.seconds)});
     if (!asked.agent.empty()) {
         args.insert(args.end(), {"-A", asked.agent});
     }
@@ -244,12 +253,22 @@ std::optional<HttpAnswer> Http::send(const HttpRequest &asked) {
         close(in);
     }
     std::string output;
+    bool enough = false;
     if (spawned) {
-        char buffer[8192];
+        std::vector<char> buffer(1 << 16);
         ssize_t n;
-        while (((n = read(out[0], buffer, sizeof(buffer))) > 0 || (n < 0 && errno == EINTR)) &&
+        while (((n = read(out[0], buffer.data(), buffer.size())) > 0 || (n < 0 && errno == EINTR)) &&
                output.size() <= kMaxAnswer) {
-            output.append(buffer, n > 0 ? static_cast<size_t>(n) : 0);
+            output.append(buffer.data(), n > 0 ? static_cast<size_t>(n) : 0);
+            if (asked.take && output.size() > kAfterAnswer) {
+                const size_t piece = output.size() - kAfterAnswer;
+                enough = !asked.take(std::string_view(output).substr(0, piece));
+                if (enough) {
+                    kill(pid, SIGKILL);
+                    break;
+                }
+                output.erase(0, piece);
+            }
         }
     }
     close(out[0]);
@@ -261,11 +280,23 @@ std::optional<HttpAnswer> Http::send(const HttpRequest &asked) {
     siginfo_t info{};
     while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {
     }
-    std::lock_guard lock(mutex_);
-    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) { // (Fcitx5 may have reaped it already)
+    {
+        std::lock_guard lock(mutex_);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) { // (Fcitx5 may have reaped it already)
+        }
+        running_ = 0;
+        if (cancelled_ || enough) {
+            return std::nullopt;
+        }
     }
-    running_ = 0;
-    return cancelled_ ? std::nullopt : answerOf(std::move(output));
+    auto answer = answerOf(std::move(output));
+    if (answer && asked.take) { // (the end of it)
+        if (!answer->body.empty() && !asked.take(answer->body)) {
+            return std::nullopt;
+        }
+        answer->body.clear();
+    }
+    return answer;
 }
 
 void Http::cancel() {

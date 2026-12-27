@@ -33,6 +33,9 @@ int main() {
     chordTests();
     liveConversionTests();
     usageTests();
+    updateTests();
+    releaseNotesTests();
+    downloadTests();
     discordTests();
     sessionStateTests();
     userDictionaryTests();
