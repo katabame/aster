@@ -92,6 +92,9 @@ ConversionResult answerTo(const ConversionRequest &request) {
     if (request.kind == RequestKind::Conversion) {
         const auto part = request.kana.substr(0, request.length);
         answer.candidates = {toU8(converted(part)), toU8(converted(part, kOtherKanji))};
+        if (part == U"てがみ") { // (of the user's dictionary)
+            answer.candidates.insert(answer.candidates.begin(), "拝啓、{cursor}様{br}敬具");
+        }
     } else if (request.kind == RequestKind::Reading) {
         if (const auto reading = readingOf(request.kana); !reading.empty()) {
             answer.candidates = {toU8(reading)};
@@ -665,6 +668,33 @@ void undoTests(App &app, Field &field) {
     check("no key for the field", field.shortcuts == 0, std::to_string(field.shortcuts));
 }
 
+// A phrase that tells where the caret goes.
+void phraseTests(App &app, Field &field) {
+    field.set(L"前後", 1, 1);
+    auto commit = [&] {
+        app.type("tegami");
+        app.press({VK_SPACE, VK_RETURN});
+    };
+    commit();
+    if (field.old() || !field.tells()) { // (the caret cannot be moved there)
+        expect("a phrase", field, "前拝啓、様\r\n敬具後");
+        app.type("ka");
+        app.press(VK_RETURN);
+        expect("behind the phrase", field, "前拝啓、様\r\n敬具か後");
+        return;
+    }
+    expect("a phrase", field, "前拝啓、様\r\n敬具後");
+    check("a phrase: taken back",
+          app.press(VK_BACK, Ctrl) && field.shown() == "前" + field.composing() + "後",
+          field.shown());
+    app.press({VK_ESCAPE, VK_ESCAPE, VK_ESCAPE});
+    expect("a phrase: nothing left", field, "前後");
+    commit();
+    app.type("ka");
+    app.press(VK_RETURN);
+    expect("within the phrase", field, "前拝啓、か様\r\n敬具後");
+}
+
 void keyTests(App &app, Field &field) {
     field.set(L"前に嘔吐した", 2, 4);
     if (!field.tells()) {
@@ -1078,6 +1108,7 @@ int main(int argc, char **argv) {
             app.configure("", &field);
             typingTests(app, field);
             undoTests(app, field);
+            phraseTests(app, field);
             keyTests(app, field);
             if (field.tells()) {
                 menuTests(app, field);

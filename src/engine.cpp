@@ -945,6 +945,22 @@ void FcitxHost::commitAround(const std::string &left, const std::string &right) 
     });
 }
 
+// With arrow keys if there is no other way: not over too much, nor while Shift is held (they
+// would select).
+bool FcitxHost::placesCaret(const std::string &right) const {
+    constexpr size_t kMostKeys = 100;
+    if (terminal() || !takesKeys()) {
+        return false;
+    }
+    if (ic_->capabilityFlags().test(fcitx::CapabilityFlag::CommitStringWithCursor)) {
+        return true;
+    }
+    std::u32string plain = toU32(right);
+    std::erase(plain, U'\n');
+    return toU32(right).size() <= kMostKeys && takesOneKeyEach(plain) &&
+           !(onWayland() && !down_.empty());
+}
+
 void FcitxHost::leaveOpen() { leftOut_ += toU32(std::exchange(closeLater_, {})).size(); }
 
 void FcitxHost::moveRight() {

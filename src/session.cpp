@@ -1385,7 +1385,12 @@ void Session::onCorrection(ConversionResult &result) {
 void Session::expandTemplates(ConversionResult &result) {
     for (auto *list : {&result.learned, &result.candidates}) {
         for (auto &text : *list) {
-            if (auto expanded = expandTemplate(text, host_.now()); expanded && !expanded->empty()) {
+            size_t behind = 0;
+            if (auto expanded = expandTemplate(text, host_.now(), &behind);
+                expanded && !expanded->empty()) {
+                if (behind != 0) {
+                    carets_[*expanded] = behind;
+                }
                 templates_[*expanded] = text;
                 text = std::move(*expanded);
             }
@@ -4116,6 +4121,27 @@ void Session::commitAll() {
 }
 
 void Session::commitText(const std::string &text, bool converted) {
+    placed_.clear();
+    if (const size_t behind = std::exchange(placing_, 0); behind != 0) {
+        const std::u32string all = toU32(text);
+        const size_t length = all.size() - std::min(behind, all.size());
+        const std::string left = toU8(all.substr(0, length)), right = toU8(all.substr(length));
+        if (host_.placesCaret(right)) {
+            // (Nothing is offered behind it: the text goes on already.)
+            pieces_.clear();
+            sentence_.clear();
+            afterCommit_ = false;
+            run_ = {};
+            closers_.clear();
+            closing_.clear();
+            closedLast_ = ownBracket_ = false;
+            host_.commitAround(left, right);
+            placed_ = right;
+            notePhrase(all.size(), converted);
+            noteAdded(all.substr(0, length));
+            return;
+        }
+    }
     noteCommit(text);
     const bool own = std::exchange(ownBracket_, false);
     const size_t within = own ? 0 : closedWithin(text);
@@ -4136,13 +4162,18 @@ void Session::commitText(const std::string &text, bool converted) {
     }
     passBrackets(chars.substr(chars.size() - closed));
     noteRun(text);
+    notePhrase(chars.size(), converted);
+    noteAdded(chars);
+}
+
+// Counts what was committed.
+void Session::notePhrase(size_t length, bool converted) {
     Pace pace = std::exchange(pace_, {});
     if (!host_.sensitive()) {
-        backend_.noteUsage(chars.size(), converted ? 1 : 0);
-        pace.characters = chars.size();
+        backend_.noteUsage(length, converted ? 1 : 0);
+        pace.characters = length;
         backend_.notePace(pace);
     }
-    noteAdded(chars);
 }
 
 std::string Session::joined(const std::string &left, const std::string &right) const {
@@ -4385,6 +4416,7 @@ void Session::clear() {
     computed_.clear();
     forms_.clear();
     templates_.clear();
+    carets_.clear();
     correctionId_ = 0;
     corrected_.clear();
     predicted_ = false;

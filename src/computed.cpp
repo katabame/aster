@@ -1033,7 +1033,8 @@ std::vector<Computed> unitCandidates(std::string_view text) {
     return out;
 }
 
-std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now) {
+std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now,
+                                          size_t *behind) {
     if (text.find('{') == std::string::npos) {
         return std::nullopt;
     }
@@ -1056,9 +1057,17 @@ std::optional<std::string> expandTemplate(const std::string &text, const std::tm
         {"{br}", "\n"},
     };
     std::string out;
+    std::optional<size_t> caret;
     bool any = false;
     for (size_t i = 0; i < text.size();) {
         bool found = false;
+        constexpr std::string_view kCursor = "{cursor}";
+        if (text.compare(i, kCursor.size(), kCursor) == 0) {
+            caret = caret.value_or(out.size()); // (there is only one)
+            i += kCursor.size();
+            any = true;
+            continue;
+        }
         if (text[i] == '{') {
             for (const auto &[name, value] : values) {
                 const std::string_view key = name;
@@ -1073,6 +1082,9 @@ std::optional<std::string> expandTemplate(const std::string &text, const std::tm
         if (!found) {
             out += text[i++];
         }
+    }
+    if (behind) {
+        *behind = caret ? toU32(std::string_view(out).substr(*caret)).size() : 0;
     }
     return any ? std::optional<std::string>(std::move(out)) : std::nullopt;
 }

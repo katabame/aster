@@ -16,9 +16,13 @@ constexpr size_t kMaxFormer = 4;   // commits before the last one
 constexpr size_t kMaxJoined = 120; // kana to be converted as one
 constexpr size_t kMaxRow = 1000;   // characters
 
-// Whether BackSpace takes back each character of the text by itself, wherever a
-// line is edited: none belongs to the one before it (or is an emoji, which may be
-// made of several or be two units of UTF-16), and it is all in one line.
+bool isPlainAscii(const std::string &text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(),
+                                        [](char c) { return c > ' ' && c <= '~'; });
+}
+
+} // namespace
+
 bool takesOneKeyEach(const std::u32string &text) {
     return std::none_of(text.begin(), text.end(), [](char32_t c) {
         return c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || (c >= 0x300 && c < 0x370) ||
@@ -28,13 +32,6 @@ bool takesOneKeyEach(const std::u32string &text) {
                c == 0xFF9F || c > 0xFFFF;
     });
 }
-
-bool isPlainAscii(const std::string &text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(),
-                                        [](char c) { return c > ' ' && c <= '~'; });
-}
-
-} // namespace
 
 // What goes into the application left of the caret.
 void Session::noteAdded(const std::u32string &text) {
@@ -80,6 +77,8 @@ void Session::forgetRow() {
 // pieces committed before it).
 std::optional<Session::Undo> Session::undoFor(const std::string &text,
                                               const std::string &shown) {
+    const auto caret = carets_.find(text);
+    placing_ = caret != carets_.end() && committed_.text.empty() ? caret->second : 0;
     if (host_.sensitive() || text.empty()) {
         return std::nullopt; // do not keep a password
     }
@@ -89,6 +88,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
     undo.shown += shown;
     undo.kana += composer_.kana();
     undo.learned.insert(undo.learned.end(), learning_.begin(), learning_.end());
+    undo.carets = carets_;
     undo.templates = templates_; // (also of a prediction or the live conversion)
     if (!undo.pieces) {
         undo.run = run_;
@@ -120,6 +120,7 @@ std::optional<Session::Undo> Session::undoFor(const std::string &text,
 void Session::keepUndo(std::optional<Undo> undo) {
     undo_ = std::move(undo);
     if (undo_) {
+        undo_->behind = std::exchange(placed_, {});
         noteRecent(undo_->text, undo_->shown);
     }
 }
@@ -188,12 +189,22 @@ Session::Told Session::toldOfCommit() {
         std::replace(out.begin(), out.end(), U'⏎', U'\n');
         return out;
     };
-    const std::u32string shown = plain(undo_->shown);
+    std::u32string shown = plain(undo_->shown);
+    const std::u32string behind = plain(undo_->behind);
+    shown.resize(shown.size() - behind.size());
     const auto before = host_.textBeforeCaret(shown.size());
     if (!before) {
         return Told::Nothing;
     }
     const std::u32string left = plain(*before);
+    if (!behind.empty()) { // (the caret is within it)
+        const std::u32string after = plain(host_.textAfterCaret());
+        const bool all = after.starts_with(behind);
+        if (left != shown || !(all || (!after.empty() && behind.starts_with(after)))) {
+            return Told::Nothing;
+        }
+        return all ? Told::All : Told::End;
+    }
     return left == shown                               ? Told::All
            : !left.empty() && shown.ends_with(left) ? Told::End
                                                        : Told::Nothing;
@@ -204,7 +215,7 @@ bool Session::undoCommit(std::function<void()> then) {
     if (!canUndo()) {
         return false;
     }
-    takeBack(undo_->shown, [this, then = std::move(then)] {
+    auto undone = [this, then = std::move(then)] {
         if (!undo_) {
             return;
         }
@@ -214,7 +225,15 @@ bool Session::undoCommit(std::function<void()> then) {
         if (then) {
             then();
         }
-    });
+    };
+    if (const size_t behind = undo_->behind.size(); behind != 0) {
+        const std::string left = undo_->shown.substr(0, undo_->shown.size() - behind);
+        host_.deleteAround(left, undo_->behind);
+        noteDeleted(toU32(left));
+        undone();
+    } else {
+        takeBack(undo_->shown, std::move(undone));
+    }
     return true;
 }
 
@@ -255,6 +274,7 @@ void Session::restoreUndone(Undo undo) {
     reconverted_ = std::move(undo.reconverted);
     if (undo.converting) {
         templates_ = std::move(undo.templates);
+        carets_ = std::move(undo.carets);
         restoreConverting(std::move(undo.state));
     } else if (!config_.liveConversion) {
         // As it was committed: more words are looked for once more is typed.
@@ -302,7 +322,8 @@ void Session::keepFormer() {
     if (!undo_) {
         return;
     }
-    if (undo_->kana.empty()) { // (there is no reading of it)
+    if (undo_->kana.empty() || !undo_->behind.empty()) { // (there is no reading of it, or the
+                                                         // caret is within it)
         former_.clear();
     } else {
         former_.push_back(formerOf(*undo_));

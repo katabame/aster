@@ -139,6 +139,11 @@ struct SessionView {
 // (AutoCloseBrackets), if nothing else is composed.
 bool isBracket(const std::string &text);
 
+// Whether an arrow key or BackSpace goes over each character of it, where a line is edited:
+// none belongs to the one before it (or is an emoji, which may be made of several or be two
+// units of UTF-16), and it is all in one line.
+bool takesOneKeyEach(const std::u32string &text);
+
 // The most characters of a selected text that anything is done with.
 inline constexpr size_t kMaxSelection = 1000;
 
@@ -159,6 +164,8 @@ public:
     virtual void moveRight() {}
     // Whether those two can move it (else brackets are typed as they are).
     virtual bool movesCaret() const { return true; }
+    // The same for a text that is to be right of the caret (a phrase with {cursor}).
+    virtual bool placesCaret(const std::string & /*right*/) const { return movesCaret(); }
     // Shows the composition and the candidates.
     virtual void update(const SessionView &view) = 0;
     // Gives a key back to the application (a key that was queued while a
@@ -596,6 +603,7 @@ private:
     void noteForm(const Form &form);
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
+    void notePhrase(size_t length, bool converted);
     // As the user's settings show punctuation (、 → ，): the reading and what
     // is learned keep 、。.
     std::string styled(const std::string &text) const;
@@ -674,6 +682,8 @@ private:
         std::vector<Learned> learned;
         // Phrases filled in, as they are in the dictionary.
         std::unordered_map<std::string, std::string> templates;
+        std::unordered_map<std::string, size_t> carets;
+        std::string behind;      // the end of `shown`, which is right of the caret
         bool converting = false; // `state` is set
         bool pieces = false;     // committed piece by piece: converted again
         bool predicted = false;  // a prediction (also one that was clicked)
@@ -890,6 +900,9 @@ private:
     // Phrases with the date and so on filled in, and as they are in the
     // dictionary (what is learned: a date would be wrong tomorrow).
     std::unordered_map<std::string, std::string> templates_;
+    std::unordered_map<std::string, size_t> carets_; // of those, how much is behind the caret
+    size_t placing_ = 0;  // the same, of what is being committed (undoFor)
+    std::string placed_;  // and what went there (commitText)
     std::optional<Learned> added_; // to the user's dictionary, by the last key
     std::string notice_; // shown once, in the status line
     int furigana_ = -1;       // the FuriganaStyle the readings are shown in

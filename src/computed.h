@@ -45,8 +45,10 @@ std::vector<Computed> uuidCandidates(std::string_view text);
 std::vector<Computed> unitCandidates(std::string_view text);
 
 // A phrase of the user's dictionary with {date}, {time}, {br}, ... filled in.
-// nullopt when it has none of these.
-std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now);
+// nullopt when it has none of these. `behind`: how many characters are to be right of the
+// caret once it is typed (of what follows {cursor}).
+std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now,
+                                          size_t *behind = nullptr);
 
 // The value of a formula ending in "=" (12*3= → 36).
 std::vector<Computed> calculatorCandidates(std::u32string_view reading);

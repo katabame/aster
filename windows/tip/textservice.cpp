@@ -1627,13 +1627,15 @@ HRESULT TextService::applyOps(TfEditCookie ec, ITfContext *context) {
                         [&](TfEditCookie cookie) { erase(cookie, text.get(), op); });
             }
         } else if (op.commit) {
-            std::wstring written = widen(op.text);
+            std::wstring written = widen(op.text), right = widen(op.right);
             const std::wstring lineBreak = this->lineBreak(); // (of a phrase, or several lines)
-            for (size_t at = 0; (at = written.find(L'\n', at)) != std::wstring::npos;
-                 at += lineBreak.size()) {
-                written.replace(at, 1, lineBreak);
+            for (std::wstring *part : {&written, &right}) {
+                for (size_t at = 0; (at = part->find(L'\n', at)) != std::wstring::npos;
+                     at += lineBreak.size()) {
+                    part->replace(at, 1, lineBreak);
+                }
             }
-            commitText(ec, context, written, widen(op.right));
+            commitText(ec, context, written, right);
         } else if (op.moveRight) {
             moveCaretRight(ec, context);
         } else {
@@ -1850,17 +1852,28 @@ void TextService::eraseAfterCaret(TfEditCookie ec, ITfContext *context, const st
         fetched != 1) {
         return;
     }
-    ComPtr<ITfRange> range;
-    range.attach(selection.range);
-    range->Collapse(ec, TF_ANCHOR_END);
-    const LONG length = static_cast<LONG>(text.size());
-    LONG moved = 0;
-    std::wstring found(text.size(), L'\0');
-    ULONG read = 0;
-    if (SUCCEEDED(range->ShiftEnd(ec, length, &moved, nullptr)) &&
-        SUCCEEDED(range->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) &&
-        read == text.size() && found == text) {
-        range->SetText(ec, 0, L"", 0);
+    ComPtr<ITfRange> after;
+    after.attach(selection.range);
+    after->Collapse(ec, TF_ANCHOR_END);
+    for (const wchar_t *lineBreak : {L"\r\n", L"\r", L"\n"}) { // (see eraseBeforeCaret)
+        std::wstring want;
+        for (const wchar_t c : text) {
+            want += c == L'\n' ? std::wstring(lineBreak) : std::wstring(1, c);
+        }
+        ComPtr<ITfRange> range;
+        if (FAILED(after->Clone(range.put()))) {
+            return;
+        }
+        const LONG length = static_cast<LONG>(want.size());
+        LONG moved = 0;
+        std::wstring found(want.size(), L'\0');
+        ULONG read = 0;
+        if (SUCCEEDED(range->ShiftEnd(ec, length, &moved, nullptr)) &&
+            SUCCEEDED(range->GetText(ec, 0, found.data(), static_cast<ULONG>(length), &read)) &&
+            read == want.size() && found == want) {
+            range->SetText(ec, 0, L"", 0);
+            return;
+        }
     }
 }
 
@@ -2172,7 +2185,7 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
                 if (!text.empty() && text.back() >= 0xD800 && text.back() < 0xDC00) {
                     text.remove_suffix(1); // half a character
                 }
-                rightContext_ = narrow(text);
+                rightContext_ = narrow(withLineFeeds(std::wstring(text)));
             }
         }
     }

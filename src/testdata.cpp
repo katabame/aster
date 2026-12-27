@@ -2008,6 +2008,13 @@ void phraseTests() {
     expect("forms-none", forms("した") + forms("") + forms("登った"), "");
     expect("template", aster::expandTemplate("日報 {date:年}（{weekday}）{br}{x}", host.now()).value_or("-"),
            "日報 2026年12月16日（水）\n{x}");
+    for (const auto &[text, want] : std::vector<std::pair<std::string, std::string>>{
+             {"「{cursor}」と{day}", "「」と16 4"}, {"{cursor}様{br}{cursor}敬具", "様\n敬具 4"},
+             {"以上{cursor}", "以上 0"}, {"{date}", "2026/12/16 0"}, {"{cursor}", " 0"}}) {
+        size_t behind = 9;
+        const std::string got = aster::expandTemplate(text, host.now(), &behind).value_or("-");
+        expect("template-caret " + text, got + " " + std::to_string(behind), want);
+    }
     expect("template-none", aster::expandTemplate("{^o^}", host.now()).value_or("-"), "-");
 
     using S = aster::Key::Sym;

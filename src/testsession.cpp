@@ -2453,6 +2453,58 @@ void undoTests() {
             session.processKey(add);
             expect("undo-template" + name, host.committed + " " + last(backend.added),
                    "2026/12/16 日報 にっぽう={date} 日報");
+            // The caret goes where the phrase has it. All of it is taken back.
+            for (const std::string how : {"caret", "end", "changed", "short", "conversion"}) {
+                struct Host : FakeHost {
+                    bool places = true;
+                    bool placesCaret(const std::string &) const override { return places; }
+                    void commitAround(const std::string &left, const std::string &right) override {
+                        committed += left;
+                        after = right + after;
+                    }
+                    void deleteAround(const std::string &left, const std::string &right) override {
+                        committed.resize(committed.size() - left.size());
+                        after.erase(0, right.size());
+                    }
+                    std::string state() const { return committed + "|" + after; }
+                } host;
+                host.tells = true;
+                host.committed = "前";
+                host.after = "後";
+                host.places = how != "end";
+                FakeBackend backend;
+                aster::Session session(backend, host, typing);
+                typeKeys(session, "tegami");
+                if (how == "conversion") {
+                    session.processKey(Key::special(S::Space));
+                }
+                auto result = resultFor(backend.submitted.back(), {"拝啓、{cursor}様{br}敬具"});
+                session.onResult(result);
+                if (live || how == "conversion") {
+                    session.processKey(Key::special(S::Return));
+                } else {
+                    session.selectCandidate(0);
+                }
+                const std::string what = "caret-" + how + name;
+                expect(what, host.state(), how == "end" ? "前拝啓、様\n敬具|後" : "前拝啓、|様\n敬具後");
+                if (how == "changed") {
+                    host.after = "殿" + host.after;
+                } else if (how == "short") {
+                    host.after = "様"; // (all that it tells)
+                }
+                const bool wants = session.wantsKey(undo);
+                expect(what + "-wants", wants ? "y" : "n", how == "changed" ? "n" : "y");
+                if (how == "changed") {
+                    continue;
+                }
+                session.processKey(undo);
+                expect(what + "-undone", host.state(),
+                       how == "short" ? "前拝啓、|様" : "前|後");
+                if (how == "conversion") { // (and the same again)
+                    session.processKey(Key::special(S::Return));
+                    expect(what + "-again", host.state(), "前拝啓、|様\n敬具後");
+                }
+            }
         }
     }
 }

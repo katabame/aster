@@ -300,6 +300,7 @@ public:
     size_t leftOut() override { return std::exchange(leftOut_, 0); }
     void moveRight() override;
     bool movesCaret() const override { return takesKeys(); }
+    bool placesCaret(const std::string &right) const override;
     void forwardKey(const Key &key) override;
     bool pressing() const override {
         return pressing_ || keyWaits_ || wait_ == Wait::Passing ||
