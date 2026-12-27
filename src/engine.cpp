@@ -1284,6 +1284,10 @@ std::string FcitxHost::describe(const std::string &text) {
     return engine_->meanings().describe(text);
 }
 
+std::string FcitxHost::compare(const std::string &text) {
+    return engine_->meanings().compare(text);
+}
+
 std::vector<std::string> FcitxHost::completeEnglish(const std::string &prefix, size_t limit) {
     return engine_->englishWords().complete(prefix, limit);
 }
@@ -1937,8 +1941,10 @@ void AsterEngine::applyConfig() {
     const std::string meaningsPath = resolveDataFile("", "ASTER_MEANINGS", "meanings.tsv");
     const std::string japaneseMeaningsPath =
         resolveDataFile("", "ASTER_WIKTIONARY", "wiktionary-meanings.tsv");
-    const std::string meaningsNow = meaningsPath + '\n' + japaneseMeaningsPath + '\n' +
-                                    stampOf(meaningsPath) + stampOf(japaneseMeaningsPath);
+    const std::string notesPath = resolveDataFile("", "ASTER_NOTES", "usage-notes.tsv");
+    const std::string meaningsNow = meaningsPath + '\n' + japaneseMeaningsPath + '\n' + notesPath +
+                                    '\n' + stampOf(meaningsPath) + stampOf(japaneseMeaningsPath) +
+                                    stampOf(notesPath);
     if (meaningsNow != meaningsPath_) {
         meanings_ = std::make_unique<Meanings>();
         if (!meaningsPath.empty() && !meanings_->load(meaningsPath)) {
@@ -1946,6 +1952,9 @@ void AsterEngine::applyConfig() {
         }
         if (!japaneseMeaningsPath.empty() && !meanings_->loadJapanese(japaneseMeaningsPath)) {
             FCITX_WARN() << "aster: failed to load " << japaneseMeaningsPath;
+        }
+        if (!notesPath.empty() && !meanings_->loadNotes(notesPath)) {
+            FCITX_WARN() << "aster: failed to load " << notesPath;
         }
         meaningsPath_ = meaningsNow;
     }

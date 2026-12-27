@@ -374,7 +374,9 @@ public:
         }
         return service_->shortcodes_.complete(prefix, limit);
     }
-    std::string describe(const std::string &text) override {
+    std::string describe(const std::string &text) override { return meanings().describe(text); }
+    std::string compare(const std::string &text) override { return meanings().compare(text); }
+    const Meanings &meanings() {
         if (!service_->meaningsLoaded_) {
             service_->meaningsLoaded_ = true;
             if (!service_->meanings_.load(service_->meaningsPath_)) {
@@ -383,8 +385,11 @@ public:
             if (!service_->meanings_.loadJapanese(service_->japaneseMeaningsPath_)) {
                 log(L"tip", "no meanings: " + service_->japaneseMeaningsPath_);
             }
+            if (!service_->meanings_.loadNotes(service_->notesPath_)) {
+                log(L"tip", "no notes on words: " + service_->notesPath_);
+            }
         }
-        return service_->meanings_.describe(text);
+        return service_->meanings_;
     }
     std::vector<std::string> completeEnglish(const std::string &prefix, size_t limit) override {
         return englishWords().complete(prefix, limit);
@@ -561,6 +566,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     englishPath_ = narrow(installDir + L"\\data\\english.txt");
     meaningsPath_ = narrow(installDir + L"\\data\\meanings.tsv");
     japaneseMeaningsPath_ = narrow(installDir + L"\\data\\wiktionary-meanings.tsv");
+    notesPath_ = narrow(installDir + L"\\data\\usage-notes.tsv");
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     postalCodesPath_ = narrow(installDir + L"\\data\\postal-codes.tsv");

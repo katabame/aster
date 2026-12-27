@@ -659,6 +659,28 @@ void sessionTests() {
             expect("meanings-japanese-preferred", meanings.describe("記者"), "記事を書く人");
             expect("meanings-japanese-fallback", meanings.describe("長い", 10),
                    "あいうえおかきくけ…");
+            // The notes come first for words of Japanese origin; next to a candidate, for all.
+            const std::string notes = std::string(ASTER_SOURCE_DIR) + "/data/usage-notes.tsv";
+            expect("meanings-notes-load", meanings.loadNotes(notes) ? "y" : "n", "y");
+            expect("meanings-notes", meanings.describe("替える"), "別のものと入れかえる");
+            expect("meanings-notes-compound", meanings.describe("記者"), "記事を書く人");
+            expect("meanings-notes-compare", meanings.compare("製作"), "道具や機械などを作ること");
+            expect("meanings-notes-none", meanings.compare("長い机"), "");
+            {
+                // Sorted, each word once, and short enough to stand next to a candidate.
+                std::ifstream in(notes, std::ios::binary);
+                std::string line, before, wrong;
+                while (std::getline(in, line)) {
+                    const std::string word = line.substr(0, line.find('\t'));
+                    const size_t end = line.rfind('\t');
+                    if (word <= before || end <= word.size() + 1 || end == std::string::npos ||
+                        aster::toU32(line.substr(word.size() + 1, end - word.size() - 1)).size() > 16) {
+                        wrong += word + " ";
+                    }
+                    before = word;
+                }
+                expect("meanings-notes-file", wrong, "");
+            }
             expect("meanings-english-kept", meanings.describe("beautiful"),
                    "《形》美しい / 《形》みごとな");
         }

@@ -267,6 +267,8 @@ public:
     virtual std::tm now() { return localTime(); }
     // The meaning of a word in Japanese, in one line (empty: unknown).
     virtual std::string describe(const std::string & /*text*/) { return {}; }
+    // The same, short, to tell it from other words of the same reading.
+    virtual std::string compare(const std::string &text) { return describe(text); }
     // Emoji shortcodes starting with `prefix` (code without colons, emoji):
     // an exact match first.
     virtual std::vector<std::pair<std::string, std::string>>

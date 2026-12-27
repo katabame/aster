@@ -252,6 +252,7 @@ private:
     Meanings meanings_; // mapped on first use
     std::string meaningsPath_;
     std::string japaneseMeaningsPath_;
+    std::string notesPath_;
     bool meaningsLoaded_ = false;
     Extras extras_; // mapped on first use
     std::string extrasPath_;

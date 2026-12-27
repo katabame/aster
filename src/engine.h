@@ -373,6 +373,7 @@ public:
     RecentCommits *recentCommits() override;
     bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
+    std::string compare(const std::string &text) override;
     std::vector<Extra> lookupExtras(const std::string &key) override;
     std::vector<std::pair<std::string, std::string>>
     lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;

@@ -4415,7 +4415,7 @@ void Session::addMeanings(SessionView &view) {
         if (noMeaning_.count(candidates_[i])) {
             continue;
         }
-        if (auto meaning = host_.describe(candidates_[i]); !meaning.empty()) {
+        if (auto meaning = host_.compare(candidates_[i]); !meaning.empty()) {
             meanings.emplace_back(i, std::move(meaning));
         }
     }

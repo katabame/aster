@@ -464,6 +464,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
                 data/notation.tsv data/english-names.tsv data/chords-standard.tsv
+                data/usage-notes.tsv
                 data/postal-codes.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt
                 data/translations.tsv data/translations-LICENSE.txt
