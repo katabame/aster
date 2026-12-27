@@ -19,6 +19,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <richedit.h>
 
 #include <algorithm>
 #include <chrono>
@@ -304,6 +305,39 @@ void updateTests(const std::wstring &program, const std::wstring &self, const st
         expect("update-release", text(run.window, kIdReleases), "99.0.0　" + day + "　新しい版");
         expect("update-notes", plain(text(run.window, kIdReleaseNotes)),
                "新しい機能\n速い変換: a b を くわしい説明。\nその中\n変わること\nありません。");
+        // How the letters look, as the control has them: Windows and Wine differ there.
+        auto looks = [&](const std::wstring &of) {
+            HWND control = GetDlgItem(run.window, kIdReleaseNotes);
+            std::wstring all = widen(text(run.window, kIdReleaseNotes));
+            all.erase(std::remove(all.begin(), all.end(), L'\n'), all.end()); // (a paragraph ends with \r alone)
+            const size_t at = all.find(of);
+            if (at == std::wstring::npos) {
+                return std::string("missing");
+            }
+            CHARFORMAT2W format{};
+            format.cbSize = sizeof(format);
+            void *remote = VirtualAllocEx(run.process.hProcess, nullptr, sizeof(format), MEM_COMMIT, PAGE_READWRITE);
+            WriteProcessMemory(run.process.hProcess, remote, &format, sizeof(format), nullptr);
+            SendMessageW(control, EM_SETSEL, at, static_cast<LPARAM>(at + of.size()));
+            SendMessageW(control, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(remote));
+            ReadProcessMemory(run.process.hProcess, remote, &format, sizeof(format), nullptr);
+            VirtualFreeEx(run.process.hProcess, remote, 0, MEM_RELEASE);
+            SendMessageW(control, EM_SETSEL, 0, 0);
+            std::string found;
+            for (const auto &[mask, name] : {std::pair<DWORD, const char *>{CFM_BOLD, "bold "},
+                                             {CFM_UNDERLINE, "underlined "},
+                                             {CFM_LINK, "link "}}) { // (effects have the numbers of the masks)
+                found += (format.dwMask & mask) == 0 ? std::string("partly ") + name
+                         : (format.dwEffects & mask) != 0 ? name
+                                                          : "";
+            }
+            return found + narrow(format.szFaceName == std::wstring(L"Consolas") ? L"code" : L"");
+        };
+        expect("update-notes-link", looks(L"くわしい説明"), "underlined link ");
+        expect("update-notes-bold", looks(L"速い変換"), "bold ");
+        expect("update-notes-code", looks(L"a b"), "code");
+        expect("update-notes-after-link", looks(L"。"), "");
+        expect("update-notes-heading", looks(L"変わること"), "bold ");
         if (!pictures.empty()) {
             capture(run.window, std::filesystem::path(pictures) / "settings-updates.bmp");
         }

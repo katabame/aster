@@ -33,6 +33,7 @@ private:
     void add(const std::wstring &text);
     void setParagraph(const NoteLine &line);
     void setLetters(const NoteLine &line, const NoteRun &run);
+    void makeLink(CHARRANGE range);
 
     HWND control_ = nullptr;
     std::wstring face_; // of the font

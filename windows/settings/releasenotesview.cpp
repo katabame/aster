@@ -78,11 +78,25 @@ void ReleaseNotesView::setLetters(const NoteLine &line, const NoteRun &run) {
     const bool heading = line.kind == NoteLine::Kind::Heading, code = run.code || line.kind == NoteLine::Kind::Code;
     CHARFORMAT2W format{};
     format.cbSize = sizeof(format);
-    format.dwMask = CFM_BOLD | CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_LINK;
-    format.dwEffects = CFE_AUTOCOLOR | (run.bold || heading ? CFE_BOLD : 0) | (run.url.empty() ? 0 : CFE_LINK);
+    format.dwMask = CFM_BOLD | CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_UNDERLINE | CFM_LINK;
+    format.dwEffects = (run.bold || heading ? CFE_BOLD : 0) | (run.url.empty() ? CFE_AUTOCOLOR : CFE_UNDERLINE);
+    format.crTextColor = GetSysColor(COLOR_HOTLIGHT); // (of a link)
     format.yHeight = heading ? height_ * (line.depth <= 2 ? 5 : 9) / (line.depth <= 2 ? 4 : 8) : height_;
     lstrcpynW(format.szFaceName, code ? kCodeFace : face_.c_str(), static_cast<int>(std::size(format.szFaceName)));
     SendMessageW(control_, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+}
+
+// Windows does not take this for text that is still to come (only Wine does): it is for what
+// is there.
+void ReleaseNotesView::makeLink(CHARRANGE range) {
+    CHARFORMAT2W format{};
+    format.cbSize = sizeof(format);
+    format.dwMask = CFM_LINK;
+    format.dwEffects = CFE_LINK;
+    SendMessageW(control_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
+    SendMessageW(control_, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+    range.cpMin = range.cpMax;
+    SendMessageW(control_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
 }
 
 void ReleaseNotesView::show(const std::vector<NoteLine> &lines) {
@@ -104,6 +118,7 @@ void ReleaseNotesView::show(const std::vector<NoteLine> &lines) {
             add(widen(run.text));
             SendMessageW(control_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&after));
             if (!run.url.empty()) {
+                makeLink({before.cpMax, after.cpMax});
                 links_.push_back({before.cpMax, after.cpMax, run.url});
             }
         }
