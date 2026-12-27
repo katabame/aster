@@ -19,6 +19,7 @@ trap 'kill $(jobs -p) 2> /dev/null || true; rm -rf "$work"' EXIT
 
 served=$1
 shift
+limit=${ASTER_LIMIT:-300} # seconds for each try (all of it takes about 80)
 [ $# -gt 0 ] || set -- fedora ubuntu-26.04 ubuntu-26.10 arch
 if [ -d "$served" ]; then
     # (The same files, but for those that name the server.)
@@ -129,14 +130,19 @@ for distro in "$@"; do
     ubuntu-*) image=docker.io/library/ubuntu:${distro#ubuntu-} ;;
     arch) image=docker.io/library/archlinux:latest ;;
     esac
-    # (Twice, if need be: a mirror of the distribution may fail.)
-    for _ in 1 2; do
-        timeout 600 "$engine" run --rm --network host --security-opt label=disable \
+    # (Three times, if need be: a mirror of the distribution may fail, or be slow. The limit is
+    # within the container: when that program ends, all of it does. From outside, only the
+    # client would be told, and wait for the end all the same.)
+    for _ in 1 2 3; do
+        timeout -k 10 $((limit + 120)) "$engine" run --rm --network host --security-opt label=disable \
             -v "$work:/test:ro" ${ASTER_DATA:+-v "$ASTER_DATA:/data/aster:ro"} \
             -e new="$new" -e former="$former" -e served="$served" -e key="$key" \
             -e azure="${GITHUB_ACTIONS:-}" \
-            "$image" bash "/test/run-${distro%-*}.sh" > "$work/$distro.log" 2>&1 &&
+            "$image" timeout -k 10 "$limit" bash "/test/run-${distro%-*}.sh" > "$work/$distro.log" 2>&1 &&
             touch "$work/$distro.ok" && break
+        status=$?
+        [ $status -ne 124 ] && [ $status -ne 137 ] ||
+            echo "(ended after $limit s: too slow)" | tee -a "$work/$distro.log" | sed "s/^/$distro: /"
     done &
     runs+=($!)
 done
