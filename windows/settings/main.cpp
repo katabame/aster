@@ -668,10 +668,20 @@ private:
             240, 24, kIdHistorySearch);
         add(kLearning, L"BUTTON", L"選んだ候補の学習を削除", WS_TABSTOP, kLeft + kInner - 220,
             y[kLearning] + 128, 220, 28, kIdHistoryRemove);
+        add(kLearning, L"STATIC", L"絞り込み(&K)", SS_CENTERIMAGE, kLeft, y[kLearning] + 162, 90, 24,
+            -1);
+        HWND kinds = add(kLearning, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 94,
+                         y[kLearning] + 162, 210, 160, kIdHistoryKind);
+        for (const auto &[kind, name] : UserHistory::unusedKinds()) {
+            SendMessageW(kinds, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(widen(name).c_str()));
+        }
+        SendMessageW(kinds, CB_SETCURSEL, 0, 0);
+        add(kLearning, L"BUTTON", L"表示中をすべて選ぶ(&L)", WS_TABSTOP, kLeft + kInner - 220,
+            y[kLearning] + 160, 220, 28, kIdHistoryAll);
         HWND stats = add(kLearning, WC_LISTVIEWW, L"",
                          WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SHOWSELALWAYS, kLeft,
-                         y[kLearning] + 162, kInner, kHeight - 72 - (y[kLearning] + 162), kIdStatsList);
-        addColumns(stats, {{L"語", 240}, {L"読み", 240}, {L"回数", 75}});
+                         y[kLearning] + 196, kInner, kHeight - 72 - (y[kLearning] + 196), kIdStatsList);
+        addColumns(stats, {{L"語", 190}, {L"読み", 190}, {L"回数", 60}, {L"最後に選んだ日", 115}});
 
         // How much was written.
         const int usage = y[kUsage] + 8;
@@ -1882,13 +1892,21 @@ private:
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
         SendMessageW(list, LVM_SETITEMCOUNT, byCount_.size(), 0); // (as many as there may be)
+        const auto chosen = static_cast<size_t>(
+            std::max<LRESULT>(SendMessageW(item(kIdHistoryKind), CB_GETCURSEL, 0, 0), 0));
+        const auto kind = UserHistory::unusedKinds()[chosen].first;
+        const int64_t now = static_cast<int64_t>(std::time(nullptr));
         for (const auto &entry : byCount_) {
+            if (!UserHistory::isUnused(entry, kind, now)) {
+                continue;
+            }
             if (entry.text.find(search) == std::string::npos &&
                 entry.reading.find(search) == std::string::npos) {
                 continue;
             }
             addRow(list, static_cast<int>(listed_.size()),
-                   {widen(entry.text), widen(entry.reading), std::to_wstring(entry.count)});
+                   {widen(entry.text), widen(entry.reading), std::to_wstring(entry.count),
+                    widen(UserHistory::lastChosen(entry))});
             listed_.push_back(entry);
         }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
@@ -1907,6 +1925,15 @@ private:
             changes.forgotten.push_back({entry.reading, entry.text, std::max(now, entry.time)});
         }
         if (changes.forgotten.empty()) {
+            return;
+        }
+        constexpr size_t kMany = 10; // (they cannot be taken back)
+        if (changes.forgotten.size() > kMany &&
+            MessageBoxW(hwnd_,
+                        (std::to_wstring(changes.forgotten.size()) +
+                         L" 件の学習を消しますか？元に戻せません。")
+                            .c_str(),
+                        L"Aster の設定", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
             return;
         }
         if (!changes.leave(narrow(historyPath()))) {
@@ -2240,6 +2267,18 @@ private:
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
+        case kIdHistoryAll: {
+            LVITEMW state{};
+            state.state = state.stateMask = LVIS_SELECTED;
+            SendMessageW(item(kIdStatsList), LVM_SETITEMSTATE, static_cast<WPARAM>(-1),
+                         reinterpret_cast<LPARAM>(&state));
+            break;
+        }
+        case kIdHistoryKind:
+            if (code == CBN_SELCHANGE) {
+                listLearned();
+            }
+            break;
         case kIdLearnFrom: learnFromTexts(); break;
         case kIdUsageClear: clearUsage(); break;
         case kIdEncrypt: encrypt(); break;

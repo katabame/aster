@@ -60,6 +60,8 @@ enum SettingsControl : int {
     kIdEditChords,
     kIdChordStatus,
     kIdLearnFrom,
+    kIdHistoryKind,
+    kIdHistoryAll,
     kIdUsageToday,
     kIdUsageTodayConversions,
     kIdUsageTodayPace,

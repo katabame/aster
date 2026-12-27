@@ -839,6 +839,12 @@ int wmain(int argc, wchar_t **argv) {
                "2");
         // Searched for, and one of them forgotten.
         list = GetDlgItem(run.window, kIdStatsList);
+        SendMessageW(GetDlgItem(run.window, kIdHistoryKind), CB_SETCURSEL, 1, 0);
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdHistoryKind, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(GetDlgItem(run.window, kIdHistoryKind)));
+        press(run.window, kIdHistoryAll);
+        waitFor([&] { return SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0) == 2 ? run.window : nullptr; });
+        expect("history-all", std::to_string(SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0)), "2");
         setText(run.window, kIdHistorySearch, L"きょ");
         expect("history-searched", std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), "1");
         SendMessageW(list, LVM_SETITEMSTATE, 0, reinterpret_cast<LPARAM>(remote));

@@ -1250,6 +1250,16 @@ int main(int argc, char **argv) {
 
     // What was learned: the file stays, the change is left for the engine.
     const std::string before = read(paths.history);
+    auto *kinds = child<QComboBox>(window, "learnedKind");
+    std::string listed;
+    for (const int kind : {1, 2, 0}) {
+        kinds->setCurrentIndex(kind);
+        child<QPushButton>(window, "learnedAll")->click();
+        listed += rows(learned) + "/" +
+                  std::to_string(learned->selectionModel()->selectedRows().size()) + " ";
+    }
+    expect("learned-kinds", listed, "2/2 0/0 2/2 ");
+    learned->clearSelection();
     learned->selectRow(0);
     child<QPushButton>(window, "forget")->click();
     expect("forget", rows(learned), "1");

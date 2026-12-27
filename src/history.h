@@ -31,6 +31,17 @@ public:
         bool fits = true;
     };
 
+    // The entries that may not be wanted any more, for the settings windows.
+    enum class Unused {
+        Any,         // all of them
+        Year,        // not chosen for a year (or it is not known when)
+        OnceQuarter, // chosen only once, and that three months ago or more
+    };
+    static const std::vector<std::pair<Unused, const char *>> &unusedKinds(); // with their names
+    static bool isUnused(const Entry &entry, Unused kind, int64_t now);
+    // The day it was last chosen: 2026/12/27 (empty: not known).
+    static std::string lastChosen(const Entry &entry);
+
     // How many entries are kept. What goes first is what will hardly be chosen
     // again: a whole sentence chosen once, long before a word or a name, and
     // that before what was chosen often. The latest ones stay in any case.

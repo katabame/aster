@@ -181,7 +181,8 @@ private:
     std::vector<QComboBox *> notationForms_;
 
     std::vector<UserWord> words_;
-    std::vector<UserHistory::Entry> learned_;
+    std::vector<UserHistory::Entry> learned_; // as listed
+    QComboBox *learnedKind_; // which of them are
     std::vector<BlockList::Entry> blocked_;
     Notation notation_;
     QComboBox *romajiTable_;

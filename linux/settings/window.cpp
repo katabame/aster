@@ -657,8 +657,20 @@ void SettingsWindow::openDictionaries() {
 
 QWidget *SettingsWindow::learnedPage() {
     learnedTable_ = new Table(
-        {QStringLiteral("語"), QStringLiteral("読み"), QStringLiteral("選んだ回数")}, "learned",
-        this);
+        {QStringLiteral("語"), QStringLiteral("読み"), QStringLiteral("選んだ回数"),
+         QStringLiteral("最後に選んだ日")},
+        "learned", this);
+    learnedKind_ = new QComboBox;
+    learnedKind_->setObjectName(QStringLiteral("learnedKind"));
+    for (const auto &[kind, name] : UserHistory::unusedKinds()) {
+        learnedKind_->addItem(QString::fromUtf8(name), static_cast<int>(kind));
+    }
+    connect(learnedKind_, &QComboBox::currentIndexChanged, this, [this] { loadLearned(true); });
+    auto *all = button("learnedAll", QStringLiteral("表示中をすべて選ぶ(&L)"));
+    connect(all, &QPushButton::clicked, learnedTable_->view, [this] {
+        learnedTable_->view->selectAll();
+        learnedTable_->view->setFocus();
+    });
     learnedStatus_ = new QLabel;
     learnedStatus_->setObjectName(QStringLiteral("learnedStatus"));
     forget_ = button("forget", QStringLiteral("選んだものを忘れる(&F)"));
@@ -669,7 +681,15 @@ QWidget *SettingsWindow::learnedPage() {
         "自分で書いた文章（テキストファイル）から、今は違う語に変換される語を探して、"
         "選んだものを覚えます。文章は、このパソコンの外には送りません。"));
     connect(learnFrom_, &QPushButton::clicked, this, [this] { learnFromTexts(); });
-    return tablePage(learnedTable_, learnedStatus_, {forget_, learnFrom_});
+    auto *page = tablePage(learnedTable_, learnedStatus_, {all, forget_, learnFrom_});
+    auto *row = new QHBoxLayout;
+    auto *label = new QLabel(QStringLiteral("絞り込み(&K)"));
+    label->setBuddy(learnedKind_);
+    row->addWidget(label);
+    row->addWidget(learnedKind_);
+    row->addStretch(1);
+    static_cast<QVBoxLayout *>(page->layout())->insertLayout(1, row);
+    return page;
 }
 
 void SettingsWindow::loadLearned(bool force) {
@@ -682,6 +702,10 @@ void SettingsWindow::loadLearned(bool force) {
                                 .arg(stats.entries)
                                 .arg(stats.choices)
                                 .arg(stats.lastWeek));
+    const auto kind = static_cast<UserHistory::Unused>(learnedKind_->currentData().toInt());
+    std::erase_if(stats.top, [&, now = static_cast<int64_t>(std::time(nullptr))](const auto &entry) {
+        return !UserHistory::isUnused(entry, kind, now);
+    });
     if (!force && stats.top == learned_) {
         return;
     }
@@ -689,7 +713,8 @@ void SettingsWindow::loadLearned(bool force) {
     std::vector<QStringList> rows;
     rows.reserve(learned_.size());
     for (const auto &entry : learned_) {
-        rows.push_back({qs(entry.text), qs(entry.reading), QString::number(entry.count)});
+        rows.push_back({qs(entry.text), qs(entry.reading), QString::number(entry.count),
+                        qs(UserHistory::lastChosen(entry))});
     }
     learnedTable_->fill(std::move(rows));
 }
@@ -703,6 +728,14 @@ void SettingsWindow::forget() {
         changes.forgotten.push_back({entry.reading, entry.text, std::max(now, entry.time)});
     }
     if (changes.forgotten.empty()) {
+        return;
+    }
+    constexpr size_t kMany = 10; // (they cannot be taken back)
+    if (changes.forgotten.size() > kMany &&
+        QMessageBox::question(this, kTitle,
+                              QStringLiteral("%1 件の学習を消しますか？元に戻せません。")
+                                  .arg(changes.forgotten.size()),
+                              QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
         return;
     }
     if (!changes.leave(paths_.history)) {

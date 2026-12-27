@@ -1032,6 +1032,25 @@ void longHistoryTests() {
         }
         expect("history-after-a-break", told, "齋甲乙文 齋文 文 ");
     }
+    {
+        // Those that may not be wanted any more.
+        using Kind = aster::UserHistory::Unused;
+        constexpr int64_t kNow = 1800000000, kDay = 24 * 60 * 60;
+        std::string got;
+        for (const auto &[days, count] : {std::pair{0, 1}, {89, 1}, {90, 1}, {90, 2}, {364, 2}, {365, 9}}) {
+            const aster::UserHistory::Entry entry{"r", "t", kNow - days * kDay, count, {}};
+            for (const auto &[kind, name] : aster::UserHistory::unusedKinds()) {
+                got += aster::UserHistory::isUnused(entry, kind, kNow) ? "y" : "n";
+            }
+            got += " ";
+        }
+        expect("unused", got, "ynn ynn yny ynn ynn yyn ");
+        const aster::UserHistory::Entry unknown{"r", "t", 0, 1, {}};
+        expect("unused-unknown", aster::UserHistory::isUnused(unknown, Kind::Year, kNow) ? "y" : "n", "y");
+        expect("unused-day", aster::UserHistory::lastChosen(unknown) + "/" +
+                                 std::to_string(aster::UserHistory::lastChosen({"r", "t", kNow, 1, {}}).size()),
+               "/10");
+    }
     const fs::path dir = fs::temp_directory_path() / "aster-test-long-history";
     fs::remove_all(dir);
     fs::create_directories(dir);

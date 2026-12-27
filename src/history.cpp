@@ -1,7 +1,9 @@
 #include "history.h"
 
+#include "usage.h"
 #include "utf8.h"
 
+#include <chrono>
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -550,6 +552,37 @@ bool UserHistory::saveLatest(const std::string &path) {
     fileSize_ += line.size();
     ++added_;
     return true;
+}
+
+const std::vector<std::pair<UserHistory::Unused, const char *>> &UserHistory::unusedKinds() {
+    static const std::vector<std::pair<Unused, const char *>> kinds = {
+        {Unused::Any, "すべて"},
+        {Unused::Year, "1 年以上選んでいない"},
+        {Unused::OnceQuarter, "1 回だけで、3 か月以上前"}};
+    return kinds;
+}
+
+bool UserHistory::isUnused(const Entry &entry, Unused kind, int64_t now) {
+    constexpr int64_t kDay = 24 * 60 * 60;
+    const int64_t days = (now - entry.time) / kDay;
+    switch (kind) {
+    case Unused::Any: return true;
+    case Unused::Year: return entry.time <= 0 || days >= 365;
+    case Unused::OnceQuarter: return entry.count <= 1 && (entry.time <= 0 || days >= 90);
+    }
+    return false;
+}
+
+std::string UserHistory::lastChosen(const Entry &entry) {
+    if (entry.time <= 0) {
+        return {};
+    }
+    const std::chrono::year_month_day day(
+        localDay(std::chrono::sys_seconds(std::chrono::seconds(entry.time))));
+    char text[32];
+    std::snprintf(text, sizeof(text), "%d/%02u/%02u", static_cast<int>(day.year()),
+                  static_cast<unsigned>(day.month()), static_cast<unsigned>(day.day()));
+    return text;
 }
 
 UserHistory::Stats UserHistory::stats(size_t top, int64_t now) const {
