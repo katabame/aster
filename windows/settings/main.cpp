@@ -21,6 +21,7 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "diagnosis.h"
 #include "romajiwindow.h"
 #include "resource.h"
 #include "settingfields.h"
@@ -58,7 +59,7 @@ namespace {
 // Those of SettingsPage. (The last is what a search found, not in the list.)
 enum Page {
     kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
-    kLearning, kAssistant, kApps, kUsage, kUpdates, kOther, kFound, kPageCount
+    kLearning, kAssistant, kApps, kUsage, kUpdates, kDiagnosis, kOther, kFound, kPageCount
 };
 static_assert(kOther == static_cast<int>(SettingsPage::Other));
 
@@ -739,6 +740,20 @@ private:
                 kHeight - 62 - (updates + 132), kIdReleaseNotes);
         }
 
+        // Whether all is there.
+        add(kDiagnosis, L"STATIC", L"", 0, kLeft, kTop, kInner, 20, kIdDiagnosisSummary);
+        add(kDiagnosis, L"EDIT", L"",
+            WS_TABSTOP | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, kLeft,
+            kTop + 28, kInner, 408, kIdDiagnosis);
+        add(kDiagnosis, L"BUTTON", L"もう一度調べる(&R)", WS_TABSTOP, kLeft, kTop + 446, 170, 28,
+            kIdDiagnosisAgain);
+        add(kDiagnosis, L"BUTTON", L"コピー(&C)", WS_TABSTOP, kLeft + 180, kTop + 446, 110, 28,
+            kIdDiagnosisCopy);
+        add(kDiagnosis, L"STATIC",
+            L"不具合を報告するときに、貼り付けてください。入力した文章、辞書の語、学習した候補、"
+            L"ユーザー名は入りません。どこにも送りません。",
+            0, kLeft, kTop + 484, kInner, 36, -1);
+
         // Other.
         add(kOther, L"BUTTON", L"設定ファイルのフォルダーを開く", WS_TABSTOP, kLeft, y[kOther] + 14,
             240, 28, kIdOpenFolder);
@@ -845,6 +860,9 @@ private:
                 ShowWindow(control, i == page ? SW_SHOW : SW_HIDE);
             }
         }
+        if (page == kDiagnosis) {
+            showDiagnosis();
+        }
         if (page == kUpdates) {
             // (Who does not want Aster to look for them is not to be surprised, either.)
             updates_->open(SendMessageW(fieldNamed("CheckForUpdates"), BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -902,6 +920,7 @@ private:
               {L"入力の記録を消す", kUsage, kIdUsageClear},
               {L"Aster を新しい版に更新する（アップデート、バージョン）", kUpdates, kIdUpdate},
               {L"リリースノートを読む（変更点、更新履歴）", kUpdates, kIdReleases},
+              {L"うまく動かないときに調べる（診断、不具合の報告、モデルや辞書の有無）", kDiagnosis, kIdDiagnosis},
               {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
               {L"バックアップをファイルに保存する", kOther, kIdBackup},
               {L"バックアップをファイルから戻す", kOther, kIdRestore}}) {
@@ -1854,6 +1873,80 @@ private:
         loadUsage();
     }
 
+    // Diagnostics -----------------------------------------------------------------
+
+    void showDiagnosis() {
+        Installed what;
+        what.system = narrow(windowsName());
+        const std::wstring installed =
+            installDirectory(reinterpret_cast<const void *>(&chooseTextWords));
+        what.data = [installed](const std::string &name) {
+            return narrow(installed + L"\\data\\" + widen(name));
+        };
+        what.fetch = "Aster のインストーラをもう一度実行してください。";
+        const Settings settings = Settings::load();
+        what.setting = [&settings](const std::string &key) { return settings.get(key); };
+        what.table = [](const std::string &key, const std::string &name) {
+            return narrow(key == "RomajiTable" ? romajiTablePath(name) : chordTablePath(name));
+        };
+        what.gpuState = narrow(gpuStatePath());
+        what.history = narrow(historyPath());
+        what.userDictionary = narrow(userDictionaryPath());
+        wchar_t home[MAX_PATH] = {};
+        GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+        what.home = narrow(home);
+
+        std::vector<Finding> findings;
+        const HANDLE pipe = connectToServer(1000);
+        findings.push_back(
+            pipe ? Finding{Finding::Kind::Good, "変換サーバー", "動いています", {}}
+                 : Finding{Finding::Kind::Notice, "変換サーバー", "動いていません",
+                           "Aster で入力を始めると動きます。動かなければ、サインインし直してください。"});
+        if (pipe) {
+            CloseHandle(pipe);
+        }
+        SYSTEM_INFO system{};
+        GetNativeSystemInfo(&system);
+        constexpr DWORD kAvx2 = 40; // PF_AVX2_INSTRUCTIONS_AVAILABLE
+        if (system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 &&
+            !IsProcessorFeaturePresent(kAvx2)) {
+            findings.push_back({Finding::Kind::Notice, "CPU", "AVX2 の命令がありません",
+                                "変換モデルは使えないので、単語辞書だけで変換します。"});
+        }
+        if (settings.unreadable()) {
+            findings.push_back({Finding::Kind::Bad, "設定ファイル", "読み込めません",
+                                "ほかのプログラムが config.ini を開いていないか確かめてください。"});
+        }
+        for (auto &finding : diagnose(what)) {
+            findings.push_back(std::move(finding));
+        }
+        SetWindowTextW(item(kIdDiagnosisSummary), widen(summaryOf(findings)).c_str());
+        std::wstring report = widen(reportOf(findings, what));
+        for (size_t at = 0; (at = report.find(L'\n', at)) != std::wstring::npos; at += 2) {
+            report.replace(at, 1, L"\r\n");
+        }
+        SetWindowTextW(item(kIdDiagnosis), report.c_str());
+    }
+
+    // Windows 11 (10.0.26100), x64.
+    static std::wstring windowsName() {
+        using GetVersion = LONG(WINAPI *)(OSVERSIONINFOW *);
+        OSVERSIONINFOW version{};
+        version.dwOSVersionInfoSize = sizeof(version);
+        // (GetVersionEx tells what the manifest of the program is for.)
+        if (const auto get = reinterpret_cast<GetVersion>(reinterpret_cast<void *>(
+                GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")))) {
+            get(&version);
+        }
+        constexpr DWORD kEleven = 22000;
+        SYSTEM_INFO system{};
+        GetNativeSystemInfo(&system);
+        return (version.dwBuildNumber >= kEleven ? L"Windows 11" : L"Windows 10") + std::wstring(L"（") +
+               std::to_wstring(version.dwMajorVersion) + L"." + std::to_wstring(version.dwMinorVersion) +
+               L"." + std::to_wstring(version.dwBuildNumber) + L"）、" +
+               (system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? L"arm64" : L"x64");
+    }
+
     // Learning --------------------------------------------------------------------
 
     void showHistory() {
@@ -2267,6 +2360,11 @@ private:
         case kIdBlockedRemove: unblock(); break;
         case kIdClearHistory: clearHistory(); break;
         case kIdHistoryRemove: forgetSelected(); break;
+        case kIdDiagnosisAgain: showDiagnosis(); break;
+        case kIdDiagnosisCopy:
+            SendMessageW(item(kIdDiagnosis), EM_SETSEL, 0, -1);
+            SendMessageW(item(kIdDiagnosis), WM_COPY, 0, 0);
+            break;
         case kIdHistoryAll: {
             LVITEMW state{};
             state.state = state.stateMask = LVIS_SELECTED;

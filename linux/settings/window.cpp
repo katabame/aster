@@ -4,6 +4,7 @@
 #include "common.h"
 #include "conf.h"
 #include "datapage.h"
+#include "diagnosispage.h"
 #include "discord.h"
 #include "fields.h"
 #include "gpustate.h"
@@ -31,6 +32,7 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -297,9 +299,18 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     addPage(P::Data, data_);
     updates_ = new UpdatesPage(std::move(source), updateWay(discord::currentSystem().image));
     addPage(P::Updates, above(updates_, fieldsOf(P::Updates), true));
+    diagnosis_ = new DiagnosisPage(installed(data.toStdString()), [this] {
+        return diagnoseFcitx(
+            pathFromUtf8(paths_.settings).parent_path().parent_path().string(), fcitxAddonFolders(),
+            fcitxRuns());
+    });
+    addPage(P::Diagnosis, diagnosis_);
     addPage(P::Other, otherPage());
     // (Who does not want Aster to look for them is not to be surprised, either.)
     connect(pages_, &QStackedWidget::currentChanged, this, [this](int row) {
+        if (row == rows_[P::Diagnosis]) {
+            diagnosis_->load();
+        }
         if (row == rows_[P::Updates]) {
             updates_->open(confValue(readFile(paths_.settings).value_or(""), "CheckForUpdates") != "False");
         }
@@ -434,6 +445,7 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"モデルと辞書を取得する、新しくする（ダウンロード）", P::Data, data_},
              {"Aster を新しい版に更新する（アップデート、バージョン）", P::Updates, updates_},
              {"リリースノートを読む（変更点、更新履歴）", P::Updates, updates_},
+             {"うまく動かないときに調べる（診断、不具合の報告、モデルや辞書の有無）", P::Diagnosis, diagnosis_},
              {"共有するファイルを暗号化する合言葉を決める", P::Learning, encrypt_},
              {"バックアップをファイルに保存する（暗号化もできる）", P::Other, backUp_},
              {"バックアップをファイルから戻す", P::Other, restore_}}) {
@@ -917,6 +929,39 @@ QWidget *tableRow(const QString &title, QComboBox *table, QPushButton *edit, QLa
 }
 
 } // namespace
+
+// What the page of diagnostics looks at.
+Installed SettingsWindow::installed(const std::string &data) const {
+    Installed what;
+    what.system = QStringLiteral("%1、%2、Qt %3")
+                      .arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture(),
+                           QString::fromLatin1(qVersion()))
+                      .toStdString();
+    what.data = [data](const std::string &name) {
+        std::error_code ec;
+        const std::string own = data + "/" + name;
+        return fs::exists(pathFromUtf8(own), ec)
+                   ? own
+                   : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                            QStringLiteral("aster/") + qs(name))
+                         .toStdString();
+    };
+    what.fetch = "「データ」のページで取得してください。";
+    what.setting = [this](const std::string &key) {
+        return confValue(readFile(paths_.settings).value_or(""), key);
+    };
+    what.table = [this](const std::string &key, const std::string &name) {
+        return key == "RomajiTable"           ? romajiPath(name)
+               : name == kStandardChordTable ? chordsFile_.toStdString()
+               : name == kOwnChordTable      ? paths_.chords
+                                             : namedPath(name);
+    };
+    what.gpuState = data + "/gpu-state.txt";
+    what.history = paths_.history;
+    what.userDictionary = paths_.userDictionary;
+    what.home = QDir::homePath().toStdString();
+    return what;
+}
 
 QWidget *SettingsWindow::romajiRow() {
     romajiTable_ = new QComboBox;

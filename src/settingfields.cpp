@@ -225,6 +225,7 @@ const char *nameOf(SettingsPage page) {
     case P::Apps: return "アプリごと";
     case P::Usage: return "入力の記録";
     case P::Updates: return "更新";
+    case P::Diagnosis: return "診断";
     case P::Other: return "その他";
     case P::Data: return "データ";
     }

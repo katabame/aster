@@ -1,5 +1,7 @@
 // Unit tests: what is kept: dictionaries, learning, backups and sharing.
 #include "rephrase.h"
+#include "diagnosis.h"
+#include "settingfields.h"
 #include "tests.h"
 
 #ifdef _WIN32
@@ -1031,6 +1033,63 @@ void longHistoryTests() {
             told += after.lookup("よみがながとてもながいぶんしょう999").empty() ? "- " : "文 ";
         }
         expect("history-after-a-break", told, "齋甲乙文 齋文 文 ");
+    }
+    {
+        // What is told about an installation.
+        const fs::path root = fs::temp_directory_path() / "aster-test-diagnosis";
+        fs::remove_all(root);
+        fs::create_directories(root / "data");
+        const std::string home = root.string();
+        std::map<std::string, std::string> settings;
+        aster::Installed what;
+        what.system = "Test OS";
+        what.data = [&](const std::string &name) { return home + "/data/" + name; };
+        what.fetch = "取得";
+        what.setting = [&](const std::string &key) { return settings[key]; };
+        what.table = [&](const std::string &, const std::string &name) { return home + "/" + name; };
+        what.gpuState = home + "/gpu";
+        what.history = home + "/history.tsv";
+        what.userDictionary = home + "/words.tsv";
+        what.home = home;
+        auto bad = [&] {
+            std::string names;
+            for (const auto &one : aster::diagnose(what)) {
+                if (one.kind != aster::Finding::Kind::Good && one.name != "CPU") {
+                    names += one.name + "=" + one.state + " ";
+                }
+            }
+            return names;
+        };
+        expect("diagnosis-nothing", bad(),
+               "変換モデル=ありません 単語辞書=ありません 単語のつながり=ありません 品詞の名前=ありません "
+               "英単語=ありません 意味=ありません 記号と絵文字=ありません ");
+        for (const char *name : {"dictionary.tsv", "mozc-connection.txt", "mozc-pos.txt", "english.txt",
+                                 "meanings.tsv", "mozc-extras.tsv"}) {
+            std::ofstream(root / "data" / name) << "x";
+        }
+        std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << "<html>";
+        expect("diagnosis-broken", bad(), "変換モデル=ファイルが壊れています ");
+        std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << std::string(2'400'000, 'x');
+        std::ofstream(root / "history.tsv") << "ひみつ\t秘密\n";
+        expect("diagnosis-good", bad(), "");
+        settings = {{"EnableNames", "True"}, {"SyncFolder", home + "/共有"}, {"ChordTable", "none.txt"},
+                    {"LiveConversion", "True"}, {"EnableLearning", "True"}, {"BeamWidth", "x"},
+                    {"OffApps", "私のアプリ"}};
+        expect("diagnosis-settings", bad(),
+               "固有名詞=使う設定ですが、データがありません " + aster::settingLabel("ChordTable") +
+                   "=読み込めません 共有するフォルダー=見つかりません 設定 BeamWidth=値に誤りがあります ");
+        const auto findings = aster::diagnose(what);
+        const std::string report = aster::reportOf(findings, what);
+        auto has = [&report](const std::string &text) {
+            return report.find(text) != std::string::npos ? "y" : "n";
+        };
+        expect("diagnosis-report", std::string(has("Test OS")) + has("（2 MB）") + has("LiveConversion = True") +
+                                       has("OffApps（値は省略）") + has("→ 取得"), "yyyyy");
+        // Neither what is theirs, nor what is as it comes.
+        expect("diagnosis-private", std::string(has("秘密")) + has("私のアプリ") + has("共有\n") + has(home) +
+                                        has("EnableLearning"), "nnnnn");
+        expect("diagnosis-history", aster::fileContents(root / "history.tsv").value_or(""), "ひみつ\t秘密\n");
+        fs::remove_all(root);
     }
     {
         // Those that may not be wanted any more.

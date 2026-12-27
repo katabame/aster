@@ -837,6 +837,24 @@ int wmain(int argc, wchar_t **argv) {
         expect("stats-listed",
                std::to_string(SendMessageW(GetDlgItem(run.window, kIdStatsList), LVM_GETITEMCOUNT, 0, 0)),
                "2");
+        // What is told about the installation: nothing of the user's own.
+        showPage(run.window, L"診断");
+        {
+            wchar_t text[8192] = {};
+            SendMessageW(GetDlgItem(run.window, kIdDiagnosis), WM_GETTEXT, 8192,
+                         reinterpret_cast<LPARAM>(text));
+            const std::string report = narrow(text);
+            const auto has = [&report](const char *what) {
+                return report.find(what) != std::string::npos ? "y" : "n";
+            };
+            expect("diagnosis", std::string(has("Aster ")) + has("Windows 1") + has("変換モデル: ") +
+                                    has("変換サーバー: ") + has("学習した候補: 読み書きできます"), "yyyyy");
+            expect("diagnosis-private", std::string(has("日本語\t")) + has("嘔吐") + has("\\Users\\"), "nnn");
+            if (argc > 1) {
+                capture(run.window, std::filesystem::path(argv[1]) / "settings-diagnosis.bmp");
+            }
+        }
+        showPage(run.window, L"学習");
         // Searched for, and one of them forgotten.
         list = GetDlgItem(run.window, kIdStatsList);
         SendMessageW(GetDlgItem(run.window, kIdHistoryKind), CB_SETCURSEL, 1, 0);

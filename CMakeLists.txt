@@ -135,6 +135,7 @@ add_library(aster-input STATIC
   src/romaji.cpp
   src/romajiedit.cpp
   src/chordedit.cpp
+  src/diagnosis.cpp
   src/kanalayout.cpp
   src/kana.cpp
   src/composer.cpp
@@ -416,6 +417,7 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
     linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp
+    linux/settings/diagnosispage.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
     linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)

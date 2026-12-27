@@ -33,6 +33,8 @@
 namespace aster {
 
 class DataPage;
+class DiagnosisPage;
+struct Installed;
 class FieldsWidget;
 class KeysPage;
 class UpdatesPage;
@@ -116,6 +118,7 @@ private:
 
     QWidget *wordsPage();
     QWidget *learnedPage();
+    Installed installed(const std::string &data) const;
     QWidget *blockedPage();
     QWidget *notationPage();
     QWidget *romajiRow();
@@ -181,6 +184,7 @@ private:
     std::vector<QComboBox *> notationForms_;
 
     std::vector<UserWord> words_;
+    DiagnosisPage *diagnosis_;
     std::vector<UserHistory::Entry> learned_; // as listed
     QComboBox *learnedKind_; // which of them are
     std::vector<BlockList::Entry> blocked_;

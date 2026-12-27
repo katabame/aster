@@ -2,6 +2,7 @@
 //
 //   aster-settings-test [directory for pictures of the pages]
 
+#include "diagnosispage.h"
 #include "conf.h"
 #include "datapage.h"
 #include "history.h"
@@ -15,6 +16,8 @@
 #include "usagepage.h"
 #include "window.h"
 
+#include <QClipboard>
+#include <QPlainTextEdit>
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
@@ -382,6 +385,34 @@ void romajiTests(QWidget &window, const aster::backup::Paths &paths, const std::
     tables->setCurrentIndex(0);
     emit tables->activated(0);
     expect("romaji-standard", setting(), "");
+}
+
+// What Fcitx has to have, and the page with it.
+void diagnosisTests(aster::SettingsWindow &window, const std::string &dir) {
+    auto told = [&](const std::string &profile, bool addon, bool running) {
+        std::ofstream(dir + "/profile") << profile;
+        std::filesystem::create_directories(dir + "/addons");
+        std::filesystem::remove(dir + "/addons/aster.so");
+        if (addon) {
+            std::ofstream(dir + "/addons/aster.so") << "x";
+        }
+        std::string kinds;
+        for (const auto &one : aster::diagnoseFcitx(dir, {dir + "/addons"}, running)) {
+            kinds += one.kind == aster::Finding::Kind::Good ? "y" : "n";
+        }
+        return kinds;
+    };
+    expect("fcitx-good", told("[Groups/0]\nName=Default\n\n[Groups/0/Items/1]\nName=aster\n", true, true), "yyy");
+    expect("fcitx-bad", told("[Groups/0]\nName=aster\n\n[Groups/0/Items/0]\nName=mozc\n", false, false), "nnn");
+    window.showPage(aster::SettingsPage::Diagnosis);
+    QApplication::processEvents();
+    const QString report = child<QPlainTextEdit>(window, "diagnosisReport")->toPlainText();
+    expect("diagnosis-page", report.startsWith(QStringLiteral("Aster ")) &&
+                                     report.contains(QStringLiteral("変換モデル: ")) &&
+                                     report.contains(QStringLiteral("Fcitx5: ")) ? "y" : report.toStdString(), "y");
+    child<QPushButton>(window, "diagnosisCopy")->click();
+    expect("diagnosis-copied", QGuiApplication::clipboard()->text() == report ? "y" : "n", "y");
+    window.showPage(aster::SettingsPage::Input);
 }
 
 // The table of chords: chosen, changed in its window, and as a text.
@@ -1285,6 +1316,7 @@ int main(int argc, char **argv) {
 
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
+    diagnosisTests(window, dir);
 
     // A file that cannot be read is not written over.
     std::ofstream(paths.userDictionary, std::ios::binary) << "\x82\xa0\t\x88\x9f\n";
