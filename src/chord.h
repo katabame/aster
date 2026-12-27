@@ -51,6 +51,16 @@ inline constexpr const char *kOwnChordTable = "chords.txt";
 // which of its lines cannot be used.
 std::string describeChords(const ChordTable &table);
 
+// Why a chord cannot be in a table (Taken: only while it is changed, see ChordEditor).
+enum class ChordProblem {
+    None,
+    Letters, // fewer than two, more than a hand has, one of them twice, or no letters
+    Romaji,  // see isChordOfRomaji
+    Kana,    // no romaji makes it
+    Taken,
+};
+ChordProblem chordProblem(std::string_view letters, const std::string &kana);
+
 // Whether romaji needs the letters itself: they make a syllable (ka, kan), or
 // begin one (ky), in some order.
 bool isChordOfRomaji(std::string_view letters);

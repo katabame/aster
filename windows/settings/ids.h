@@ -9,6 +9,7 @@ namespace aster::win {
 constexpr wchar_t kSettingsClass[] = L"AsterSettings";
 constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
 constexpr wchar_t kRomajiClass[] = L"AsterSettingsRomaji";
+constexpr wchar_t kChordClass[] = L"AsterSettingsChords";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
@@ -83,7 +84,7 @@ enum SettingsControl : int {
     kIdText,
     kIdPos,
     kIdComment,
-    // The window of a romaji table, and that of one rule.
+    // The window of a romaji table, or of the chords, and that of one rule or chord.
     kIdRuleSearch = 300,
     kIdRuleList,
     kIdRuleAdd,

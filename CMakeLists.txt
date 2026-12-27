@@ -134,6 +134,7 @@ add_library(aster-input STATIC
   src/utf8.cpp
   src/romaji.cpp
   src/romajiedit.cpp
+  src/chordedit.cpp
   src/kanalayout.cpp
   src/kana.cpp
   src/composer.cpp
@@ -332,6 +333,7 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
+      windows/settings/chordwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/usagegraph.cpp)
@@ -413,7 +415,7 @@ if(ASTER_BUILD_SETTINGS)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
-    linux/settings/romajidialog.cpp
+    linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
     linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)

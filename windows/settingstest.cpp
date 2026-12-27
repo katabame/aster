@@ -737,7 +737,7 @@ int wmain(int argc, wchar_t **argv) {
                    (IsWindowVisible(GetDlgItem(run.window, kIdFound)) ? "" : " hidden");
         };
         setText(run.window, kIdSearch, L"らいぶ");
-        expect("search", rows(), "2");
+        expect("search", rows(), "3");
         setText(run.window, kIdSearch, L"commitonperiod");
         expect("search-name", rows(), "1");
         setText(run.window, kIdSearch, L"そんな設定はない");
@@ -1138,6 +1138,46 @@ int wmain(int argc, wchar_t **argv) {
             capture(run.window, std::filesystem::path(argv[1]) / "settings-chords.bmp");
         }
         press(run.window, kIdEditChords);
+        HWND editor = run.dialog(kChordClass);
+        expect("chords-window", editor ? "y" : "n", "y");
+        auto closed = [&](HWND window, HWND owner) {
+            waitFor([&] { return IsWindow(window) ? nullptr : owner; });
+            waitFor([&] { return IsWindowEnabled(owner) ? owner : nullptr; });
+        };
+        auto textIn = [](HWND window, int id) {
+            wchar_t text[400] = {};
+            SendMessageW(GetDlgItem(window, id), WM_GETTEXT, 400, reinterpret_cast<LPARAM>(text));
+            return narrow(text);
+        };
+        // One that romaji needs is refused, and told why.
+        press(editor, kIdRuleAdd);
+        HWND one = run.dialog(kRuleClass);
+        setText(one, kIdRuleKeys, L"ky");
+        setText(one, kIdRuleKana, L"きょ");
+        press(one, IDOK);
+        HWND told = run.dialog();
+        expect("chords-refused", told ? "told" : "", "told");
+        if (told) {
+            dismiss(told);
+        }
+        waitFor([&] { return IsWindowEnabled(one) ? one : nullptr; });
+        setText(one, kIdRuleKeys, L"ZX");
+        setText(one, kIdRuleKana, L"ぜひとも");
+        if (argc > 1) {
+            capture(one, std::filesystem::path(argv[1]) / "settings-chord.bmp");
+        }
+        press(one, IDOK);
+        closed(one, editor);
+        setText(editor, kIdRuleTry, L"xz");
+        expect("chords-typed", textIn(editor, kIdRuleTyped), "ぜひとも");
+        if (argc > 1) {
+            capture(editor, std::filesystem::path(argv[1]) / "settings-chord-table.bmp");
+        }
+        // Taken away again, and the table as it came is opened as a text.
+        SendMessageW(GetDlgItem(editor, kIdRuleRemove), BM_CLICK, 0, 0); // (it is selected)
+        expect("chords-removed", textIn(editor, kIdRuleTyped), "");
+        press(editor, kIdRuleExport);
+        closed(editor, run.window);
         until([&] { return contents(opened) == contents(standardChords); });
         expect("chords-copied", contents(chords) == contents(standardChords) ? "y" : "n", "y");
         expect("chords-opened", contents(opened) == contents(standardChords) ? "y" : "n", "y");

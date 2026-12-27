@@ -308,6 +308,19 @@ bool isChordOfRomaji(std::string_view letters) {
     return false;
 }
 
+ChordProblem chordProblem(std::string_view keys, const std::string &kana) {
+    std::string letters(keys);
+    std::sort(letters.begin(), letters.end());
+    const bool pressable =
+        letters.size() >= 2 && letters.size() <= kMaxLetters &&
+        std::all_of(letters.begin(), letters.end(), [](char c) { return c >= 'a' && c <= 'z'; }) &&
+        std::adjacent_find(letters.begin(), letters.end()) == letters.end();
+    return !pressable                 ? ChordProblem::Letters
+           : isChordOfRomaji(letters) ? ChordProblem::Romaji
+           : RomajiTable::standard().keysForText(toU32(kana)).empty() ? ChordProblem::Kana
+                                                                      : ChordProblem::None;
+}
+
 std::shared_ptr<const ChordTable> ChordTable::load(const std::string &path) {
     std::ifstream in(pathFromUtf8(path), std::ios::binary);
     if (!in) {
@@ -332,15 +345,10 @@ std::shared_ptr<const ChordTable> ChordTable::parse(std::string_view text) {
         if (keys.empty() || keys.front() == '#') {
             continue;
         }
-        std::string letters = keys;
-        std::sort(letters.begin(), letters.end());
-        const std::string romaji = RomajiTable::standard().keysForText(toU32(kana));
-        const bool pressable =
-            letters.size() >= 2 && letters.size() <= kMaxLetters &&
-            std::all_of(letters.begin(), letters.end(), [](char c) { return c >= 'a' && c <= 'z'; }) &&
-            std::adjacent_find(letters.begin(), letters.end()) == letters.end();
-        if (pressable && !romaji.empty() && !isChordOfRomaji(letters)) {
-            table->romaji_[letters] = romaji;
+        if (chordProblem(keys, kana) == ChordProblem::None) {
+            std::string letters = keys;
+            std::sort(letters.begin(), letters.end());
+            table->romaji_[letters] = RomajiTable::standard().keysForText(toU32(kana));
         } else {
             table->unusable_.push_back(keys);
         }

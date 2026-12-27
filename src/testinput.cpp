@@ -1,4 +1,5 @@
 // Unit tests: typing: keys, romaji, chords, symbols and widths.
+#include "chordedit.h"
 #include "tests.h"
 
 // Keys typed while something is waited for do what they would have done after it.
@@ -1821,6 +1822,32 @@ void chordTests() {
             "\xEF\xBB\xBF# mine\r\nds\tです\r\nmst  ました\nky\tきょ\nka\tか\nss\tさ\n"
             "kb\tかx\nx\nabcdefghi\tあ\nrsy\tよろしく\n");
         expect("chord-table", table ? std::to_string(table->size()) : "-", "3");
+    {
+        // The table while it is changed: the other lines stay.
+        using Problem = aster::ChordProblem;
+        aster::ChordEditor editor("ds\tです\nms\tます\n", "# 説明\r\nds です\r\nms\tまーす\r\nky\tきょ\r\n");
+        auto rows = [&] {
+            std::string all;
+            for (const auto &row : editor.rows()) {
+                all += row.keys + "=" + row.kana + std::to_string(static_cast<int>(row.state)) +
+                       (row.problem == Problem::None ? " " : "! ");
+            }
+            return all;
+        };
+        expect("chord-editor", rows(), "ds=です0 ms=まーす1 ky=きょ2! ");
+        std::string problems;
+        for (const auto &[keys, kana] : std::vector<std::pair<std::string, std::string>>{
+                 {"d", "で"}, {"dd", "で"}, {"d1", "で"}, {"kan", "かん"}, {"zx", "是非"}, {"sd", "そで"}}) {
+            problems += std::to_string(static_cast<int>(editor.set(std::nullopt, keys, kana)));
+        }
+        expect("chord-editor-problems", problems, "111234");
+        expect("chord-editor-same", editor.set(1, "sd", "でーす") == Problem::None ? "y" : "n", "y");
+        expect("chord-editor-typed", editor.typed("ds") + editor.typed("ky") + editor.typed("zx"), "でーす");
+        editor.remove(2);
+        editor.set(std::nullopt, "zx", "ぜひ");
+        expect("chord-editor-text", editor.text(), "# 説明\r\nsd\tでーす\r\nky\tきょ\r\nzx\tぜひ\r\n");
+        expect("chord-editor-empty", aster::ChordEditor("", "").text(), "");
+    }
         expect("chord-table-unusable", table ? aster::describeChords(*table) : "-",
                "3 組を使えます。使えない組: ky、ka、ss、kb、x、abcdefghi（ローマ字の音と重なるか、"
                "かなにできないもの）");

@@ -9,6 +9,7 @@
 #include "gpustate.h"
 #include "keyspage.h"
 #include "passphrasedialog.h"
+#include "chorddialog.h"
 #include "romajidialog.h"
 #include "settingsearch.h"
 #include "synckey.h"
@@ -906,7 +907,7 @@ QWidget *SettingsWindow::chordRow() {
     chordTable_->setObjectName(QStringLiteral("chordTable"));
     chordTable_->setFocusPolicy(Qt::StrongFocus);
     chordTable_->installEventFilter(this);
-    chordEdit_ = button("chordEdit", QStringLiteral("自分の表を開く(&O)..."));
+    chordEdit_ = button("chordEdit", QStringLiteral("編集(&O)..."));
     connect(chordTable_, &QComboBox::activated, this, [this] {
         chooseChords(chordTable_->currentData().toString().toStdString());
     });
@@ -915,6 +916,7 @@ QWidget *SettingsWindow::chordRow() {
     chordStatus_->setObjectName(QStringLiteral("chordStatus"));
     return tableRow(qs(settingLabel("ChordTable")), chordTable_, chordEdit_, chordStatus_,
                     QStringLiteral("D と S を同時に押すと「です」のように、語を 1 回で入れるための表です。"
+                                   "付属の表を編集して保存すると、「自分の表」を作って切り替えます。"
                                    "上の「ローマ字のキーを同時に押して入力する」を有効にすると働きます。"));
 }
 
@@ -1034,22 +1036,35 @@ bool SettingsWindow::chooseChords(const std::string &name) {
     return saved;
 }
 
-// The user's own table, in a text editor: at first a copy of the one that comes
-// with Aster.
+// The user's own table: at first a copy of the one that comes with Aster.
 void SettingsWindow::editChords() {
+    const std::string standard = readFile(chordsFile_.toStdString()).value_or("");
     std::error_code ec;
-    if (!fs::exists(pathFromUtf8(paths_.chords), ec)) {
-        const auto standard = readFile(chordsFile_.toStdString());
-        if (!standard || standard->empty() || !writeFile(paths_.chords, *standard)) {
-            cannotSave(paths_.chords);
-            return;
-        }
-    }
-    if (chooseChords(kOwnChordTable) && !openText(paths_.chords)) {
+    const bool there = fs::exists(pathFromUtf8(paths_.chords), ec);
+    const auto own = there ? readFile(paths_.chords) : std::optional(standard);
+    if (!own) {
         QMessageBox::warning(this, kTitle,
-                             QStringLiteral("ファイルを開けません。テキストエディターで開いてください。\n") +
-                                 qs(paths_.chords));
+                             QStringLiteral("ファイルを読み込めません。\n") + qs(paths_.chords));
+        return;
     }
+    ChordEditor editor(standard, *own);
+    ChordDialog dialog(editor, this);
+    dialog.save = [&] {
+        if (!writeFile(paths_.chords, editor.text())) {
+            cannotSave(paths_.chords);
+            return false;
+        }
+        return chooseChords(kOwnChordTable);
+    };
+    dialog.openText = [&] {
+        if (!openText(paths_.chords)) {
+            QMessageBox::warning(
+                &dialog, kTitle,
+                QStringLiteral("ファイルを開けません。テキストエディターで開いてください。\n") +
+                    qs(paths_.chords));
+        }
+    };
+    dialog.exec();
 }
 
 // Pages with something to tell ------------------------------------------------------

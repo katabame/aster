@@ -384,8 +384,9 @@ void romajiTests(QWidget &window, const aster::backup::Paths &paths, const std::
     expect("romaji-standard", setting(), "");
 }
 
-// The table of chords: chosen, and copied to be changed in a text editor.
-void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths) {
+// The table of chords: chosen, changed in its window, and as a text.
+void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
+                const std::string &pictures) {
     auto *tables = child<QComboBox>(window, "chordTable");
     auto *status = child<QLabel>(window, "chordStatus");
     auto choices = [&] {
@@ -412,7 +413,38 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
         opened += path;
         return true;
     };
-    child<QPushButton>(window, "chordEdit")->click();
+    auto *edit = child<QPushButton>(window, "chordEdit");
+    auto click = [](QDialog *dialog, const char *name) {
+        child<QPushButton>(*dialog, name)->click();
+    };
+    // Left without saving: nothing is written.
+    auto one = [](QDialog *dialog, const char *keys, const char *kana) {
+        fill(dialog, "chordKeys", keys);
+        fill(dialog, "chordKana", kana);
+        dialog->accept();
+    };
+    withDialog([&](QDialog *dialog) {
+        withDialog([&](QDialog *added) {
+            withDialog(answerOk);
+            one(added, "ky", "きょ");
+            expect("chords-refused", added->isVisible() ? "y" : "n", "y");
+            one(added, "ZX", "ぜひとも");
+        });
+        click(dialog, "chordAdd");
+        fill(dialog, "chordTry", "xz");
+        expect("chords-typed", child<QLabel>(*dialog, "chordTyped")->text().toStdString(), "ぜひとも");
+        if (!pictures.empty()) {
+            std::filesystem::create_directories(pictures);
+            QApplication::processEvents();
+            dialog->grab().save(QString::fromStdString(pictures + "/chords.png"));
+        }
+        withDialog(answerOk);
+        dialog->reject();
+    });
+    edit->click();
+    expect("chords-cancelled", setting() + (std::filesystem::exists(paths.chords) ? "y" : "n"), "standardn");
+    withDialog([&](QDialog *dialog) { click(dialog, "chordText"); });
+    edit->click();
     expect("chords-copied", read(paths.chords),
            read(ASTER_SOURCE_DIR "/data/chords-standard.tsv"));
     expect("chords-opened", opened, paths.chords);
@@ -421,7 +453,8 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
     std::ofstream(paths.chords) << "ds です\nky\tきょ\n";
     choose(0);
     expect("chords-off", setting(), "");
-    child<QPushButton>(window, "chordEdit")->click();
+    withDialog([&](QDialog *dialog) { dialog->accept(); });
+    edit->click();
     expect("chords-kept", read(paths.chords), "ds です\nky\tきょ\n");
     expect("chords-status", status->text().toStdString(),
            "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにできないもの）");
@@ -431,8 +464,25 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
            "この表のファイルを読み込めないか、使える組が 1 つもありません。");
     // It cannot be opened: told.
     window.openText = [](const std::string &) { return false; };
-    withDialog(answerOk);
-    child<QPushButton>(window, "chordEdit")->click();
+    withDialog([&](QDialog *dialog) {
+        withDialog(answerOk);
+        click(dialog, "chordText");
+    });
+    edit->click();
+    // One is changed, one is taken away: what else is in the file stays.
+    std::ofstream(paths.chords) << "# mine\nds です\n\nms\tます\n";
+    withDialog([&](QDialog *dialog) {
+        fill(dialog, "chordsSearch", "ds");
+        child<QTableView>(*dialog, "chords")->selectAll();
+        withDialog([&](QDialog *changed) { one(changed, "ds", "でーす"); });
+        click(dialog, "chordChange");
+        fill(dialog, "chordsSearch", "ms");
+        child<QTableView>(*dialog, "chords")->selectAll();
+        click(dialog, "chordRemove");
+        dialog->accept();
+    });
+    edit->click();
+    expect("chords-changed", read(paths.chords), "# mine\nds\tでーす\n\n");
     std::filesystem::remove(paths.chords);
     choose(0);
 }
@@ -1224,7 +1274,7 @@ int main(int argc, char **argv) {
            "Profile=me\nNotation=\n\n[Keys/Commit]\n0=Return\n");
 
     romajiTests(window, paths, pictures);
-    chordTests(window, paths);
+    chordTests(window, paths, pictures);
 
     // A file that cannot be read is not written over.
     std::ofstream(paths.userDictionary, std::ios::binary) << "\x82\xa0\t\x88\x9f\n";

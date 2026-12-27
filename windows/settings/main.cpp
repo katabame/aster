@@ -20,6 +20,7 @@
 #include "romaji.h"
 #include "romajiedit.h"
 #include "passphrasewindow.h"
+#include "chordwindow.h"
 #include "romajiwindow.h"
 #include "resource.h"
 #include "settingfields.h"
@@ -532,8 +533,8 @@ private:
                     label);
                 add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 130, top,
                     226, 120, id);
-                add(page, L"BUTTON", L"自分の表を開く...", WS_TABSTOP, kLeft + 366, top - 1,
-                    150, 26, kIdEditChords);
+                add(page, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 366, top - 1,
+                    100, 26, kIdEditChords);
                 add(page, L"STATIC", L"", 0, kLeft + 130, top + 30, kInner - 130, 38,
                     kIdChordStatus);
                 top += 70;
@@ -1289,28 +1290,37 @@ private:
         }
     }
 
-    // The user's own table, in a text editor: at first a copy of the one that
-    // comes with Aster. It is used at once.
+    // The user's own table: at first a copy of the one that comes with Aster. It is used at
+    // once.
     void editChords() {
         const std::wstring path = chordTablePath(kOwnChordTable);
-        const int field = fieldOf(Kind::ChordTable);
+        const std::string standard = readTable(chordTablePath(kStandardChordTable));
         std::error_code ec;
-        if (!std::filesystem::exists(path, ec)) {
-            const std::string standard = readTable(chordTablePath(kStandardChordTable));
-            if (standard.empty() || !writeTable(path, standard)) {
-                MessageBoxW(hwnd_, (L"保存できません。\n" + path).c_str(), L"Aster の設定",
-                            MB_OK | MB_ICONERROR);
-                return;
-            }
-        }
-        if (!Settings::save({{kFields[field].key, kOwnChordTable}})) {
-            MessageBoxW(hwnd_, (L"設定を保存できません。\n" + Settings::path()).c_str(),
-                        L"Aster の設定", MB_OK | MB_ICONERROR);
+        const auto own =
+            std::filesystem::exists(path, ec) ? fileContents(path) : std::optional(standard);
+        if (!own) {
+            MessageBoxW(hwnd_, (L"ファイルを読み込めません。\n" + path).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
             return;
         }
-        listChords(kOwnChordTable);
-        loaded_[field] = kOwnChordTable;
-        if (!openText(path)) {
+        ChordEditor editor(standard, *own);
+        const auto save = [&](HWND window) {
+            const int field = fieldOf(Kind::ChordTable);
+            if (!writeTable(path, editor.text())) {
+                MessageBoxW(window, (L"保存できません。\n" + path).c_str(), L"Aster の設定",
+                            MB_OK | MB_ICONERROR);
+                return false;
+            }
+            if (!Settings::save({{kFields[field].key, kOwnChordTable}})) {
+                MessageBoxW(window, (L"設定を保存できません。\n" + Settings::path()).c_str(),
+                            L"Aster の設定", MB_OK | MB_ICONERROR);
+                return false;
+            }
+            listChords(kOwnChordTable);
+            loaded_[field] = kOwnChordTable;
+            return true;
+        };
+        if (editChordTable(hwnd_, font_, dpi_, editor, save) && !openText(path)) {
             MessageBoxW(hwnd_,
                         (L"ファイルを開けません。テキストエディターで開いてください。\n" + path).c_str(),
                         L"Aster の設定", MB_OK | MB_ICONWARNING);
