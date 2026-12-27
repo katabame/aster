@@ -18,6 +18,7 @@
 #include "symbols.h"
 #include "typedkeys.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <deque>

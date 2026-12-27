@@ -5,6 +5,7 @@
 #include "tests.h"
 
 #ifdef _WIN32
+#include <map>
 #include <set>
 #include <cstdio>
 #include <share.h>
@@ -1070,7 +1071,7 @@ void longHistoryTests() {
         std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << "<html>";
         expect("diagnosis-broken", bad(), "変換モデル=ファイルが壊れています ");
         std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << std::string(2'400'000, 'x');
-        std::ofstream(root / "history.tsv") << "ひみつ\t秘密\n";
+        std::ofstream(root / "history.tsv", std::ios::binary) << "ひみつ\t秘密\n";
         expect("diagnosis-good", bad(), "");
         settings = {{"EnableNames", "True"}, {"SyncFolder", home + "/共有"}, {"ChordTable", "none.txt"},
                     {"LiveConversion", "True"}, {"EnableLearning", "True"}, {"BeamWidth", "x"},
