@@ -753,13 +753,15 @@ bool SyncFolder::writeOwn(const fs::path &path, const std::string &contents) {
             }
         }
     }
-    std::error_code ec;
-    if (fs::remove(other, ec)) {
-        files_.erase(other);
-    }
     File &file = files_[own];
     file.time = {}; // to be read again
     file.hash = std::hash<std::string>()(contents);
+    // (Tried again until it is gone: it can be read by anybody, or keeps those without the key
+    // from sharing.)
+    if (!removeFile(other)) {
+        return false;
+    }
+    files_.erase(other);
     return true;
 }
 

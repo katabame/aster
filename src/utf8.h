@@ -52,6 +52,8 @@ std::optional<std::string> decodeText(std::string_view bytes);
 // Puts `tmp` in the place of `target` as one step. On Windows that fails while
 // another program reads the file: it is tried for a moment.
 bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &target);
+// The same for taking a file away. False: it is still there.
+bool removeFile(const std::filesystem::path &path);
 
 // The UTF-8 form of a filesystem path.
 inline std::string toU8Path(const std::filesystem::path &path) {

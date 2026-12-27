@@ -197,6 +197,19 @@ void encryptedSyncTests() {
                (fs::perms::owner_read | fs::perms::owner_write)),
            "y");
 #endif
+    // The file that anybody can read is there again, and cannot be taken away at once (here it is a
+    // folder with something in it): it is tried until it is gone.
+    fs::path plain;
+    for (const auto &entry : fs::directory_iterator(shared)) {
+        plain = entry.path();
+    }
+    plain.replace_extension(".tsv");
+    fs::create_directories(plain);
+    write(plain / "x", "x");
+    a.backend->record("うま", "馬");
+    expect("sync-plain-stays", wait([&] { return a.told().find("failed to write") != std::string::npos; }), "y");
+    fs::remove(plain / "x");
+    expect("sync-plain-goes", wait([&] { return !fs::exists(plain); }), "y");
     // A key that cannot be read is not the same as none.
     const fs::path keyFile = aster::pathFromUtf8(aster::syncKeyPath(a.history));
     const std::string key = contentsOf(keyFile);

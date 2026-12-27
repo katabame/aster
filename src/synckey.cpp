@@ -153,7 +153,7 @@ bool leaveSync(const std::string &history, const std::string &folder) {
     }
     // (Else the others would take this device for one that encrypts still.)
     if (const std::string own = ownName(history); !own.empty() && !folder.empty()) {
-        fs::remove(pathFromUtf8(folder) / pathFromUtf8(Sync::encryptedName(own)), ec);
+        removeFile(pathFromUtf8(folder) / pathFromUtf8(Sync::encryptedName(own)));
     }
     return true;
 }

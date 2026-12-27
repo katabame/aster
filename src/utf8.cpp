@@ -197,6 +197,18 @@ bool replaceFile(const std::filesystem::path &tmp, const std::filesystem::path &
     return !ec;
 }
 
+bool removeFile(const std::filesystem::path &path) {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+#ifdef _WIN32
+    for (int tries = 0; ec && tries < 10; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::filesystem::remove(path, ec);
+    }
+#endif
+    return !ec;
+}
+
 std::optional<std::string> decodeText(std::string_view bytes) {
     if (bytes.substr(0, 3) == "\xEF\xBB\xBF") {
         bytes.remove_prefix(3);
