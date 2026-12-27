@@ -807,6 +807,22 @@ void settingTests(App &app, Field &field) {
     app.type("[a]i");
     app.press(VK_RETURN);
     expect("brackets: typed on", field, "前「あ」い後");
+    // A setting switched with a key, in this field and the next, until the settings are written.
+    app.configure("KeyTogglePunctuation=Control+q\r\n", &field);
+    app.press('Q', Ctrl);
+    int again = 0;
+    for (const char *want : {"あ，．", "あ，．", "あ、。"}) {
+        field.set(L"", 0, 0);
+        app.type("a,.");
+        app.press(VK_RETURN);
+        expect("switched", field, want);
+        app.focus(nullptr);
+        if (again++ == 1) {
+            app.write("");
+        }
+        app.focus(&field);
+    }
+    app.configure("AutoCloseBrackets=true\r\n", &field);
     // The settings are changed, but cannot be read: all stays as it is until they can.
     app.focus(nullptr);
     app.write("");

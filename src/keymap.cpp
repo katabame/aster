@@ -132,6 +132,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          false, false, true),
     info(A::RecentCommits, "RecentCommits", "", "最近の確定の一覧から、もう一度入れる",
          false, false, true),
+    info(A::ToggleLive, "ToggleLive", "", "ライブ変換をオン / オフにする", true, true, true),
+    info(A::TogglePunctuation, "TogglePunctuation", "", "句読点を 、。 / ，． にする", true, true, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -146,7 +148,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::RecentCommits) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::TogglePunctuation) + 1 == kKeyActionCount);
     return kActions;
 }
 

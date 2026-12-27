@@ -131,6 +131,8 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
 | `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除、最近の確定の一覧: 選んでいるものを一覧から消す |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
+| `ToggleLive` | （なし） | いつでも: [ライブ変換](input.md#ライブ変換)をオン / オフにする |
+| `TogglePunctuation` | （なし） | いつでも: 句読点を 、。 と ，． の間で切り替える |
 | `UndoCommit` | Control+BackSpace | 確定の直後: 確定を取り消して、変換中の状態に戻す（続けて押すと、前の確定も戻して 1 つにつなぐ） |
 | `AddWord` | Control+Shift+d | 変換中: 選んでいる候補を、確定の直後: 確定した文字列を、文字を選択しているとき: その文字列を、ユーザー辞書に登録（続けて押すと、登録した語を直す） |
 | `Reconvert` | Henkan | 文字を選択しているとき: 選択した文字列（ローマ字も）を、選択していないとき: カーソルの左を再変換 |
@@ -147,5 +149,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |
 | `On` / `Off`（Windows） | Ime_On / Ime_Off | オン / オフ（IME オン・オフキー） |
+
+`ToggleLive` と `TogglePunctuation` は、すべてのアプリに効き、設定そのものは書き換えません。設定を保存し直すか、Fcitx5（Windows ではサインイン）をやり直すと、設定のとおりに戻ります。[アプリごとの設定](settings.md#アプリごとの設定)より優先します。
 
 Shift を付けたキーに何も割り当てていなければ、Shift なしのキーと同じ動作をします（Shift+Return でも確定）。補完候補を選んでいるときは、変換中と同じ `NextCandidate`、`PrevCandidate`、`Commit`、`Cancel` を使います。Windows のオン/オフのキーは、修飾キーを付けずに書くと修飾キーの状態にかかわらず反応します。ほかに `Hiragana_Katakana`、`Eisu_toggle`、`F1`〜`F24` も使えます。

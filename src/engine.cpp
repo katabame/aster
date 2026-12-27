@@ -1249,6 +1249,8 @@ bool FcitxHost::learningPaused() const { return engine_->learningPaused(); }
 
 void FcitxHost::setLearningPaused(bool paused) { engine_->setLearningPaused(paused, ic_); }
 
+void FcitxHost::switchSettings(const Switched &what) { engine_->switchSettings(what); }
+
 std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &keys) {
     return engine_->lookupEmoji(keys);
 }
@@ -1686,12 +1688,14 @@ AsterState *AsterEngine::state(fcitx::InputContext *ic) { return ic->propertyFor
 
 void AsterEngine::reloadConfig() {
     fcitx::readAsIni(config_, kConfigFile);
+    switched_ = {}; // (the settings are as they were chosen again)
     applyConfig();
 }
 
 void AsterEngine::setConfig(const fcitx::RawConfig &config) {
     config_.load(config, true);
     fcitx::safeSaveAsIni(config_, kConfigFile);
+    switched_ = {}; // (the settings are as they were chosen again)
     applyConfig();
     notifyUnknownSettings();
     notifyAssistantElsewhere();
@@ -1752,6 +1756,7 @@ const SessionConfig &AsterEngine::sessionConfig(const std::string &program) {
     const auto [config, isNew] = sessionConfigs_.try_emplace(program, sessionConfig_);
     if (isNew) {
         applyAppSettings(*config_.appSettings, program, config->second);
+        switched_.apply(config->second);
     }
     return config->second;
 }
@@ -1760,6 +1765,7 @@ void AsterEngine::updateSessionConfigs() {
     for (auto &[program, config] : sessionConfigs_) {
         config = sessionConfig_;
         applyAppSettings(*config_.appSettings, program, config);
+        switched_.apply(config);
     }
 }
 
@@ -1805,6 +1811,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::Assist, &keys.assist},
         {KeyAction::EditSelection, &keys.editSelection},
         {KeyAction::RecentCommits, &keys.recentCommits},
+        {KeyAction::ToggleLive, &keys.toggleLive},
+        {KeyAction::TogglePunctuation, &keys.togglePunctuation},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -2040,6 +2048,12 @@ void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
     if (ic) {
         learningAction_.update(ic);
     }
+}
+
+void AsterEngine::switchSettings(const Switched &what) {
+    switched_.live = what.live ? what.live : switched_.live;
+    switched_.western = what.western ? what.western : switched_.western;
+    updateSessionConfigs();
 }
 
 bool AsterEngine::learningDisabled(const std::string &program) const {

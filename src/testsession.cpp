@@ -1631,6 +1631,48 @@ void addWordTests() {
     expect("editword-other-key", host.edited, "-");
     Key pause = Key::character('p');
     pause.ctrl = true;
+    {
+        // Settings switched with a key: at any time, and what is typed is shown anew.
+        struct Host : FakeHost {
+            aster::SessionConfig *config = nullptr;
+            void switchSettings(const aster::Switched &what) override { what.apply(*config); }
+        } host;
+        aster::SessionConfig own = config;
+        own.enablePrediction = false;
+        own.keymap.set(aster::KeyAction::ToggleLive, {{Key::Sym::Char, 'l', false, true}});
+        own.keymap.set(aster::KeyAction::TogglePunctuation, {{Key::Sym::Char, 'k', false, true}});
+        host.config = &own;
+        FakeBackend backend;
+        aster::Session session(backend, host, own);
+        Key live = Key::character('l'), marks = Key::character('k');
+        live.ctrl = marks.ctrl = true;
+        expect("toggle-wants", session.wantsKey(live) && session.wantsKey(marks) ? "y" : "n", "y");
+        session.processKey(live);
+        expect("toggle-idle", host.notified + (own.liveConversion ? " y" : " n"), "ライブ変換: オン y");
+        session.processKey(live);
+        typeKeys(session, "kyou,");
+        const size_t asked = backend.submitted.size();
+        session.processKey(live);
+        expect("toggle-asks", backend.submitted.size() > asked ? "y" : "n", "y");
+        auto result = resultFor(backend.submitted.back(), {"今日、"});
+        session.onResult(result);
+        expect("toggle-live", host.view.preeditText(), "今日、");
+        session.processKey(marks);
+        auto again = resultFor(backend.submitted.back(), {"今日、"});
+        session.onResult(again);
+        expect("toggle-marks", host.view.preeditText() + host.notified, "今日，句読点: ，．");
+        session.processKey(live);
+        expect("toggle-off", host.view.preeditText() + host.notified, "きょう，ライブ変換: オフ");
+        session.processKey(marks);
+        session.processKey(Key::special(Key::Sym::Return));
+        expect("toggle-committed", host.committed, "きょう、");
+        std::string codes;
+        for (unsigned code = 0; code < 16; ++code) {
+            const auto what = aster::Switched::from(code);
+            codes += aster::Switched::from(what.code()) == what ? "y" : "n";
+        }
+        expect("toggle-codes", codes, "yyyyyyyyyyyyyyyy");
+    }
     config.keymap.set(aster::KeyAction::PauseLearning, {{Key::Sym::Char, 'p', false, true}});
     session.processKey(add); // (the second in a row)
     host.edited = "-";

@@ -55,6 +55,8 @@ enum class KeyAction {
     EditSelection, // text selected: choose what to make of it (kana, width, furigana, style);
                    // nothing selected: Reconvert
     RecentCommits, // nothing composed: choose one of the last commits, to put it in again
+    ToggleLive,        // any time: turn the live conversion on, or off
+    TogglePunctuation, // any time: write ，．, or 、。
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -69,7 +71,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 39;
+constexpr size_t kKeyActionCount = 41;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

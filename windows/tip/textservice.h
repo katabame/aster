@@ -139,9 +139,15 @@ private:
     void preserveKeys();
     void preserveKeysOfLayout();
     void unpreserveKeys();
-    ComPtr<ITfCompartment> learningCompartment() const;
+    // Those of all applications.
+    ComPtr<ITfCompartment> globalCompartment(const GUID &which) const;
+    long globalNumber(const GUID &which) const;
+    void setGlobalNumber(const GUID &which, long number);
+    long settingsMark() const;
+    long switched_ = 0; // with a key, as it is in config_
     bool learningPaused() const;
     void setLearningPaused(bool paused);
+    void switchSettings(const Switched &what);
     void showMenu(POINT pt);
 
     void onResult(ConversionResult &result);

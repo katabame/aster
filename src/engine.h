@@ -153,6 +153,11 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption editSelection{this, "EditSelection",
                                        keyActionDescription(KeyAction::EditSelection),
                                        defaultKeys(KeyAction::EditSelection), keyConstrain()};
+    fcitx::KeyListOption toggleLive{this, "ToggleLive", keyActionDescription(KeyAction::ToggleLive),
+                                    defaultKeys(KeyAction::ToggleLive), keyConstrain()};
+    fcitx::KeyListOption togglePunctuation{
+        this, "TogglePunctuation", keyActionDescription(KeyAction::TogglePunctuation),
+        defaultKeys(KeyAction::TogglePunctuation), keyConstrain()};
     fcitx::KeyListOption recentCommits{this, "RecentCommits",
                                        keyActionDescription(KeyAction::RecentCommits),
                                        defaultKeys(KeyAction::RecentCommits), keyConstrain()};);
@@ -313,6 +318,7 @@ public:
     bool sensitive() const override;
     bool learningPaused() const override;
     void setLearningPaused(bool paused) override;
+    void switchSettings(const Switched &what) override;
     bool learningDisabled() const override;
     std::optional<std::string> profile() const override;
     std::string program() const override;
@@ -557,6 +563,7 @@ public:
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
+    void switchSettings(const Switched &what);
     std::optional<std::string> profileOf(const std::string &program) const;
     fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
@@ -631,6 +638,7 @@ private:
     std::unique_ptr<LocalBackend> backend_;
     fcitx::FactoryFor<AsterState> factory_;
     bool learningPaused_ = false;
+    Switched switched_; // with a key, over the settings
     fcitx::SimpleAction learningAction_; // in the status area
 
     // Checking for new releases, on its own thread.

@@ -1668,6 +1668,7 @@ void setup(TestRunner &t) {
         RawConfig config;
         config.setValueByPath("PredictPhrases", "False");
         config.setValueByPath("Keys/PauseLearning/0", "Control+q");
+        config.setValueByPath("Keys/TogglePunctuation/0", "Control+l");
         aster->setConfig(config);
         return true;
     });
@@ -1677,6 +1678,21 @@ void setup(TestRunner &t) {
             key(f, u, "Control+q");
             FCITX_ASSERT(noticeOf(ic->inputPanel()).find(told) == 0) << noticeOf(ic->inputPanel());
         }
+        // (And settings that are switched. They are as before once they are set again.)
+        for (const char *told : {"句読点: ，．", "句読点: 、。"}) {
+            key(f, u, "Control+l");
+            FCITX_ASSERT(noticeOf(ic->inputPanel()).find(told) == 0) << noticeOf(ic->inputPanel());
+        }
+        key(f, u, "Control+l");
+        expect("あ，");
+        typeString(f, u, "a,");
+        key(f, u, "Return");
+        RawConfig same;
+        same.setValueByPath("PredictPhrases", "False");
+        aster->setConfig(same);
+        expect("あ、");
+        typeString(f, u, "a,");
+        key(f, u, "Return");
         expect("ズンダモチ");
         typeString(f, u, "zunndamoti");
         key(f, u, "F7");

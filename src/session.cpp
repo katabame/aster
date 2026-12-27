@@ -78,6 +78,26 @@ Session::~Session() {
     stopAssistant();
 }
 
+void Switched::apply(SessionConfig &config) const {
+    config.liveConversion = live.value_or(config.liveConversion);
+    if (western) {
+        config.comma = *western ? U'，' : U'、';
+        config.period = *western ? U'．' : U'。';
+    }
+}
+
+unsigned Switched::code() const {
+    const auto bits = [](const std::optional<bool> &one) { return !one ? 0u : *one ? 3u : 2u; };
+    return bits(live) | bits(western) << 2;
+}
+
+Switched Switched::from(unsigned code) {
+    const auto one = [](unsigned bits) {
+        return (bits & 2) != 0 ? std::optional<bool>((bits & 1) != 0) : std::nullopt;
+    };
+    return {one(code), one(code >> 2)};
+}
+
 bool parsePunctuation(std::string_view value, SessionConfig &config) {
     const std::u32string chars = toU32(std::string(value));
     if (chars.size() != 2 || (chars[0] != U'、' && chars[0] != U'，') ||
@@ -135,6 +155,7 @@ bool Session::wantsKey(const Key &key) const {
     auto &self = const_cast<Session &>(*this);
     const auto action = idleAction(key);
     if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
+        action == KeyAction::ToggleLive || action == KeyAction::TogglePunctuation ||
         (action == KeyAction::UndoCommit && self.toldOfCommit() != Told::Nothing) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
@@ -562,6 +583,10 @@ bool Session::dispatchKey(const Key &key) {
         if (dismissAfterCommit() && state == KeyState::Idle) {
             updateUI();
         }
+    }
+    if (action == KeyAction::ToggleLive || action == KeyAction::TogglePunctuation) {
+        toggle(*action);
+        return true;
     }
     if (action == KeyAction::PauseLearning) {
         const bool paused = !host_.learningPaused();
@@ -4164,6 +4189,24 @@ void Session::commitText(const std::string &text, bool converted) {
     noteRun(text);
     notePhrase(chars.size(), converted);
     noteAdded(chars);
+}
+
+// Turns on what is off in this application, or off.
+void Session::toggle(KeyAction action) {
+    Switched what;
+    const bool live = action == KeyAction::ToggleLive;
+    const bool on = live ? !config_.liveConversion : config_.period != U'．';
+    (live ? what.live : what.western) = on;
+    host_.switchSettings(what);
+    if (mode_ == Mode::Input && pendingId_ == 0) {
+        clearPrediction(); // (what is shown is asked for again)
+        clearLive();
+    }
+    if (composing()) {
+        updateUI();
+    }
+    host_.notify(live ? std::string("ライブ変換: ") + (on ? "オン" : "オフ")
+                      : std::string("句読点: ") + (on ? "，．" : "、。"));
 }
 
 // Counts what was committed.

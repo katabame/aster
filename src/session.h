@@ -97,6 +97,19 @@ struct SessionConfig {
     Keymap keymap;                       // which key does what while composing
 };
 
+// What was switched with a key (ToggleLive, TogglePunctuation), over what the settings have, in
+// every application, until they change.
+struct Switched {
+    std::optional<bool> live;
+    std::optional<bool> western; // ，．
+
+    void apply(SessionConfig &config) const;
+    // As a number below 16, and back.
+    unsigned code() const;
+    static Switched from(unsigned code);
+    bool operator==(const Switched &) const = default;
+};
+
 // Sets config.comma and config.period from a setting (、。, ，．, ，。 or 、．):
 // false if it is none of them.
 bool parsePunctuation(std::string_view value, SessionConfig &config);
@@ -246,6 +259,8 @@ public:
     // was learned is not shown), and stopping it or going on.
     virtual bool learningPaused() const { return false; }
     virtual void setLearningPaused(bool /*paused*/) {}
+    // Switches what is set in it: the session's config has it when this returns.
+    virtual void switchSettings(const Switched & /*what*/) {}
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
     // Corrections, symbols, emoticons and single kanji for a reading, or the
@@ -604,6 +619,7 @@ private:
     void commitSelected(bool continueRest);
     void commitText(const std::string &text, bool converted = false);
     void notePhrase(size_t length, bool converted);
+    void toggle(KeyAction action);
     // As the user's settings show punctuation (、 → ，): the reading and what
     // is learned keep 、。.
     std::string styled(const std::string &text) const;

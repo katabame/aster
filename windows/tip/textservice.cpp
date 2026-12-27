@@ -308,6 +308,7 @@ public:
     }
     // (deleteSelection: the composition takes the place of the selection.)
     void setLearningPaused(bool paused) override { service_->setLearningPaused(paused); }
+    void switchSettings(const Switched &what) override { service_->switchSettings(what); }
     std::vector<Extra> lookupExtras(const std::string &key) override {
         return extras().lookup(key);
     }
@@ -678,7 +679,8 @@ static std::filesystem::file_time_type fileTime(const std::filesystem::path &pat
 void TextService::refreshConfig() {
     if (!session_ || session_->composing() || session_->busy() ||
         (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_ &&
-         fileTime(chordsPath_) == chordsTime_)) {
+         fileTime(chordsPath_) == chordsTime_ &&
+         globalNumber(kCompartmentSwitched) == switched_)) {
         return;
     }
     loadConfig();
@@ -789,6 +791,10 @@ void TextService::loadConfig() {
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);
     applyAppSettings(s.get("AppSettings"), program_, config_);
+    switched_ = globalNumber(kCompartmentSwitched);
+    if ((switched_ & ~15L) == settingsMark()) {
+        Switched::from(switched_ & 15).apply(config_);
+    }
     for (const auto &setting : unknownAppSettings(s.get("AppSettings"))) {
         log(L"tip", "config.ini: unknown setting of an application: " + setting);
     }
@@ -1396,36 +1402,59 @@ void TextService::setOpen(bool open) {
 }
 
 // A global compartment: every application sees the same.
-ComPtr<ITfCompartment> TextService::learningCompartment() const {
+ComPtr<ITfCompartment> TextService::globalCompartment(const GUID &which) const {
     ComPtr<ITfCompartment> result;
     ComPtr<ITfCompartmentMgr> manager;
     if (threadMgr_ && SUCCEEDED(threadMgr_->GetGlobalCompartment(manager.put())) && manager) {
-        manager->GetCompartment(kCompartmentLearningPaused, result.put());
+        manager->GetCompartment(which, result.put());
     }
     return result;
 }
 
-bool TextService::learningPaused() const {
-    auto paused = learningCompartment();
-    if (!paused) {
-        return false;
+long TextService::globalNumber(const GUID &which) const {
+    const auto compartment = globalCompartment(which);
+    if (!compartment) {
+        return 0;
     }
     VARIANT value;
     VariantInit(&value);
-    const bool result = SUCCEEDED(paused->GetValue(&value)) && value.vt == VT_I4 &&
-                        value.lVal != 0;
+    const long result =
+        SUCCEEDED(compartment->GetValue(&value)) && value.vt == VT_I4 ? value.lVal : 0;
     VariantClear(&value);
     return result;
 }
 
-void TextService::setLearningPaused(bool paused) {
-    if (auto compartment = learningCompartment()) {
+void TextService::setGlobalNumber(const GUID &which, long number) {
+    if (auto compartment = globalCompartment(which)) {
         VARIANT value;
         VariantInit(&value);
         value.vt = VT_I4;
-        value.lVal = paused ? 1 : 0;
+        value.lVal = number;
         compartment->SetValue(clientId_, &value);
     }
+}
+
+bool TextService::learningPaused() const { return globalNumber(kCompartmentLearningPaused) != 0; }
+
+void TextService::setLearningPaused(bool paused) {
+    setGlobalNumber(kCompartmentLearningPaused, paused ? 1 : 0);
+}
+
+// The settings as they are now, in the number that tells what was switched: once they are
+// written again, that is over in every application.
+long TextService::settingsMark() const {
+    const auto time = static_cast<unsigned long long>(configTime_.time_since_epoch().count());
+    return static_cast<long>((time ^ (time >> 27)) & 0x7ffffff) << 4;
+}
+
+void TextService::switchSettings(const Switched &what) {
+    const long now = globalNumber(kCompartmentSwitched);
+    Switched all = (now & ~15L) == settingsMark() ? Switched::from(now & 15) : Switched();
+    all.live = what.live ? what.live : all.live;
+    all.western = what.western ? what.western : all.western;
+    all.apply(config_);
+    switched_ = settingsMark() | static_cast<long>(all.code());
+    setGlobalNumber(kCompartmentSwitched, switched_);
 }
 
 void TextService::showMenu(POINT pt) {

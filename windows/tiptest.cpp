@@ -1594,6 +1594,16 @@ int main() {
             }
         }
 
+        // A setting switched with a key: in another field as well, until the settings are saved.
+        refocus("[Aster]\r\nKeyTogglePunctuation=Control+q\r\n");
+        typist.control('Q');
+        for (const wchar_t *want : {L"あ，．", L"あ、。"}) {
+            typist.type("a,.");
+            typist.key(VK_RETURN);
+            check("settings: switched", edit, want, 5000);
+            refocus("[Aster]\r\nKeyTogglePunctuation=Control+w\r\n");
+        }
+
         // A key with Alt that turns it off and on.
         refocus("[Aster]\r\nKeyToggle=Alt+j\r\n");
         pressTogether({VK_MENU, 'J'});
