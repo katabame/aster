@@ -232,7 +232,14 @@ void encryptedSyncTests() {
         return now && now->find(text) != std::string::npos;
     };
     expect("sync-key-again", wait([&] { return telling("猿"); }), "y");
-    const std::string before = only();
+    // (The key may have been read before the word was learned once more: then there is one more
+    // to write.)
+    std::string before;
+    expect("sync-settled", wait([&] {
+               before = only();
+               std::this_thread::sleep_for(100ms);
+               return only() == before;
+           }), "y");
     a.backend->preload();
     std::this_thread::sleep_for(100ms);
     expect("sync-same", yes(only() == before), "y");
