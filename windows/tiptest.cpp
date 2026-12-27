@@ -1237,13 +1237,14 @@ int main() {
         }
     }
 
-    // Another word for the selected one: the last that is offered, then the
-    // first of the words (from data\synonyms.tsv).
+    // Another word for the selected one: the last that is offered but one
+    // (to look it up), then the first of the words (from data\synonyms.tsv).
     {
         SetWindowTextW(edit, L"前に重要な点だ");
         SendMessageW(edit, EM_SETSEL, 2, 5);
         pump(50);
         const bool took = typist.altSemicolon();
+        typist.key(VK_UP);
         typist.key(VK_UP);
         typist.key(VK_RETURN);
         typist.key('1');
