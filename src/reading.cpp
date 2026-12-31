@@ -9,7 +9,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <functional>
 #include <limits>
+#include <queue>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -60,7 +64,6 @@ struct Node {
     bool known = false;
     // Of the best way here.
     int total = std::numeric_limits<int>::max();
-    const Node *previous = nullptr;
 };
 
 // The first three bytes of a word, to pass over nearly all of the dictionary.
@@ -75,25 +78,11 @@ size_t headOf(std::string_view s) {
 
 } // namespace
 
-std::optional<std::u32string> findReading(std::u32string_view text, const ReadingData &data) {
-    const auto words = findWords(text, data);
-    if (!words) {
-        return std::nullopt;
-    }
-    std::u32string reading;
-    for (const auto &word : *words) {
-        if (word.reading.empty()) {
-            return std::nullopt;
-        }
-        reading += word.reading;
-    }
-    return reading;
-}
-
-std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const ReadingData &data) {
+std::vector<Way> findWays(std::u32string_view text, const ReadingData &data, size_t count,
+                          int within) {
     const size_t n = text.size();
     if (n == 0) {
-        return std::nullopt;
+        return {};
     }
     const std::string bytes = toU8(text);
     // Byte offsets of the characters, and back.
@@ -234,45 +223,239 @@ std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const R
                 const int total = before->total + connect(before->rid, node.lid) + node.cost;
                 if (total < node.total) {
                     node.total = total;
-                    node.previous = before;
                 }
             }
-            if (i == 0 || node.previous) {
+            if (node.total != std::numeric_limits<int>::max()) {
                 to[node.end].push_back(&node);
             }
         }
     }
-    const Node *best = nullptr;
-    int bestTotal = std::numeric_limits<int>::max();
+    // From the end back, the best ways first: what is before a word costs what it cost to
+    // get there, so nothing is looked at in vain.
+    struct Step {
+        int total = 0; // of the whole way, at best
+        int after = 0; // of what is behind the word
+        const Node *node = nullptr;
+        int next = -1; // the step behind it
+    };
+    std::vector<Step> steps;
+    auto later = [&](int a, int b) {
+        const Step &x = steps[static_cast<size_t>(a)], &y = steps[static_cast<size_t>(b)];
+        return x.total != y.total ? x.total > y.total : a > b;
+    };
+    std::priority_queue<int, std::vector<int>, decltype(later)> queue(later);
+    auto addStep = [&](const Node *node, int after, int next) {
+        steps.push_back({node->total + after, after, node, next});
+        queue.push(static_cast<int>(steps.size()) - 1);
+    };
     for (const Node *node : to[n]) {
         // (Often only part of a sentence is chosen, so how it ends says little.)
-        const int total = node->total + connect(node->rid, 0) / 2;
-        if (total < bestTotal) {
-            bestTotal = total;
-            best = node;
+        addStep(node, connect(node->rid, 0) / 2, -1);
+    }
+    std::vector<Way> ways;
+    std::vector<std::u32string> found;
+    constexpr size_t kMostSteps = 20000;
+    while (!queue.empty() && ways.size() < count && steps.size() < kMostSteps) {
+        const int at = queue.top();
+        queue.pop();
+        const Step step = steps[static_cast<size_t>(at)];
+        if (!ways.empty() && step.total - ways[0].cost > within) {
+            break;
+        }
+        if (step.node->begin > 0) {
+            const int cost = step.node->cost + step.after;
+            for (const Node *before : to[step.node->begin]) {
+                addStep(before, connect(before->rid, step.node->lid) + cost, at);
+            }
+            continue;
+        }
+        std::vector<const Node *> path;
+        std::u32string reading;
+        for (int i = at; i >= 0; i = steps[static_cast<size_t>(i)].next) {
+            path.push_back(steps[static_cast<size_t>(i)].node);
+            reading += path.back()->reading;
+        }
+        if (std::find(found.begin(), found.end(), reading) != found.end()) {
+            continue; // (the same in other words)
+        }
+        found.push_back(std::move(reading));
+        Way way;
+        way.cost = step.total;
+        for (size_t i = 0; i < path.size(); ++i) {
+            const Node *node = path[i];
+            auto costHere = [&](const Node &word) {
+                return connect(i > 0 ? path[i - 1]->rid : 0, word.lid) + word.cost +
+                       (i + 1 < path.size() ? connect(word.rid, path[i + 1]->lid)
+                                            : connect(word.rid, 0) / 2);
+            };
+            int otherwise = node->known ? std::numeric_limits<int>::max() : 0;
+            for (const Node &other : from[node->begin]) {
+                if (node->known && other.end == node->end && other.reading != node->reading) {
+                    otherwise = std::min(otherwise, costHere(other) - costHere(*node));
+                }
+            }
+            way.words.push_back({node->begin, node->end, node->reading, node->lid, node->rid,
+                                 node->known, otherwise});
+        }
+        ways.push_back(std::move(way));
+    }
+    return ways;
+}
+
+namespace {
+
+// Other words for some of those of a way: they read the same characters differently.
+struct Change {
+    size_t first = 0; // the words they are in place of
+    size_t count = 0;
+    std::vector<ReadWord> words;
+    int cost = 0; // how much more the way costs with them
+};
+
+// What another way has in place of the words of `best`, each place on its own.
+std::vector<Change> changesOf(const std::vector<ReadWord> &best, const std::vector<ReadWord> &other) {
+    std::vector<Change> out;
+    size_t i = 0, k = 0;
+    while (i < best.size() && k < other.size()) {
+        Change change;
+        change.first = i;
+        std::u32string before, after;
+        size_t end = best[i].begin, otherEnd = end;
+        do { // up to where both have the end of a word
+            if (end <= otherEnd) {
+                before += best[i].reading;
+                end = best[i++].end;
+            } else {
+                after += other[k].reading;
+                otherEnd = other[k].end;
+                change.words.push_back(other[k++]);
+            }
+        } while (end != otherEnd);
+        change.count = i - change.first;
+        if (before != after) {
+            out.push_back(std::move(change));
         }
     }
-    if (!best) {
+    return out;
+}
+
+} // namespace
+
+std::optional<std::vector<ReadWord>>
+chooseWords(std::u32string_view text, const ReadingData &data,
+            const std::function<std::vector<float>(const std::vector<std::u32string> &)> &score) {
+    // Tuned with the readings of Mozc's evaluation data and some hundreds of sentences.
+    constexpr size_t kWays = 40, kMostChanges = 24;
+    constexpr int kWithin = 6000;
+    constexpr float kCostWeight = 0.7f / 500, kSurely = 2.0f, kOdd = 6.0f;
+    auto ways = findWays(text, data, score ? kWays : 1, kWithin);
+    if (ways.empty()) {
         return std::nullopt;
     }
-    std::vector<ReadWord> words;
-    const Node *after = nullptr;
-    for (const Node *node = best; node; after = std::exchange(node, node->previous)) {
-        auto costHere = [&](const Node &word) {
-            return connect(node->previous ? node->previous->rid : 0, word.lid) + word.cost +
-                   (after ? connect(word.rid, after->lid) : connect(word.rid, 0) / 2);
-        };
-        int otherwise = node->known ? std::numeric_limits<int>::max() : 0;
-        for (const Node &other : from[node->begin]) {
-            if (node->known && other.end == node->end && other.reading != node->reading) {
-                otherwise = std::min(otherwise, costHere(other) - costHere(*node));
-            }
-        }
-        words.push_back({node->begin, node->end, node->reading, node->lid, node->rid, node->known,
-                         otherwise});
+    std::vector<ReadWord> &best = ways[0].words;
+    const auto plain = readingOfWords(best);
+    if (ways.size() == 1 || !plain) {
+        return std::move(best);
     }
-    std::reverse(words.begin(), words.end());
-    return words;
+    auto with = [&](const Change &change) {
+        std::vector<ReadWord> words(best.begin(), best.begin() + static_cast<std::ptrdiff_t>(change.first));
+        words.insert(words.end(), change.words.begin(), change.words.end());
+        words.insert(words.end(),
+                     best.begin() + static_cast<std::ptrdiff_t>(change.first + change.count), best.end());
+        return words;
+    };
+    std::vector<Change> changes;
+    std::vector<std::u32string> readings = {*plain};
+    for (size_t w = 1; w < ways.size() && changes.size() < kMostChanges; ++w) {
+        auto found = changesOf(best, ways[w].words);
+        // (Of two at once it is not known what each costs. They come alone, too.)
+        if (found.size() != 1) {
+            continue;
+        }
+        // (日本 is read in two ways, and both are right.)
+        if (std::any_of(found[0].words.begin(), found[0].words.end(), [](const ReadWord &word) {
+                return word.reading.starts_with(U"にっぽん");
+            })) {
+            continue;
+        }
+        auto reading = readingOfWords(with(found[0]));
+        if (reading && std::find(readings.begin(), readings.end(), *reading) == readings.end()) {
+            found[0].cost = ways[w].cost - ways[0].cost;
+            changes.push_back(std::move(found[0]));
+            readings.push_back(std::move(*reading));
+        }
+    }
+    const auto scores = score(readings);
+    if (changes.empty() || scores.size() != readings.size() || !std::isfinite(scores[0])) {
+        return std::move(best);
+    }
+    // A word taken apart into kanji read one by one (日米, 日 and 米), or a kanji read as
+    // somebody's name (明, あきら): the model has to be much surer.
+    auto isOdd = [&](const Change &change) {
+        auto longest = [&](std::span<const ReadWord> words) {
+            size_t most = 0;
+            for (const auto &word : words) {
+                const auto written = text.substr(word.begin, word.end - word.begin);
+                size_t run = 0; // (赤い車 is no such word)
+                for (const char32_t c : written) {
+                    run = isKanji(c) ? run + 1 : 0;
+                    most = std::max(most, run);
+                }
+            }
+            return most;
+        };
+        const size_t before = longest(std::span(best).subspan(change.first, change.count));
+        return (before > 1 && longest(change.words) < before) ||
+               std::any_of(change.words.begin(), change.words.end(), [&](const ReadWord &word) {
+                   return word.end - word.begin == 1 && word.lid >= 0 && data.connection &&
+                          data.connection->posName(word.lid).starts_with("名詞,固有名詞,人名");
+               });
+    };
+    // The surest first; those that are in the same place then are not.
+    std::vector<std::pair<float, const Change *>> sure;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const float by = scores[i + 1] - scores[0] - kCostWeight * static_cast<float>(changes[i].cost);
+        if (by > kSurely + (isOdd(changes[i]) ? kOdd : 0.0f)) {
+            sure.emplace_back(by, &changes[i]);
+        }
+    }
+    std::stable_sort(sure.begin(), sure.end(),
+                     [](const auto &a, const auto &b) { return a.first > b.first; });
+    std::vector<const Change *> taken;
+    for (const auto &[by, change] : sure) {
+        if (std::none_of(taken.begin(), taken.end(), [&, c = change](const Change *t) {
+                return c->first < t->first + t->count && t->first < c->first + c->count;
+            })) {
+            taken.push_back(change);
+        }
+    }
+    std::sort(taken.begin(), taken.end(),
+              [](const Change *a, const Change *b) { return a->first > b->first; });
+    for (const Change *change : taken) {
+        best = with(*change);
+    }
+    return std::move(best);
+}
+
+std::optional<std::u32string> readingOfWords(const std::vector<ReadWord> &words) {
+    std::u32string reading;
+    for (const auto &word : words) {
+        if (word.reading.empty()) {
+            return std::nullopt;
+        }
+        reading += word.reading;
+    }
+    return reading;
+}
+
+std::optional<std::u32string> findReading(std::u32string_view text, const ReadingData &data) {
+    const auto words = findWords(text, data);
+    return words ? readingOfWords(*words) : std::nullopt;
+}
+
+std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const ReadingData &data) {
+    auto ways = findWays(text, data, 1);
+    return ways.empty() ? std::nullopt : std::optional(std::move(ways[0].words));
 }
 
 } // namespace aster

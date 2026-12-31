@@ -500,9 +500,8 @@ void ConversionWorker::run() {
                     }
                 }
             } else if (request->kind == RequestKind::Reading) {
-                if (const auto reading =
-                        findReading(request->kana, {data.dictionary, data.connection, data.readings,
-                                                    data.user, data.names})) {
+                if (const auto reading = read(zenz_ && zenz_->loaded() ? zenz_.get() : nullptr, data,
+                                              request->kana, request->condition, true, cancelled)) {
                     result.candidates.push_back(toU8(*reading));
                 }
             } else if (request->kind == RequestKind::Segments) {
@@ -1149,14 +1148,32 @@ std::string ConversionWorker::review(Zenz &zenz, const ConversionRequest &reques
     return scores.size() == 2 && scores[1] >= scores[0] + kLikelier ? other : std::string();
 }
 
+std::optional<std::u32string> ConversionWorker::read(Zenz *zenz, const ConversionData &data,
+                                                     const std::u32string &text,
+                                                     const ZenzCondition &condition, bool names,
+                                                     const std::function<bool()> &cancelled) {
+    const ReadingData from{data.dictionary, data.connection, data.readings, data.user,
+                           names ? data.names : nullptr};
+    if (!zenz) {
+        return findReading(text, from);
+    }
+    const auto words = chooseWords(text, from, [&](const std::vector<std::u32string> &readings) {
+        std::vector<std::string> kana;
+        for (const auto &reading : readings) {
+            kana.push_back(toU8(reading));
+        }
+        return zenz->scoreReadings(toU8(text), condition, kana, cancelled);
+    });
+    return words ? readingOfWords(*words) : std::nullopt;
+}
+
 std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionRequest &request,
                                                    const std::function<bool()> &cancelled,
                                                    const ConversionData &data) {
     if (!data.dictionary || !data.connection || !data.lattice) {
         return {};
     }
-    const auto reading =
-        findReading(request.kana, {data.dictionary, data.connection, data.readings, data.user});
+    const auto reading = read(&zenz, data, request.kana, request.condition, false, cancelled);
     if (!reading || (cancelled && cancelled())) {
         return {};
     }

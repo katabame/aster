@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -42,7 +43,28 @@ struct ReadWord {
     int otherwise = 0;
 };
 
-// The same as words, all of the text in order.
+// A way to read all of a text, in order.
+struct Way {
+    std::vector<ReadWord> words;
+    int cost = 0;
+};
+
+// Up to `count` ways that read differently, the likeliest first, none of them
+// costing more than `within` above that one.
+std::vector<Way> findWays(std::u32string_view text, const ReadingData &data, size_t count,
+                          int within = 1000000);
+
+// All of it (nullopt if a word has no reading).
+std::optional<std::u32string> readingOfWords(const std::vector<ReadWord> &words);
+
+// The words of the likeliest way.
 std::optional<std::vector<ReadWord>> findWords(std::u32string_view text, const ReadingData &data);
+
+// The same, but where a place may be read in several ways, `score` says how likely each
+// of these readings of all the text is (natural logarithms), as a model knows it: 人前で is
+// ひとまえで, for all that the dictionary says of 人前. (Null: findWords.)
+std::optional<std::vector<ReadWord>>
+chooseWords(std::u32string_view text, const ReadingData &data,
+            const std::function<std::vector<float>(const std::vector<std::u32string> &)> &score);
 
 } // namespace aster

@@ -127,6 +127,12 @@ public:
     static std::vector<std::pair<std::string, std::string>>
     next(Zenz &zenz, const ConversionRequest &request, const std::function<bool()> &cancelled,
          const ConversionData &data);
+    // How a text is read, as the dictionary and the model (null: none) have it. `names`:
+    // with the names that the dictionary does not have.
+    static std::optional<std::u32string> read(Zenz *zenz, const ConversionData &data,
+                                              const std::u32string &text,
+                                              const ZenzCondition &condition, bool names,
+                                              const std::function<bool()> &cancelled = {});
     // The words of a sentence that are likely in the wrong kanji (see
     // RequestKind::Proofread).
     static std::vector<Homophone> proofread(Zenz &zenz, const ConversionRequest &request,

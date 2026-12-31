@@ -3742,6 +3742,38 @@ void reconversionTests() {
                             aster::findReading(text, {&dictionary, &connection, nullptr, nullptr})
                                 .value_or(U"-")) + " ";
             }
+            // Where there are several ways, a model says which: each place by itself.
+            std::string asked;
+            auto chosen = [&](std::u32string_view text, const std::u32string &liked, float by) {
+                const auto words = aster::chooseWords(
+                    text, {&dictionary, &connection, nullptr, nullptr},
+                    [&](const std::vector<std::u32string> &readings) {
+                        std::vector<float> scores;
+                        asked.clear();
+                        for (const auto &reading : readings) {
+                            asked += aster::toU8(reading) + " ";
+                            scores.push_back(reading.find(liked) != reading.npos ? by : 0.0f);
+                        }
+                        return scores;
+                    });
+                return words ? aster::toU8(aster::readingOfWords(*words).value_or(U"?")) : "-";
+            };
+            expect("reading-chosen", chosen(U"歴史の上", U"かみ", 9), "れきしのかみ");
+            expect("reading-chosen-asked", asked, "れきしのうえ れきしのかみ ");
+            expect("reading-not-sure", chosen(U"歴史の上", U"かみ", 1), "れきしのうえ");
+            expect("reading-places", chosen(U"上の上", U"かみの", 9), "かみのうえ");
+            asked.clear();
+            expect("reading-one-way", chosen(U"歴史の者", U"x", 9), "れきしのもの");
+            expect("reading-one-way-asked", asked, "");
+            expect("reading-not-read", chosen(U"歴史鬱", U"x", 9), "?");
+            const auto unscored = aster::chooseWords(
+                U"歴史の上", {&dictionary, &connection, nullptr, nullptr},
+                [](const std::vector<std::u32string> &readings) {
+                    return std::vector<float>(readings.size(),
+                                              -std::numeric_limits<float>::infinity());
+                });
+            expect("reading-unscored", aster::toU8(aster::readingOfWords(*unscored).value()),
+                   "れきしのうえ");
             expect("reading-odd", read, "れきしし れきしじょう れきしのうえ れきしのもの ");
         }
         fs::remove_all(dir);

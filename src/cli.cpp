@@ -459,7 +459,8 @@ void usage() {
                  "  -l  convert only the first N kana (a segment of the reading)\n"
                  "  -M  show only the Mozc-style lattice conversion (no model)\n"
                  "  -L  do not use the lattice\n"
-                 "  -R  show how the given texts are read (as reconversion does)\n"
+                 "  -R  show how the given texts are read (as reconversion does; -M: without\n"
+                 "      the model)\n"
                  "  -S  show the given texts with their sentences in the other style\n"
                  "      (です・ます or だ・である; as Restyle does): text, style, changed, left\n"
                  "  --respell  show the given texts with their words as --notation has them (as\n"
@@ -903,12 +904,19 @@ int main(int argc, char **argv) {
         if (!extrasPath.empty()) {
             kanji.load(extrasPath);
         }
+        aster::Zenz zenz; // (it chooses where the dictionary is not sure)
+        if (std::string error; !latticeOnly && !options.modelPath.empty() &&
+                               !zenz.load(options, &error)) {
+            std::cerr << error << "\n";
+            return 1;
+        }
+        aster::ConversionData data{&dictionary, &kanji, nullptr, user.empty() ? nullptr : &user,
+                                   &connection};
+        data.names = names.loaded() ? &names : nullptr;
         auto show = [&](const std::string &input) {
             const auto t0 = std::chrono::steady_clock::now();
-            const auto reading = aster::findReading(
-                aster::toU32(input), {&dictionary, &connection, &kanji,
-                                      user.empty() ? nullptr : &user,
-                                      names.loaded() ? &names : nullptr});
+            const auto reading = aster::ConversionWorker::read(
+                zenz.loaded() ? &zenz : nullptr, data, aster::toU32(input), cond, true);
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count();
             std::cout << input << "\t" << (reading ? aster::toU8(*reading) : "?") << "\t" << ms

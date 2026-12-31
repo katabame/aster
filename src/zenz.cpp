@@ -989,6 +989,27 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
                                const std::vector<std::string> &candidates,
                                const std::function<bool()> &cancelled,
                                std::vector<std::vector<float>> *characters) {
+    return scoreAfter(reading, false, condition, candidates, cancelled, characters);
+}
+
+std::vector<float> Zenz::scoreReadings(const std::string &text, const ZenzCondition &condition,
+                                       const std::vector<std::string> &readings,
+                                       const std::function<bool()> &cancelled) {
+    // The model is trained with the reading, a tag and the text after each other: it knows
+    // how likely all of that is.
+    const std::string written = toU8(std::u32string(1, kOutputTag) + preprocess(toU32(text)));
+    std::vector<std::string> whole;
+    for (const auto &reading : readings) {
+        whole.push_back(toU8(normalizeForZenz(toU32(reading))) + written);
+    }
+    return scoreAfter("", true, condition, whole, cancelled, nullptr);
+}
+
+std::vector<float> Zenz::scoreAfter(const std::string &reading, bool openReading,
+                                    const ZenzCondition &condition,
+                                    const std::vector<std::string> &candidates,
+                                    const std::function<bool()> &cancelled,
+                                    std::vector<std::vector<float>> *characters) {
     std::lock_guard lock(mutex_);
     const float none = -std::numeric_limits<float>::infinity();
     std::vector<float> scores(candidates.size(), none);
@@ -1000,7 +1021,7 @@ std::vector<float> Zenz::score(const std::string &reading, const ZenzCondition &
         return scores;
     }
     const Rest after(pool_);
-    const std::string asked = promptFor(reading, condition);
+    const std::string asked = promptFor(reading, condition, !openReading);
     auto &known = answersFor(asked, reading).scores;
     if (const auto found = std::find_if(known.begin(), known.end(),
                                         [&](const Scores &s) { return s.texts == candidates; });

@@ -89,6 +89,12 @@ public:
                              const std::function<bool()> &cancelled = {},
                              std::vector<std::vector<float>> *characters = nullptr);
 
+    // Log probability that each of `readings` (kana) is typed and converted to `text`: how
+    // `text` is read. Thread-safe.
+    std::vector<float> scoreReadings(const std::string &text, const ZenzCondition &condition,
+                                     const std::vector<std::string> &readings,
+                                     const std::function<bool()> &cancelled = {});
+
     // Log probability of each character of `text` (UTF-32) as the conversion of
     // `reading`, after the ones before it. Empty: it is too long. Thread-safe.
     std::vector<float> scoreCharacters(const std::string &reading, const ZenzCondition &condition,
@@ -122,6 +128,12 @@ private:
     // buildPrompt, without what the model does not know.
     std::string promptFor(const std::string &reading, const ZenzCondition &condition,
                           bool withOutputTag = true) const;
+    // score(), or with `openReading` what goes on from an input that has not ended.
+    std::vector<float> scoreAfter(const std::string &reading, bool openReading,
+                                  const ZenzCondition &condition,
+                                  const std::vector<std::string> &candidates,
+                                  const std::function<bool()> &cancelled,
+                                  std::vector<std::vector<float>> *characters);
     // Loads options_.modelPath, on the GPU or not.
     bool loadOn(bool gpu, std::string *error);
     // Loads it there, and sees that it converts. `why`: what it did not do.
