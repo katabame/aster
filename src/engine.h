@@ -305,6 +305,8 @@ FCITX_CONFIGURATION(
         this, "EscapeOffApps", settingLabel("EscapeOffApps"), ""};
     fcitx::Option<std::string> commandApps{
         this, "CommandApps", settingLabel("CommandApps"), "terminal"};
+    fcitx::Option<std::string> asciiFields{
+        this, "AsciiFields", settingLabel("AsciiFields"), "email, tel, number"};
     fcitx::Option<std::string> checkBeforeSend{
         this, "CheckBeforeSend", settingLabel("CheckBeforeSend"), ""};
     fcitx::Option<std::string> noLearningApps{
@@ -566,7 +568,8 @@ struct AsterState : public fcitx::InputContextProperty {
     AsterState(AsterEngine *engine, fcitx::InputContext *ic);
     FcitxHost host;
     Session session;
-    bool activated = false; // at least once
+    bool activated = false;
+    FieldSwitch fieldSwitch; // at least once
 };
 
 class AsterEngine : public fcitx::InputMethodEngineV2 {
@@ -628,6 +631,8 @@ public:
 
 private:
     void turnOff(fcitx::InputContext *ic);
+    // The caret is in this field now, or it is another kind of field.
+    void fieldEntered(fcitx::InputContext *ic);
     void onResult(ConversionResult result);
     void applyConfig();
     void applyKeys();
@@ -687,6 +692,8 @@ private:
     bool namesMissing_ = false;
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> focusWatch_, capabilityWatch_;
+    FieldSwitch fieldSwitch_; // where the fields share whether it is on
     fcitx::ScopedConnection modifiersWatch_;
     fcitx::EventDispatcher dispatcher_;
     std::string usagePath_; // (empty: there is no home directory)

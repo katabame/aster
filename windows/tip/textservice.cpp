@@ -846,6 +846,7 @@ void TextService::loadConfig() {
     escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
     takesCommands_ = takesCommands(s.get("CommandApps", "terminal"), program_, terminal_);
     showMode_ = s.getBool("ShowMode", true);
+    asciiFields_ = s.get("AsciiFields", "email, tel, number");
     checksBeforeSend_ = listsApp(s.get("CheckBeforeSend"), program_);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);
@@ -1146,6 +1147,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
     preserveKeysOfLayout();
     if (modeShown_ && !open_) {
         hideNotice(); // typing goes on without the input method
+    }
+    if (!fieldKnown_ && !composition_ && context) {
+        focusContext_ = ComPtr<ITfContext>(context);
+        askedContext_.reset();
+        enterField();
     }
     if (toggleKey(wParam) != Toggle::None) {
         *eaten = TRUE;
@@ -1629,7 +1635,26 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
         candidateWindow_->hide();
     }
     refreshConfig();
+    fieldKnown_ = false;
+    enterField();
     return S_OK;
+}
+
+// What kind of field it is may only be known once a key is pressed there.
+void TextService::enterField() {
+    if (fieldKnown_ || !focusContext_ || asciiFields_.empty()) {
+        return;
+    }
+    fieldKind_ = FieldKind::Other;
+    const ComPtr<ITfContext> field = focusContext_;
+    fieldKnown_ = editNow(field.get(), TF_ES_READ,
+                          [&](TfEditCookie ec) { readInputScope(ec, field.get()); });
+    if (!fieldKnown_) {
+        return;
+    }
+    if (const auto turn = fieldSwitch_.enter(startsOffIn(asciiFields_, fieldKind_), open_)) {
+        setOpen(*turn);
+    }
 }
 
 STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition *composition) {
@@ -2289,6 +2314,7 @@ void TextService::readInputScope(TfEditCookie ec, ITfContext *context) {
         return;
     }
     sensitive_ = false;
+    fieldKind_ = FieldKind::Other;
     ComPtr<ITfReadOnlyProperty> property;
     if (SUCCEEDED(context->GetAppProperty(kPropInputScope, property.put())) && property) {
         VARIANT value;
@@ -2310,6 +2336,24 @@ void TextService::readInputScope(TfEditCookie ec, ITfContext *context) {
                         case 65: // IS_ALPHANUMERIC_PIN
                         case 66: // IS_ALPHANUMERIC_PIN_SET
                             sensitive_ = true;
+                            break;
+                        case IS_EMAIL_USERNAME:
+                        case IS_EMAIL_SMTPEMAILADDRESS:
+                        case 60: // IS_EMAILNAME_OR_ADDRESS
+                            fieldKind_ = FieldKind::Email;
+                            break;
+                        case IS_TELEPHONE_FULLTELEPHONENUMBER:
+                        case IS_TELEPHONE_COUNTRYCODE:
+                        case IS_TELEPHONE_AREACODE:
+                        case IS_TELEPHONE_LOCALNUMBER:
+                            fieldKind_ = FieldKind::Phone;
+                            break;
+                        case IS_DIGITS:
+                        case IS_NUMBER:
+                            fieldKind_ = FieldKind::Number;
+                            break;
+                        case IS_URL:
+                            fieldKind_ = FieldKind::Url;
                             break;
                         default:
                             break;

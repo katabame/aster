@@ -977,6 +977,24 @@ void passwordTests(App &app, Field &field) {
     field.composed->scopes.clear();
 }
 
+// A field for a mail address starts off, and the one after it is on again.
+void fieldKindTests(App &app) {
+    Field text(Kind::Aware), mail(Kind::Aware);
+    mail.composed->scopes = {IS_EMAIL_SMTPEMAILADDRESS};
+    app.configure("", &text);
+    check("a field of text", app.on());
+    app.configure("", &mail);
+    check("a field for mail: off", !app.on());
+    app.type("ka");
+    expect("a field for mail", mail, "ka");
+    app.configure("", &text);
+    check("after the field for mail: on", app.on());
+    app.configure("AsciiFields=none\r\n", &mail);
+    check("a field for mail: not to be off", app.on());
+    mail.composed->scopes.clear();
+    app.configure("", &text);
+}
+
 // It lets nobody at its text but while a key is handled (Word), or change it.
 void refusingTests(App &app) {
     Field field(Kind::Aware);
@@ -1152,7 +1170,8 @@ int main(int argc, char **argv) {
             app.focus(nullptr);
         }
         group = "refuses";
-        refusingTests(app);
+        fieldKindTests(app);
+    refusingTests(app);
         group = "old, slow";
         lateTests(app);
         group = "usage";

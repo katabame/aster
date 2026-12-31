@@ -1554,6 +1554,14 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             state(ic)->host.told();
             state(ic)->session.checkOffer();
         });
+    auto entered = [this](fcitx::Event &event) {
+        fieldEntered(static_cast<fcitx::InputContextEvent &>(event).inputContext());
+    };
+    focusWatch_ = instance_->watchEvent(fcitx::EventType::InputContextFocusIn,
+                                        fcitx::EventWatcherPhase::PostInputMethod, entered);
+    // (Applications of Wayland have one input context for all of their fields.)
+    capabilityWatch_ = instance_->watchEvent(fcitx::EventType::InputContextCapabilityChanged,
+                                             fcitx::EventWatcherPhase::PostInputMethod, entered);
     modifiersWatch_ = watchModifiers(*instance_, [this](const std::string &display, bool held) {
         auto *ic = instance_->lastFocusedInputContext();
         const auto *entry = ic ? instance_->inputMethodEntry(ic) : nullptr;
@@ -2209,6 +2217,37 @@ void AsterEngine::turnOff(fcitx::InputContext *ic) {
         if (instance_->lastFocusedInputContext() == ic) {
             state(ic)->session.giveBackQueued(); // (typed after the Escape)
             instance_->deactivate();
+        }
+    });
+}
+
+void AsterEngine::fieldEntered(fcitx::InputContext *ic) {
+    if (!ic->hasFocus()) {
+        return;
+    }
+    using Flag = fcitx::CapabilityFlag;
+    const auto flags = ic->capabilityFlags();
+    const FieldKind kind = flags.test(Flag::Email)                          ? FieldKind::Email
+                           : flags.test(Flag::Dialable)                     ? FieldKind::Phone
+                           : flags.testAny(fcitx::CapabilityFlags{Flag::Number, Flag::Digit})
+                               ? FieldKind::Number
+                           : flags.test(Flag::Url) ? FieldKind::Url
+                                                   : FieldKind::Other;
+    const auto *entry = instance_->inputMethodEntry(ic);
+    const bool on = entry && entry->addon() == "aster" && !listsApp(*config_.offApps, ic->program());
+    const bool shared = instance_->globalConfig().shareInputState() != fcitx::PropertyPropagatePolicy::No;
+    auto &fields = shared ? fieldSwitch_ : state(ic)->fieldSwitch;
+    const auto turn = fields.enter(startsOffIn(*config_.asciiFields, kind), on);
+    if (!turn) {
+        return;
+    }
+    if (!*turn) {
+        turnOff(ic);
+        return;
+    }
+    dispatcher_.scheduleWithContext(ic->watch(), [this, ic] {
+        if (instance_->lastFocusedInputContext() == ic) {
+            instance_->activate();
         }
     });
 }

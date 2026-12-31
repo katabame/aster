@@ -1346,6 +1346,32 @@ void setup(TestRunner &t) {
         instance->setCurrentInputMethod(ic, "aster", false);
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
     }));
+    // 26b. A field for a mail address starts off; it is on again in the next one, which may be
+    //      the same input context.
+    const auto email = fcitx::CapabilityFlag::Email;
+    t.steps.push_back(step([=, ic = t.ic] {
+        ic->setCapabilityFlags(ic->capabilityFlags() | email);
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "testim") << instance->inputMethod(ic);
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(email));
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster") << instance->inputMethod(ic);
+        ic->setCapabilityFlags(ic->capabilityFlags() | email);
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        instance->activate(); // (the user wants it there)
+        ic->focusOut();
+        ic->focusIn();
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster") << "turned off again";
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(email));
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster");
+    }));
     // 27. Escape with nothing composed turns the input method off there, and
     //     still goes to the application; also when it was typed ahead, and with
     //     it what was typed after it.

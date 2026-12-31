@@ -1,5 +1,6 @@
 #pragma once
 
+#include "apps.h"
 #include "candidatewindow.h"
 #include "common.h"
 #include "comptr.h"
@@ -311,6 +312,11 @@ private:
     bool learningDisabled_ = false; // this application is in NoLearningApps
     std::string program_;           // the application this is in
     bool terminal_ = false;         // which is a terminal
+    std::string asciiFields_;       // AsciiFields
+    FieldKind fieldKind_ = FieldKind::Other;
+    bool fieldKnown_ = false;       // that was asked
+    FieldSwitch fieldSwitch_;
+    void enterField(); // turns it off there, or on again
     bool startOff_ = false;         // in OffApps
     bool escapeOff_ = false;        // in EscapeOffApps
     bool takesCommands_ = false;    // in CommandApps

@@ -3814,6 +3814,30 @@ void reconversionTests() {
                want);
     }
     {
+        // Fields for something that is not Japanese start off, and it is on again after them.
+        using aster::FieldKind;
+        std::string kinds;
+        for (const auto kind : {FieldKind::Other, FieldKind::Email, FieldKind::Phone,
+                                FieldKind::Number, FieldKind::Url}) {
+            kinds += aster::startsOffIn("email, tel, number", kind) ? "y" : "n";
+            kinds += aster::startsOffIn("url", kind) ? "y" : "n";
+            kinds += aster::startsOffIn("", kind) ? "y" : "n";
+        }
+        expect("field-kinds", kinds, "nnn" "ynn" "ynn" "ynn" "nyn");
+        aster::FieldSwitch fields;
+        auto enter = [&fields](const std::vector<std::pair<bool, bool>> &all) {
+            std::string out;
+            for (const auto &[startsOff, on] : all) {
+                const auto turn = fields.enter(startsOff, on);
+                out += !turn ? "-" : *turn ? "on" : "off";
+            }
+            return out;
+        };
+        expect("field-off", enter({{false, true}, {true, true}, {true, false}, {false, false}}), "-off-on");
+        expect("field-user-on", enter({{true, true}, {true, true}, {false, true}}), "off--");
+        expect("field-was-off", enter({{true, false}, {false, false}, {false, true}}), "---");
+    }
+    {
         // Finding the reading, with parts of speech: 0 the sentence's ends,
         // 1 nouns, 2 particles.
         namespace fs = std::filesystem;

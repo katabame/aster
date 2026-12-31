@@ -45,4 +45,22 @@ bool isDiscord(std::string_view program);
 // CommandApps), in which "terminal" stands for all terminals.
 bool takesCommands(std::string_view list, std::string_view program, bool terminal);
 
+// What a field is for, where it is not Japanese that is typed in it.
+enum class FieldKind { Other, Email, Phone, Number, Url };
+// Whether such a field starts off (設定 AsciiFields: email, tel, number, url).
+bool startsOffIn(std::string_view list, FieldKind kind);
+
+// Turns the input method off in such a field, and on again after it: unless the user turned it
+// on there, or had it off before.
+class FieldSwitch {
+public:
+    // The caret is in a field that starts off, or in another one. `on`: as it is now. What to
+    // turn it to (nullopt: it stays).
+    std::optional<bool> enter(bool startsOff, bool on);
+
+private:
+    bool within_ = false; // such a field
+    bool turnedOff_ = false;
+};
+
 } // namespace aster

@@ -2,6 +2,7 @@
 
 #include "session.h"
 
+#include <utility>
 #include <cctype>
 #include <string>
 
@@ -195,6 +196,27 @@ bool isDiscord(std::string_view program) {
 
 bool takesCommands(std::string_view list, std::string_view program, bool terminal) {
     return listsApp(list, program) || (terminal && listsApp(list, "terminal"));
+}
+
+bool startsOffIn(std::string_view list, FieldKind kind) {
+    const std::string_view name = kind == FieldKind::Email    ? "email"
+                                  : kind == FieldKind::Phone  ? "tel"
+                                  : kind == FieldKind::Number ? "number"
+                                  : kind == FieldKind::Url    ? "url"
+                                                              : "";
+    return !name.empty() && listsApp(list, name);
+}
+
+std::optional<bool> FieldSwitch::enter(bool startsOff, bool on) {
+    if (startsOff == within_) {
+        return std::nullopt; // (the user may have turned it on or off here)
+    }
+    within_ = startsOff;
+    if (startsOff) {
+        turnedOff_ = on;
+        return on ? std::optional(false) : std::nullopt;
+    }
+    return std::exchange(turnedOff_, false) && !on ? std::optional(true) : std::nullopt;
 }
 
 } // namespace aster
