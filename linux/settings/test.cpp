@@ -415,6 +415,42 @@ void diagnosisTests(aster::SettingsWindow &window, const std::string &dir) {
     window.showPage(aster::SettingsPage::Input);
 }
 
+// A kana layout, from a file in Shift_JIS as most of them are.
+void layoutTests(aster::SettingsWindow &window, const aster::backup::Paths &paths) {
+    auto *layouts = child<QComboBox>(window, "kanaLayout");
+    auto *status = child<QLabel>(window, "layoutStatus");
+    auto choices = [&] {
+        std::string all;
+        for (int i = 0; i < layouts->count(); ++i) {
+            all += (i == layouts->currentIndex() ? "*" : " ") + layouts->itemText(i).toStdString();
+        }
+        return all;
+    };
+    auto setting = [&] { return aster::confValue(read(paths.settings), "KanaLayout"); };
+    auto *import = child<QPushButton>(window, "layoutImport");
+    expect("layout-none", choices() + (status->isHidden() ? "" : "s"), "*使わない");
+    const std::string file = paths.layout + ".yab";
+    std::ofstream(file, std::ios::binary)
+        << "[\x94""z\x97\xf1""]\r\n\x96\xbc\x8f\xcc""=\x8e\x8e\x82\xb5""\r\n[\x83\x8d\x81""[\x83""}\x8e\x9a\x83""V\x83""t\x83""g\x96\xb3\x82\xb5""]\r\n\x96\xb3""\r\n\x82\xab"",\x82\xc4""\r\n<q>\r\n\x96\xb3""\r\n\x96\xb3"",\x82\xac"",s\x8d\xb6""\r\n";
+    window.chooseLayoutFile = [&] { return QString::fromStdString(file); };
+    import->click();
+    expect("layout-imported", setting() + choices() + status->text().toStdString(),
+           "layout.txt 使わない*試し試し: 3 個の打ち方を使えます。使えない定義: 1 個");
+    expect("layout-copied", read(paths.layout).find("名称=試し") != std::string::npos ? "y" : "n", "y");
+    // Another file that has none leaves it as it is.
+    std::ofstream(file, std::ios::binary) << "no layout";
+    withDialog(answerOk);
+    import->click();
+    expect("layout-refused", setting() + (read(paths.layout).find("試し") != std::string::npos ? "y" : "n"), "layout.txty");
+    window.chooseLayoutFile = [] { return QString(); };
+    import->click();
+    layouts->setCurrentIndex(0);
+    emit layouts->activated(0);
+    expect("layout-off", setting() + choices(), "*使わない 試し");
+    std::filesystem::remove(paths.layout);
+    std::filesystem::remove(file);
+}
+
 // The user's own ways to write words.
 void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
                    const std::string &pictures) {
@@ -692,7 +728,7 @@ void fieldTests(const std::string &pictures) {
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt",
-                                     dir + "/own-notation.tsv"};
+                                     dir + "/own-notation.tsv", dir + "/layout.txt"};
     std::ofstream(paths.settings) << "# ライブ変換\n# LiveConversion=False\nPageSize=7\nPunctuation=，．\n"
                                      "ThumbLeftKey=\nChordInput=True\n\n[Keys/Commit]\n0=Return\n";
     aster::SettingsWindow window(paths, {});
@@ -712,7 +748,7 @@ void fieldTests(const std::string &pictures) {
     std::string missing;
     for (const auto &field : aster::settingFields()) {
         const std::string_view key = field.key;
-        if (key != "RomajiTable" && key != "ChordTable" && key != "Notation" &&
+        if (key != "RomajiTable" && key != "ChordTable" && key != "KanaLayout" && key != "Notation" &&
             !window.findChild<QWidget *>(QString::fromLatin1(field.key))) {
             missing += std::string(key) + " ";
         }
@@ -877,7 +913,7 @@ void encryptionTests(const std::string &pictures) {
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt",
-                                     dir + "/own-notation.tsv"};
+                                     dir + "/own-notation.tsv", dir + "/layout.txt"};
     std::ofstream(paths.settings) << "PageSize=5\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\n";
     aster::SettingsWindow window(paths, {});
@@ -1173,7 +1209,7 @@ void updatesTests(const std::string &pictures) {
     const std::string dir = home.path().toStdString();
     aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv", dir + "/history.tsv",
                                dir + "/blocked.tsv", dir + "/romaji.tsv", dir + "/chords.txt",
-                                     dir + "/own-notation.tsv"};
+                                     dir + "/own-notation.tsv", dir + "/layout.txt"};
     {
         std::ofstream(paths.settings) << "CheckForUpdates=False\n";
         aster::SettingsWindow window(paths, {}, source);
@@ -1289,7 +1325,7 @@ int main(int argc, char **argv) {
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
                                      dir + "/romaji.tsv", dir + "/chords.txt",
-                                     dir + "/own-notation.tsv"};
+                                     dir + "/own-notation.tsv", dir + "/layout.txt"};
     std::ofstream(paths.settings) << "Profile=me\nNotation=下さい\n\n[Keys/Commit]\n0=Return\n";
     std::ofstream(paths.userDictionary) << "# mine\nあすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\nあした\t明日\t90\t2\n";
@@ -1376,6 +1412,7 @@ int main(int argc, char **argv) {
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
     notationTests(window, paths, pictures);
+    layoutTests(window, paths);
     diagnosisTests(window, dir);
 
     // A file that cannot be read is not written over.

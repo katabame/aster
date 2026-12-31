@@ -32,6 +32,7 @@ using K = SettingKind;
 
 constexpr Row kRows[] = {
     {{P::Input, K::KanaInput, "KanaInput", "入力方式", "false"}},
+    {{P::Input, K::KanaLayout, "KanaLayout", "自分のかな配列", ""}},
     {{P::Input, K::RomajiTable, "RomajiTable", "ローマ字表", ""}},
     {{P::Input, K::Check, "KeepRepeatedLetters",
       "同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", "false"}},

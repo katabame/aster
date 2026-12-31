@@ -53,6 +53,7 @@ int main() {
     operationsTests();
     pasteTests();
     honorificTests();
+    kanaLayoutTests();
     undoTests();
     formerTests();
     punctuationTests();

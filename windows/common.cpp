@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "chord.h"
+#include "kanachords.h"
 #include "ownnotation.h"
 #include "romajiedit.h"
 
@@ -333,6 +334,11 @@ std::wstring chordTablePath(const std::string &name) {
     return name == kStandardChordTable ? dataFile(L"ASTER_CHORDS", L"chords-standard.tsv")
            : name == kOwnChordTable    ? userFile(L"ASTER_OWN_CHORDS", widen(kOwnChordTable).c_str())
                                        : namedPath(name);
+}
+
+std::wstring kanaLayoutPath(const std::string &name) {
+    return name == kOwnKanaLayout ? userFile(L"ASTER_OWN_LAYOUT", widen(kOwnKanaLayout).c_str())
+                                  : namedPath(name);
 }
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }

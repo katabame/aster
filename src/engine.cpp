@@ -1954,6 +1954,16 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load the romaji table " << name;
         }
     }
+    if (const std::string &name = *config_.kanaLayout; !name.empty()) {
+        auto layout = KanaLayout::load(name.find('/') != std::string::npos ? expandHome(name)
+                                                                           : statePathOf(name.c_str()));
+        if (!layout) {
+            FCITX_WARN() << "aster: failed to load the kana layout " << name;
+        }
+        setKanaLayout(std::move(layout), sessionConfig_);
+    } else {
+        sessionConfig_.kanaLayout = nullptr;
+    }
     loadChords();
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     const auto own = OwnNotation::load(ownNotationPath());

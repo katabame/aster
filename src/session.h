@@ -11,6 +11,7 @@
 #include "furigana.h"
 #include "key.h"
 #include "kanjiparts.h"
+#include "kanachords.h"
 #include "keymap.h"
 #include "recentcommits.h"
 #include "thumbshift.h"
@@ -72,7 +73,8 @@ struct SessionConfig {
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;
     bool keepRepeats = false;            // wwww stays so, and is not っっっw
-    bool kanaInput = false;              // type kana by the JIS kana keyboard
+    bool kanaInput = false;              // type kana by the JIS kana keyboard, or by
+    std::shared_ptr<const KanaLayout> kanaLayout; // this (setKanaLayout)
     bool thumbShift = false;             // type kana by thumb-shift (NICOLA)
     KeyBinding thumbLeft{Key::Sym::Muhenkan};
     KeyBinding thumbRight{Key::Sym::Henkan};
@@ -117,6 +119,9 @@ struct Switched {
 // Sets config.comma and config.period from a setting (、。, ，．, ，。 or 、．):
 // false if it is none of them.
 bool parsePunctuation(std::string_view value, SessionConfig &config);
+// Types kana by a layout of the user's (null: not), which needs neither romaji nor another way
+// to type kana.
+void setKanaLayout(std::shared_ptr<const KanaLayout> layout, SessionConfig &config);
 // Sets how symbols are written from the settings Symbols (（）：!?),
 // HalfWidthSymbols (as !?~) and WaveDash (as 〜): what is listed goes before
 // these. Goes after config.romajiTable and keepRepeats, as / and [ ] are other
@@ -377,6 +382,7 @@ public:
         forgetRow();
         added_.reset();
         thumbs_.clear();
+        clearLayoutKeys();
         afterCommit_ = false;
         pieces_.clear();
         direct_ = Direct::No;
@@ -418,7 +424,7 @@ public:
 
     // Whether there is input not committed yet (or keys of a chord are down).
     bool composing() const {
-        return !isEmpty() || mode_ == Mode::Conversion || chord_.active();
+        return !isEmpty() || mode_ == Mode::Conversion || chord_.active() || layoutKeys_.pending();
     }
     bool busy() const { return pendingId_ != 0; }
 
@@ -434,11 +440,18 @@ private:
     bool isEmpty() const { return composer_.empty() && !edited_; }
     // (A key of a chord that was typed may still be down.)
     bool idle() const {
-        return isEmpty() && mode_ != Mode::Conversion && !chord_.pending();
+        return isEmpty() && mode_ != Mode::Conversion && !chord_.pending() &&
+               !layoutKeys_.pending();
     }
     bool isChordKey(const Key &key) const;
     void typeChords(const std::vector<ChordKeys> &chords);
     void pressInstead(const KeyBinding &binding);
+    unsigned layoutKeyOf(const Key &key) const;
+    void typeLayout(const std::vector<LayoutKeys::Typed> &typed);
+    void clearLayoutKeys() {
+        layoutKeys_.clear();
+        layoutDown_.clear();
+    }
     size_t closedBrackets(const std::string &text);
     size_t closedWithin(const std::string &text);
     // What is composed was in the application with its closing bracket: that
@@ -1220,6 +1233,8 @@ private:
     Composer beforeThumbTyped_;  // the composition before it
     std::optional<TypedAfter> typedAfter_; // it may become another kana (commitTyped)
     Chord chord_;                // keys held down in chorded input
+    LayoutKeys layoutKeys_;      // the same by the user's own layout,
+    std::vector<std::pair<Key, unsigned>> layoutDown_; // and which they are there
 
     // Live conversion: the composition converted while typing.
     uint64_t liveId_ = 0; // running request for it (the English words come first)

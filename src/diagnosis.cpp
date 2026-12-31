@@ -1,6 +1,7 @@
 #include "diagnosis.h"
 
 #include "chord.h"
+#include "kanachords.h"
 #include "gpustate.h"
 #include "romaji.h"
 #include "settingfields.h"
@@ -117,14 +118,16 @@ std::vector<Finding> diagnose(const Installed &what) {
                        gpuStateText(state), {}});
     }
     // The user's own.
-    for (const char *key : {"RomajiTable", "ChordTable"}) {
+    for (const char *key : {"RomajiTable", "ChordTable", "KanaLayout"}) {
         const std::string table = what.setting(key);
         if (table.empty()) {
             continue;
         }
         const std::string path = what.table(key, table);
-        const bool loads = std::string_view(key) == "RomajiTable" ? RomajiTable::load(path) != nullptr
-                                                                  : ChordTable::load(path) != nullptr;
+        const std::string_view name = key;
+        const bool loads = name == "RomajiTable"  ? RomajiTable::load(path) != nullptr
+                           : name == "ChordTable" ? ChordTable::load(path) != nullptr
+                                                  : KanaLayout::load(path) != nullptr;
         out.push_back({loads ? Kind::Good : Kind::Bad, settingLabel(key),
                        loads ? "読み込めます" : "読み込めません",
                        loads ? "" : "「入力」のページで選び直してください。"});

@@ -557,6 +557,10 @@ int wmain(int argc, wchar_t **argv) {
     std::error_code gone;
     std::filesystem::remove(ownNotation, gone);
     SetEnvironmentVariableW(L"ASTER_OWN_NOTATION", ownNotation.wstring().c_str());
+    const auto ownLayout = chords.parent_path() / L"layout.txt", layoutFile = chords.parent_path() / L"layout.yab";
+    std::filesystem::remove(ownLayout, gone);
+    SetEnvironmentVariableW(L"ASTER_OWN_LAYOUT", ownLayout.wstring().c_str());
+    SetEnvironmentVariableW(L"ASTER_LAYOUT_FILE", layoutFile.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_CHORDS", standardChords.wstring().c_str());
     wchar_t self[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -1253,6 +1257,35 @@ int wmain(int argc, wchar_t **argv) {
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
         press(run.window, IDCANCEL);
         expect("own-notation-closes", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // A kana layout, from a file in Shift_JIS as most of them are.
+        write(layoutFile, "[\x94""z\x97\xf1""]\r\n\x96\xbc\x8f\xcc""=\x8e\x8e\x82\xb5""\r\n[\x83\x8d\x81""[\x83""}\x8e\x9a\x83""V\x83""t\x83""g\x96\xb3\x82\xb5""]\r\n\x96\xb3""\r\n\x82\xab"",\x82\xc4""\r\n<q>\r\n\x96\xb3""\r\n\x96\xb3"",\x82\xac"",s\x8d\xb6""\r\n");
+        Run run(program);
+        showPage(run.window, L"入力");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-input.bmp");
+        }
+        press(run.window, kIdImportLayout);
+        HWND told = run.dialog();
+        expect("layout-told", told ? "y" : "n", "y");
+        if (told) {
+            dismiss(told);
+        }
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        const int layouts = GetDlgCtrlID(field(run.window, L"自分のかな配列"));
+        wchar_t shown[64] = {};
+        SendMessageW(GetDlgItem(run.window, layouts), WM_GETTEXT, 64, reinterpret_cast<LPARAM>(shown));
+        expect("layout-shown", narrow(shown), "試し");
+        expect("layout-setting", contents(config).find("KanaLayout=layout.txt\r\n") != std::string::npos ? "y" : "n", "y");
+        expect("layout-copied", contents(ownLayout).find("名称=試し") != std::string::npos ? "y" : "n", "y");
+        SendMessageW(GetDlgItem(run.window, layouts), CB_SETCURSEL, 0, 0);
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(layouts, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(GetDlgItem(run.window, layouts)));
+        press(run.window, IDOK);
+        expect("layout-closes", run.ended() ? "y" : "n", "y");
+        expect("layout-off", contents(config).find("KanaLayout") == std::string::npos ? "y" : "n", "y");
+        std::filesystem::remove(ownLayout, gone);
     }
     {
         // Words to learn in the user's texts, which this program finds here.

@@ -41,6 +41,7 @@ enum class SettingKind {
     KanaInput, // the same, but true or false
     RomajiTable,
     ChordTable,
+    KanaLayout,
     ColorScheme,
     Font,
     Color, // "": as the scheme has it

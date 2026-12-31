@@ -21,6 +21,7 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "kanachords.h"
 #include "notationwindow.h"
 #include "diagnosis.h"
 #include "romajiwindow.h"
@@ -530,6 +531,15 @@ private:
                 top += 34;
                 break;
             }
+            case Kind::KanaLayout: {
+                add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 100, 24, label);
+                add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 100, top,
+                    256, 120, id);
+                add(page, L"BUTTON", L"ファイルから読み込む...", WS_TABSTOP, kLeft + 366, top - 1, 218, 26,
+                    kIdImportLayout);
+                top += 34;
+                break;
+            }
             case Kind::ChordTable: { // (goes with the check box above)
                 add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft + 20, top, 110, 24,
                     label);
@@ -915,6 +925,7 @@ private:
         for (const auto &[label, page, control] :
              {std::tuple<const wchar_t *, int, int>{L"ローマ字表を編集する（キーとかなの割り当て、インポート）", kInput, kIdEditRomaji},
               {L"同時に押して語を入れるキーの組を編集する（D+S → です）", kInput, kIdEditChords},
+              {L"かな配列の定義ファイルを読み込む（新下駄、薙刀式、月、飛鳥、NICOLA、やまぶき、紅皿）", kInput, kIdImportLayout},
               {L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
               {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
@@ -1058,6 +1069,7 @@ private:
                 break;
             }
             case Kind::ChordTable: listChords(settings.get(field.key)); break;
+            case Kind::KanaLayout: listLayouts(settings.get(field.key)); break;
             }
             loaded_[i] = value(i);
         }
@@ -1124,10 +1136,12 @@ private:
                 now = kOwnRomajiTable;
             }
             break;
-        case Kind::ChordTable: {
+        case Kind::ChordTable:
+        case Kind::KanaLayout: {
+            const auto &names = kFields[i].kind == Kind::ChordTable ? chordNames_ : layoutNames_;
             const LRESULT chosen = SendMessageW(control, CB_GETCURSEL, 0, 0);
-            now = chosen >= 0 && chosen < static_cast<LRESULT>(chordNames_.size())
-                      ? chordNames_[static_cast<size_t>(chosen)]
+            now = chosen >= 0 && chosen < static_cast<LRESULT>(names.size())
+                      ? names[static_cast<size_t>(chosen)]
                       : std::string();
             break;
         }
@@ -1186,6 +1200,11 @@ private:
             if (field.kind == Kind::ChordTable && !now.empty() &&
                 !ChordTable::load(narrow(chordTablePath(now)))) {
                 complain(pageOf(field), control, kNoChords);
+                return false;
+            }
+            if (field.kind == Kind::KanaLayout && !now.empty() &&
+                !KanaLayout::load(narrow(kanaLayoutPath(now)))) {
+                complain(pageOf(field), control, L"このかな配列のファイルを読み込めません。");
                 return false;
             }
             changes[field.key] = now;
@@ -1362,6 +1381,79 @@ private:
         }
     }
 
+    // The user's own kana layout ---------------------------------------------------
+
+    void listLayouts(const std::string &name) {
+        HWND combo = item(kIdFirstField + fieldOf(Kind::KanaLayout));
+        std::error_code ec;
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        layoutNames_.clear();
+        auto add = [&](const std::string &one, const std::wstring &text) {
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+            if (one == name) {
+                SendMessageW(combo, CB_SETCURSEL, layoutNames_.size(), 0);
+            }
+            layoutNames_.push_back(one);
+        };
+        add("", L"使わない");
+        const std::wstring own = kanaLayoutPath(kOwnKanaLayout);
+        if (name == kOwnKanaLayout || std::filesystem::exists(own, ec)) {
+            const auto layout = KanaLayout::load(narrow(own));
+            add(kOwnKanaLayout,
+                layout && !layout->name().empty() ? widen(layout->name()) : L"自分の配列");
+        }
+        if (std::find(layoutNames_.begin(), layoutNames_.end(), name) == layoutNames_.end()) {
+            add(name, widen(name));
+        }
+    }
+
+    // A copy of the file is kept, in UTF-8, and used from now on.
+    void importLayout() {
+        wchar_t given[MAX_PATH] = {}; // (tests)
+        const std::wstring path =
+            GetEnvironmentVariableW(L"ASTER_LAYOUT_FILE", given, MAX_PATH) != 0
+                ? std::wstring(given)
+                : chooseFile(L"かな配列の定義ファイル（やまぶきの .yab、紅皿の .bnz）",
+                             L"かな配列 (*.yab;*.bnz;*.txt)\0*.yab;*.bnz;*.txt\0すべてのファイル\0*.*\0");
+        if (path.empty()) {
+            return;
+        }
+        const auto bytes = fileContents(path);
+        auto text = bytes ? decodeText(*bytes) : std::nullopt;
+        if (bytes && !text) { // of Windows from before UTF-8, as most of these files are
+            constexpr UINT kShiftJis = 932;
+            const int size = MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes->data(),
+                                                 static_cast<int>(bytes->size()), nullptr, 0);
+            std::wstring wide(static_cast<size_t>(std::max(size, 0)), L'\0');
+            if (size > 0 &&
+                MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes->data(),
+                                    static_cast<int>(bytes->size()), wide.data(), size) == size) {
+                text = narrow(wide);
+            }
+        }
+        const auto layout = text ? KanaLayout::parse(*text) : nullptr;
+        if (!layout) {
+            MessageBoxW(hwnd_,
+                        L"かな配列の定義が見つかりません。やまぶきの .yab か、紅皿の .bnz のファイルを選んでください。",
+                        L"Aster の設定", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        const std::wstring own = kanaLayoutPath(kOwnKanaLayout);
+        const int field = fieldOf(Kind::KanaLayout);
+        if (!writeTable(own, *text) || !Settings::save({{kFields[field].key, kOwnKanaLayout}})) {
+            MessageBoxW(hwnd_, (L"保存できません。\n" + own).c_str(), L"Aster の設定", MB_OK | MB_ICONERROR);
+            return;
+        }
+        listLayouts(kOwnKanaLayout);
+        loaded_[field] = kOwnKanaLayout;
+        MessageBoxW(hwnd_,
+                    (widen(describeLayout(*layout)) +
+                     L"\n\nこれからは、この配列でかなを打ちます。「入力方式」、ローマ字表、同時押し、親指シフトは使いません。"
+                     L"親指キーは、「左親指キー」と「右親指キー」です。")
+                        .c_str(),
+                    L"Aster の設定", MB_OK | MB_ICONINFORMATION);
+    }
+
     // The user's own ways to write words, used at once.
     void editOwnNotation() {
         const std::wstring path = ownNotationPath();
@@ -1432,12 +1524,14 @@ private:
         return files;
     }
 
-    std::wstring chooseFile(const wchar_t *title) {
+    std::wstring chooseFile(
+        const wchar_t *title,
+        const wchar_t *kinds = L"テキスト (*.txt;*.tsv)\0*.txt;*.tsv\0すべてのファイル\0*.*\0") {
         wchar_t path[MAX_PATH] = {};
         OPENFILENAMEW open{};
         open.lStructSize = sizeof(open);
         open.hwndOwner = hwnd_;
-        open.lpstrFilter = L"テキスト (*.txt;*.tsv)\0*.txt;*.tsv\0すべてのファイル\0*.*\0";
+        open.lpstrFilter = kinds;
         open.lpstrFile = path;
         open.nMaxFile = MAX_PATH;
         open.lpstrTitle = title;
@@ -2101,7 +2195,7 @@ private:
         return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
                 narrow(historyPath()), narrow(blockedPath()),
                 narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable)),
-                narrow(ownNotationPath())};
+                narrow(ownNotationPath()), narrow(kanaLayoutPath(kOwnKanaLayout))};
     }
 
     void tell(const std::wstring &text, UINT icon) {
@@ -2151,7 +2245,7 @@ private:
         if (path.empty() ||
             MessageBoxW(hwnd_,
                         L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                        L"設定（この画面で変更中のものも含む）と、自分の表（ローマ字、同時押し、表記）は、バックアップの"
+                        L"設定（この画面で変更中のものも含む）と、自分の表（ローマ字、同時押し、かな配列、表記）は、バックアップの"
                         L"ものに置き換えます（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
                         L"バックアップから戻しますか？",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
@@ -2178,6 +2272,7 @@ private:
                 listRomaji();
                 showRomaji(name);
                 listChords(value(fieldOf(Kind::ChordTable)));
+                listLayouts(value(fieldOf(Kind::KanaLayout)));
             }
             loadWords();
             loadBlocked();
@@ -2380,6 +2475,7 @@ private:
             break;
         case kIdEditRomaji: editRomaji(); break;
         case kIdEditChords: editChords(); break;
+        case kIdImportLayout: importLayout(); break;
         case kIdWordAdd: addWord(); break;
         case kIdWordEdit: editWord(); break;
         case kIdWordRemove: removeWords(); break;
@@ -2550,6 +2646,7 @@ private:
     std::vector<HWND> pages_[kPageCount];
     std::vector<std::string> loaded_ = std::vector<std::string>(kFields.size()); // as in config.ini
     std::vector<std::string> chordNames_; // in the list of them
+    std::vector<std::string> layoutNames_; // the same, of kana layouts
     std::vector<KeyRow> keys_;
     std::vector<UsageDay> shownDays_; // in the graph
     std::map<std::string, std::string> loadedKeys_;

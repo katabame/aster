@@ -30,6 +30,7 @@ enum SettingsControl : int {
     kIdKeySet,
     kIdKeyDefault,
     kIdBrowseRomaji,
+    kIdImportLayout,
     kIdWordList,
     kIdWordAdd,
     kIdWordEdit,

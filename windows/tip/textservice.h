@@ -232,6 +232,8 @@ private:
     bool configLoaded_ = false;
     std::wstring romajiPath_;                      // the table in use ("": the standard one)
     std::filesystem::file_time_type romajiTime_{}; // and of it
+    std::filesystem::file_time_type layoutTime_{}; // of the user's kana layout (layoutPath_)
+    std::wstring layoutPath_;
     std::wstring chordsPath_;                      // the same for the table of chords
     std::filesystem::file_time_type chordsTime_{};
     std::vector<Hotkey> toggleKeys_; // turn on or off (半角/全角)

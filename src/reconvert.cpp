@@ -49,6 +49,9 @@ std::u32string Session::kanaOfLetters(const std::string &text) const {
         return {};
     }
     std::u32string kana;
+    if (config_.kanaLayout) { // (which keys those letters are is not known)
+        return {};
+    }
     if (config_.kanaInput && !config_.thumbShift) {
         for (const char c : text) {
             const char32_t typed = kanaOfCharacter(c);

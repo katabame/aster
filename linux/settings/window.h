@@ -93,6 +93,8 @@ public:
     // (Replaced in tests.)
     std::function<bool(const std::string &path)> openText;
     std::function<QStringList()> chooseTexts;
+    // Asks for a file with a kana layout.
+    std::function<QString()> chooseLayoutFile;
     // Asks where to write a backup of this name, or for one to read ("").
     std::function<QString(const QString &name)> chooseBackup;
 
@@ -123,6 +125,7 @@ private:
     QWidget *notationPage();
     QWidget *romajiRow();
     QWidget *chordRow();
+    QWidget *layoutRow();
     QWidget *assistantPage();
     QWidget *appsPage();
     QWidget *otherPage();
@@ -135,6 +138,7 @@ private:
     void loadNotation();
     void loadRomaji();
     void loadChords();
+    void loadLayout();
 
     void addWord();
     void editWord();
@@ -151,6 +155,7 @@ private:
     // `own`: it was the user's own table before. False: not saved.
     bool saveRomaji(QWidget *parent, const RomajiEditor &editor, bool own);
     bool chooseChords(const std::string &name);
+    void importLayout();
     void editChords();
     void editNotation();
     // Has the input method use another table. False: the settings cannot be saved.
@@ -196,6 +201,9 @@ private:
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;
     QLabel *chordStatus_;
+    QComboBox *layoutTable_;
+    QPushButton *layoutImport_;
+    QLabel *layoutStatus_;
     QLabel *encryption_;
     QPushButton *encrypt_, *stopEncrypting_;
 };

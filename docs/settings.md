@@ -56,6 +56,7 @@ EnableEmoji=false
 | 全角のチルダ（～）を波ダッシュ（〜）にする | `WaveDash` |
 | [GPU で変換する](#gpu) | `UseGpu` |
 | [かな入力](input.md#かな入力)、[親指シフト](input.md#親指シフト)、[同時押し](input.md#同時押し入力) | `KanaInput`、`ThumbShift`、`ChordInput` |
+| [自分のかな配列](input.md#自分のかな配列): 新下駄配列、薙刀式、月配列などの定義ファイルでかなを打つ | `KanaLayout` |
 | [語を 1 回で入れる](input.md#語を-1-回で入れる): 同時押しで D+S → です | `ChordTable` |
 | [ほかの端末との共有](dictionary.md#ほかの端末との共有)と、その[暗号化](dictionary.md#共有するファイルの暗号化) | `SyncFolder` |
 | [入力の記録](#入力の記録): 1 日ごとの文字数、変換の回数、打つ速さを残し、グラフで見る | `KeepUsage` |
@@ -113,6 +114,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `RomajiTable` | 空 | [ローマ字表](input.md#ローマ字表)。空なら標準、`azik` なら AZIK、`romaji.tsv` なら設定画面で作った自分の表、ほかはファイルのパス |
 | `KeepRepeatedLetters` | 無効 | [同じ子音を 3 つ以上重ねたとき](input.md#子音の重ね打ち)に「っ」にしない（wwww はそのまま） |
 | `KanaInput` | 無効 | JIS 配列の[かなで入力](input.md#かな入力)する |
+| `KanaLayout` | 空 | [自分のかな配列](input.md#自分のかな配列)。空なら使わず、`layout.txt` なら設定画面で読み込んだもの、ほかはファイル（UTF-8 か UTF-16）のパス |
 | `ThumbShift` | 無効 | [親指シフト](input.md#親指シフト)（NICOLA）で入力する |
 | `ThumbLeftKey` / `ThumbRightKey` | `Muhenkan` / `Henkan` | 左 / 右の親指キー |
 | `ThumbShiftTime` | 100 | 親指シフトで同時とみなす時間（ミリ秒） |

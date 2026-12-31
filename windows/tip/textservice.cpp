@@ -716,7 +716,7 @@ static std::filesystem::file_time_type fileTime(const std::filesystem::path &pat
 void TextService::refreshConfig() {
     if (!session_ || session_->composing() || session_->busy() ||
         (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_ &&
-         fileTime(chordsPath_) == chordsTime_ && fileTime(ownNotationPath()) == ownNotationTime_ &&
+         fileTime(chordsPath_) == chordsTime_ && fileTime(layoutPath_) == layoutTime_ && fileTime(ownNotationPath()) == ownNotationTime_ &&
          globalNumber(kCompartmentSwitched) == switched_)) {
         return;
     }
@@ -797,6 +797,17 @@ void TextService::loadConfig() {
         config_.romajiTable = RomajiTable::load(narrow(romajiPath_), config_.keepRepeats);
         if (!config_.romajiTable) {
             log(L"tip", "failed to load the romaji table " + name);
+        }
+    }
+    config_.kanaLayout = nullptr;
+    layoutPath_.clear();
+    layoutTime_ = {};
+    if (const std::string name = s.get("KanaLayout"); !name.empty()) {
+        layoutPath_ = kanaLayoutPath(name);
+        layoutTime_ = fileTime(layoutPath_);
+        setKanaLayout(KanaLayout::load(narrow(layoutPath_)), config_);
+        if (!config_.kanaLayout) {
+            log(L"tip", "failed to load the kana layout " + name);
         }
     }
     config_.chordTable = nullptr;

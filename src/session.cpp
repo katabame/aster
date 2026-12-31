@@ -110,6 +110,15 @@ bool parsePunctuation(std::string_view value, SessionConfig &config) {
     return true;
 }
 
+void setKanaLayout(std::shared_ptr<const KanaLayout> layout, SessionConfig &config) {
+    config.kanaLayout = std::move(layout);
+    if (config.kanaLayout) {
+        config.kanaInput = true;
+        config.thumbShift = config.chordInput = false;
+        config.romajiTable = nullptr;
+    }
+}
+
 void setSymbols(std::string_view listed, bool halfWidth, bool waveDash, SessionConfig &config) {
     config.symbols = SymbolForms::parse(std::string(listed) + (halfWidth ? "!?~" : "") +
                                         (waveDash ? "〜" : ""));
@@ -143,11 +152,14 @@ bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゟ') || (c >= U'゠' &&
 
 bool Session::wantsKey(const Key &key) const {
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !isEmpty() || chord_.pending() ||
-        host_.pressing()) {
+        layoutKeys_.pending() || host_.pressing()) {
         return true; // everything goes to the input method while composing
     }
     if (goesDirect(key)) {
         return false;
+    }
+    if (layoutKeyOf(key) != 0) {
+        return true;
     }
     if (thumbs_.aloneSoFar() && key.sym != Key::Sym::Other) {
         return true; // what the thumb key does goes before this key
@@ -196,7 +208,8 @@ char32_t Session::kanaOf(const Key &key) const {
         return typesLetters() && key.ch != 0 ? 0 : key.kana;
     }
     // (A key may type a kana where the layout has no character: Shift+0.)
-    if (!config_.kanaInput || config_.thumbShift || hasModifier(key) || typesLetters() ||
+    if (!config_.kanaInput || config_.kanaLayout || config_.thumbShift || hasModifier(key) ||
+        typesLetters() ||
         (key.sym != Key::Sym::Char && key.sym != Key::Sym::Other)) {
         return 0;
     }
@@ -356,7 +369,70 @@ bool Session::isHeldThumb(const Key &key) const {
     return key.sym == thumbKey_.sym && releasedLetter(key) == releasedLetter(thumbKey_);
 }
 
+// The key as the user's layout has it (0: it is none of its keys, or types a letter now).
+unsigned Session::layoutKeyOf(const Key &key) const {
+    const KanaLayout *layout = config_.kanaLayout.get();
+    if (!layout || key.modifier || hasModifier(key)) {
+        return 0;
+    }
+    const KeyBinding pressed = bindingOf(key);
+    for (const auto &[thumb, code] : {std::pair{&config_.thumbLeft, KanaLayout::kLeftThumb},
+                                      {&config_.thumbRight, KanaLayout::kRightThumb}}) {
+        if (pressed == *thumb && layout->has(code)) {
+            return code;
+        }
+    }
+    if (key.sym == Key::Sym::Space) {
+        return !key.shift && layout->has(KanaLayout::kSpaceBar) ? KanaLayout::kSpaceBar : 0;
+    }
+    if ((key.sym != Key::Sym::Char && key.sym != Key::Sym::Other) || key.code == 0 ||
+        (pendingId_ == 0 && typesLetters())) {
+        return 0;
+    }
+    // (Shift+letter begins an English word where the layout has nothing for it.)
+    return (key.shift ? layout->shifted(key.code) != nullptr : layout->has(key.code)) ? key.code : 0;
+}
+
+void Session::typeLayout(const std::vector<LayoutKeys::Typed> &typed) {
+    for (const auto &one : typed) {
+        if (one.alone != 0) { // a thumb key, for what it does otherwise
+            for (const auto &[key, code] : std::vector(layoutDown_)) {
+                if (code == one.alone) {
+                    pressedAlone(key);
+                    break;
+                }
+            }
+            continue;
+        }
+        const auto &steps = one.output->steps;
+        // 「」, Enter and ←: the last two are not needed where brackets close themselves.
+        const bool closes = config_.autoCloseBrackets && isEmpty() && mode_ == Mode::Input &&
+                            pendingId_ == 0 && steps.size() == 4 &&
+                            steps[2].sym == Key::Sym::Return && steps[3].sym == Key::Sym::Left;
+        for (size_t i = 0; i < (closes ? 1 : steps.size()); ++i) {
+            const KanaLayout::Step &step = steps[i];
+            if (step.sym != Key::Sym::Other) {
+                KeyBinding binding;
+                binding.sym = step.sym;
+                pressInstead(binding);
+                continue;
+            }
+            Key key = step.ch != 0 ? Key::character(step.ch, isCapital(step.ch)) : Key::character(0);
+            key.kana = step.kana;
+            if (!feedKey(key) && step.ch != 0) {
+                giveBack(key);
+            }
+        }
+    }
+}
+
 bool Session::wantsRelease(const Key &key) const {
+    if (config_.kanaLayout &&
+        std::any_of(layoutDown_.begin(), layoutDown_.end(), [&](const auto &down) {
+            return key.code != 0 ? down.first.code == key.code : down.first.sym == key.sym;
+        })) {
+        return true;
+    }
     if (config_.thumbShift && (isHeldThumb(key) || thumbs_.holdsKey(key.code))) {
         return true;
     }
@@ -369,6 +445,18 @@ bool Session::releaseKey(const Key &key) {
         return false;
     }
     waitForKey();
+    if (config_.kanaLayout) {
+        const auto down = std::find_if(layoutDown_.begin(), layoutDown_.end(), [&](const auto &one) {
+            return key.code != 0 ? one.first.code == key.code : one.first.sym == key.sym;
+        });
+        if (down != layoutDown_.end()) {
+            typeLayout(layoutKeys_.release(*config_.kanaLayout, down->second, key.time));
+            std::erase_if(layoutDown_, [&](const auto &one) {
+                return key.code != 0 ? one.first.code == key.code : one.first.sym == key.sym;
+            });
+            return true;
+        }
+    }
     if (config_.thumbShift) {
         thumbs_.releaseKey(key.code);
         if (thumbTyped_.code == key.code) {
@@ -461,6 +549,28 @@ bool Session::takeKey(const Key &key) {
     waitForKey();
     if (pendingId_ == 0) { // (nothing is typed ahead)
         closing_.clear();
+    }
+    if (config_.kanaLayout) {
+        const unsigned code = layoutKeyOf(key);
+        if (code == 0 || key.shift) {
+            if (!key.modifier) { // (what is pressed so far is all there will be)
+                typeLayout(layoutKeys_.take(*config_.kanaLayout));
+            }
+            if (code != 0) {
+                typeLayout({{config_.kanaLayout->shifted(code), 0}});
+                return true;
+            }
+            if (!key.modifier && isEscape(key) && layoutKeys_.leavePlane()) {
+                return true;
+            }
+            return feedKey(key);
+        }
+        if (std::none_of(layoutDown_.begin(), layoutDown_.end(),
+                         [code](const auto &down) { return down.second == code; })) {
+            layoutDown_.emplace_back(key, code);
+        }
+        typeLayout(layoutKeys_.press(*config_.kanaLayout, code, key.time));
+        return true;
     }
     if (isChordKey(key)) {
         chord_.press(key.ch, key.time);
@@ -983,6 +1093,7 @@ bool Session::keyArrived() {
 void Session::reset() {
     chord_.clear();
     thumbs_.clear();
+    clearLayoutKeys();
     closing_.clear();
     if (const auto then = std::exchange(afterKeys_, nullptr)) { // (the text is gone already)
         arrivingId_ = pendingId_ = 0;
@@ -998,6 +1109,7 @@ void Session::reset() {
 void Session::abandon() {
     chord_.clear();
     thumbs_.clear();
+    clearLayoutKeys();
     clear();
     queuedKeys_.clear();
     forgetRow();

@@ -498,6 +498,7 @@ void candidateChangesTests();
 void operationsTests();
 void pasteTests();
 void honorificTests();
+void kanaLayoutTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

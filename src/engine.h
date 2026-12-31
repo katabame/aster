@@ -248,6 +248,7 @@ FCITX_CONFIGURATION(
         this, "KeepRepeatedLetters", settingLabel("KeepRepeatedLetters"), false};
     fcitx::Option<bool> kanaInput{
         this, "KanaInput", "かな入力（JIS 配列）で入力する", false};
+    fcitx::Option<std::string> kanaLayout{this, "KanaLayout", settingLabel("KanaLayout"), ""};
     fcitx::Option<bool> thumbShift{this, "ThumbShift", settingLabel("ThumbShift"), false};
     fcitx::Option<std::string> thumbLeftKey{
         this, "ThumbLeftKey", settingLabel("ThumbLeftKey"), "Muhenkan"};

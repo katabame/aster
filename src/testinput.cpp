@@ -2,6 +2,7 @@
 #include "chordedit.h"
 #include "tests.h"
 
+#include "kanachords.h"
 #include "segments.h"
 
 // Keys typed while something is waited for do what they would have done after it.
@@ -3473,4 +3474,240 @@ void retypingTests() {
     answer({"わたる"});
     expect("retype-words-left", preedit(), "箸を^|わたる|人| ");
     leave();
+}
+
+// Kana layouts of the user's, as Yamabuki and Benizara have them.
+void kanaLayoutTests() {
+    using aster::KanaLayout;
+    using aster::Key;
+    using S = Key::Sym;
+    const std::string text = "\xEF\xBB\xBF;a comment\r\n"
+                             "[配列]\r\n名称=試し\r\n\r\n"
+                             "[英数シフト無し]\r\nｘ,ｙ\r\n\r\n"
+                             "[ローマ字シフト無し]\r\n"
+                             "１,２, 1,４,ー1,６,７,８,９,０,－,＾,￥,後\r\n"
+                             "無,に,は,，,ち,ぐ,ば,こ,が,ひ,げ,［\r\n"
+                             ";another\r\n"
+                             "の,と,か,ｎｎ,っ,く,う,い,し,な,後,'，'\r\n"
+                             "す,ま,き,る,つ,て,た,で,．,［］入左,濁\r\n\r\n"
+                             "<k>\r\n"
+                             "無,無,無\r\n"
+                             "ふぁ,ご,ふ,s左\r\n"
+                             "ほ,じ,れ,も,ゆ\r\n"
+                             "づ,ぞ\r\n\r\n"
+                             "{d}{f}<*> {d}<f><*>\r\n"
+                             "無\r\n"
+                             "無,無,無,無,無,きゃ\r\n\r\n"
+                             "<a><b><c>\r\n"
+                             "え\r\n\r\n"
+                             "[ローマ字左親指シフト]\r\n"
+                             "無\r\n"
+                             "ぁ\r\n"
+                             "[ローマ字スペースシフト]\r\n"
+                             "無\r\n"
+                             "ぃ\r\n"
+                             "[ローマ字小指シフト]\r\n"
+                             "無\r\n"
+                             "ヴ\r\n"
+                             "[ローマ字１プリフィックスシフト]\r\n"
+                             "無\r\n"
+                             "ぬ,ね\r\n";
+    const auto layout = KanaLayout::parse(text);
+    expect("layout-parse", layout ? aster::describeLayout(*layout) : "none",
+           "試し: 63 個の打ち方を使えます。使えない定義: 2 個");
+    expect("layout-none", std::string(KanaLayout::parse("") ? "y" : "n") + (KanaLayout::parse("[英数シフト無し]\nａ\n") ? "y" : "n") +
+                              (KanaLayout::load("/nowhere") ? "y" : "n"), "nnn");
+    if (!layout) return;
+
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        uint32_t now = 1000;
+        explicit Case(std::shared_ptr<const KanaLayout> layout, const std::function<void(Case &)> &prepare = {}) {
+            config.enablePrediction = config.enableEmoji = config.useContext = config.correctTypos = false;
+            config.thumbShift = config.chordInput = true; // (they make way)
+            aster::setKanaLayout(std::move(layout), config);
+            host.tells = true;
+            if (prepare) prepare(*this);
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        static Key keyOf(char ch) {
+            static const std::map<char, unsigned> codes = {
+                {'1', 2}, {'3', 4}, {'4', 5}, {'5', 6}, {'q', 16}, {'w', 17}, {'e', 18}, {'r', 19}, {'y', 21}, {'a', 30}, {'s', 31}, {'d', 32},
+                {'f', 33}, {'g', 34}, {'h', 35}, {'j', 36}, {'k', 37}, {'l', 38}, {'z', 44}, {'x', 45}, {'c', 46}, {'b', 48}, {'/', 53}, {'_', 89}, {':', 40}, {']', 43}};
+            Key key = ch == ' ' ? Key::special(S::Space) : ch == '<' ? Key::special(S::Muhenkan) : Key::character(ch);
+            key.code = ch == ' ' ? 57 : ch == '<' ? 94 : codes.at(ch);
+            return key;
+        }
+        bool down(char ch, uint32_t after = 0, bool shift = false) {
+            Key key = keyOf(ch);
+            key.shift = shift;
+            key.time = now += after;
+            return session->processKey(key);
+        }
+        void up(char ch, uint32_t after = 0) {
+            Key key = keyOf(ch);
+            key.time = now += after;
+            session->releaseKey(key);
+        }
+        void tap(const std::string &keys) { // one after the other
+            for (const char ch : keys) {
+                down(ch, 150);
+                up(ch, 60);
+            }
+        }
+        void together(const std::string &keys) {
+            now += 150;
+            for (const char ch : keys) down(ch, 8);
+            for (const char ch : keys) up(ch, 20);
+        }
+        std::string shown() const { return host.committed + "|" + host.view.preeditText(); }
+        void answer(std::vector<std::string> candidates) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates));
+            session->onResult(result);
+        }
+    };
+    {
+        Case c(layout);
+        c.tap("asd");
+        expect("layout-keys", c.shown(), "|のとか");
+        c.tap("f1r");
+        expect("layout-romaji", c.shown(), "|のとかん1、"); // (ｎｎ, and what the settings have for the marks)
+        c.tap("]d_");
+        expect("layout-quoted-mark", c.shown(), "|のとかん1、，が");
+        c.tap(":");
+        c.tap(":");
+        expect("layout-backspace", c.shown(), "|のとかん1、");
+        c.host.committed.clear();
+        c.session->reset();
+        c.host.committed.clear();
+        c.together("ka");
+        c.together("sk");
+        c.together("fdy");
+        c.together("yfd");
+        expect("layout-chords", c.shown(), "|ほじきゃきゃ");
+        // Held for more than one; and what goes with nothing else goes in at once.
+        c.down('k', 200);
+        c.down('a', 100);
+        c.up('a', 40);
+        c.down('d', 100);
+        c.up('d', 40);
+        c.up('k', 40);
+        expect("layout-held", c.shown(), "|ほじきゃきゃほれ");
+        c.down('l', 100);
+        expect("layout-at-once", c.shown(), "|ほじきゃきゃほれし");
+        c.up('l', 50);
+        // One after the other, the second down before the first is up.
+        c.down('a', 150);
+        c.down('k', 90);
+        c.up('a', 20);
+        c.up('k', 70);
+        expect("layout-rolling", c.shown(), "|ほじきゃきゃほれしのい");
+        // Long enough together, they are a chord whatever goes up first.
+        c.down('a', 150);
+        c.down('k', 90);
+        c.up('a', 90);
+        c.up('k', 20);
+        expect("layout-long", c.shown(), "|ほじきゃきゃほれしのいほ");
+        // The keyboard repeats a key.
+        c.down('a', 150);
+        c.down('a', 400);
+        c.down('a', 30);
+        c.up('a', 10);
+        expect("layout-repeat", c.shown(), "|ほじきゃきゃほれしのいほのの");
+        c.session->processKey(Key::special(S::Escape));
+        expect("layout-escape", c.shown(), "|");
+    }
+    {
+        // After a key that leads there the next one is on another plane.
+        Case c(layout);
+        c.tap("3q");
+        c.tap("w");
+        expect("layout-plane", c.shown(), "|ぬに");
+        c.tap("5w");
+        expect("layout-plane-with-kana", c.shown(), "|ぬにーね");
+        c.tap("3a"); // (nothing is there)
+        c.tap("a");
+        expect("layout-plane-nothing", c.shown(), "|ぬにーねの");
+        c.tap("3");
+        c.session->processKey(Key::special(S::Escape)); // (only that)
+        c.tap("w");
+        expect("layout-plane-left", c.shown(), "|ぬにーねのに");
+    }
+    {
+        // The thumb keys and the space bar do what they do otherwise, if they are pressed alone.
+        Case c(layout);
+        c.together("<q");
+        c.together(" q");
+        expect("layout-thumb", c.shown(), "|ぁぃ");
+        c.down(' ', 100);
+        expect("layout-space-waits", c.shown(), "|ぁぃ");
+        c.up(' ', 50);
+        expect("layout-space", std::to_string(c.backend.submitted.size()), "1");
+        c.answer({"候補"});
+        expect("layout-converted", c.shown(), "|候補");
+        c.tap("a"); // (goes on after it)
+        expect("layout-goes-on", c.shown(), "候補|の");
+        c.tap(" ");
+        c.tap("s"); // (typed ahead)
+        c.answer({"野"});
+        expect("layout-ahead", c.shown(), "候補野|と");
+        c.session->processKey(Key::special(S::Escape));
+        c.tap("a ");
+        c.answer({"野", "乃"});
+        c.tap("1"); // a digit chooses
+        expect("layout-digit", c.shown(), "候補野野|");
+        c.tap(" "); // with nothing composed
+        expect("layout-space-idle", c.shown(), "候補野野　|");
+    }
+    {
+        // Shift: the layout's own, or a word of English.
+        Case c(layout);
+        c.down('q', 0, true);
+        c.up('q', 40);
+        expect("layout-shift", c.shown(), "|ヴ");
+        c.session->processKey(Key::special(S::Escape));
+        Key key = Case::keyOf('a');
+        key.ch = 'A';
+        key.shift = true;
+        c.session->processKey(key);
+        c.tap("bc");
+        expect("layout-english", c.shown(), "|Abc");
+        c.tap(" ");
+        c.tap("a");
+        expect("layout-after-english", c.shown(), "|Abcの");
+    }
+    {
+        // 「」 with Enter and ←.
+        Case c(layout);
+        c.tap("/");
+        expect("layout-brackets", c.shown() + std::to_string(c.host.forwarded.size()), "「」|1");
+        expect("layout-brackets-left", c.host.forwarded.empty() ? "" : std::to_string(static_cast<int>(c.host.forwarded.back().sym)),
+               std::to_string(static_cast<int>(S::Left)));
+        Case d(layout, [](Case &made) { made.config.autoCloseBrackets = true; });
+        d.tap("/");
+        expect("layout-brackets-close", d.shown() + std::to_string(d.host.forwarded.size()), "「」|0");
+    }
+    {
+        // What is for the application, and what a pending key is when the field is left.
+        Case c(layout);
+        expect("layout-wants", std::string(c.session->wantsKey(Case::keyOf('a')) ? "y" : "n") + (c.session->wantsKey(Case::keyOf(' ')) ? "y" : "n"), "yy");
+        Key copy = Case::keyOf('c');
+        copy.ctrl = true;
+        expect("layout-control", c.session->wantsKey(copy) ? "y" : "n", "n");
+        c.tap(":"); // BackSpace, with nothing composed
+        expect("layout-backspace-idle", std::to_string(c.host.forwarded.size()), "1");
+        c.down('a', 100);
+        expect("layout-pending", c.session->composing() ? "y" : "n", "y");
+        c.session->reset();
+        expect("layout-reset", c.shown() + (c.session->composing() ? "y" : "n"), "|n");
+        c.up('a', 50);
+        expect("layout-reset-up", c.shown(), "|");
+        // A key that is none of the layout's ends what is pressed.
+        c.down('a', 100);
+        c.session->processKey(Key::special(S::Return));
+        expect("layout-return", c.shown(), "の|");
+    }
 }

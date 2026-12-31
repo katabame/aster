@@ -137,6 +137,7 @@ add_library(aster-input STATIC
   src/chordedit.cpp
   src/diagnosis.cpp
   src/kanalayout.cpp
+  src/kanachords.cpp
   src/kana.cpp
   src/composer.cpp
   src/conjugation.cpp

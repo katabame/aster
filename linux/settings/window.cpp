@@ -8,6 +8,7 @@
 #include "discord.h"
 #include "fields.h"
 #include "gpustate.h"
+#include "kanachords.h"
 #include "keyspage.h"
 #include "notationdialog.h"
 #include "passphrasedialog.h"
@@ -32,6 +33,7 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QScrollArea>
+#include <QStringDecoder>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTimer>
@@ -45,6 +47,8 @@
 #include <iterator>
 #include <optional>
 #include <utility>
+
+#include <iconv.h>
 
 namespace aster {
 
@@ -254,6 +258,11 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
               QStringLiteral("テキスト (*.txt *.md *.org *.tex *.csv *.tsv *.html);;"
                              "すべてのファイル (*)"));
       }),
+      chooseLayoutFile([this] {
+          return QFileDialog::getOpenFileName(
+              this, QStringLiteral("かな配列の定義ファイルを選ぶ"), QDir::homePath(),
+              QStringLiteral("かな配列 (*.yab *.bnz *.txt);;すべてのファイル (*)"));
+      }),
       chooseBackup([this](const QString &name) {
           return name.isEmpty()
                      ? QFileDialog::getOpenFileName(this, QStringLiteral("戻すバックアップ"),
@@ -274,7 +283,8 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     list_->setSpacing(1);
     pages_->setObjectName(QStringLiteral("pages"));
 
-    addPage(P::Input, scrolled(fieldsOf(P::Input, {{"RomajiTable", romajiRow()},
+    addPage(P::Input, scrolled(fieldsOf(P::Input, {{"KanaLayout", layoutRow()},
+                                                    {"RomajiTable", romajiRow()},
                                                     {"ChordTable", chordRow()}})));
     addPage(P::Conversion, scrolled(fieldsOf(P::Conversion)));
     addPage(P::Candidates, scrolled(fieldsOf(P::Candidates)));
@@ -381,6 +391,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     loadNotation();
     loadRomaji();
     loadChords();
+    loadLayout();
     loadEncryption();
 }
 
@@ -413,6 +424,7 @@ void SettingsWindow::load() {
     loadNotation();
     loadRomaji();
     loadChords();
+    loadLayout();
     loadEncryption();
     data_->load();
     usage_->load();
@@ -436,6 +448,7 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
     }
     for (const auto &[label, page, target] : std::initializer_list<std::tuple<const char *, P, QWidget *>>{
              {"ローマ字表を編集する（キーとかなの割り当て、インポート）", P::Input, romajiEdit_},
+             {"かな配列の定義ファイルを読み込む（新下駄、薙刀式、月、飛鳥、NICOLA、やまぶき、紅皿）", P::Input, layoutImport_},
              {"同時に押して語を入れるキーの組を編集する（D+S → です）", P::Input, chordEdit_},
              {"自分の表記を決める（サーバー / サーバ など）", P::Notation, ownNotation_},
              {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
@@ -981,6 +994,7 @@ Installed SettingsWindow::installed(const std::string &data) const {
     };
     what.table = [this](const std::string &key, const std::string &name) {
         return key == "RomajiTable"           ? romajiPath(name)
+               : key == "KanaLayout" ? (name == kOwnKanaLayout ? paths_.layout : namedPath(name))
                : name == kStandardChordTable ? chordsFile_.toStdString()
                : name == kOwnChordTable      ? paths_.chords
                                              : namedPath(name);
@@ -1025,6 +1039,105 @@ QWidget *SettingsWindow::chordRow() {
                     QStringLiteral("D と S を同時に押すと「です」のように、語を 1 回で入れるための表です。"
                                    "付属の表を編集して保存すると、「自分の表」を作って切り替えます。"
                                    "上の「ローマ字のキーを同時に押して入力する」を有効にすると働きます。"));
+}
+
+QWidget *SettingsWindow::layoutRow() {
+    layoutTable_ = new QComboBox;
+    layoutTable_->setObjectName(QStringLiteral("kanaLayout"));
+    layoutTable_->setFocusPolicy(Qt::StrongFocus);
+    layoutTable_->installEventFilter(this);
+    layoutImport_ = button("layoutImport", QStringLiteral("ファイルから読み込む(&Y)..."));
+    connect(layoutTable_, &QComboBox::activated, this, [this] {
+        chooseTable("KanaLayout", layoutTable_->currentData().toString().toStdString());
+        loadLayout();
+    });
+    connect(layoutImport_, &QPushButton::clicked, this, [this] { importLayout(); });
+    layoutStatus_ = note(QString());
+    layoutStatus_->setObjectName(QStringLiteral("layoutStatus"));
+    return tableRow(qs(settingLabel("KanaLayout")), layoutTable_, layoutImport_, layoutStatus_,
+                    QStringLiteral("新下駄配列、薙刀式、月配列、飛鳥配列などの定義ファイル（やまぶきの .yab、紅皿の "
+                                   ".bnz）でかなを打ちます。有効にすると、上の「入力方式」、ローマ字表、同時押し、"
+                                   "親指シフトは使いません。親指キーは、下の「左親指キー」と「右親指キー」です。"));
+}
+
+void SettingsWindow::loadLayout() {
+    const std::string name = confValue(readFile(paths_.settings).value_or(""), "KanaLayout");
+    std::error_code ec;
+    layoutTable_->clear();
+    layoutTable_->addItem(QStringLiteral("使わない"), QString());
+    if (name == kOwnKanaLayout || fs::exists(pathFromUtf8(paths_.layout), ec)) {
+        const auto own = KanaLayout::load(paths_.layout);
+        layoutTable_->addItem(own && !own->name().empty() ? qs(own->name()) : QStringLiteral("自分の配列"),
+                              QString::fromLatin1(kOwnKanaLayout));
+    }
+    if (layoutTable_->findData(qs(name)) < 0) {
+        layoutTable_->addItem(qs(name), qs(name));
+    }
+    layoutTable_->setCurrentIndex(layoutTable_->findData(qs(name)));
+    QString status;
+    if (!name.empty()) {
+        const auto layout = KanaLayout::load(name == kOwnKanaLayout ? paths_.layout : namedPath(name));
+        status = layout ? qs(describeLayout(*layout))
+                        : QStringLiteral("この配列のファイルを読み込めません。「入力方式」のとおりに打ちます。");
+    }
+    layoutStatus_->setText(status);
+    layoutStatus_->setVisible(!status.isEmpty());
+}
+
+namespace {
+
+// A text of Windows from before UTF-8 (CP932), as most of these files are.
+std::optional<std::string> fromShiftJis(const std::string &bytes) {
+    QStringDecoder decoder("Shift_JIS");
+    if (decoder.isValid()) {
+        const QString text = decoder(QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())));
+        return decoder.hasError() ? std::nullopt : std::optional(text.toStdString());
+    }
+    const iconv_t to = iconv_open("UTF-8", "CP932"); // (Qt may have been built without ICU)
+    if (to == reinterpret_cast<iconv_t>(-1)) {
+        return std::nullopt;
+    }
+    std::string in = bytes, out(bytes.size() * 3 + 1, '\0');
+    char *from = in.data(), *into = out.data();
+    size_t left = in.size(), room = out.size();
+    const bool all = iconv(to, &from, &left, &into, &room) != static_cast<size_t>(-1);
+    iconv_close(to);
+    out.resize(out.size() - room);
+    return all ? std::optional(out) : std::nullopt;
+}
+
+} // namespace
+
+// A copy of the file is kept, in UTF-8, and used from now on.
+void SettingsWindow::importLayout() {
+    const QString file = chooseLayoutFile();
+    if (file.isEmpty()) {
+        return;
+    }
+    const auto bytes = fileContents(pathFromUtf8(file.toStdString()));
+    auto text = bytes ? decodeText(*bytes) : std::nullopt;
+    if (bytes && !text) {
+        text = fromShiftJis(*bytes);
+    }
+    const auto layout = text ? KanaLayout::parse(*text) : nullptr;
+    if (!layout) {
+        QMessageBox::warning(this, kTitle,
+                             text ? QStringLiteral("かな配列の定義が見つかりません。やまぶきの .yab か、紅皿の .bnz の"
+                                                   "ファイルを選んでください。")
+                                  : QStringLiteral("ファイルを読み込めません。UTF-8 か UTF-16、Shift_JIS のファイルを"
+                                                   "選んでください。"));
+        return;
+    }
+    if (!writeFile(paths_.layout, *text)) {
+        cannotSave(paths_.layout);
+        return;
+    }
+    if (confValue(readFile(paths_.settings).value_or(""), "KanaLayout") == kOwnKanaLayout) {
+        reloadFcitx(); // (the setting is the same, the file is not)
+    } else {
+        chooseTable("KanaLayout", kOwnKanaLayout);
+    }
+    loadLayout();
 }
 
 std::string SettingsWindow::romajiPath(const std::string &name) const {
@@ -1268,7 +1381,7 @@ void SettingsWindow::restoreBackup() {
         QMessageBox::question(
             this, kTitle,
             QStringLiteral("辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                           "設定と、自分の表（ローマ字、同時押し、表記）は、バックアップのものに置き換えます"
+                           "設定と、自分の表（ローマ字、同時押し、かな配列、表記）は、バックアップのものに置き換えます"
                            "（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
                            "バックアップから戻しますか？"),
             QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
@@ -1285,7 +1398,7 @@ void SettingsWindow::restoreBackup() {
         error = backup::restore(paths_, path.toStdString(), &done, asked.passphrase());
         about = QStringLiteral("この合言葉では読めません（合言葉が違うか、ファイルが壊れています）。もう一度入れてください。");
     }
-    if (done.settings || done.romaji || done.chords || done.notation) {
+    if (done.settings || done.romaji || done.chords || done.notation || done.layout) {
         reloadFcitx();
     }
     load();

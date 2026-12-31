@@ -26,6 +26,7 @@ struct Paths {
     std::string romaji; // the user's own tables (kOwnRomajiTable, kOwnChordTable)
     std::string chords;
     std::string notation; // (kOwnNotation)
+    std::string layout;   // (kOwnKanaLayout)
 };
 
 #ifndef _WIN32
@@ -60,6 +61,7 @@ struct Restored {
     bool romaji = false; // the tables were put in place
     bool chords = false;
     bool notation = false;
+    bool layout = false;
     bool otherSettings = false; // those of another system: not used
 };
 
