@@ -2016,7 +2016,10 @@ int main() {
         }
 
         // An application that draws the candidates gets them, and there is no window.
+        // (That Escape turned Aster off.)
         refocus("[Aster]\r\n");
+        clear(edit);
+        typist.key(VK_KANJI);
         windowShown(false, 5000);
         Drawer drawer(threadMgr);
         ITfSource *source = nullptr;
@@ -2040,7 +2043,8 @@ int main() {
         }
         if (!advised || seen.find(L"あ|") == std::wstring::npos || window_ || !drawer.ended) {
             std::cerr << "FAIL drawn by the application: advised " << advised << ", seen '" << narrow(seen)
-                      << "', a window " << window_ << ", ended " << drawer.ended << "\n";
+                      << "', a window " << window_ << ", ended " << drawer.ended << ", the text '"
+                      << narrow(text(edit)) << "'\n";
             ++failures;
         } else {
             std::cout << "ok   drawn by the application\n";

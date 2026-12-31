@@ -165,7 +165,8 @@ private:
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_MOUSEMOVE:
-            if (self->drawing_) {
+            // (While the mouse is captured Windows may tell where it is although nobody moves it.)
+            if (self->drawing_ && (wParam & MK_LBUTTON)) {
                 self->strokes_.back().push_back(at);
                 InvalidateRect(hwnd, nullptr, FALSE);
             }

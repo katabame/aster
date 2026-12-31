@@ -763,7 +763,8 @@ int wmain(int argc, wchar_t **argv) {
             capture(run.window, std::filesystem::path(argv[1]) / "settings-trial.bmp");
         }
         // (What is changed in the window, and not saved, stays there.)
-        SetWindowTextW(commands, L"none");
+        // (SetWindowTextW does not reach the field of another program.)
+        SendMessageW(commands, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"none"));
         PostMessageW(GetDlgItem(run.window, kIdGuide), BM_CLICK, 0, 0);
         HWND guide = run.dialog(kGuideClass);
         const auto click = [guide](int id) { SendMessageW(GetDlgItem(guide, id), BM_CLICK, 0, 0); };

@@ -981,8 +981,16 @@ void passwordTests(App &app, Field &field) {
 void drawingTests(App &app) {
     Field field(Kind::Aware);
     const auto windowThere = [] {
-        HWND window = FindWindowW(L"AsterCandidateWindow", nullptr);
-        return window && IsWindowVisible(window);
+        // (The same test for the other kind of processor may run beside this one.)
+        for (HWND window = nullptr;
+             (window = FindWindowExW(nullptr, window, L"AsterCandidateWindow", nullptr));) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process == GetCurrentProcessId() && IsWindowVisible(window)) {
+                return true;
+            }
+        }
+        return false;
     };
     const auto listed = [&app] {
         std::string all;
