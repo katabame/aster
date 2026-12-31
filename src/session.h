@@ -242,6 +242,9 @@ public:
     // The text left of the caret as it is now, up to `length` characters, if
     // the application tells and nothing is selected; and deletes it.
     virtual std::optional<std::string> textBeforeCaret(size_t /*length*/) { return std::nullopt; }
+    // Whether it told of its text when something was committed last, and does not any more
+    // (Firefox may, at the end of a text, until that is edited).
+    virtual bool tellsNoMore() { return false; }
     virtual void deleteBeforeCaret(const std::string & /*text*/) {}
     // Whether it is a terminal, where neither of them works, but what was just
     // committed goes with as many BackSpaces; and presses so many (see pressing;

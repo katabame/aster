@@ -348,6 +348,7 @@ public:
     bool canTranslate() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
+    bool tellsNoMore() override;
     bool terminal() const override;
     bool backspace(size_t count) override;
     bool canReplace() override { return surrounding() != nullptr; }
@@ -447,6 +448,8 @@ private:
     static std::u32string leftOf(const Around &around);
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
     static bool samePlace(const Around &a, const Around &b);
+    static Around paragraphOf(const Around &around);
+    bool isThere(const Around &now, const Around &there) const;
     void askToTell(const std::string &text);
     bool takesKeys() const;
     bool tellsAll(const Around &around) const;
@@ -529,6 +532,8 @@ private:
     std::set<int> down_;   // the modifier keys that are held
     std::unique_ptr<fcitx::EventSourceTime> settleTimer_;
     bool deleted_ = false; // text, and nothing was committed since (askAgain)
+    uint64_t deletedAt_ = 0;    // when that was
+    bool toldThen_ = false;     // it told what is around the caret at the last commit
     bool composing_ = false; // something, which was not committed
     uint64_t dropped_ = 0;   // when that went without a commit
     bool tells_ = false;     // it told of a commit before anything else was composed

@@ -326,6 +326,75 @@ private:
     size_t anchor_ = 0, caret_ = 0;
 };
 
+// Firefox with the module for GTK 3, and with the caret at the end of its text: it tells of
+// the paragraph that the caret is in, and of nothing more if something is committed right
+// after a deletion.
+class ModuleContext : public InputContext {
+public:
+    explicit ModuleContext(Instance *instance)
+        : InputContext(instance->inputContextManager(), "firefox"), loop_(instance->eventLoop()) {
+        created();
+        setCapabilityFlags({CapabilityFlag::Preedit, CapabilityFlag::SurroundingText});
+    }
+    ~ModuleContext() override { destroy(); }
+    const char *frontend() const override { return "dbus"; }
+    bool press(const Key &key, bool release = false) {
+        KeyEvent event(this, key, release);
+        return keyEvent(event);
+    }
+    void start(const std::u32string &with, size_t length) { // selected, up to the end
+        text = with;
+        selected_ = length;
+        tell();
+    }
+    void breakDown() {
+        surroundingText().invalidate();
+        setCapabilityFlags({CapabilityFlag::Preedit});
+        broken = true;
+    }
+    std::u32string text;
+    bool broken = false;
+
+private:
+    void tell() {
+        if (broken) {
+            return;
+        }
+        const size_t caret = text.size() - selected_;
+        const size_t before = caret < 2 ? std::u32string::npos : text.rfind(U'\n', caret - 2);
+        const size_t begin = before == std::u32string::npos ? 0 : before + 1;
+        surroundingText().setText(aster::toU8(text.substr(begin)), caret - begin, caret - begin);
+        updateSurroundingText();
+    }
+    void commitStringImpl(const std::string &committed) override {
+        text += aster::toU32(committed);
+        if (now(CLOCK_MONOTONIC) < deletedAt_ + 40000) {
+            breakDown();
+        }
+        tell();
+    }
+    void deleteSurroundingTextImpl(int offset, unsigned int size) override {
+        FCITX_ASSERT(selected_ == 0 && offset == -static_cast<int>(size) && size <= text.size()) << offset;
+        text.resize(text.size() - size);
+        deletedAt_ = now(CLOCK_MONOTONIC);
+    }
+    void forwardKeyImpl(const ForwardKeyEvent &event) override {
+        if (!event.isRelease() && event.rawKey().sym() == FcitxKey_Right) {
+            timer_ = loop_.addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 5000, 1,
+                                        [this](EventSourceTime *, uint64_t) {
+                                            selected_ = 0;
+                                            tell();
+                                            return true;
+                                        });
+        }
+    }
+    void updatePreeditImpl() override {}
+    EventLoop &loop_;
+    std::unique_ptr<EventSourceTime> timer_;
+    size_t selected_ = 0;
+    uint64_t deletedAt_ = 0;
+};
+
 struct TestRunner {
     Instance *instance;
     EventDispatcher *dispatcher;
@@ -2127,6 +2196,52 @@ void setup(TestRunner &t) {
             << (*app)->text << " " << (*app)->given << (*app)->inputPanel().auxUp().toString();
         return (*app)->text == "前のヒラガナの後" && (*app)->given == "Right ";
     });
+    //     So is a whole line: where the caret is at the end of it, it tells no more of the one
+    //     before that.
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] {
+        (*app)->keepsOld = true;
+        select("前。\nひらがな\n後", 6, 4);
+    }));
+    t.steps.push_back(arrive(100000));
+    t.steps.push_back(step([=] {
+        opens("ひらがな");
+        (*app)->press(Key("2"));
+    }));
+    t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000 && (*app)->lost == 0)
+            << (*app)->text << " " << (*app)->given << (*app)->inputPanel().auxUp().toString();
+        return (*app)->text == "前。\nヒラガナ\n後" && (*app)->given == "Right ";
+    });
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] { (*app)->keepsOld = false; }));
+    //     By its module, it gets what takes the place of a deleted text a while later. Where it
+    //     tells nothing any more all the same, the key that takes it back is not for it.
+    auto module = std::make_shared<std::unique_ptr<ModuleContext>>();
+    for (const bool breaks : {false, true}) {
+        t.steps.push_back(step([=] {
+            *module = std::make_unique<ModuleContext>(instance);
+            (*module)->focusIn();
+            instance->setCurrentInputMethod(module->get(), "aster", false);
+            (*module)->start(U"前。\nひらがな", 4);
+            FCITX_ASSERT((*module)->press(Key("Alt+semicolon")) && (*module)->press(Key("2")));
+        }));
+        t.steps.push_back(arrive(300000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*module)->text == U"前。\nヒラガナ" && !(*module)->broken)
+                << aster::toU8((*module)->text) << (*module)->broken;
+            if (breaks) {
+                (*module)->breakDown();
+            }
+            FCITX_ASSERT((*module)->press(Key("Control+BackSpace")));
+        }));
+        t.steps.push_back(arrive(300000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*module)->text == (breaks ? U"前。\nヒラガナ" : U"前。\nひらがな"))
+                << aster::toU8((*module)->text);
+            module->reset();
+        }));
+    }
     //     Given up before the application told of the arrow key: the caret goes back.
     t.steps.push_back(arrive(150000));
     t.steps.push_back(step([=] { select("いろは", 0, 0); }));

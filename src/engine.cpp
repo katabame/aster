@@ -224,10 +224,11 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
                            const std::function<void()> &insert) {
     const auto *around = surrounding();
     const bool later = waitsToPass();
-    const auto put = [this, &insert] {
+    const auto put = [this, &insert, around] {
         insert();
         committed_ = fcitx::now(CLOCK_MONOTONIC);
         asked_ = true;
+        toldThen_ = around != nullptr;
     };
     if (!around) {
         if (later) {
@@ -271,11 +272,17 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
 }
 
 // Whether what is asked for in an event waits (Wait::Passing) until the application told
-// of what was asked for just before that. (What waits already goes first.)
+// of what was asked for just before that. (What waits already goes first.) So does what
+// follows a deletion in Firefox by its module: where that was at the end of the text, it
+// would not tell anything any more until the text is edited.
 bool FcitxHost::waitsToPass() {
     const uint64_t now = fcitx::now(CLOCK_MONOTONIC);
-    if (inEvent_ && !waiting() && now < std::max(changed_, committed_) + kRisky &&
-        ic_->frontendName() == "wayland_v2") {
+    if (!waiting() && now < deletedAt_ + kDropped && firefox() && ic_->frontendName() == "dbus") {
+        wait_ = Wait::Passing;
+        passBy_ = deletedAt_ + kDropped;
+        waitFor(kDropped);
+    } else if (inEvent_ && !waiting() && now < std::max(changed_, committed_) + kRisky &&
+               ic_->frontendName() == "wayland_v2") {
         wait_ = Wait::Passing;
         passBy_ = now + kRisky;
         waitFor(kCalm);
@@ -691,7 +698,7 @@ void FcitxHost::settleIn(uint64_t microseconds) {
                 if (settle_ == Settle::Arrow && place_.cursor == place_.anchor && now == before_) {
                     press(kRightKey);
                 } else if (settle_ == Settle::Arrow && supposed_ && firefox() &&
-                           samePlace(now, {place_.text, place_.cursor + 1, place_.cursor + 1})) {
+                           isThere(now, {place_.text, place_.cursor + 1, place_.cursor + 1})) {
                     untouched_ = before_; // it was a caret: back there
                     press(kLeftKey);
                 }
@@ -735,7 +742,7 @@ std::optional<unsigned int> FcitxHost::arrivedAt(const Around &now) const {
                    : std::nullopt;
     }
     const Around there = moved(place_);
-    return samePlace(now, there) && leftOf(now).ends_with(toU32(selectedIn(place_)))
+    return isThere(now, there) && leftOf(now).ends_with(toU32(selectedIn(place_)))
                ? std::optional(there.cursor)
                : std::nullopt;
 }
@@ -911,6 +918,23 @@ bool FcitxHost::samePlace(const Around &a, const Around &b) {
     }
     return left + right >= kSameText && (a.cursor == 0) == (b.cursor == 0) &&
            (after == 0) == (alsoAfter == 0);
+}
+
+// What Firefox tells where the caret is there: the paragraph that it is in, with the one
+// before it if it is at its beginning.
+FcitxHost::Around FcitxHost::paragraphOf(const Around &around) {
+    const std::u32string text = toU32(around.text);
+    const size_t caret = std::min<size_t>(around.cursor, text.size());
+    const size_t before = caret < 2 ? std::u32string::npos : text.rfind(U'\n', caret - 2);
+    const size_t begin = before == std::u32string::npos ? 0 : before + 1;
+    const size_t end = std::min(text.find(U'\n', caret), text.size());
+    const auto cursor = static_cast<unsigned int>(caret - begin);
+    return {toU8(text.substr(begin, end - begin)), cursor, cursor};
+}
+
+// Whether the caret is where it is to be by what is told now.
+bool FcitxHost::isThere(const Around &now, const Around &there) const {
+    return samePlace(now, there) || (firefox() && now == paragraphOf(there));
 }
 
 std::u32string FcitxHost::leftOf(const Around &around) {
@@ -1132,6 +1156,7 @@ void FcitxHost::deleteSurrounding(int offset, unsigned int size) {
     }
     ic_->deleteSurroundingText(offset, size);
     deleted_ = true;
+    deletedAt_ = fcitx::now(CLOCK_MONOTONIC);
     askTimer_.reset();
     bare_ = aroundOf(left);
     expect(before, bare_);
@@ -1178,6 +1203,12 @@ std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {
     const size_t cursor = std::min<size_t>(around->cursor(), text.size());
     const size_t begin = cursor > length ? cursor - length : 0;
     return toU8(text.substr(begin, cursor - begin));
+}
+
+bool FcitxHost::tellsNoMore() {
+    return toldThen_ && !terminal() &&
+           (!ic_->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText) ||
+            !ic_->surroundingText().isValid());
 }
 
 void FcitxHost::deleteBeforeCaret(const std::string &text) {

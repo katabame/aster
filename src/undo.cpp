@@ -193,8 +193,8 @@ Session::Told Session::toldOfCommit() {
     const std::u32string behind = plain(undo_->behind);
     shown.resize(shown.size() - behind.size());
     const auto before = host_.textBeforeCaret(shown.size());
-    if (!before) {
-        return Told::Nothing;
+    if (!before) { // (the application would delete a word of it at that key)
+        return host_.tellsNoMore() ? Told::End : Told::Nothing;
     }
     const std::u32string left = plain(*before);
     if (!behind.empty()) { // (the caret is within it)
