@@ -6,7 +6,8 @@ pkgdesc="Japanese input method for Fcitx5 powered by Zenzai"
 arch=('x86_64')
 url="https://github.com/katabame/aster"
 license=('MIT')
-depends=('fcitx5' 'curl' 'qt6-base' 'gcc-libs' 'glibc' 'vulkan-icd-loader')
+# (gcc-libs has become a package that only brings all of GCC's libraries, those for debugging, too.)
+depends=('fcitx5' 'curl' 'qt6-base' 'libgcc' 'libstdc++' 'libgomp' 'glibc' 'vulkan-icd-loader')
 makedepends=('cmake' 'extra-cmake-modules' 'vulkan-headers' 'shaderc' 'spirv-headers')
 optdepends=('vulkan-driver: conversion on the GPU (UseGpu)')
 # Until 0.18.0 the settings window was a package of its own.
