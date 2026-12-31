@@ -68,6 +68,37 @@ std::vector<Finding> diagnoseFcitx(const std::string &config, const std::vector<
     return out;
 }
 
+std::vector<Finding> diagnoseGnome(const std::string &desktop, const std::string &session,
+                                   bool panel, const std::string &modules) {
+    using Kind = Finding::Kind;
+    // (ubuntu:GNOME)
+    if (session != "wayland" || (":" + desktop + ":").find(":GNOME:") == std::string::npos) {
+        return {};
+    }
+    std::vector<Finding> out;
+    out.push_back(panel ? Finding{Kind::Good, "GNOME の候補の窓", "拡張機能が動いています", {}}
+                        : Finding{Kind::Bad, "GNOME の候補の窓", "拡張機能が動いていません",
+                                  "Chrome などで候補が出ません。GNOME の拡張機能 Input Method Panel"
+                                  "（kimpanel）を入れて、有効にしてください。"});
+    out.push_back(modules == "fcitx"
+                      ? Finding{Kind::Good, "GNOME のアプリとのつながり", "GTK_IM_MODULE=fcitx", {}}
+                      : Finding{Kind::Notice, "GNOME のアプリとのつながり", "GNOME を通しています",
+                                "アプリごとの設定は働かず、選択した文字を変えられないアプリがあります。"
+                                "説明書の「GNOME で使う」を見てください。"});
+    return out;
+}
+
+std::vector<Finding> diagnoseGnome() {
+    const auto value = [](const char *name) {
+        const char *set = std::getenv(name);
+        return std::string(set ? set : "");
+    };
+    const auto *bus = QDBusConnection::sessionBus().interface();
+    return diagnoseGnome(value("XDG_CURRENT_DESKTOP"), value("XDG_SESSION_TYPE"),
+                         bus && bus->isServiceRegistered(QStringLiteral("org.kde.impanel")).value(),
+                         value("GTK_IM_MODULE"));
+}
+
 DiagnosisPage::DiagnosisPage(Installed what, std::function<std::vector<Finding>()> more,
                              QWidget *parent)
     : QWidget(parent), what_(std::move(what)), more_(std::move(more)), summary_(new QLabel),

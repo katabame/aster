@@ -319,9 +319,13 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     updates_ = new UpdatesPage(std::move(source), updateWay(discord::currentSystem().image));
     addPage(P::Updates, above(updates_, fieldsOf(P::Updates), true));
     diagnosis_ = new DiagnosisPage(installed(data.toStdString()), [this] {
-        return diagnoseFcitx(
+        auto findings = diagnoseFcitx(
             pathFromUtf8(paths_.settings).parent_path().parent_path().string(), fcitxAddonFolders(),
             fcitxRuns());
+        for (auto &finding : diagnoseGnome()) {
+            findings.push_back(std::move(finding));
+        }
+        return findings;
     });
     addPage(P::Diagnosis, diagnosis_);
     addPage(P::Other, otherPage());

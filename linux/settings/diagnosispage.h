@@ -16,6 +16,12 @@ namespace aster {
 // its addons may be, `running`: whether it is.
 std::vector<Finding> diagnoseFcitx(const std::string &config, const std::vector<std::string> &addons,
                                    bool running);
+// Whether GNOME on Wayland (`desktop` and `session` as the environment has them; anything else:
+// nothing to tell) has the extension that shows the candidates (`panel`), and whether
+// applications talk to Fcitx themselves (`modules`: GTK_IM_MODULE) or GNOME does it for them.
+std::vector<Finding> diagnoseGnome(const std::string &desktop, const std::string &session,
+                                   bool panel, const std::string &modules);
+std::vector<Finding> diagnoseGnome(); // here
 // Those folders of this system.
 std::vector<std::string> fcitxAddonFolders();
 bool fcitxRuns();

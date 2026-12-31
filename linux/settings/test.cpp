@@ -409,6 +409,19 @@ void diagnosisTests(aster::SettingsWindow &window, const std::string &dir) {
     };
     expect("fcitx-good", told("[Groups/0]\nName=Default\n\n[Groups/0/Items/1]\nName=aster\n", true, true), "yyy");
     expect("fcitx-bad", told("[Groups/0]\nName=aster\n\n[Groups/0/Items/0]\nName=mozc\n", false, false), "nnn");
+    const auto gnome = [](const char *desktop, const char *session, bool panel, const char *modules) {
+        std::string kinds;
+        for (const auto &one : aster::diagnoseGnome(desktop, session, panel, modules)) {
+            kinds += one.kind == aster::Finding::Kind::Good     ? "y"
+                     : one.kind == aster::Finding::Kind::Notice ? "?"
+                                                                : "n";
+        }
+        return kinds;
+    };
+    expect("gnome", gnome("ubuntu:GNOME", "wayland", true, "fcitx") + " " +
+                        gnome("GNOME", "wayland", false, "") + " " +
+                        gnome("GNOME", "x11", false, "") + gnome("KDE", "wayland", false, ""),
+           "yy n? ");
     window.showPage(aster::SettingsPage::Diagnosis);
     QApplication::processEvents();
     const QString report = child<QPlainTextEdit>(window, "diagnosisReport")->toPlainText();

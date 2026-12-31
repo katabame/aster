@@ -389,6 +389,13 @@ void FcitxHost::told() {
     const auto &cached = ic_->surroundingText();
     const Around now = aroundOf(cached);
     asked_ = false;
+    if (wait_ == Wait::Dropped && inGnomeShell() && !droppedText_.empty() &&
+        now.cursor == expected_.cursor && now.cursor == now.anchor &&
+        toU32(now.text) == leftOf(expected_) + droppedText_ +
+                               toU32(expected_.text).substr(leftOf(expected_).size())) {
+        likeFirefox_ = true;
+        probe_.clear(); // (it would not count that)
+    }
     if (wait_ == Wait::Passing && fcitx::now(CLOCK_MONOTONIC) < passBy_) {
         waitFor(kCalm); // (Firefox tells more than once)
     }
@@ -428,8 +435,11 @@ void FcitxHost::told() {
         return;
     }
     if ((wait_ == Wait::Asked || wait_ == Wait::Told) && !told_.empty()) {
+        // (LibreOffice counts what is composed there.)
         if (!toldBefore(now) && now.cursor == now.anchor &&
-            sameEnd(leftOf(now), leftOf(expected_))) {
+            (sameEnd(leftOf(now), leftOf(expected_)) ||
+             (wait_ == Wait::Asked &&
+              sameEnd(leftOf(now), leftOf(expected_) + toU32(probe_))))) {
             wait_ = Wait::Told;
             waitFor(kSettleTime);
         }
@@ -461,6 +471,12 @@ bool FcitxHost::toldLate(const Around &now) const {
 void FcitxHost::takeOutComposed(const Around &now) {
     std::u32string text = toU32(now.text);
     const bool composing = !composition_[0].text.empty();
+    if (inGnomeShell() && !likeFirefox_ && composing && now.cursor == now.anchor &&
+        now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_)) {
+        const std::u32string there = toU32(bare_.text);
+        likeFirefox_ = text.size() < there.size() && text.size() >= now.cursor &&
+                       there.ends_with(text.substr(now.cursor));
+    }
     if (firefox() && (composing || dropping()) && !(now == bare_) && now.cursor == now.anchor &&
         now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_)) {
         // (It leaves out as many characters behind the caret as are composed, and once more
@@ -503,7 +519,9 @@ void FcitxHost::takeOutComposed(const Around &now) {
     bare_ = now;
 }
 
-bool FcitxHost::firefox() const { return listsApp(kFirefoxes, ic_->program()); }
+// (In GNOME Shell only from what it tells: without some of the text while something is composed,
+// or with what was composed when that is gone.)
+bool FcitxHost::firefox() const { return likeFirefox_ || listsApp(kFirefoxes, ic_->program()); }
 
 bool FcitxHost::libreOffice() const { return listsApp(kLibreOffices, ic_->program()); }
 
@@ -1081,7 +1099,15 @@ bool FcitxHost::sensitive() const {
     return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
 }
 
-bool FcitxHost::onWayland() const { return ic_->frontendName().substr(0, 7) == "wayland"; }
+// (GNOME Shell stands between the applications of Wayland and Fcitx5, as a client of IBus: all
+// of them are one, and which it is nobody tells.)
+bool FcitxHost::inGnomeShell() const {
+    return ic_->frontendName() == "ibus" && ic_->program() == "gnome-shell";
+}
+
+bool FcitxHost::onWayland() const {
+    return ic_->frontendName().starts_with("wayland") || inGnomeShell();
+}
 
 const fcitx::SurroundingText *FcitxHost::surrounding() {
     auto &cached = ic_->surroundingText();
@@ -1170,6 +1196,7 @@ bool FcitxHost::dropsComposed() {
         composing_ = false;
         dropped_ = changed_ = fcitx::now(CLOCK_MONOTONIC);
         asked_ = true;
+        droppedText_ = composition_[0].text;
         composition_ = {};
         showPreedit("");
     }
@@ -1480,6 +1507,7 @@ void FcitxHost::update(const SessionView &view) {
         }
         if (composed.text.empty() && composing_) {
             dropped_ = fcitx::now(CLOCK_MONOTONIC);
+            droppedText_ = composition_[1].text;
             deleted_ = false;
             askAgain(); // (it told of what was composed)
         }
@@ -2314,6 +2342,7 @@ void AsterEngine::deactivate(const fcitx::InputMethodEntry &,
     session.forgetCommit();
     host.forgetExpected();
     host.forgetKeys();
+    host.enter();
 }
 
 void AsterEngine::reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) {

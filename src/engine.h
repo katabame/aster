@@ -380,6 +380,8 @@ public:
     void deleteAround(const std::string &left, const std::string &right) override;
     std::string selectedText() override;
     void deleteSelection() override;
+    // Another application may be behind the same input context.
+    void enter() { likeFirefox_ = false; }
     // The application (or the user in it) may have changed the text.
     void forgetExpected() {
         told_.clear();
@@ -462,6 +464,7 @@ private:
                     const std::function<void()> &insert);
     void expect(const Around &before, Around after);
     bool onWayland() const;
+    bool inGnomeShell() const;
     void waitFor(uint64_t microseconds);
     bool waitsToPass();
     void showPreedit(const std::string &text);
@@ -556,6 +559,8 @@ private:
     bool toldThen_ = false;     // it told what is around the caret at the last commit
     bool composing_ = false; // something, which was not committed
     uint64_t dropped_ = 0;   // when that went without a commit
+    std::u32string droppedText_; // what that was
+    bool likeFirefox_ = false; // an application behind GNOME Shell that tells what Firefox does
     bool tells_ = false;     // it told of a commit before anything else was composed
     std::unique_ptr<fcitx::EventSourceTime> askTimer_;
     bool pressing_ = false; // a key that is on its way to the application

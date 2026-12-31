@@ -87,7 +87,8 @@ public:
         tell();
     }
     ~WaylandContext() override { destroy(); }
-    const char *frontend() const override { return "wayland_v2"; }
+    const char *frontend() const override { return shell ? "ibus" : "wayland_v2"; }
+    bool shell = false; // (behind GNOME Shell)
     void type(const std::string &names) { // separated by spaces
         std::istringstream in(names);
         for (std::string name; in >> name;) {
@@ -126,6 +127,9 @@ public:
     }
     std::string text, composed, given; // (the keys that it got)
     int lost = 0;
+    // As Firefox does, it goes on telling of what was composed when that is gone, and does not
+    // tell of what is committed right after that.
+    bool tellsGone = false;
     // As Firefox does, it tells of the text without as many characters behind the caret as
     // are composed, and once more without as many as there are more than before (or with as
     // many of these as there are fewer).
@@ -165,7 +169,11 @@ private:
         return {aster::toU8(all.substr(begin, end - begin)), caret() - begin};
     }
     void send() {
-        if (keepsOld && composed.empty()) {
+        if (!gone_.empty()) {
+            std::string all = text;
+            all.insert(utf8::ncharByteLength(all.begin(), caret()), gone_);
+            onTheirWay_.emplace_back(all, caret());
+        } else if (keepsOld && composed.empty()) {
             last_ = old_ ? *old_ : paragraph();
             onTheirWay_.push_back(last_);
         } else {
@@ -193,6 +201,8 @@ private:
             ++lost;
             return;
         }
+        FCITX_ASSERT(gone_.empty()) << text << "|" << committed;
+        commits_ = composed == committed;
         loseSelected();
         if (committed.empty()) {
             old_.reset();
@@ -222,6 +232,7 @@ private:
         const auto begin = utf8::ncharByteLength(text.begin(), from);
         text.erase(begin, utf8::ncharByteLength(text.begin(), to) - begin);
         behind_ -= static_cast<size_t>(to - at);
+        gone_.clear();
         tell();
     }
     void forwardKeyImpl(const ForwardKeyEvent &event) override {
@@ -245,6 +256,8 @@ private:
                 loseSelected();
             }
             before_ = utf8::length(composed);
+            const bool committed = std::exchange(commits_, false);
+            gone_ = tellsGone && now.empty() && !committed ? composed : std::string();
             composed = now;
             old_.reset();
             tell();
@@ -263,6 +276,8 @@ private:
     std::vector<std::unique_ptr<EventSourceTime>> timers_;
     int busy_ = 0, told_ = 0, known_ = 0;
     bool terminal_ = false, shift_ = false;
+    bool commits_ = false; // what is composed
+    std::string gone_;     // with tellsGone
 };
 
 // LibreOffice with the module for GTK 3. It tells at its next key, of the sentence that
@@ -2402,6 +2417,34 @@ void setup(TestRunner &t) {
         set("AutoCloseBrackets", false);
         app->reset();
     }));
+    //     Behind GNOME Shell nobody tells that it is Firefox, but what it tells is known: two
+    //     commits are taken back, in the middle of the text and at its end.
+    for (const size_t behind : {1, 0}) {
+        t.steps.push_back(step([=, &t] {
+            *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "gnome-shell");
+            (*app)->shell = (*app)->leavesOut = (*app)->tellsGone = true;
+            (*app)->start("前後", behind);
+            (*app)->focusIn();
+            instance->setCurrentInputMethod(app->get(), "aster", false);
+        }));
+        for (int i = 0; i < 2; ++i) {
+            t.steps.push_back(arrive(150000));
+            t.steps.push_back(step([=] { (*app)->type("k a Return"); }));
+        }
+        t.steps.push_back(arrive(300000));
+        for (int i = 0; i < 2; ++i) {
+            t.steps.push_back(step([=] {
+                FCITX_ASSERT(i != 0 || (*app)->text == (behind ? "前かか後" : "前後かか")) << (*app)->text;
+                (*app)->type("Control+BackSpace");
+            }));
+            t.steps.push_back(arrive(400000));
+        }
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == "前後" && !(*app)->composed.empty() && (*app)->lost == 0)
+                << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+            app->reset();
+        }));
+    }
     //     What was put in with nothing composed before it (from the clipboard) it does not
     //     tell of until it is asked again, and then of the last line only: a line is taken
     //     back; two of them stay, since what is left of them cannot be counted.
