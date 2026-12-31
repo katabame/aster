@@ -1550,9 +1550,9 @@ int main() {
         typist.type("kzji");
         typist.key(VK_RETURN);
         check("settings: romaji table", edit, L"かんじ", 5000);
-        // What was committed lately, once there is a key for the list of it.
+        // What was committed lately, also before there was a key for the list of it.
         refocus("[Aster]\r\nKeyRecentCommits=Alt+F8\r\n");
-        bool early = typist.send(VK_F8, {VK_MENU, VK_LMENU});
+        const bool early = typist.send(VK_F8, {VK_MENU, VK_LMENU}) && typist.send(VK_ESCAPE);
         for (const char *word : {"aiu", "kaki"}) {
             typist.type(word);
             typist.key(VK_F7);
@@ -1560,8 +1560,8 @@ int main() {
         }
         check("recent commits: typed", edit, L"アイウカキ", 5000);
         pressTogether({VK_MENU, VK_F8});
-        if (early || !windowShown(true, 2000)) {
-            std::cerr << "FAIL recent commits: the list is not there, taken before " << early << "\n";
+        if (!early || !windowShown(true, 2000)) {
+            std::cerr << "FAIL recent commits: the list is not there, but was before: " << early << "\n";
             ++failures;
         }
         typist.key('2');
