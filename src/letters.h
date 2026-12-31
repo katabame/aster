@@ -33,4 +33,16 @@ inline bool wantSpace(char32_t left, char32_t right) {
     return (isAlnum(left) && isJapaneseLetter(right)) || (isJapaneseLetter(left) && isAlnum(right));
 }
 
+// Whether a text is one to be translated into Japanese: it has letters, and none of Japanese.
+inline bool becomesJapanese(std::u32string_view text) {
+    bool letters = false;
+    for (const char32_t c : text) {
+        if (isJapaneseLetter(c)) {
+            return false;
+        }
+        letters = letters || isAsciiLetter(c);
+    }
+    return letters;
+}
+
 } // namespace aster

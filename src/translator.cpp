@@ -18,10 +18,12 @@ namespace aster {
 
 namespace {
 
-constexpr const char *kAsked = "Translate the following Japanese text into English.\n\n";
+constexpr const char *kToEnglishAsked = "Translate the following Japanese text into English.\n\n";
+constexpr const char *kToJapaneseAsked = "Translate the following English text into Japanese.\n\n";
 constexpr const char *kSpace = "\xE2\x96\x81"; // ▁, as the model has a space
 constexpr int kContext = 1024;     // tokens: the text and what is made of it
 constexpr size_t kLongPart = 200;  // characters
+constexpr size_t kLongEnglish = 500;
 
 size_t lengthAt(std::string_view text, size_t at) {
     const auto lead = static_cast<unsigned char>(text[at]);
@@ -31,6 +33,12 @@ size_t lengthAt(std::string_view text, size_t at) {
 
 bool endsSentence(char32_t c) {
     return c == U'。' || c == U'！' || c == U'？' || c == U'．' || c == U'!' || c == U'?';
+}
+
+// Whether a sentence of English ends with text[i], before a space (3.5 and e.g. have none).
+bool endsEnglish(std::u32string_view text, size_t i) {
+    return (text[i] == U'.' || text[i] == U'!' || text[i] == U'?') && i + 1 < text.size() &&
+           text[i + 1] == U' ' && i + 2 < text.size() && text[i + 2] >= U'A' && text[i + 2] <= U'Z';
 }
 
 bool isSpace(char32_t c) { return c == U' ' || c == U'　' || c == U'\t'; }
@@ -49,6 +57,8 @@ std::vector<TextPart> partsToTranslate(const std::string &text) {
             parts.push_back({toU8(piece), translated});
         }
     };
+    const bool english = becomesJapanese(toU32(text)); // (what it is in)
+    const size_t longest = english ? kLongEnglish : kLongPart;
     const std::u32string chars = toU32(text);
     const std::u32string_view all = chars;
     for (size_t begin = 0; begin < all.size();) {
@@ -56,7 +66,9 @@ std::vector<TextPart> partsToTranslate(const std::string &text) {
         std::u32string_view line = all.substr(begin, end - begin);
         begin = std::min(all.find_first_not_of(U"\r\n", end), all.size());
         const std::u32string_view ending = all.substr(end, begin - end);
-        if (!std::any_of(line.begin(), line.end(), isJapaneseLetter)) {
+        if (!std::any_of(line.begin(), line.end(), [english](char32_t c) {
+                return english ? isAsciiLetter(c) : isJapaneseLetter(c);
+            })) {
             add(line, false);
             add(ending, false);
             continue;
@@ -78,19 +90,23 @@ std::vector<TextPart> partsToTranslate(const std::string &text) {
         bool again = false;
         while (!line.empty()) {
             size_t cut = line.size();
-            if (cut > kLongPart) {
+            if (cut > longest) {
                 // After the last sentence that ends early enough, or else the first one.
                 size_t good = 0;
-                for (size_t i = 0; i + 1 < line.size() && (i < kLongPart || good == 0); ++i) {
-                    if (endsSentence(line[i]) && !endsSentence(line[i + 1]) && line[i + 1] != U'」' &&
+                for (size_t i = 0; i + 1 < line.size() && (i < longest || good == 0); ++i) {
+                    if (english ? endsEnglish(line, i) : endsSentence(line[i]) && !endsSentence(line[i + 1]) && line[i + 1] != U'」' &&
                         line[i + 1] != U'）' && line[i + 1] != U'』') {
                         good = i + 1;
                     }
                 }
                 cut = good == 0 ? line.size() : good;
             }
-            if (again) {
+            if (again && !english) {
                 add(U" ", false);
+            }
+            while (english && again && line.starts_with(U' ')) { // (Japanese has none)
+                line.remove_prefix(1);
+                --cut;
             }
             add(line.substr(0, cut), true);
             line.remove_prefix(cut);
@@ -127,6 +143,28 @@ std::string typedEnglish(std::string_view answer, std::string_view original) {
         std::erase(line, U'"');
     }
     return toU8(line);
+}
+
+std::string typedJapanese(std::string_view answer, std::string_view original) {
+    std::u32string text = toU32(tidyAnswer(answer, original));
+    std::u32string line;
+    const bool code = original.find('`') != std::string_view::npos;
+    for (const char32_t c : text) {
+        // (Its sentences go together, and it marks code where nobody did.)
+        const bool after = !line.empty() && (endsSentence(line.back()) || line.back() == U'、');
+        if (c != U'\n' && c != U'\r' && !(c == U' ' && after) && (code || c != U'`')) {
+            line += c;
+        }
+    }
+    text = std::move(line);
+    // (It ends as the original does: a heading has no 。)
+    const std::u32string before = toU32(original);
+    const auto last = before.find_last_not_of(U" ");
+    if (text.ends_with(U'。') && last != std::u32string::npos &&
+        std::u32string_view(U".!?").find(before[last]) == std::u32string_view::npos) {
+        text.pop_back();
+    }
+    return toU8(text);
 }
 
 Translator::~Translator() {
@@ -242,12 +280,13 @@ std::vector<int> Translator::tokenize(std::string_view given) const {
 std::optional<std::string> Translator::translate(const std::string &text,
                                                  const std::function<bool()> &cancelled) {
     std::string out;
+    const bool japanese = becomesJapanese(toU32(text));
     for (const TextPart &part : partsToTranslate(text)) {
         if (!part.translated) {
             out += part.text;
             continue;
         }
-        const auto written = translatePart(part.text, cancelled);
+        const auto written = translatePart(part.text, japanese, cancelled);
         if (!written || written->empty()) {
             return std::nullopt;
         }
@@ -278,10 +317,10 @@ int runTranslator(const std::string &path, int threads) {
     return 0;
 }
 
-std::optional<std::string> Translator::translatePart(const std::string &text,
+std::optional<std::string> Translator::translatePart(const std::string &text, bool japanese,
                                                      const std::function<bool()> &cancelled) {
     std::vector<int> tokens = {user_};
-    const std::vector<int> asked = tokenize(kAsked + text);
+    const std::vector<int> asked = tokenize((japanese ? kToJapaneseAsked : kToEnglishAsked) + text);
     tokens.insert(tokens.end(), asked.begin(), asked.end());
     tokens.push_back(end_);
     tokens.push_back(assistant_);
@@ -309,7 +348,7 @@ std::optional<std::string> Translator::translatePart(const std::string &text,
         const int next = static_cast<int>(
             std::max_element(scores, scores + llama_vocab_n_tokens(vocab_)) - scores);
         if (next == end_ || llama_vocab_is_eog(vocab_, next)) {
-            return typedEnglish(out, text);
+            return japanese ? typedJapanese(out, text) : typedEnglish(out, text);
         }
         if (const auto byte = std::find(bytes_.begin(), bytes_.end(), next); byte != bytes_.end()) {
             out += static_cast<char>(byte - bytes_.begin());

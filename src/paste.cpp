@@ -4,6 +4,7 @@
 
 #include "session.h"
 
+#include "letters.h"
 #include "pastetext.h"
 #include "utf8.h"
 
@@ -56,7 +57,8 @@ bool Session::openPaste() {
         pastes.push_back({"敬語にする（尊敬語、謙譲語）", {}, KeyAction::Honorific});
     }
     if (!translatable(clip_).empty()) {
-        pastes.push_back({"英語にする", {}, KeyAction::Translate});
+        pastes.push_back({becomesJapanese(toU32(clip_)) ? "日本語にする" : "英語にする", {},
+                          KeyAction::Translate});
     }
     if (!assistable(clip_).empty()) {
         pastes.push_back({"LLM で書き換える", {}, KeyAction::Assist});

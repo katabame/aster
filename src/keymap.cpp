@@ -141,7 +141,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::OpenSettings, "OpenSettings", "", "Aster の設定を開く", false, true, true),
     info(A::PasteAs, "PasteAs", "", "クリップボードの文章を整えて貼り付ける", false, false, true),
     info(A::Honorific, "Honorific", "", "選択した文章を敬語にする", false, false, true),
-    info(A::Translate, "Translate", "", "変換中の文か、選択した文章を英語にする", true, true, true),
+    info(A::Translate, "Translate", "", "変換中の文か、選択した文章を英語にする（英語は日本語に）", true, true, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {

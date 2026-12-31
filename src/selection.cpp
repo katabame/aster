@@ -905,7 +905,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Rewrite: name = "書き方を変える"; break;
         case KeyAction::LookUp: name = "調べる"; break;
         case KeyAction::Honorific: name = "敬語にする"; break;
-        case KeyAction::Translate: name = "英語にする"; break;
+        case KeyAction::Translate: name = becomesJapanese(toU32(menu_->text)) ? "日本語にする" : "英語にする"; break;
         case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }

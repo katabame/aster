@@ -92,11 +92,18 @@ bool Session::openAssistant() {
     return true;
 }
 
-// The text, if there is something in it to be said in English, and what can do that.
+// The text, if there is something in it to be said in English (or it is English), and what can
+// do that.
 std::string Session::translatable(const std::string &text) const {
     const std::u32string chars = toU32(text);
+    // (A word by itself may be anything: names are not to be translated.)
+    const size_t space = chars.find(U' ');
+    const bool english = from_ != From::Candidate && becomesJapanese(chars) &&
+                         space != std::u32string::npos &&
+                         chars.find_first_not_of(U" \r\n", space) != std::u32string::npos;
     return !mayChange() || host_.sensitive() || chars.size() > kMaxSelection ||
-                   std::none_of(chars.begin(), chars.end(), isJapaneseLetter) || !host_.canTranslate()
+                   (!english && std::none_of(chars.begin(), chars.end(), isJapaneseLetter)) ||
+                   !host_.canTranslate()
                ? std::string()
                : text;
 }
@@ -106,7 +113,7 @@ bool Session::translate() {
     if (text.empty()) {
         return false;
     }
-    askAssistant(text, {"英語にする", kToEnglish});
+    askAssistant(text, {becomesJapanese(toU32(text)) ? "日本語にする" : "英語にする", kToEnglish});
     return true;
 }
 
@@ -266,14 +273,17 @@ void Session::takeAssisted() {
     updateUI();
     if (changing() == done.text) { // (else something else is selected by now)
         replaceSelection(done.text, done.written,
-                         (done.translates ? "英語にしました" : "書き換えました") + hintToUndo());
+                         (!done.translates                         ? "書き換えました"
+                          : becomesJapanese(toU32(done.text)) ? "日本語にしました"
+                                                              : "英語にしました") + hintToUndo());
     }
 }
 
 void Session::viewAssist(SessionView &view) const {
     const std::string stop = hint(KeyAction::Cancel, " でやめる");
     if (assist_->lines.empty()) {
-        view.aux = assist_->translates ? "英語にしています…  " + stop
+        view.aux = assist_->translates ? (becomesJapanese(toU32(assist_->text)) ? "日本語" : "英語") +
+                                             std::string("にしています…  ") + stop
                                        : "LLM が書き換えています（" + assist_->name + "）…  " + stop;
         return;
     }

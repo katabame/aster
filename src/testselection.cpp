@@ -3405,6 +3405,16 @@ void translatorTests(const std::string &self) {
     expect("translate-long", parts(all),
            "[" + sentence + sentence + "] [" + sentence + sentence + "] [" + sentence + "]");
     for (int i = 0; i < 40; ++i) cut += "切れ目のない";
+    expect("translate-english", parts("- See main.cpp.\n\n12:30\n> Fine"), "- [See main.cpp.]\n\n12:30\n> [Fine]");
+    std::string english;
+    for (int i = 0; i < 40; ++i) english += "It is 3.5 or so. ";
+    const std::string split = parts(english + "End.");
+    expect("translate-english-long", std::to_string(std::count(split.begin(), split.end(), '[')) + split.substr(0, 20) +
+                                         (split.find(".[") == std::string::npos ? "" : " apart"),
+           "2[It is 3.5 or so. It");
+    expect("translate-typed-japanese", aster::typedJapanese("はい。 `null` を\n返します。", "Yes. It returns null") + "|" +
+                                           aster::typedJapanese("`x` です。", "It is `x`."),
+           "はい。null を返します|`x` です。");
     expect("translate-uncut", parts(cut + "。後の文。"), "[" + cut + "。] [後の文。]");
     expect("translate-typed", aster::typedEnglish("\"I\u2019m sure.\"\n\n\"It\u2019s thread\u2011safe.\"", "確かです。"),
            "I'm sure. It's thread-safe.");
@@ -3669,6 +3679,26 @@ void translatorTests(const std::string &self) {
         expect("translate-wants", std::string(english ? "y" : "n") + (japanese ? "y" : "n") + (c.session->wantsKey(key) ? "y" : "n"), "nyn");
         c.alt(';');
         expect("translate-not-listed", c.list().find("英語") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // English becomes Japanese: a text of it, not a word.
+        Case c;
+        c.host.selected = "I read a book.";
+        c.alt(';');
+        c.choose("日本語にする");
+        expect("translate-back-asked", c.asked() + c.host.view.aux, "I read a book.日本語にしています…  Esc でやめる");
+        c.answer({"本を読みました。"});
+        c.press(S::Return);
+        expect("translate-back", c.host.committed + c.host.notified,
+               "前。本を読みました。日本語にしました（Ctrl+BackSpace で戻せます）");
+        Key key = Key::character('e');
+        key.alt = true;
+        std::string wants;
+        for (const char *text : {"book", "a book", "book ", "3 4", "12"}) {
+            c.host.selected = text;
+            wants += c.session->wantsKey(key) ? "y" : "n";
+        }
+        expect("translate-back-wants", wants, "nynnn");
     }
     {
         // From the clipboard, put in once it is seen.
