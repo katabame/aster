@@ -1311,6 +1311,10 @@ std::vector<std::string> FcitxHost::lookupPostalCode(const std::string &code) {
     return out;
 }
 
+std::optional<Towns::Address> FcitxHost::addressIn(const std::u32string &text) {
+    return engine_->towns().addressIn(text);
+}
+
 std::vector<std::pair<std::string, std::string>>
 FcitxHost::lookupShortcodes(const std::string &prefix, size_t limit) {
     return engine_->shortcodes().complete(prefix, limit);
@@ -2000,6 +2004,14 @@ void AsterEngine::applyConfig() {
         shortcodesPath_ = shortcodesPath;
     }
 
+    const std::string townsPath = resolveDataFile("", "ASTER_TOWNS", "towns.tsv");
+    if (townsPath != townsPath_) {
+        towns_ = std::make_unique<Towns>();
+        if (!townsPath.empty() && !towns_->load(townsPath)) {
+            FCITX_WARN() << "aster: failed to load " << townsPath;
+        }
+        townsPath_ = townsPath;
+    }
     if (const std::string path = resolveDataFile("", "ASTER_CORRECTIONS", "corrections.tsv");
         path != slipsPath_) {
         slips_ = Slips();
@@ -2056,6 +2068,7 @@ void AsterEngine::applyConfig() {
         options.englishNamesPath =
             resolveDataFile("", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
+    options.townsPath = townsPath;
     if (*config_.enableNames) {
         options.namesPath = resolveDataFile("", "ASTER_NAMES", "names.tsv");
     } else if (const auto told = statePathOf("names-notified"); !told.empty()) {
@@ -2074,7 +2087,7 @@ void AsterEngine::applyConfig() {
     }
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
                     stampOf(options.englishPath) + stampOf(options.englishNamesPath) +
-                    stampOf(options.namesPath);
+                    stampOf(options.namesPath) + stampOf(options.townsPath);
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);

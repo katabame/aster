@@ -263,6 +263,9 @@ private:
     Slips slips_; // read on first use, too
     std::string slipsPath_;
     bool slipsLoaded_ = false;
+    Towns towns_; // mapped on first use
+    std::string townsPath_;
+    bool townsLoaded_ = false;
     bool meaningsLoaded_ = false;
     Extras extras_; // mapped on first use
     std::string extrasPath_;

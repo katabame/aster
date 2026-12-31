@@ -1331,6 +1331,111 @@ void nameTests() {
     fs::remove_all(dir, ec);
 }
 
+// The towns of addresses.
+void townTests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-towns";
+    fs::create_directories(dir);
+    { // (the files are in use until it ends)
+    {
+        std::ofstream out(dir / "towns.tsv", std::ios::binary);
+        out << "中央区\t中央区\t0\tちゅうおうく\n中央区ぎんざ\t銀座\t0\t1040061\n中央区ぎんざにし\t銀座西\t0\t1040000\n"
+               "中央区しば\t芝\t0\t1050014\n京都市中央区\t京都市中央区\t0\tきょうとしちゅうおうく\n"
+               "京都市中央区ぎんざ\t吟座\t0\t6040000\n坂井市\t坂井市\t0\tさかいし\n"
+               "坂井市みくに\t三国\t0\t9130045\n堺市\t堺市\t0\tさかいし\n";
+        std::ofstream words(dir / "dictionary.tsv", std::ios::binary);
+        words << "かわ\t川\t3000\t1\t1\nきょうと\t京都\t3000\t1\t1\nぎんざ\t銀坐\t3000\t1\t1\n"
+                 "く\t区\t3000\t1\t1\nさかい\t堺\t3000\t1\t1\nさかい\t坂井\t4000\t1\t1\nし\t市\t3000\t1\t1\n"
+                 "しばらく\tしばらく\t3000\t1\t1\nちゅうおう\t中央\t3000\t1\t1\nちょうめ\t長め\t3000\t1\t1\n"
+                 "に\tに\t1000\t1\t1\n"
+                 "の\tの\t1000\t1\t1\nみくに\t御国\t3000\t1\t1\nらく\t楽\t3000\t1\t1\n";
+    }
+    aster::Towns towns;
+    expect("towns-load", towns.load((dir / "towns.tsv").string()) ? "y" : "n", "y");
+    expect("towns-city", std::string(towns.isCity("中央区") ? "y" : "n") + (towns.isCity("中央区ぎんざ") ? "y" : "n") +
+                             (towns.isCity("北区") ? "y" : "n") + (towns.isCity("") ? "y" : "n"), "ynnn");
+    auto find = [&](const char *city, const std::u32string &reading) {
+        const auto found = towns.find(city, reading);
+        return found.names.empty() ? std::string("-") : found.names[0] + std::to_string(found.length);
+    };
+    expect("towns-find", find("中央区", U"ぎんざ4ちょうめ") + find("中央区", U"ぎんざにしに") + find("中央区", U"つきじ") +
+                             find("北区", U"ぎんざ"), "銀座3銀座西5--");
+
+    aster::Dictionary dictionary;
+    dictionary.load((dir / "dictionary.tsv").string());
+    aster::Connection connection;
+    connection.assign("3\n0\n0\n0\n0\n0\n0\n0\n0\n0\n", "1 名詞,一般,*,*,*,*,*\n2 記号,一般,*,*,*,*,*\n");
+    const aster::LatticeConverter lattice(dictionary, connection);
+    const aster::SegmentData data{&dictionary, &connection, &lattice, nullptr};
+    auto convert = [&](std::vector<std::string> candidates, const std::u32string &reading,
+                       const std::string &before = {}) {
+        const auto found = towns.inConversion(candidates, reading, before, data);
+        return (found.empty() ? "-" : found[0]) + " ";
+    };
+    expect("towns-converted",
+           convert({"中央区銀坐"}, U"ちゅうおうくぎんざ") + convert({"中央区銀坐に"}, U"ちゅうおうくぎんざに") +
+               convert({"京都市中央区銀坐"}, U"きょうとしちゅうおうくぎんざ") + convert({"中央区の銀坐"}, U"ちゅうおうくのぎんざ") +
+               convert({"堺市御国", "坂井市御国"}, U"さかいしみくに") + convert({"中央区銀坐4長め"}, U"ちゅうおうくぎんざ4ちょうめ"),
+           "中央区銀座 中央区銀座に 京都市中央区吟座 中央区の銀座 坂井市三国 中央区銀座4長め ");
+    expect("towns-none",
+           convert({"中央区しばらく"}, U"ちゅうおうくしばらく") + convert({"中央区銀座"}, U"ちゅうおうくぎんざ") +
+               convert({"堺市御国"}, U"さかいしみくに") + convert({"京都"}, U"きょうと") + convert({}, U"ぎんざ"),
+           "- - - - - ");
+    // After an address that is there already.
+    expect("towns-after", convert({"銀坐に"}, U"ぎんざに", "東京都中央区") + convert({"銀坐"}, U"ぎんざ", "中央区の") +
+                              convert({"銀坐"}, U"ぎんざ", "京都市中央区"), "銀座に - 吟座 ");
+
+    auto address = [&](const std::u32string &text) {
+        const auto found = towns.addressIn(text);
+        return found ? found->code + std::to_string(found->begin) + "-" + std::to_string(found->end) + " " : "- ";
+    };
+    expect("towns-code", address(U"中央区銀座") + address(U"東京都中央区銀座西1-2") + address(U"私は京都市中央区吟座に住む") +
+                             address(U"中央区") + address(U"中央区築地") + address(U"銀座") + address(U"神奈川県中央区銀座"),
+           "10400610-5 10400000-9 60400002-10 - - - 10400610-9 ");
+    {
+        // In the session: the code of a candidate, and the whole address after it.
+        using aster::Key;
+        using S = aster::Key::Sym;
+        FakeBackend backend;
+        FakeHost host;
+        host.towns.load((dir / "towns.tsv").string());
+        host.postalCodes["1040061"] = {"東京都中央区銀座"};
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        aster::Session session(backend, host, config);
+        auto candidates = [&](const std::string &keys, std::vector<std::string> answer) {
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Space));
+            auto result = resultFor(backend.submitted.back(), std::move(answer));
+            session.onResult(result);
+            std::string out;
+            for (size_t i = 0; i < 2 && i < host.view.candidates.size(); ++i) {
+                out += host.view.candidates[i].text + "[" + host.view.candidates[i].comment + "] ";
+            }
+            return out;
+        };
+        expect("towns-session", candidates("chuuoukuginza4-1", {"中央区銀座4-1"}),
+               "中央区銀座4-1[〒104-0061] 〒104-0061 東京都中央区銀座4-1[郵便番号と住所] ");
+        expect("towns-session-sentence", candidates("chuuoukuginzanisumu", {"中央区銀座に住む"}),
+               "中央区銀座に住む[〒104-0061] ちゅうおうくぎんざにすむ[] ");
+        config.enablePostalCode = false;
+        expect("towns-session-off", candidates("chuuoukuginza", {"中央区銀座"}), "中央区銀座[] ちゅうおうくぎんざ[] ");
+    }
+    {
+        // The data.
+        aster::Towns all;
+        all.load(std::string(ASTER_SOURCE_DIR) + "/data/towns.tsv");
+        const auto found = all.addressIn(U"長崎県諫早市金谷町");
+        const auto town = all.find("中土佐町", U"おおのみところの");
+        expect("towns-data", (found ? found->code : "-") + (town.names.empty() ? "" : town.names[0]), "8540004大野見野老野");
+    }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 // English words with a mistake in them.
 void misspelledTests() {
     aster::WordList words;

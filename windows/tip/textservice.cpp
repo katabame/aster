@@ -369,6 +369,15 @@ public:
                                                                       size_t limit) override {
         return shortcodes().complete(prefix, limit);
     }
+    std::optional<Towns::Address> addressIn(const std::u32string &text) override {
+        if (!service_->townsLoaded_) {
+            service_->townsLoaded_ = true;
+            if (!service_->towns_.load(service_->townsPath_)) {
+                log(L"tip", "no towns: " + service_->townsPath_);
+            }
+        }
+        return service_->towns_.addressIn(text);
+    }
     std::optional<Slips::Found> findSlip(const std::u32string &reading) override {
         if (!service_->slipsLoaded_) {
             service_->slipsLoaded_ = true;
@@ -595,6 +604,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     japaneseMeaningsPath_ = narrow(installDir + L"\\data\\wiktionary-meanings.tsv");
     notesPath_ = narrow(installDir + L"\\data\\usage-notes.tsv");
     slipsPath_ = narrow(installDir + L"\\data\\corrections.tsv");
+    townsPath_ = narrow(installDir + L"\\data\\towns.tsv");
     shortcodesPath_ = narrow(installDir + L"\\data\\emoji-shortcodes.tsv");
     extrasPath_ = narrow(installDir + L"\\data\\mozc-extras.tsv");
     postalCodesPath_ = narrow(installDir + L"\\data\\postal-codes.tsv");

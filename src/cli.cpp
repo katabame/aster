@@ -1029,6 +1029,11 @@ int main(int argc, char **argv) {
                                lattice.available() && !noLattice ? &lattice : nullptr,
                                user.empty() ? nullptr : &user, &connection, &notation, ranking};
     data.names = names.loaded() ? &names : nullptr;
+    aster::Towns towns;
+    if (const std::string path = findSourceData("ASTER_TOWNS", "towns.tsv");
+        !path.empty() && towns.load(path)) {
+        data.towns = &towns;
+    }
     if (learning) {
         return learnFromTexts(inputs, zenz.loaded() ? &zenz : nullptr, data, learnFrom);
     }

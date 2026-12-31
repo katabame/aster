@@ -279,6 +279,10 @@ struct FakeHost : aster::SessionHost {
         auto it = postalCodes.find(code);
         return it == postalCodes.end() ? std::vector<std::string>{} : it->second;
     }
+    aster::Towns towns;
+    std::optional<aster::Towns::Address> addressIn(const std::u32string &text) override {
+        return towns.addressIn(text);
+    }
     std::map<std::string, std::vector<std::pair<std::string, int>>> translations;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override {
         auto it = translations.find(word);
@@ -474,6 +478,7 @@ void nameTests();
 void computedTests();
 void momentTests();
 void misspelledTests();
+void townTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

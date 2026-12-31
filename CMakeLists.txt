@@ -160,6 +160,7 @@ add_library(aster-input STATIC
   src/forms.cpp
   src/emojiuse.cpp
   src/slips.cpp
+  src/towns.cpp
   src/worldtime.cpp
   src/meanings.cpp
   src/shortcodes.cpp
@@ -472,7 +473,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
                 data/notation.tsv data/english-names.tsv data/chords-standard.tsv
                 data/usage-notes.tsv data/corrections.tsv
-                data/postal-codes.tsv data/postal-codes-LICENSE.txt
+                data/postal-codes.tsv data/towns.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt
                 data/translations.tsv data/translations-LICENSE.txt
                 data/synonyms.tsv data/synonyms-LICENSE.txt

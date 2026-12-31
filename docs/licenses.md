@@ -28,7 +28,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | ファイル | 出典 | ライセンス | スクリプト |
 |---|---|---|---|
 | `mozc-extras.tsv`（記号・顔文字・単漢字・異体字・誤読・絵文字） | Mozc | `mozc-extras-LICENSE.txt` | `build-mozc-extras.py` |
-| `postal-codes.tsv`（郵便番号の住所） | [日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 11 月 24 日更新分） | 日本郵便は著作権を主張せず、自由に配布できるとしています | `build-postal.py` |
+| `postal-codes.tsv`（郵便番号の住所）、`towns.tsv`（町名の読み） | [日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 12 月 28 日更新分） | 日本郵便は著作権を主張せず、自由に配布できるとしています | `build-postal.py` |
 | `romaji-azik.tsv`（AZIK のローマ字表） | [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（AZIK の公式の配布物ではありません） | CC0 1.0 | `build-azik.py` |
 | `kanji-parts.tsv`（漢字の部品） | [EDRDG](https://www.edrdg.org/) の [KRADFILE](https://www.edrdg.org/krad/kradinf.html) と [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) | CC BY-SA 4.0 | `build-kanji-parts.py` |
 | `translations.tsv`（英訳） | EJDict-hand | パブリックドメイン | `build-translations.py` |

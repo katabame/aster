@@ -87,6 +87,7 @@ ZenzOptions optionsOf(const Settings &settings) {
         options.englishNamesPath =
             findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
+    options.townsPath = findDataFile(settings, "", "ASTER_TOWNS", "towns.tsv");
     if (settings.getBool("EnableNames", false)) {
         options.namesPath = findDataFile(settings, "", "ASTER_NAMES", "names.tsv");
     }
@@ -136,6 +137,8 @@ int learnFromTexts(const std::vector<std::string> &files) {
                         &user,       &connection, &notation};
     Dictionary names;
     data.names = !options.namesPath.empty() && names.load(options.namesPath) ? &names : nullptr;
+    Towns towns;
+    data.towns = !options.townsPath.empty() && towns.load(options.townsPath) ? &towns : nullptr;
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     const bool finished = reportTextWords(
         files, zenz.loaded() ? &zenz : nullptr, data, chosen, [out](const std::string &line) {

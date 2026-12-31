@@ -1,5 +1,5 @@
-postal-codes.tsv is built from the postal code data (utf_ken_all.csv) of
-Japan Post Co., Ltd.:
+postal-codes.tsv and towns.tsv are built from the postal code data
+(utf_ken_all.csv) of Japan Post Co., Ltd.:
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
 
 Japan Post claims no copyright in the postal code data and lets anyone

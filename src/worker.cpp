@@ -208,6 +208,20 @@ void ConversionWorker::applyNotation(std::vector<std::string> &candidates,
     }
 }
 
+void ConversionWorker::preferTowns(std::vector<std::string> &candidates,
+                                   std::u32string_view reading, const std::string &leftContext,
+                                   const ConversionData &data) {
+    if (!data.towns) {
+        return;
+    }
+    auto found = data.towns->inConversion(candidates, reading, leftContext,
+                                          {data.dictionary, data.connection, data.lattice, data.user});
+    std::erase_if(candidates, [&found](const std::string &text) {
+        return std::find(found.begin(), found.end(), text) != found.end();
+    });
+    candidates.insert(candidates.begin(), found.begin(), found.end());
+}
+
 void ConversionWorker::preload() {
     {
         std::lock_guard lock(mutex_);
@@ -260,6 +274,7 @@ bool ConversionWorker::ensureModel() {
     connection_.reset();
     dictionary_.reset();
     names_.reset();
+    towns_.reset();
     readings_.reset();
     english_.reset();
     englishNames_.reset();
@@ -303,6 +318,14 @@ bool ConversionWorker::ensureModel() {
             names_ = std::move(names);
         } else {
             onError_("failed to open " + options.namesPath);
+        }
+    }
+    if (!options.townsPath.empty()) {
+        auto towns = std::make_unique<Towns>();
+        if (towns->load(options.townsPath)) {
+            towns_ = std::move(towns);
+        } else {
+            onError_("failed to open " + options.townsPath);
         }
     }
     if (dictionary_) {
@@ -394,6 +417,7 @@ void ConversionWorker::run() {
         ConversionData data{dictionary_.get(), readings_.get(), lattice_.get(),
                             user.get(), connection_.get(), notation.get()};
         data.names = names_.get();
+        data.towns = towns_.get();
         const MixedData mixed{data.dictionary, data.connection, data.lattice,
                               data.user,       english_.get(),  englishNames_.get(),
                               findEnglish_,    findTokens_};
@@ -497,6 +521,13 @@ void ConversionWorker::run() {
                         ? correctTypo(TypedKeys::ofRequest(request->kana), *data.dictionary,
                                       *data.lattice, data.user, cancelled)
                         : std::nullopt;
+                if (const auto word = !reading && findEnglish_
+                                          ? misspelledWord(TypedKeys::ofRequest(request->kana), mixed)
+                                          : std::nullopt) {
+                    result.kana = toU32(*word);
+                    result.length = result.kana.size();
+                    result.candidates = {*word};
+                }
                 if (reading) {
                     ConversionRequest meant = *request;
                     meant.kind = RequestKind::Conversion;
@@ -521,13 +552,6 @@ void ConversionWorker::run() {
             }
         }
         if (zenz_ && zenz_->lost()) {
-                if (const auto word = !reading && findEnglish_
-                                          ? misspelledWord(TypedKeys::ofRequest(request->kana), mixed)
-                                          : std::nullopt) {
-                    result.kana = toU32(*word);
-                    result.length = result.kana.size();
-                    result.candidates = {*word};
-                }
             // The GPU failed meanwhile: the same once more, on the CPU.
             std::lock_guard lock(mutex_);
             if (!pending_ && !cancelled()) {
@@ -829,6 +853,9 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
             for (const auto &text : names.others) {
                 add(text);
             }
+            if (boundary == 0) {
+                preferTowns(candidates, reading, request.condition.leftContext, data);
+            }
             if (boundary == 0 && data.learned) {
                 const LatticePrior costs(data, reading);
                 preferLearned(candidates, reading, data, [&](const std::vector<std::string> &texts) {
@@ -954,6 +981,9 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
         // A reading too long for the model's context.
         latticeOnly();
     } else if (!(cancelled && cancelled())) {
+        if (length == request.kana.size()) {
+            preferTowns(candidates, reading, request.condition.leftContext, data);
+        }
         preferLearned(candidates, reading, data, [&](const std::vector<std::string> &texts) {
             return zenz->score(toU8(reading), request.condition, texts, cancelled);
         });

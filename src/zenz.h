@@ -25,6 +25,7 @@ struct ZenzOptions {
     std::string dictionaryPath; // optional word dictionary (used by the worker)
     std::string extrasPath;     // optional mozc-extras.tsv: kanji readings (worker)
     std::string namesPath;      // optional names.tsv: names to be written, too (worker)
+    std::string townsPath;      // optional towns.tsv: the towns of addresses (worker)
     std::string englishPath;    // optional english.txt and english-names.tsv: the
     std::string englishNamesPath; // words that may be among romaji (worker)
     bool findEnglish = true;    // look for these,

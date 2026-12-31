@@ -18,6 +18,7 @@
 #include "request.h"
 #include "slips.h"
 #include "symbols.h"
+#include "towns.h"
 #include "typedkeys.h"
 
 #include <algorithm>
@@ -280,6 +281,10 @@ public:
     }
     // Addresses with this postal code (seven digits).
     virtual std::vector<std::string> lookupPostalCode(const std::string & /*code*/) { return {}; }
+    // The address in a text, and its postal code.
+    virtual std::optional<Towns::Address> addressIn(const std::u32string & /*text*/) {
+        return std::nullopt;
+    }
     // Kanji made of the parts that the reading names.
     virtual std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string & /*reading*/) {
         return {};
@@ -905,6 +910,7 @@ private:
     void clear();
     void updateUI();
 
+    void insertPostalCodes(std::vector<std::string> &candidates, const std::u32string &reading);
     std::vector<std::string> translationsOf(const std::string &best, const std::string &reading);
     bool canLearn() const;
     void learn(size_t length, const std::string &text);

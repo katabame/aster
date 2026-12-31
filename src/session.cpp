@@ -1208,6 +1208,9 @@ bool Session::onResult(ConversionResult &result) {
     }
     insertComputed(merged, result.kana.substr(0, result.length),
                    result.length == result.kana.size());
+    if (config_.enablePostalCode && result.length == result.kana.size()) {
+        insertPostalCodes(merged, result.kana);
+    }
     if (config_.enableEmoji) {
         // Those of the reading (Mozc's), then what the platform finds for the
         // candidates (Fcitx5's, by CLDR keywords such as 猫).
@@ -1619,6 +1622,45 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         at = insert(at, fromKeys(unitCandidates));
         at = insert(at, fromKeys(uuidCandidates));
         insert(at, numberCandidates(reading));
+    }
+}
+
+// Tells the postal code of the address that a candidate is, and has the first one with it, and
+// the prefecture, too (〒854-0004 長崎県諫早市金谷町).
+void Session::insertPostalCodes(std::vector<std::string> &candidates, const std::u32string &reading) {
+    constexpr size_t kLooked = 4, kLeast = 5; // candidates, and kana of an address
+    if (reading.size() < kLeast) {
+        return;
+    }
+    for (size_t i = 0; i < std::min(kLooked, candidates.size()); ++i) {
+        const std::u32string text = toU32(candidates[i]);
+        const auto found = computed_.count(candidates[i]) > 0 ? std::nullopt : host_.addressIn(text);
+        if (!found) {
+            continue;
+        }
+        const std::string code = "〒" + found->code.substr(0, 3) + "-" + found->code.substr(3);
+        if (candidateComments_.count(candidates[i]) == 0) {
+            candidateComments_[candidates[i]] = code;
+        }
+        // (There are cities of one name in several prefectures: only that of the text, if it has
+        // one.)
+        const std::string address = toU8(text.substr(found->begin, found->end - found->begin));
+        const auto whole = host_.lookupPostalCode(found->code);
+        const auto same = std::find_if(whole.begin(), whole.end(), [&](const std::string &one) {
+            return one.ends_with(address);
+        });
+        const std::u32string_view behind = std::u32string_view(text).substr(found->end);
+        const bool only = found->begin == 0 && std::none_of(behind.begin(), behind.end(), [](char32_t c) {
+            return c >= U'ぁ' && c <= U'ゖ'; // (に住む, not 1丁目2番)
+        });
+        if (i == 0 && only && same != whole.end()) {
+            const std::string full = code + " " + *same + toU8(std::u32string(behind));
+            candidates.insert(candidates.begin() + 1, full);
+            candidateComments_[full] = "郵便番号と住所";
+            noMeaning_.insert(full);
+            computed_.insert(full);
+        }
+        return;
     }
 }
 

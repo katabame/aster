@@ -391,6 +391,7 @@ public:
     std::vector<std::pair<std::string, std::string>>
     lookupEmojiStartingWith(const std::string &prefix, size_t limit) override;
     std::vector<std::string> lookupPostalCode(const std::string &code) override;
+    std::optional<Towns::Address> addressIn(const std::u32string &text) override;
     std::vector<std::pair<std::string, int>> lookupTranslations(const std::string &word) override;
     std::vector<Synonym> lookupSynonyms(const std::string &word) override;
     std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;
@@ -559,6 +560,7 @@ public:
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
     const Slips &slips() const { return slips_; }
+    const Towns &towns() const { return *towns_; }
     const Extras &extras() const { return *extras_; }
     const Dictionary &postalCodes() const { return *postalCodes_; }
     const Dictionary &translations() const { return *translations_; }
@@ -622,6 +624,8 @@ private:
     Shortcodes shortcodes_;
     Slips slips_;
     std::string slipsPath_;
+    std::unique_ptr<Towns> towns_ = std::make_unique<Towns>(); // not movable
+    std::string townsPath_;
     std::unique_ptr<Extras> extras_ = std::make_unique<Extras>(); // not movable
     std::string extrasPath_;
     std::unique_ptr<Dictionary> postalCodes_ = std::make_unique<Dictionary>(); // not movable

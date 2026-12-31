@@ -46,6 +46,7 @@ int main() {
     computedTests();
     momentTests();
     misspelledTests();
+    townTests();
     undoTests();
     formerTests();
     punctuationTests();

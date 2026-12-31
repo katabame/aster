@@ -101,7 +101,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `EnableKanjiParts` | 有効 | [部品の名前で探した漢字](conversion.md#漢字を部品で探す)（さんずいあお → 清） |
 | `EnableDateTime` | 有効 | 日付と時刻（きょう → 2026/12/16、3えいぎょうびご → 2026/12/21、いま → 14:05、`12/31まで` → あと15日、`14:35-15:10` → 35分、にゅーよーくのいま、`1985ねんうまれ` → 41歳 など） |
 | `EnableCalculator` | 有効 | 計算の結果（`12*3=` → 36、`1000えんの3わりびき` → 700円、税込と税抜）、数字の別の書き方（1234 → 1,234）、単位の換算、新しい UUID（`uuid`） |
-| `EnablePostalCode` | 有効 | 郵便番号の住所（1000001 → 東京都千代田区千代田） |
+| `EnablePostalCode` | 有効 | 郵便番号の住所（1000001 → 東京都千代田区千代田）と、住所の郵便番号 |
 | `EnableTranslations` | 有効 | 英訳（りんご → apple） |
 | `EnableRomaji` | 有効 | ローマ字（とうきょう → Tokyo、TOKYO、Tōkyō） |
 | `FuriganaStyle` | `paren` | [ふりがな](conversion.md#ふりがな)を付けたとき、最初に出す形。`paren`、`html`、`aozora` |

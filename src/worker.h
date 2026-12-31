@@ -9,6 +9,7 @@
 #include "names.h"
 #include "notation.h"
 #include "request.h"
+#include "towns.h"
 #include "userdictionary.h"
 #include "wordlist.h"
 #include "zenz.h"
@@ -60,6 +61,7 @@ struct ConversionData {
     Ranking ranking = {};
     const LearnedWords *learned = nullptr; // of what the user chose before
     const Dictionary *names = nullptr;     // that the dictionary does not have
+    const Towns *towns = nullptr;          // of addresses
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
@@ -139,6 +141,9 @@ public:
     using Scores = std::function<std::vector<float>(const std::vector<std::string> &texts)>;
     static void preferLearned(std::vector<std::string> &candidates, std::u32string_view reading,
                               const ConversionData &data, const Scores &score);
+    // Puts the candidates first that have the towns of an address as they are written.
+    static void preferTowns(std::vector<std::string> &candidates, std::u32string_view reading,
+                            const std::string &leftContext, const ConversionData &data);
     // Writes the candidates for `reading` as the user prefers.
     static void applyNotation(std::vector<std::string> &candidates, std::u32string_view reading,
                               const ConversionData &data);
@@ -169,6 +174,7 @@ private:
     std::unique_ptr<Zenz> zenz_;
     std::unique_ptr<Dictionary> dictionary_;
     std::unique_ptr<Dictionary> names_;
+    std::unique_ptr<Towns> towns_;
     std::unique_ptr<KanjiReadings> readings_;
     std::unique_ptr<Connection> connection_;
     std::unique_ptr<LatticeConverter> lattice_;
