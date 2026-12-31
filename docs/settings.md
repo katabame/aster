@@ -399,7 +399,7 @@ GNOME（Wayland）では、アプリと Fcitx5 の間に GNOME Shell が入る�
    QT_IM_MODULE=fcitx
    ```
 
-環境変数がなくても入力と変換はできますが、GNOME はアプリの名前を伝えないので、[アプリごとの設定](#アプリごとの設定)が働きません。また、GTK 3・Qt・LibreOffice と、まだ何も入力していない Firefox では、選択した文字を変えられません（元の文字のまま残します）。Chrome は、環境変数があっても GNOME を通るので、名前は伝わりません。GTK 4 のアプリでは、環境変数があると[できないこと](#かっこを閉じる)があります。
+環境変数がなくても入力と変換はできますが、GNOME はアプリの名前を伝えないので、[アプリごとの設定](#アプリごとの設定)はアプリごとに分けられません（どのアプリも `gnome-shell` という名前になります）。また、GTK 3・Qt・LibreOffice と、まだ何も入力していない Firefox では、選択した文字を変えられません（元の文字のまま残します）。Chrome は、環境変数があっても GNOME を通るので、名前は伝わりません。GTK 4 のアプリでは、環境変数があると[できないこと](#かっこを閉じる)があります。
 
 クリップボードを使う操作（整えて貼り付ける、手書きで漢字を探す）は、XWayland が動いているときに働きます（ふつうの GNOME では動いています）。
 
@@ -424,8 +424,8 @@ GNOME（Wayland）では、アプリと Fcitx5 の間に GNOME Shell が入る�
 | ディストリビューション | コマンド |
 |---|---|
 | Fedora | `sudo dnf downgrade fcitx5-aster` |
-| Ubuntu | `sudo apt install fcitx5-aster=0.28.0`（ある版は `apt list -a fcitx5-aster` で分かります） |
-| Arch Linux | `sudo pacman -U https://aster.kataba.me/arch/x86_64/fcitx5-aster-0.28.0-1-x86_64.pkg.tar.zst` |
+| Ubuntu | `sudo apt install fcitx5-aster=0.29.0`（ある版は `apt list -a fcitx5-aster` で分かります） |
+| Arch Linux | `sudo pacman -U https://aster.kataba.me/arch/x86_64/fcitx5-aster-0.29.0-1-x86_64.pkg.tar.zst` |
 
 ### ダウンロードして入れる
 

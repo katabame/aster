@@ -447,6 +447,7 @@ int translateTexts(int threads, const std::vector<std::string> &texts) {
     return ok ? 0 : 1;
 }
 
+#ifndef _WIN32
 // Converts for the settings window, which tries settings out with it: messages as those of
 // aster-server on Windows (protocol.h), through standard input and output, until there are no more.
 int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
@@ -492,6 +493,7 @@ int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
     }
     return 0;
 }
+#endif
 
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
@@ -743,7 +745,9 @@ int main(int argc, char **argv) {
     bool learnFrom = false, showTextWords = false;
     aster::LearnedWords::Choices chosen;
     std::string segmentsPath, preferred, numbers;
+#ifndef _WIN32
     bool asBackend = false;
+#endif
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -839,7 +843,9 @@ int main(int argc, char **argv) {
         }
         else if (a == "--notation") preferred = next();
         else if (a == "--numbers") numbers = next();
+#ifndef _WIN32
         else if (a == "--backend") asBackend = true;
+#endif
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--gpu-state") options.gpuState = next(); // (for tests)
         else if (a == "--stats") return printStats(userPath);
@@ -892,6 +898,7 @@ int main(int argc, char **argv) {
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME
     }
+#ifndef _WIN32
     if (asBackend) {
         options.dictionaryPath = dictionaryPath;
         options.extrasPath = extrasPath;
@@ -901,6 +908,7 @@ int main(int argc, char **argv) {
         options.englishNamesPath = findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv");
         return runBackend(options, preferred, numbers);
     }
+#endif
     aster::Dictionary dictionary;
     if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {
         std::cerr << "failed to open dictionary: " << dictionaryPath << "\n";

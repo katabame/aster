@@ -789,6 +789,17 @@ int wmain(int argc, wchar_t **argv) {
         expect("guide-others", textOf(commands), "none");
         PostMessageW(run.window, WM_CLOSE, 0, 0);
         run.ended();
+        // (The field started the server, which would take in what the windows below leave for it.)
+        std::wstring command = L"\"" + moduleDirectory(reinterpret_cast<const void *>(&expect)) +
+                               L"\\aster-server.exe\" --shutdown";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 20000);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
         write(config, kept);
     }
     {
