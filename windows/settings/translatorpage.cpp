@@ -7,6 +7,7 @@
 
 #include <commctrl.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <system_error>
 #include <utility>

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cwctype>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>

@@ -1,6 +1,8 @@
 // Unit tests: conversion and what it goes by.
 #include "tests.h"
 
+#include <cstdio>
+
 // A wrong consonant that is deleted: the one before it takes the keys that
 // follow again.
 void deletedLetterTests() {
