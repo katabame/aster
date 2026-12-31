@@ -69,8 +69,7 @@ std::string withoutSpace(const std::string &text, const std::string &shown, bool
 } // namespace
 
 void Session::noteRecent(const std::string &text, const std::string &shown) {
-    if (config_.keymap.keys(KeyAction::RecentCommits).empty() || host_.sensitive() ||
-        host_.learningDisabled() || host_.learningPaused()) {
+    if (host_.sensitive() || host_.learningDisabled() || host_.learningPaused()) {
         return;
     }
     if (RecentCommits *recent = host_.recentCommits()) {

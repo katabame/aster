@@ -3573,7 +3573,8 @@ void reconversionTests() {
         // Nothing to convert.
         for (const char *text : {"", "です。", "東京 ", "hello", "12", "東京\n"}) {
             Left i(config, text);
-            expect(std::string("left-none ") + text, i.wants(key), "n");
+            // (Alt+; has the list of what else can be done.)
+            expect(std::string("left-none ") + text, i.wants(key), key.alt ? "y" : "n");
             i.session.processKey(key);
             expect(std::string("left-none-asked ") + text, i.asked(), "-");
         }
@@ -3582,7 +3583,7 @@ void reconversionTests() {
         expect("left-password" + name, i.wants(key), "n");
         i.host.isSensitive = false;
         i.host.selected = "二\n行"; // (something is selected, but nothing to change)
-        expect("left-selected" + name, i.wants(key), "n");
+        expect("left-selected" + name, i.wants(key), key.alt ? "y" : "n");
         i.host.tells = false;
         expect("left-silent" + name, i.wants(key), "n");
         // Alt+; is Excel's own.
@@ -3993,7 +3994,8 @@ void recentTests() {
         aster::Session other(c.backend, c.host, without);
         typeKeys(other, "himitu");
         other.processKey(Key::special(S::Return));
-        expect("recent-no-key", listed(c.host.recent), "");
+        expect("recent-no-key", listed(c.host.recent), "ひみつ,"); // (it is among the operations)
+        c.host.recent.remove("ひみつ");
         // It can be used where nothing is learned, but not for passwords.
         c.commit("kaigi", "会議");
         c.host.paused = true;

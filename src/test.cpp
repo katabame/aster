@@ -50,6 +50,7 @@ int main() {
     ownNotationTests();
     retypingTests();
     candidateChangesTests();
+    operationsTests();
     undoTests();
     formerTests();
     punctuationTests();

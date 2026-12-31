@@ -60,6 +60,8 @@ enum class KeyAction {
     WordLeft,      // typing: caret to the word (文節) before,
     WordRight,     // and after
     DeleteWord,    // typing: delete the word left of the caret
+    Operations,    // converting, or nothing composed: choose what else is to be done
+    OpenSettings,  // the same: open the window of the settings
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -74,7 +76,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 44;
+constexpr size_t kKeyActionCount = 46;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

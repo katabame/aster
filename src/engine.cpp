@@ -1591,6 +1591,16 @@ bool inPath(const std::string &program) {
 
 } // namespace
 
+bool FcitxHost::openSettings() {
+    for (const char *program : {"aster-settings", "fcitx5-configtool"}) {
+        if (inPath(program)) {
+            fcitx::startProcess({program});
+            return true;
+        }
+    }
+    return false;
+}
+
 void AsterEngine::updateLoop() {
     int wait = update::kFirstCheckDelaySeconds;
     for (;;) {
@@ -1856,6 +1866,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::WordLeft, &keys.wordLeft},
         {KeyAction::WordRight, &keys.wordRight},
         {KeyAction::DeleteWord, &keys.deleteWord},
+        {KeyAction::Operations, &keys.operations},
+        {KeyAction::OpenSettings, &keys.openSettings},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

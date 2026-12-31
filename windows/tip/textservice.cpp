@@ -222,6 +222,7 @@ public:
         return service_->openSettings(L"--edit-word " + widen(toHex(reading)) + L" " +
                                       widen(toHex(stored)));
     }
+    bool openSettings() override { return service_->openSettings(); }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool learningDisabled() const override { return service_->learningDisabled_; }
     std::optional<std::string> textBeforeCaret(size_t length) override {

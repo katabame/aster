@@ -137,6 +137,8 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::WordLeft, "WordLeft", "Control+Left", "入力中: カーソルを前の文節へ", true, false),
     info(A::WordRight, "WordRight", "Control+Right", "入力中: カーソルを次の文節へ", true, false),
     info(A::DeleteWord, "DeleteWord", "Control+BackSpace", "入力中: 左の文節を削除", true, false),
+    info(A::Operations, "Operations", "", "操作の一覧を出す", false, true, true),
+    info(A::OpenSettings, "OpenSettings", "", "Aster の設定を開く", false, true, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -151,7 +153,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::DeleteWord) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::OpenSettings) + 1 == kKeyActionCount);
     return kActions;
 }
 

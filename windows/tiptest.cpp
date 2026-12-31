@@ -157,6 +157,8 @@ public:
     }
     // Alt+; (another key on a Japanese keyboard than on others).
     bool altSemicolon() { return send(LOBYTE(VkKeyScanW(L';')), {VK_MENU, VK_LMENU}); }
+    // Alt+' (KeyRestyle here): it does nothing where no text is selected.
+    bool altQuote() { return send(LOBYTE(VkKeyScanW(L'\'')), {VK_MENU, VK_LMENU}); }
     // As the system does: the key is sent only if it is wanted.
     bool send(WPARAM vk, std::initializer_list<int> held = {}) {
         BYTE before[256], state[256];
@@ -762,7 +764,7 @@ int main() {
     const auto settings = std::filesystem::temp_directory_path() / "aster-tip-test-config.ini";
     {
         std::ofstream out(settings, std::ios::binary);
-        out << "[Aster]\r\nOffApps=notepad, aster-tip-test, aster-tip-test-x64\r\n";
+        out << "[Aster]\r\nOffApps=notepad, aster-tip-test, aster-tip-test-x64\r\nKeyRestyle=Alt+'\r\n";
     }
     SetEnvironmentVariableW(L"ASTER_CONFIG", settings.wstring().c_str());
 
@@ -1068,8 +1070,12 @@ int main() {
     // 変換 converts the selected text again; Escape puts it back.
     {
         clear(edit);
-        if (typist.send(VK_CONVERT) || typist.altSemicolon()) {
-            std::cerr << "FAIL reconvert: taken with nothing there\n";
+        const bool taken = typist.send(VK_CONVERT) || typist.altQuote();
+        // (Alt+; has the list of what else can be done.)
+        const bool listed = typist.altSemicolon() && typist.send(VK_ESCAPE);
+        if (taken || !listed) {
+            std::cerr << "FAIL reconvert: taken with nothing there " << taken << ", listed " << listed
+                      << "\n";
             ++failures;
         }
         SetWindowTextW(edit, L"前に嘔吐した");
@@ -1183,12 +1189,17 @@ int main() {
         typist.key(VK_F6);
         typist.key(VK_RETURN);
         check((name + ": the last").c_str(), edit, L"あいう", 5000);
-        // Nothing to convert before the caret: the key is the application's.
+        // Nothing to convert before the caret: the key is the application's, or has the
+        // list of what else can be done.
         SetWindowTextW(edit, L"前。後");
         SendMessageW(edit, EM_SETSEL, 2, 2);
         pump(50);
-        if (!took || again()) {
-            std::cerr << "FAIL " << name << ": taken " << took << "\n";
+        const bool listed = again();
+        if (listed) {
+            typist.key(VK_ESCAPE);
+        }
+        if (!took || listed != alt) {
+            std::cerr << "FAIL " << name << ": taken " << took << ", listed " << listed << "\n";
             ++failures;
         }
     }
@@ -1309,16 +1320,22 @@ int main() {
         // Nothing to convert.
         const std::vector<std::pair<UINT, WPARAM>> passed = {{WM_SYSKEYDOWN, semicolon},
                                                              {WM_SYSCHAR, L';'}};
+        const WORD quote = LOBYTE(VkKeyScanW(L'\''));
+        const std::vector<std::pair<UINT, WPARAM>> quotePassed = {{WM_SYSKEYDOWN, quote},
+                                                                  {WM_SYSCHAR, L'\''}};
         clear(edit);
-        press({VK_MENU, semicolon});
-        expectKeys("Alt+; with nothing there", passed);
+        press({VK_MENU, semicolon}); // (the list of what else can be done)
+        press({VK_ESCAPE});
+        expectKeys("Alt+; with nothing there", {});
+        press({VK_MENU, quote});
+        expectKeys("Alt+' with nothing there", quotePassed);
         // (An application that asks TSF about its keys itself.)
         keysGot.clear();
-        if (typist.altSemicolon()) {
-            std::cerr << "FAIL keyboard: Alt+; taken with nothing there\n";
+        if (typist.altQuote()) {
+            std::cerr << "FAIL keyboard: Alt+' taken with nothing there\n";
             ++failures;
         }
-        expectKeys("Alt+; asked for", {});
+        expectKeys("Alt+' asked for", {});
 
         // Windows itself turns it off and on with Alt+`.
         press({VK_MENU, VK_OEM_3});
@@ -1399,7 +1416,7 @@ int main() {
         SendMessageW(edit, EM_SETSEL, 0, -1);
         pump(50);
         const std::wstring before = text(edit);
-        const bool took = typist.altSemicolon();
+        const bool took = typist.altQuote();
         typist.key(took ? VK_RETURN : VK_F7);
         pump(1000);
         if (took || text(edit) != before) {

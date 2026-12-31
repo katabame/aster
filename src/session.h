@@ -212,6 +212,8 @@ public:
     virtual bool editWord(const std::string & /*reading*/, const std::string & /*stored*/) {
         return false;
     }
+    // Opens the window of the settings. False: there is none.
+    virtual bool openSettings() { return false; }
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
@@ -646,6 +648,7 @@ private:
     void commitText(const std::string &text, bool converted = false);
     void notePhrase(size_t length, bool converted);
     void toggle(KeyAction action);
+    void pauseLearning();
     // As the user's settings show punctuation (、 → ，): the reading and what
     // is learned keep 、。.
     std::string styled(const std::string &text) const;
@@ -832,6 +835,16 @@ private:
     void openCandidateMenu();
     bool openChanges();
     void closeMenu();
+    // What else can be done (operations.cpp).
+    std::string operationName(KeyAction action) const;
+    std::vector<KeyAction> operationsNow(const std::string &typed);
+    bool offersOperations();
+    bool openOperations();
+    void showOperations();
+    void typeInOperations(char32_t c);
+    void runOperation(KeyAction action);
+    void openSettings();
+    void viewOperations(SessionView &view) const;
     std::vector<std::string> recentTexts();
     bool openRecentCommits();
     void forgetRecent(size_t index);
@@ -846,7 +859,10 @@ private:
     bool openLookUp();
     void lookUp(); // the text of the menu
     void onLookedUp(const ConversionResult &result);
-    enum class MenuKey { Choose, Next, Prev, NextPage, PrevPage, Forget, Back, Stop, Nothing };
+    enum class MenuKey {
+        Choose, Next, Prev, NextPage, PrevPage, Forget, Back, Stop, Nothing,
+        Type, // (what is typed looks for an operation)
+    };
     std::optional<std::pair<MenuKey, size_t>> menuKey(const Key &key) const;
     void handleMenuKey(MenuKey key, size_t index);
     void chooseFromMenu(size_t index);
@@ -1112,12 +1128,16 @@ private:
         bool asked = false;        // the reading is waited for
         std::vector<AssistantCommand> commands; // the same, for Assist
         std::vector<std::string> recent; // or a list of its own: the last commits
+        std::vector<KeyAction> operations; // the same, for Operations
+        std::string typed;                 // to find one
         size_t selected = 0;
         bool further() const {
-            return !words.empty() || !commands.empty() || chosen == KeyAction::LookUp;
+            return !words.empty() || !commands.empty() || chosen == KeyAction::LookUp ||
+                   chosen == KeyAction::Operations;
         }
         size_t size() const {
             return chosen == KeyAction::LookUp ? std::max<size_t>(senses.size(), 1)
+                   : chosen == KeyAction::Operations ? operations.size()
                    : further() ? words.size() + commands.size()
                                : actions.size() + recent.size();
         }

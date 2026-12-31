@@ -166,7 +166,12 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption wordRight{this, "WordRight", keyActionDescription(KeyAction::WordRight),
                                    defaultKeys(KeyAction::WordRight), keyConstrain()};
     fcitx::KeyListOption deleteWord{this, "DeleteWord", keyActionDescription(KeyAction::DeleteWord),
-                                    defaultKeys(KeyAction::DeleteWord), keyConstrain()};);
+                                    defaultKeys(KeyAction::DeleteWord), keyConstrain()};
+    fcitx::KeyListOption operations{this, "Operations", keyActionDescription(KeyAction::Operations),
+                                    defaultKeys(KeyAction::Operations), keyConstrain()};
+    fcitx::KeyListOption openSettings{this, "OpenSettings",
+                                      keyActionDescription(KeyAction::OpenSettings),
+                                      defaultKeys(KeyAction::OpenSettings), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -331,6 +336,7 @@ public:
     bool turnsOn(const Key &key) const override;
     void notify(const std::string &text) override;
     bool editWord(const std::string &reading, const std::string &stored) override;
+    bool openSettings() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     bool terminal() const override;

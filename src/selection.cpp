@@ -499,9 +499,7 @@ void Session::openCandidateMenu() {
     dismissAfterCommit();
     from_ = From::Candidate;
     if (!openChanges()) {
-        from_ = From::Selection;
-        notice_ = "この候補の変え方はありません";
-        updateUI();
+        openOperations();
     }
 }
 
@@ -515,6 +513,7 @@ bool Session::openChanges() {
     if (actions.empty()) {
         return false;
     }
+    actions.push_back(KeyAction::Operations); // (at the end, for the digits of the others)
     menu_ = Menu{};
     menu_->text = changing();
     menu_->actions = std::move(actions);
@@ -539,6 +538,14 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
         return std::nullopt;
     }
     const bool plain = !hasModifier(key);
+    const bool finds = menu_->chosen == KeyAction::Operations;
+    if (finds && plain && key.sym == Key::Sym::Char && isAsciiLetter(static_cast<unsigned char>(key.ch)) &&
+        kanaOf(key) == 0) {
+        return std::pair(MenuKey::Type, static_cast<size_t>(static_cast<unsigned char>(key.ch)));
+    }
+    if (finds && kanaOf(key) != 0 && !(key.ch >= '0' && key.ch <= '9')) {
+        return std::pair(MenuKey::Type, static_cast<size_t>(kanaOf(key)));
+    }
     // (Alt may still be held: Alt+; opened the list. 0 is the tenth.)
     if (key.sym == Key::Sym::Char && !key.ctrl && !key.super && key.ch >= '0' && key.ch <= '9') {
         const size_t index = menu_->selected / kMenuPage * kMenuPage +
@@ -547,8 +554,9 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
             return std::pair(MenuKey::Choose, index);
         }
     }
-    if (config_.keymap.lookup(key, KeyState::Idle) ==
-        (menu_->recent.empty() ? KeyAction::EditSelection : KeyAction::RecentCommits)) {
+    if (const auto idle = config_.keymap.lookup(key, KeyState::Idle);
+        idle == KeyAction::EditSelection || (finds && idle == KeyAction::Operations) ||
+        (!menu_->recent.empty() && idle == KeyAction::RecentCommits)) {
         return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
     }
     const KeyAction action =
@@ -570,6 +578,7 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
         return std::pair(MenuKey::Forget, menu_->selected);
     case KeyAction::Commit: return std::pair(MenuKey::Choose, menu_->selected);
     case KeyAction::Backspace:
+        return std::pair(finds && !menu_->typed.empty() ? MenuKey::Type : MenuKey::Back, size_t{0});
     case KeyAction::Cancel: return std::pair(MenuKey::Back, size_t{0});
     default: break;
     }
@@ -598,6 +607,7 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
             menu_->commands.clear();
             menu_->senses.clear();
             menu_->reading.clear();
+            menu_->operations.clear();
             lookUpId_ = 0;
             menu_->selected = static_cast<size_t>(
                 std::find(menu_->actions.begin(), menu_->actions.end(), from) -
@@ -607,6 +617,7 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
         closeMenu();
         break;
     case MenuKey::Stop: closeMenu(); break;
+    case MenuKey::Type: typeInOperations(static_cast<char32_t>(index)); return;
     case MenuKey::Nothing: return;
     }
     updateUI();
@@ -622,6 +633,10 @@ void Session::chooseFromMenu(size_t index) {
         commitRecent(menu_->recent[index]);
         return;
     }
+    if (menu_->chosen == KeyAction::Operations) {
+        runOperation(menu_->operations[index]);
+        return;
+    }
     if (menu_->chosen == KeyAction::LookUp) { // (there is nothing to do with it)
         lookUpId_ = 0;
         closeMenu();
@@ -631,6 +646,9 @@ void Session::chooseFromMenu(size_t index) {
     if (const KeyAction action = menu_->further() ? KeyAction::Convert : menu_->actions[index];
         action == KeyAction::LookUp) {
         lookUp();
+        return;
+    } else if (action == KeyAction::Operations) {
+        showOperations();
         return;
     } else if (action == KeyAction::Rephrase || action == KeyAction::Rewrite ||
                action == KeyAction::Assist) {
@@ -704,6 +722,10 @@ void Session::viewMenu(SessionView &view) const {
         view.aux = "最近の確定" + hint(KeyAction::Forget, " で一覧から消す）", "（") + page;
         return;
     }
+    if (menu_->chosen == KeyAction::Operations) {
+        viewOperations(view);
+        return;
+    }
     if (menu_->chosen == KeyAction::LookUp) {
         constexpr size_t kSense = 40; // characters of one in the list
         for (const auto &sense : menu_->senses) {
@@ -766,6 +788,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Assist: name = "LLM で書き換える"; break;
         case KeyAction::Rewrite: name = "書き方を変える"; break;
         case KeyAction::LookUp: name = "調べる"; break;
+        case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }
         if (action == KeyAction::Reconvert) {

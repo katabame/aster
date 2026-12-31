@@ -91,12 +91,12 @@ void selectionTests() {
     }
     // Only what would change it is offered, and nothing if nothing would.
     for (const auto &[text, offered] : std::vector<std::pair<std::string, std::string>>{
-             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である）"},
-             {"ABC", "全角英数"},
-             {"kyouha", "再変換 全角英数"},
-             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる"},
-             {"", ""},
-             {"二\n行", ""}}) {
+             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である） ほかの操作…"},
+             {"ABC", "全角英数 ほかの操作…"},
+             {"kyouha", "再変換 全角英数 ほかの操作…"},
+             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる ほかの操作…"},
+             {"", "学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"},
+             {"二\n行", "学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
         Case c(config, text);
         c.session.processKey(edit);
         expect("selection-menu " + text, c.menu(), offered);
@@ -211,15 +211,15 @@ void selectionTests() {
     {
         Case c(config, "2026/12/27");
         c.session.processKey(edit);
-        expect("rewrite-listed", c.menu(), "全角英数 書き方を変える");
-        expect("rewrite-shown", c.host.view.candidates.back().comment, "2026年12月27日");
+        expect("rewrite-listed", c.menu(), "全角英数 書き方を変える ほかの操作…");
+        expect("rewrite-shown", c.host.view.candidates.at(1).comment, "2026年12月27日");
         c.session.processKey(Key::character('2'));
         expect("rewrite-aux", c.host.view.aux, "「2026/12/27」の書き方");
         expect("rewrite-list", c.menu(),
                "2026年12月27日 2026年12月27日（日） 2026-12-27 12月27日（日） 令和8年12月27日 12月27日");
         c.session.processKey(Key::special(S::Escape)); // (to the first list, and back)
         expect("rewrite-back", c.menu() + " " + std::to_string(c.host.view.selected),
-               "全角英数 書き方を変える 1");
+               "全角英数 書き方を変える ほかの操作… 1");
         c.session.processKey(Key::special(S::Return));
         c.session.processKey(Key::character('5'));
         expect("rewrite-done", c.state(), "前。令和8年12月27日|");
@@ -299,7 +299,9 @@ void selectionTests() {
         expect("restyle-sign", aster::toU8(c.backend.submitted.back().kana), "⏎を押す。");
         for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
             Case d(config, aster::toU8(std::u32string(length, U'の')));
-            expect("restyle-length " + std::to_string(length), d.session.wantsKey(edit) ? "y" : "n",
+            d.session.processKey(edit);
+            expect("restyle-length " + std::to_string(length),
+                   d.menu().find("文体") != std::string::npos ? "y" : "n",
                    length > aster::kMaxSelection ? "n" : "y");
         }
     }
@@ -342,8 +344,8 @@ void selectionTests() {
         c.session.processKey(edit);
         // (windows/tiptest.cpp chooses the second.)
         expect("respell-list", c.menu(),
-               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに）");
-        const auto &last = c.host.view.candidates.back();
+               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに） ほかの操作…");
+        const auto &last = c.host.view.candidates.at(1);
         expect("respell-listed", last.text + " " + last.comment,
                "表記をそろえる（設定のとおりに） 4 か所");
         c.session.processKey(edit);
@@ -357,7 +359,9 @@ void selectionTests() {
         expect("respell-not-listed", d.choose("表記", edit) ? "y" : "n", "n");
         for (const size_t length : {aster::kMaxSelection, aster::kMaxSelection + 1}) {
             Case e(config, aster::toU8(std::u32string(length, U'，')));
-            expect("respell-length " + std::to_string(length), e.session.wantsKey(edit) ? "y" : "n",
+            e.session.processKey(edit);
+            expect("respell-length " + std::to_string(length),
+                   e.menu().find("表記") != std::string::npos ? "y" : "n",
                    length > aster::kMaxSelection ? "n" : "y");
         }
     }
@@ -1584,9 +1588,10 @@ void assistTests() {
     {
         Case c(config, "検当した。");
         c.key(edit);
-        const size_t count = c.host.view.candidates.size() - 1; // (調べる is behind it)
+        const size_t count = c.host.view.candidates.size() - 2; // (調べる and others are behind it)
         expect("assist-listed", c.host.view.candidates[count - 1].text, "LLM で書き換える");
         const std::string first = c.lines();
+        c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
         c.key(Key::special(S::Return));
@@ -1714,19 +1719,19 @@ void assistTests() {
             return std::to_string(view.candidates.size()) + "/" + std::to_string(view.pageSize) + " " +
                    view.candidates[static_cast<size_t>(std::max(view.selected, 0))].text;
         };
-        expect("menu-eleven", shown(), "12/10 再変換");
+        expect("menu-eleven", shown(), "13/10 再変換");
         const Key down = Key::special(S::PageDown), up = Key::special(S::PageUp);
         expect("menu-page-wants", session.wantsKey(down) && session.wantsKey(up) ? "y" : "n", "y");
         session.processKey(down);
-        expect("menu-page", shown(), "12/10 LLM で書き換える");
+        expect("menu-page", shown(), "13/10 LLM で書き換える");
         session.processKey(down);
-        expect("menu-page-last", shown(), "12/10 調べる");
-        session.processKey(Key::character('3')); // (there is no thirteenth)
-        expect("menu-page-none", shown(), "12/10 調べる");
+        expect("menu-page-last", shown(), "13/10 ほかの操作…");
+        session.processKey(Key::character('4')); // (there is no fourteenth)
+        expect("menu-page-none", shown(), "13/10 ほかの操作…");
         session.processKey(up);
-        expect("menu-page-first", shown(), "12/10 再変換");
+        expect("menu-page-first", shown(), "13/10 再変換");
         session.processKey(up);
-        expect("menu-page-stays", shown(), "12/10 再変換");
+        expect("menu-page-stays", shown(), "13/10 再変換");
         session.processKey(down);
         session.processKey(Key::character('1'));
         expect("menu-page-digit", c.lines() + c.host.view.aux, "直す/英語にするLLM で書き換える: Ａb書く");
@@ -1817,7 +1822,8 @@ void assistTests() {
             aster::Session session(backend, host, config);
             session.processKey(edit);
             session.processKey(Key::special(S::Up));
-            session.processKey(Key::special(S::Up)); // (over 調べる)
+            session.processKey(Key::special(S::Up)); // (over ほかの操作 and 調べる)
+            session.processKey(Key::special(S::Up));
             session.processKey(Key::special(S::Return));
             session.processKey(Key::character('1'));
         }
@@ -2432,7 +2438,7 @@ void candidateChangesTests() {
         Case c;
         c.convert("hon", {"本", "翻"});
         c.edit();
-        expect("candidate-menu", c.state() + c.list() + c.host.view.aux, "前。|[本] ふりがな,言い換え,調べる,変換中の「本」を");
+        expect("candidate-menu", c.state() + c.list() + c.host.view.aux, "前。|[本] ふりがな,言い換え,調べる,ほかの操作…,変換中の「本」を");
         c.type("a"); // (nothing is typed)
         c.press(S::Escape);
         expect("candidate-menu-closed", c.state() + c.host.view.candidates.at(1).text, "前。|[本] 翻");
@@ -2590,10 +2596,203 @@ void candidateChangesTests() {
         expect("candidate-looked-up", d.state() + d.recorded(), "前。本| ほん=本;");
     }
     {
-        // There is nothing to make of it.
+        // There is nothing to make of it: what else can be done.
         Case c;
         c.convert("ka", {"カ"});
         c.edit();
-        expect("candidate-nothing", c.state() + (c.host.view.aux.find("変え方はありません") != std::string::npos ? "told" : ""), "前。|[カ] told");
+        expect("candidate-nothing", c.state() + c.list(),
+               "前。|[カ] この候補をユーザー辞書に登録,この候補を今後出さない,学習を止める,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,");
+        c.press(S::Escape);
+        expect("candidate-nothing-closed", c.host.view.candidates.at(0).text, "カ");
+    }
+}
+
+// The list of what else can be done, the last entry of the others.
+void operationsTests() {
+    using aster::Key;
+    using aster::KeyAction;
+    using S = Key::Sym;
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        explicit Case(const std::function<void(Case &)> &prepare = {}) {
+            config.enablePrediction = config.enableEmoji = config.useContext = config.correctTypos = false;
+            host.tells = true;
+            host.committed = "前。";
+            if (prepare) prepare(*this);
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        void type(const std::string &keys) {
+            for (const char ch : keys) session->processKey(Key::character(ch));
+        }
+        void press(S sym) { session->processKey(Key::special(sym)); }
+        static Key edit() {
+            Key key = Key::character(';');
+            key.alt = true;
+            return key;
+        }
+        void open() { session->processKey(edit()); }
+        std::string wants(const Key &key) { return session->wantsKey(key) ? "y" : "n"; }
+        std::string list() const {
+            std::string out;
+            for (const auto &c : host.view.candidates) out += c.text + (c.comment.empty() ? "" : "=" + c.comment) + ",";
+            return out;
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session->onResult(result);
+        }
+    };
+    {
+        // Where there is nothing to change it opens at once. What is typed looks for one, by its
+        // name or in English.
+        Case c([](Case &made) { made.config.keymap.set(KeyAction::PauseLearning, {*aster::parseKeyBinding("Control+q")}); });
+        c.open();
+        expect("operations", c.list() + c.host.view.aux,
+               "学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,操作（文字を打つと絞り込み）");
+        c.type("k");
+        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "4操作: k");
+        c.type("uT");
+        expect("operations-typed", c.list() + c.host.view.aux,
+               "学習を止める=Ctrl+Q,句読点を ，． にする,Aster の設定を開く,操作: kut");
+        c.type("o");
+        expect("operations-found", c.list() + c.host.view.aux, "句読点を ，． にする,操作: kuto");
+        c.type("a"); // (くとあ fits none)
+        expect("operations-unfit", c.host.view.aux, "操作: kuto");
+        c.press(S::BackSpace);
+        c.press(S::BackSpace);
+        expect("operations-erased", c.host.view.aux + std::to_string(c.host.view.candidates.size()), "操作: ku3");
+        c.press(S::BackSpace);
+        c.press(S::BackSpace);
+        c.type("live");
+        expect("operations-english", c.list(), "ライブ変換をオンにする,");
+        c.press(S::Return);
+        expect("operations-done", c.host.notified + c.list(), "ライブ変換: オン");
+        expect("operations-typed-nothing", c.host.committed, "前。");
+        c.open();
+        c.type("setting");
+        c.host.opensSettings = true;
+        c.press(S::Return);
+        expect("operations-settings", std::to_string(c.host.settingsOpened) + c.host.telling, "1");
+        c.host.opensSettings = false;
+        c.open();
+        c.type("4");
+        expect("operations-no-settings", c.host.notified, "設定画面を開けません");
+        // Escape and the key itself close it; an arrow does and moves the caret.
+        c.open();
+        c.type("go");
+        c.press(S::Escape);
+        expect("operations-escape", c.list(), "");
+        c.open();
+        c.open();
+        expect("operations-again", c.list(), "");
+        c.open();
+        expect("operations-arrow", c.wants(Key::special(S::Left)), "n");
+        c.session->keyPassed(Key::special(S::Left));
+        expect("operations-closed", c.list(), "");
+    }
+    {
+        // Behind what can be made of a selected text, and back.
+        Case c([](Case &made) { made.host.selected = "ABC"; });
+        c.open();
+        c.type("2");
+        expect("operations-behind", c.list().substr(0, std::string("学習を止める").size()), "学習を止める");
+        c.type("gaku");
+        c.press(S::BackSpace);
+        c.press(S::Escape);
+        expect("operations-back", c.list() + std::to_string(c.host.view.selected), "全角英数=ＡＢＣ,ほかの操作…,1");
+        c.press(S::Return);
+        c.type("1");
+        expect("operations-paused", std::string(c.host.paused ? "y" : "n") + c.host.selected, "yABC");
+        c.host.selected.clear();
+        c.open();
+        expect("operations-resume", c.host.view.candidates.at(0).text, "学習を再開する");
+    }
+    {
+        // What was committed lately.
+        Case c;
+        c.type("asa");
+        c.press(S::Return);
+        c.type("yoru");
+        c.press(S::Return);
+        c.host.committed = "。";
+        c.open();
+        c.type("saikin");
+        expect("operations-recent", c.list(), "最近の確定から入れる,");
+        c.press(S::Return);
+        expect("operations-recent-list", c.list(), "よる,あさ,");
+        c.open(); // (the key closes this as well)
+        expect("operations-recent-closed", c.list(), "");
+        c.open();
+        c.type("1");
+        c.type("2");
+        expect("operations-recent-done", c.host.committed, "。あさ");
+    }
+    {
+        // While converting: of the candidate that is chosen.
+        Case c([](Case &made) { made.config.enableTranslations = made.config.enableRomaji = false; });
+        c.type("hon");
+        c.press(S::Space);
+        c.answer({"本", "翻"}, {"本"});
+        c.open();
+        const size_t last = c.host.view.candidates.size() - 1;
+        c.session->selectCandidate(static_cast<int>(last));
+        expect("operations-candidate", c.list() + c.host.view.preeditText(),
+               "この候補をユーザー辞書に登録=Ctrl+Shift+D,この候補の学習を消す=Ctrl+Delete,この候補を今後出さない=Ctrl+Shift+Delete,"
+               "学習を止める,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,本");
+        c.type("2");
+        expect("operations-forgotten", std::to_string(c.backend.forgotten.size()) + c.host.view.preeditText(), "1本");
+        c.open();
+        c.session->selectCandidate(static_cast<int>(last));
+        c.type("touroku");
+        c.press(S::Return);
+        expect("operations-registered", c.backend.added.empty() ? "" : c.backend.added.back().second, "本");
+        c.press(S::Return);
+        expect("operations-then", c.host.committed, "前。本");
+        // By its own key.
+        auto config = c.config;
+        Key own = Key::character('o');
+        own.ctrl = true;
+        config.keymap.set(KeyAction::Operations, {*aster::parseKeyBinding("Control+o")});
+        config.keymap.set(KeyAction::OpenSettings, {*aster::parseKeyBinding("Control+l")});
+        aster::Session other(c.backend, c.host, config);
+        expect("operations-own-key", other.wantsKey(own) ? "y" : "n", "y");
+        other.processKey(own);
+        expect("operations-own-key-list", std::to_string(c.host.view.candidates.size() > 3), "1");
+        other.processKey(own);
+        expect("operations-own-key-closed", c.list(), "");
+        Key settings = Key::character('l');
+        settings.ctrl = true;
+        c.host.opensSettings = true;
+        other.processKey(settings);
+        expect("operations-settings-key", std::to_string(c.host.settingsOpened), "1");
+    }
+    {
+        // The key is the application's where it tells nothing (Emacs has one of its own), and for
+        // a password; a terminal tells nothing either.
+        for (const auto &[tells, terminal, password, wants] :
+             std::vector<std::tuple<bool, bool, bool, std::string>>{
+                 {true, false, false, "y"}, {false, false, false, "n"}, {false, true, false, "y"}, {true, false, true, "n"}}) {
+            Case c([&](Case &made) {
+                made.host.tells = tells;
+                made.host.isTerminal = terminal;
+                made.host.isSensitive = password;
+            });
+            expect("operations-wants " + std::to_string(tells) + std::to_string(terminal) + std::to_string(password),
+                   c.wants(Case::edit()), wants);
+        }
+        Case excel([](Case &made) { made.host.app = "C:\\Office\\EXCEL.EXE"; });
+        expect("operations-excel", excel.wants(Case::edit()), "n");
+    }
+    {
+        // With a kana keyboard what is typed is kana.
+        Case c([](Case &made) { made.config.kanaInput = true; });
+        c.open();
+        Key ku = Key::character('h');
+        ku.code = 35; // く
+        c.session->processKey(ku);
+        expect("operations-kana", c.host.view.aux + c.list(), "操作: く学習を止める,句読点を ，． にする,Aster の設定を開く,");
     }
 }

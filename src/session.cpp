@@ -169,7 +169,9 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
-         ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty())) ||
+         ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
+          (action == KeyAction::EditSelection && self.offersOperations()))) ||
+        action == KeyAction::Operations || action == KeyAction::OpenSettings ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
     }
@@ -619,18 +621,11 @@ bool Session::dispatchKey(const Key &key) {
         return true;
     }
     if (action == KeyAction::PauseLearning) {
-        const bool paused = !host_.learningPaused();
-        host_.setLearningPaused(paused);
-        if (mode_ == Mode::Input && pendingId_ == 0) {
-            clearPrediction(); // ask again, with or without what was learned
-            clearLive();
-        }
-        added_.reset();
-        if (composing()) {
-            updateUI(); // (which tells that it is stopped)
-        } else {
-            host_.notify(paused ? "学習停止中" : "学習を再開しました");
-        }
+        pauseLearning();
+        return true;
+    }
+    if (action == KeyAction::OpenSettings) {
+        openSettings();
         return true;
     }
     const bool left = state == KeyState::Idle && reconvertsLeft(key, action);
@@ -672,7 +667,9 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Assist && openAssistant()) ||
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
-        (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft())) {
+        (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
+        (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||
+        (action == KeyAction::Operations && openOperations())) {
         return true;
     }
     // (『 is typed z[: there may be a letter already. A bracket that comes back
@@ -4461,6 +4458,21 @@ void Session::commitText(const std::string &text, bool converted) {
     noteRun(text);
     notePhrase(chars.size(), converted);
     noteAdded(chars);
+}
+
+void Session::pauseLearning() {
+    const bool paused = !host_.learningPaused();
+    host_.setLearningPaused(paused);
+    if (mode_ == Mode::Input && pendingId_ == 0) {
+        clearPrediction(); // ask again, with or without what was learned
+        clearLive();
+    }
+    added_.reset();
+    if (composing()) {
+        updateUI(); // (which tells that it is stopped)
+    } else {
+        host_.notify(paused ? "学習停止中" : "学習を再開しました");
+    }
 }
 
 // Turns on what is off in this application, or off.
