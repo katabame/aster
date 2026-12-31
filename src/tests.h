@@ -326,6 +326,14 @@ struct FakeHost : aster::SessionHost {
         written.refresh();
         return &written;
     }
+    std::string shortcodeOf(const std::string &emoji, const std::string &prefix) override {
+        return shortcodes.codeOf(emoji, prefix);
+    }
+    aster::EmojiUse emojiUsed;
+    aster::EmojiUse *emojiUse() override {
+        emojiUsed.refresh();
+        return &emojiUsed;
+    }
     aster::RecentCommits recent;
     bool keepsRecent = true;
     aster::RecentCommits *recentCommits() override { return keepsRecent ? &recent : nullptr; }
@@ -402,6 +410,7 @@ void sessionTests();
 void sessionStateTests();
 void addWordTests();
 void formsTests();
+void emojiUseTests();
 void formerTests();
 void undoTests();
 void punctuationTests();

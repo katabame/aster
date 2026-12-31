@@ -158,6 +158,7 @@ add_library(aster-input STATIC
   src/sharedfile.cpp
   src/blocklist.cpp
   src/forms.cpp
+  src/emojiuse.cpp
   src/meanings.cpp
   src/shortcodes.cpp
   src/extras.cpp

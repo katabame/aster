@@ -315,6 +315,7 @@ std::wstring chordTablePath(const std::string &name) {
 
 std::wstring blockedPath() { return userFile(L"ASTER_BLOCKED", L"blocked.tsv"); }
 std::wstring formsPath() { return userFile(L"ASTER_FORMS", L"forms.tsv"); }
+std::wstring emojiUsePath() { return userFile(L"ASTER_EMOJI_USED", L"emoji-used.tsv"); }
 std::wstring usagePath() { return userFile(L"ASTER_USAGE", L"usage.tsv"); }
 
 std::wstring gpuStatePath() {

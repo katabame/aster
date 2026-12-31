@@ -1298,6 +1298,10 @@ FcitxHost::lookupShortcodes(const std::string &prefix, size_t limit) {
     return engine_->shortcodes().complete(prefix, limit);
 }
 
+std::string FcitxHost::shortcodeOf(const std::string &emoji, const std::string &prefix) {
+    return engine_->shortcodes().codeOf(emoji, prefix);
+}
+
 std::string FcitxHost::describe(const std::string &text) {
     return engine_->meanings().describe(text);
 }
@@ -1324,6 +1328,12 @@ Forms *FcitxHost::forms() {
     Forms &forms = engine_->forms();
     forms.refresh();
     return &forms;
+}
+
+EmojiUse *FcitxHost::emojiUse() {
+    EmojiUse &used = engine_->emojiUse();
+    used.refresh();
+    return &used;
 }
 
 RecentCommits *FcitxHost::recentCommits() { return &engine_->recentCommits(); }
@@ -1503,6 +1513,7 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
         blockList_.setPath(data + "/aster/blocked.tsv");
         backend_->setBlockedPath(blockList_.path());
         forms_.setPath(data + "/aster/forms.tsv");
+        emojiUse_.setPath(data + "/aster/emoji-used.tsv");
     }
     updateThread_ = std::thread([this] { updateLoop(); });
 }

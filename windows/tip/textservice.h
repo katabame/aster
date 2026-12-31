@@ -253,6 +253,7 @@ private:
     WordList englishWords_;
     BlockList blockList_; // candidates not to show (blocked.tsv)
     Forms forms_;         // how dates and numbers were written (forms.tsv)
+    EmojiUse emojiUse_;   // which emoji were put in (emoji-used.tsv)
     std::string englishPath_;
     bool englishLoaded_ = false;
     Meanings meanings_; // mapped on first use

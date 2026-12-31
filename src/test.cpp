@@ -53,6 +53,7 @@ int main() {
     tokenTests();
     blockTests();
     formsTests();
+    emojiUseTests();
     punctuationCandidateTests();
     modelNameTests();
     cpuShareTests();

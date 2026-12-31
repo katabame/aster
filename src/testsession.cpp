@@ -1176,7 +1176,7 @@ void sessionTests() {
 
         host.committed.clear();
         typeKeys(session, ":t");
-        expect("shortcode-one-char", candidateTexts(host.view), "");
+        expect("shortcode-one-char", candidateTexts(host.view), "👍,"); // (used just now)
         typeKeys(session, "hu");
         expect("shortcode-completions", candidateTexts(host.view), "👍,👎,");
         expect("shortcode-comment", host.view.candidates.size() == 2
@@ -1798,6 +1798,141 @@ void addWordTests() {
                               "," + profile("org.mozilla.Thunderbird") + "," + profile("X") + "," +
                               profile("firefox"),
            "山田/技術,山田/技術,営業 部,,(none)");
+}
+
+// The emoji that were put in before come first.
+void emojiUseTests() {
+    namespace fs = std::filesystem;
+    using aster::Key;
+    using S = aster::Key::Sym;
+    using A = aster::KeyAction;
+    auto list = [](const std::vector<std::string> &emoji) {
+        std::string out;
+        for (const auto &one : emoji) out += one + ",";
+        return out;
+    };
+    const fs::path path = fs::temp_directory_path() / "aster-test-emoji-used.tsv";
+    fs::remove_all(path);
+    {
+        aster::EmojiUse used;
+        used.assign("# comment\n👍\t3\r\n\n😄\n🎉\t9999999999\n👎\t0\n\t5\n");
+        expect("emoji-used-read", list(used.latest()) + "|" + list(used.favorites()), "👍,🎉,👎,|👍,🎉,👎,");
+        used.note("👎");
+        used.note("👎");
+        used.note("");
+        used.note("a\tb");
+        expect("emoji-used-note", list(used.latest()) + "|" + list(used.favorites()), "👎,👍,🎉,|👎,👍,🎉,");
+        used.forget("👍");
+        expect("emoji-used-forget", list(used.latest()), "👎,🎉,");
+        // One of long ago does not stay first for ever.
+        aster::EmojiUse much;
+        for (int i = 0; i < 1000; ++i) much.note("👍");
+        for (int i = 0; i < 40; ++i) much.note("🎉");
+        expect("emoji-used-new", list(much.favorites()), "🎉,👍,");
+        for (int i = 0; i < 300; ++i) much.note("x" + std::to_string(i));
+        expect("emoji-used-most", std::to_string(much.latest().size()), "100");
+
+        aster::EmojiUse one, other;
+        one.setPath(path.string());
+        other.setPath(path.string());
+        one.note("👍");
+        other.note("🎉");
+        one.note("👍");
+        other.refresh();
+        expect("emoji-used-shared", list(other.latest()), "👍,🎉,");
+        other.forget("👍");
+        one.refresh();
+        expect("emoji-used-forgotten", list(one.latest()), "🎉,");
+        fs::remove(path);
+        one.refresh();
+        expect("emoji-used-gone", list(one.latest()), "");
+    }
+
+    aster::Shortcodes codes;
+    codes.assign("smile\t😄\n+1\t👍\nthumbsup\t👍\n👍:skin-tone-2\t👍🏻\nthumbsup_tone1\t👍🏻\n");
+    expect("shortcodes-code-of",
+           codes.codeOf("👍") + "," + codes.codeOf("👍", "TH") + "," + codes.codeOf("👍", "x") + "," +
+               codes.codeOf("👍🏻") + "," + codes.codeOf("🎉"),
+           "+1,thumbsup,,thumbsup_tone1,");
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.numPredictions = 2;
+    FakeBackend backend;
+    FakeHost host;
+    host.shortcodes.assign("thunder\t⚡\nthumbsup\t👍\nthumbsdown\t👎\nthumb\t🖒\ntada\t🎉\n+1\t👍\n"
+                           "👍:skin-tone-2\t👍🏻\n");
+    aster::Session session(backend, host, config);
+    auto shown = [&](const std::string &keys) {
+        typeKeys(session, keys);
+        const std::string out = candidateTexts(host.view);
+        session.processKey(Key::special(S::Escape));
+        return out;
+    };
+    auto commit = [&](const std::string &keys) {
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Return));
+    };
+    expect("emoji-first-none", shown(":") + "|" + shown(":t") + "|" + shown(":thu"), "||⚡,👍,");
+    commit(":thumbsdown:");
+    expect("emoji-first-one", shown(":") + "|" + shown(":t") + "|" + shown(":thu"), "👎,|👎,|👎,⚡,");
+    // Chosen from the list, one deleted again, and one in another skin tone.
+    typeKeys(session, "a:tad");
+    session.processKey(Key::special(S::Tab));
+    session.processKey(Key::special(S::Return));
+    session.processKey(Key::special(S::Return));
+    commit(":thunder:");
+    typeKeys(session, ":+1:");
+    session.processKey(Key::special(S::BackSpace));
+    commit("a");
+    expect("emoji-first-chosen", list(host.emojiUsed.latest()), "⚡,🎉,👎,");
+    commit(":+1::skin-tone-2:");
+    expect("emoji-first-toned", list(host.emojiUsed.latest()), "👍🏻,⚡,🎉,👎,");
+    // What is typed exactly stays first.
+    expect("emoji-first-exact", shown(":thumb"), "🖒,👎,");
+    // What was dropped was not used.
+    typeKeys(session, ":+1:");
+    session.processKey(Key::special(S::Escape));
+    expect("emoji-first-dropped", list(host.emojiUsed.latest()), "👍🏻,⚡,🎉,👎,");
+    // The list of a lone ":" is as long as a page of candidates, and what is not wanted goes.
+    typeKeys(session, ":");
+    expect("emoji-recent-page", candidateTexts(host.view) + std::to_string(host.view.pageSize), "👍🏻,⚡,🎉,👎,9");
+    expect("emoji-recent-code", host.view.candidates[0].comment + host.view.candidates[1].comment, ":thunder:");
+    session.processKey(Key::special(S::Tab));
+    session.processKey(Key::special(S::Tab));
+    Key forget = Key::special(S::Delete);
+    forget.ctrl = true;
+    session.processKey(forget);
+    expect("emoji-recent-forget", candidateTexts(host.view) + std::to_string(host.view.selected), "👍🏻,🎉,👎,1");
+    session.processKey(Key::special(S::Return));
+    session.processKey(Key::special(S::Return));
+    expect("emoji-recent-put", host.committed.substr(host.committed.size() - 4), "🎉");
+    typeKeys(session, ":");
+    session.processKey(Key::special(S::Tab));
+    for (int i = 0; i < 5; ++i) session.processKey(forget);
+    expect("emoji-recent-all-forgotten", candidateTexts(host.view) + host.view.preeditText(), ":");
+    session.processKey(Key::special(S::Escape));
+    // One chosen for its reading counts as well, also for a segment.
+    host.extras["ねこ"] = {{aster::Extra::Kind::Emoji, "🐈", ""}, {aster::Extra::Kind::Symbol, "ネコ印", "印"}};
+    typeKeys(session, "neko");
+    session.processKey(Key::special(S::Space));
+    auto answer = resultFor(backend.submitted.back(), {"猫"});
+    session.onResult(answer);
+    session.processKey(Key::special(S::Space));
+    expect("emoji-reading", host.view.preeditText(), "🐈");
+    session.processKey(Key::special(S::Return));
+    expect("emoji-reading-noted", list(host.emojiUsed.latest()), "🐈,");
+    // Nothing is kept, or shown, where nothing is learned.
+    host.isSensitive = true;
+    commit(":tada:");
+    expect("emoji-sensitive", list(host.emojiUsed.latest()) + shown(":"), "🐈,");
+    host.isSensitive = false;
+    host.paused = true;
+    commit(":tada:");
+    expect("emoji-paused", list(host.emojiUsed.latest()) + shown(":"), "🐈,");
+    host.paused = false;
+    // A key for the list is not needed: the default (Ctrl+Delete) is that of the learned words.
+    expect("emoji-forget-key", aster::nameOf(config.keymap.keys(A::Forget)[0]), "Ctrl+Delete");
 }
 
 // How dates and numbers were written before comes first.

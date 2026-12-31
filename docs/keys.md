@@ -34,6 +34,7 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | 選んでいる間の Tab / ↓ / Space、Shift+Tab / ↑ | 次 / 前の候補 |
 | 選んでいる間の Enter、1–9 | 決定 |
 | 選んでいる間の Esc / BS | 入力どおりに戻す |
+| 選んでいる間の Ctrl+Delete | 絵文字: 使ったものとして先に出すのをやめる |
 | 選んでいる間のほかのキー | 決定してから入力 |
 | Space | 英単語モードを抜ける（ローマ字入力に戻る） |
 | Shift+Space | 英単語モードで空白を入れる（`New York` など） |
@@ -129,7 +130,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `PrevSegment` / `NextSegment` | Left / Right | 変換中: 前 / 次の文節を選ぶ（最初に押したときは最後 / 最初の文節）。← と → を候補の移動などに割り当てていれば、そちらが先に働く |
 | `Shrink` / `Expand` | Shift+Left / Shift+Right | 変換中: 変換範囲を縮める / 伸ばす |
 | `Hiragana` / `Katakana` / `HalfKatakana` / `FullAlpha` / `HalfAlpha` | F6 / F7 / F8 / F9 / F10 | ひらがな / カタカナ / 半角カナ / 全角英数 / 半角英数 |
-| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除、最近の確定の一覧: 選んでいるものを一覧から消す |
+| `Forget` | Control+Delete | 変換中: 選んでいる候補の学習を削除、最近の確定の一覧: 選んでいるものを一覧から消す、絵文字コードの候補: 先に出すのをやめる |
 | `PauseLearning` | （なし） | いつでも: 学習を止める / 再開する |
 | `ToggleLive` | （なし） | いつでも: [ライブ変換](input.md#ライブ変換)をオン / オフにする |
 | `TogglePunctuation` | （なし） | いつでも: 句読点を 、。 と ，． の間で切り替える |

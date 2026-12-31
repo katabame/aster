@@ -22,6 +22,7 @@ namespace aster {
 namespace {
 
 constexpr size_t kMaxRomaji = 16; // kana: a name or a word, not a sentence
+constexpr const char *kEmoji = "絵文字"; // the comment of an emoji among the candidates
 
 // Request ids are unique within the process: sessions share the backend.
 uint64_t nextId() {
@@ -1196,7 +1197,7 @@ bool Session::onResult(ConversionResult &result) {
         const size_t before = merged.size();
         for (const auto &extra : extras) {
             if (extra.kind == Extra::Kind::Emoji && merged.size() - before < kMaxEmoji) {
-                add(extra.text, "絵文字", false);
+                add(extra.text, kEmoji, false);
             }
         }
         std::vector<std::string> keys(merged.begin(), merged.begin() + static_cast<std::ptrdiff_t>(before));
@@ -1205,7 +1206,7 @@ bool Session::onResult(ConversionResult &result) {
             if (merged.size() - before >= kMaxEmoji) {
                 break;
             }
-            add(std::move(emoji), "絵文字", false);
+            add(std::move(emoji), kEmoji, false);
         }
     }
     if (config_.enableSymbols) {
@@ -1585,6 +1586,35 @@ void Session::learn(size_t length, const std::string &text) {
                    : !in(suggestionsLearned_) && !in(live_.learned) && !in(liveBefore_.learned)) {
         learning_.push_back({reading, asStored(text)}); // new: forgotten if taken back
     }
+}
+
+// Notes the emoji in what is about to be committed: those typed as shortcodes, and that
+// chosen for its reading.
+void Session::noteEmoji(const std::string &committed) {
+    if (mode_ == Mode::Conversion && pendingId_ == 0 && !candidates_.empty()) {
+        if (segments_.empty() && isEmoji(candidates_[selected_])) {
+            emoji_.push_back(candidates_[selected_]);
+        }
+        for (const Segment &segment : segments_) {
+            if (segment.emoji) {
+                emoji_.push_back(segment.text);
+            }
+        }
+    }
+    EmojiUse *used = !emoji_.empty() && canLearn() ? host_.emojiUse() : nullptr;
+    std::erase_if(emoji_, [&](const std::string &emoji) {
+        const bool there = committed.find(emoji) != std::string::npos;
+        if (there && used) {
+            used->note(emoji);
+        }
+        return there;
+    });
+}
+
+// Whether a candidate is there as an emoji.
+bool Session::isEmoji(const std::string &candidate) const {
+    const auto it = candidateComments_.find(candidate);
+    return it != candidateComments_.end() && it->second == kEmoji;
 }
 
 void Session::clearPrediction() {
@@ -2194,12 +2224,15 @@ bool Session::closeShortcode(const std::string &code, size_t length) {
             emoji.erase(std::remove(emoji.begin(), emoji.end(), U'\uFE0F'), emoji.end());
             const std::string key = toU8(emoji) + ":" + code;
             if (auto found = host_.lookupShortcodes(key, 1); !found.empty() && found[0].first == key) {
+                std::erase(emoji_, toU8(text.substr(start - n, n)));
+                emoji_.push_back(found[0].second);
                 composer_.replaceBeforeCursor(length + n, toU32(found[0].second));
                 return true;
             }
         }
     }
     if (auto found = host_.lookupShortcodes(code, 1); !found.empty() && found[0].first == code) {
+        emoji_.push_back(found[0].second);
         composer_.replaceBeforeCursor(length, toU32(found[0].second));
         return true;
     }
@@ -2207,6 +2240,7 @@ bool Session::closeShortcode(const std::string &code, size_t length) {
     if (const std::u32string kana = kanaOfLetters(code); kana.size() >= 2) {
         for (const auto &extra : host_.lookupExtras(toU8(kana))) {
             if (extra.kind == Extra::Kind::Emoji) {
+                emoji_.push_back(extra.text);
                 composer_.replaceBeforeCursor(length, toU32(extra.text));
                 return true;
             }
@@ -2241,16 +2275,43 @@ void Session::updateCompletions() {
 
     if (shortcodeMode_) {
         const size_t length = shortcodeLength();
-        if (length < 3) {
-            return; // ":" and one character: too many matches
-        }
         const std::string code = toU8(text.substr(cursor - length + 1, length - 1));
-        for (auto &[name, emoji] : host_.lookupShortcodes(code, limit)) {
-            completions_.push_back({std::move(emoji), ":" + name + ":"});
+        auto add = [this](const std::string &emoji, const std::string &name) {
+            if (std::none_of(completions_.begin(), completions_.end(),
+                             [&](const Completion &c) { return c.text == emoji; })) {
+                completions_.push_back({emoji, name.empty() ? "" : ":" + name + ":"});
+            }
+        };
+        const EmojiUse *used = canLearn() ? host_.emojiUse() : nullptr;
+        // (":" and one character: too many match, but for those that were used before.)
+        const bool all = length >= 3;
+        const auto found = all ? host_.lookupShortcodes(code, limit)
+                               : std::vector<std::pair<std::string, std::string>>();
+        if (!found.empty() && found[0].first == code) {
+            add(found[0].second, code);
+        }
+        if (used && length == 1) { // the last ones, on a page of the candidates
+            for (const auto &emoji : used->latest()) {
+                if (completions_.size() < static_cast<size_t>(std::max(config_.pageSize, 1))) {
+                    add(emoji, host_.shortcodeOf(emoji, {}));
+                }
+            }
+        } else if (used) {
+            for (const auto &emoji : used->favorites()) {
+                if (const std::string name = host_.shortcodeOf(emoji, code);
+                    !name.empty() && completions_.size() < limit) {
+                    add(emoji, name);
+                }
+            }
+        }
+        for (const auto &[name, emoji] : found) {
+            if (completions_.size() < limit) {
+                add(emoji, name);
+            }
         }
         // Then emoji by a reading that starts so (:neko → 🐈 :ねこ:), of the
         // letters that make kana so far (nek: ね).
-        for (size_t n = code.size(); n > 0 && completions_.size() < limit; --n) {
+        for (size_t n = all ? code.size() : 0; n > 0 && completions_.size() < limit; --n) {
             const std::u32string kana = kanaOfLetters(code.substr(0, n));
             if (kana.empty()) {
                 continue;
@@ -2316,6 +2377,7 @@ void Session::acceptCompletion(int index) {
     if (index >= 0 && index < static_cast<int>(completions_.size())) {
         composer_.replaceBeforeCursor(completionLength_, toU32(completions_[index].text));
         if (completionIsShortcode_) {
+            emoji_.push_back(completions_[index].text);
             endShortcode();
         }
     }
@@ -2348,8 +2410,11 @@ bool Session::handleCompletionSelectKey(const Key &key) {
         acceptCompletion(completionSelected_);
         return true;
     case A::Forget:
-    case A::Block:
-        return true; // completions are not learned
+        if (completionIsShortcode_) {
+            forgetEmoji();
+        }
+        return true; // (the others are not learned)
+    case A::Block: return true;
     case A::Cancel:
     case A::Backspace:
         completionSelected_ = -1; // back to what was typed
@@ -2361,6 +2426,22 @@ bool Session::handleCompletionSelectKey(const Key &key) {
     // Anything else takes the completion and then does what it does.
     acceptCompletion(completionSelected_);
     return dispatchKey(key);
+}
+
+// Not to offer the emoji that is selected before the others any more.
+void Session::forgetEmoji() {
+    EmojiUse *used = canLearn() ? host_.emojiUse() : nullptr;
+    if (!used) {
+        return;
+    }
+    const auto selected = completions_.begin() + completionSelected_;
+    used->forget(selected->text);
+    if (completionLength_ == 1) { // (it is only there because it was used)
+        completions_.erase(selected);
+        const int last = static_cast<int>(completions_.size()) - 1;
+        completionSelected_ = std::min(completionSelected_, last); // (none: -1)
+    }
+    updateUI();
 }
 
 void Session::beginTyping() {
@@ -3459,6 +3540,7 @@ void Session::storeSegment() {
     const auto form = forms_.find(segment.text);
     segment.form = form != forms_.end() ? form->second : Form();
     segment.symbol = verbatim_.count(segment.text) > 0;
+    segment.emoji = isEmoji(segment.text);
     segment.asIs = distinct_.count(segment.text) > 0;
     segment.known =
         std::find(learned_.begin(), learned_.end(), segment.text) != learned_.end();
@@ -3578,6 +3660,7 @@ void Session::commitSegments() {
         }
     }
     display = afterCaret(display);
+    noteEmoji(text);
     auto undo = undoFor(text, display);
     if (undo) {
         undo->computed = computed;
@@ -3911,6 +3994,7 @@ void Session::commitSelected(bool continueRest) {
     const std::string display = afterCaret(shownSelected());
     const size_t length = convLength_;
     learn(length, text);
+    noteEmoji(text);
     std::optional<Undo> undo;
     if (length >= composer_.kana().size()) {
         undo = undoFor(text, display);
@@ -4132,6 +4216,7 @@ void Session::commitAll() {
         converted = false;
     }
     display = afterCaret(display);
+    noteEmoji(text);
     auto undo = undoFor(text, display);
     if (undo) {
         undo->known = known;
@@ -4443,6 +4528,7 @@ void Session::clear() {
     completionSelected_ = -1;
     completionIsShortcode_ = false;
     shortcodeMode_ = false;
+    emoji_.clear();
     typed_.clear();
     lead_ = 0;
     leadWritten_.clear();
@@ -4610,7 +4696,8 @@ void Session::updateUI() {
             view.aux = completionIsShortcode_ ? "絵文字" + hint(KeyAction::Predict, " で選択", "  ")
                                               : "英単語" + hint(KeyAction::Predict, " で補完", "  ");
         }
-        view.pageSize = std::max(config_.numPredictions, 1);
+        view.pageSize = std::max({config_.numPredictions, 1,
+                                  completionLength_ == 1 ? config_.pageSize : 1});
         for (const auto &c : completions_) {
             view.candidates.push_back({c.text, c.comment});
         }

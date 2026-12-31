@@ -367,13 +367,19 @@ public:
     }
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override {
+        return shortcodes().complete(prefix, limit);
+    }
+    std::string shortcodeOf(const std::string &emoji, const std::string &prefix) override {
+        return shortcodes().codeOf(emoji, prefix);
+    }
+    const Shortcodes &shortcodes() {
         if (!service_->shortcodesLoaded_) {
             service_->shortcodesLoaded_ = true;
             if (!service_->shortcodes_.load(service_->shortcodesPath_)) {
                 log(L"tip", "no emoji shortcodes: " + service_->shortcodesPath_);
             }
         }
-        return service_->shortcodes_.complete(prefix, limit);
+        return service_->shortcodes_;
     }
     std::string describe(const std::string &text) override { return meanings().describe(text); }
     std::string compare(const std::string &text) override { return meanings().compare(text); }
@@ -411,6 +417,13 @@ public:
         }
         service_->forms_.refresh();
         return &service_->forms_;
+    }
+    EmojiUse *emojiUse() override {
+        if (service_->emojiUse_.path().empty()) {
+            service_->emojiUse_.setPath(narrow(emojiUsePath()));
+        }
+        service_->emojiUse_.refresh();
+        return &service_->emojiUse_;
     }
     RecentCommits *recentCommits() override {
         static RecentCommits recent; // (of the application: of all its threads)

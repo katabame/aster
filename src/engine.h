@@ -381,6 +381,7 @@ public:
     std::optional<size_t> englishRank(const std::string &word) override;
     BlockList *blockList() override;
     Forms *forms() override;
+    EmojiUse *emojiUse() override;
     RecentCommits *recentCommits() override;
     bool isSymbol(const std::string &text) override;
     std::string describe(const std::string &text) override;
@@ -395,6 +396,7 @@ public:
     std::vector<KanjiParts::Found> lookupKanjiParts(const std::u32string &reading) override;
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
+    std::string shortcodeOf(const std::string &emoji, const std::string &prefix) override;
 
 private:
     struct Around {
@@ -551,6 +553,7 @@ public:
     const WordList &englishWords() const { return englishWords_; }
     BlockList &blockList() { return blockList_; }
     Forms &forms() { return forms_; }
+    EmojiUse &emojiUse() { return emojiUse_; }
     RecentCommits &recentCommits() { return recentCommits_; }
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
@@ -609,6 +612,7 @@ private:
     WordList englishWords_;
     BlockList blockList_; // candidates not to show (blocked.tsv)
     Forms forms_;         // how dates and numbers were written (forms.tsv)
+    EmojiUse emojiUse_;   // which emoji were put in (emoji-used.tsv)
     RecentCommits recentCommits_; // in memory only
     std::string englishWordsPath_;
     std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable

@@ -5,6 +5,7 @@
 #include "chord.h"
 #include "composer.h"
 #include "computed.h"
+#include "emojiuse.h"
 #include "extras.h"
 #include "forms.h"
 #include "furigana.h"
@@ -303,6 +304,10 @@ public:
     lookupShortcodes(const std::string & /*prefix*/, size_t /*limit*/) {
         return {};
     }
+    // The first code of an emoji that starts with `prefix` (empty: it has none).
+    virtual std::string shortcodeOf(const std::string & /*emoji*/, const std::string & /*prefix*/) {
+        return {};
+    }
     // English words starting with `prefix` (lower case, most frequent first).
     virtual std::vector<std::string> completeEnglish(const std::string & /*prefix*/,
                                                      size_t /*limit*/) {
@@ -313,6 +318,8 @@ public:
     virtual BlockList *blockList() { return nullptr; }
     // How dates and numbers were written before (as it is now).
     virtual Forms *forms() { return nullptr; }
+    // Which emoji were put in before (as it is now).
+    virtual EmojiUse *emojiUse() { return nullptr; }
     // What was committed lately, here or in other applications (null: it is not kept).
     virtual RecentCommits *recentCommits() { return nullptr; }
     // How frequent an English word is (0: the most), if it is one.
@@ -547,6 +554,7 @@ private:
         Form form = {};        // how it is written, if it is one
         bool known = false;    // learned before
         bool symbol = false;   // an emoji and so on: without furigana
+        bool emoji = false;    // one of those
         bool asIs = false;     // not in the width that is set (distinct_)
     };
     // A conversion and its candidates, to go back to.
@@ -891,6 +899,9 @@ private:
     std::vector<std::string> translationsOf(const std::string &best, const std::string &reading);
     bool canLearn() const;
     void learn(size_t length, const std::string &text);
+    void noteEmoji(const std::string &committed);
+    bool isEmoji(const std::string &candidate) const;
+    void forgetEmoji();
     std::string leftContext();
     ZenzCondition condition();
     ZenzCondition segmentCondition(size_t index);
@@ -1127,6 +1138,8 @@ private:
     size_t completionLength_ = 0; // characters replaced by a completion
     int completionSelected_ = -1; // >= 0 while choosing a completion (Tab)
     bool completionIsShortcode_ = false;
+    // Put into what is composed by a shortcode: noted once it is committed.
+    std::vector<std::string> emoji_;
 
     // A shortcode is being typed (":" started it); letters go in as typed.
     bool shortcodeMode_ = false;

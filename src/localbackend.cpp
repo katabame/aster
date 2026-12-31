@@ -477,7 +477,9 @@ void LocalBackend::clearCounts() {
     phrases_.clear();
     if (!historyPath_.empty()) {
         std::error_code ec;
-        std::filesystem::remove(pathFromUtf8(historyPath_).parent_path() / "forms.tsv", ec);
+        for (const char *name : {"forms.tsv", "emoji-used.tsv"}) {
+            std::filesystem::remove(pathFromUtf8(historyPath_).parent_path() / name, ec);
+        }
     }
 }
 

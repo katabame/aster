@@ -35,6 +35,7 @@ bool Shortcodes::load(const std::string &path) {
 
 void Shortcodes::assign(std::string_view text) {
     entries_.clear();
+    byEmoji_.clear();
     size_t pos = 0;
     while (pos < text.size()) {
         size_t end = text.find('\n', pos);
@@ -82,6 +83,26 @@ std::vector<std::pair<std::string, std::string>> Shortcodes::complete(std::strin
         }
     }
     return out;
+}
+
+std::string Shortcodes::codeOf(const std::string &emoji, std::string_view prefix) const {
+    if (byEmoji_.empty()) {
+        for (size_t i = 0; i < entries_.size(); ++i) {
+            // (Those with a ":" are for an emoji in a skin tone: no code that is typed.)
+            if (entries_[i].first.find(':') == std::string::npos) {
+                byEmoji_[entries_[i].second].push_back(static_cast<uint32_t>(i));
+            }
+        }
+    }
+    if (const auto it = byEmoji_.find(emoji); it != byEmoji_.end()) {
+        const std::string key = lower(prefix);
+        for (const uint32_t i : it->second) {
+            if (entries_[i].first.starts_with(key)) {
+                return entries_[i].first;
+            }
+        }
+    }
+    return {};
 }
 
 } // namespace aster

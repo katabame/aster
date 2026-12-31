@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -21,9 +23,13 @@ public:
     // exact match first, then in the file's order.
     std::vector<std::pair<std::string, std::string>> complete(std::string_view prefix,
                                                               size_t limit) const;
+    // The first code of an emoji that starts with `prefix` (empty: it has none).
+    std::string codeOf(const std::string &emoji, std::string_view prefix = {}) const;
 
 private:
     std::vector<std::pair<std::string, std::string>> entries_; // code, emoji
+    // Where those of each emoji are, once asked.
+    mutable std::unordered_map<std::string, std::vector<uint32_t>> byEmoji_;
 };
 
 } // namespace aster
