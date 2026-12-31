@@ -13,6 +13,9 @@
 #include "learntext.h"
 #include "worker.h"
 #include "kanjireadings.h"
+#include "numberstyle.h"
+#include "protocol.h"
+#include "localbackend.h"
 #include "keyshift.h"
 #include "lattice.h"
 #include "update.h"
@@ -38,6 +41,8 @@
 #include <fstream>
 #include <algorithm>
 #include <iostream>
+#include <cstdio>
+#include <mutex>
 #include <set>
 #include <sstream>
 
@@ -442,6 +447,52 @@ int translateTexts(int threads, const std::vector<std::string> &texts) {
     return ok ? 0 : 1;
 }
 
+// Converts for the settings window, which tries settings out with it: messages as those of
+// aster-server on Windows (protocol.h), through standard input and output, until there are no more.
+int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
+               const std::string &numbers) {
+    std::mutex mutex;
+    aster::LocalBackend backend(
+        [&mutex](aster::ConversionResult result) {
+            aster::protocol::Message message;
+            message.type = aster::protocol::Type::Result;
+            message.result = std::move(result);
+            const std::string frame = aster::protocol::encode(message);
+            std::lock_guard lock(mutex);
+            std::fwrite(frame.data(), 1, frame.size(), stdout);
+            std::fflush(stdout);
+        },
+        [](const std::string &) {});
+    backend.setOptions(options);
+    backend.setUserDictionaryPath(defaultUserDictionaryPath());
+    backend.setNotation(findSourceData("ASTER_NOTATION", "notation.tsv"), preferred,
+                        userDataDirectory().empty() ? "" : userDataDirectory() + aster::kOwnNotation,
+                        aster::parseNumberStyle(numbers));
+    aster::protocol::FrameReader reader;
+    char bytes[4096];
+    for (ssize_t got = 0; (got = ::read(STDIN_FILENO, bytes, sizeof(bytes))) > 0;) {
+        reader.append(bytes, static_cast<size_t>(got));
+        std::string payload;
+        bool error = false;
+        while (reader.next(payload, error)) {
+            aster::protocol::Message message;
+            if (!aster::protocol::decode(payload, message)) {
+                return 1;
+            }
+            switch (message.type) {
+            case aster::protocol::Type::Submit: backend.submit(std::move(message.request)); break;
+            case aster::protocol::Type::Cancel: backend.cancel(); break;
+            case aster::protocol::Type::Preload: backend.preload(); break;
+            default: break; // (nothing is learned)
+            }
+        }
+        if (error) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
                  "[-r] [-P] [-l N] [reading...]\n"
@@ -692,6 +743,7 @@ int main(int argc, char **argv) {
     bool learnFrom = false, showTextWords = false;
     aster::LearnedWords::Choices chosen;
     std::string segmentsPath, preferred, numbers;
+    bool asBackend = false;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -787,6 +839,7 @@ int main(int argc, char **argv) {
         }
         else if (a == "--notation") preferred = next();
         else if (a == "--numbers") numbers = next();
+        else if (a == "--backend") asBackend = true;
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--gpu-state") options.gpuState = next(); // (for tests)
         else if (a == "--stats") return printStats(userPath);
@@ -838,6 +891,15 @@ int main(int argc, char **argv) {
     }
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME
+    }
+    if (asBackend) {
+        options.dictionaryPath = dictionaryPath;
+        options.extrasPath = extrasPath;
+        options.townsPath = findSourceData("ASTER_TOWNS", "towns.tsv");
+        options.namesPath = names.loaded() ? findDataFile("ASTER_NAMES", "names.tsv") : "";
+        options.englishPath = findDataFile("ASTER_ENGLISH", "english.txt");
+        options.englishNamesPath = findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv");
+        return runBackend(options, preferred, numbers);
     }
     aster::Dictionary dictionary;
     if (!dictionaryPath.empty() && !dictionary.load(dictionaryPath)) {

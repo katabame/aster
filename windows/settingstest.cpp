@@ -738,6 +738,60 @@ int wmain(int argc, wchar_t **argv) {
                "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
     }
     {
+        // The field to try the settings in, and the guide, which saves what was chosen there.
+        const std::string kept = contents(config);
+        write(config, "[Aster]\r\nProfile=me\r\n");
+        Run run(program);
+        const auto textOf = [](HWND hwnd) {
+            std::wstring text(300, L'\0');
+            text.resize(static_cast<size_t>(SendMessageW(hwnd, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()))));
+            return narrow(text);
+        };
+        const auto type = [](HWND to, const char *keys) {
+            for (const char *key = keys; *key; ++key) {
+                const WPARAM vk = static_cast<WPARAM>(*key);
+                const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC)) << 16;
+                SendMessageW(to, WM_KEYDOWN, vk, 1 | scan);
+                SendMessageW(to, WM_KEYUP, vk, static_cast<LPARAM>(0xC0000001u) | scan);
+            }
+        };
+        HWND commands = field(run.window, L"行の先頭の /");
+        HWND trial = GetDlgItem(run.window, kIdTrial);
+        type(trial, "KANA");
+        expect("trial", textOf(trial), "かな");
+        if (argc >= 2) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-trial.bmp");
+        }
+        // (What is changed in the window, and not saved, stays there.)
+        SetWindowTextW(commands, L"none");
+        PostMessageW(GetDlgItem(run.window, kIdGuide), BM_CLICK, 0, 0);
+        HWND guide = run.dialog(kGuideClass);
+        const auto click = [guide](int id) { SendMessageW(GetDlgItem(guide, id), BM_CLICK, 0, 0); };
+        expect("guide-chosen", SendMessageW(GetDlgItem(guide, kIdGuideOption), BM_GETCHECK, 0, 0) == BST_CHECKED ? "y" : "n", "y");
+        click(kIdGuideOption + 2); // かな入力
+        type(GetDlgItem(guide, kIdGuideTrial), "T");
+        expect("guide-trial", textOf(GetDlgItem(guide, kIdGuideTrial)), "か");
+        if (argc >= 2) {
+            capture(guide, std::filesystem::path(argv[1]) / "settings-guide.bmp");
+        }
+        for (int i = 0; i < 3; ++i) {
+            click(kIdGuideNext);
+        }
+        click(kIdGuideOption + 1); // numbers
+        click(kIdGuideNext);
+        expect("guide-not-saved", contents(config).find("KanaInput") == std::string::npos ? "y" : "n", "y");
+        PostMessageW(GetDlgItem(guide, kIdGuideNext), BM_CLICK, 0, 0);
+        expect("guide-saved", waitFor([&] {
+                   const std::string now = contents(config);
+                   return now.find("KanaInput=true") != std::string::npos &&
+                          now.find("NumberStyle=arabic") != std::string::npos && now.find("Profile=me") != std::string::npos ? run.window : nullptr;
+               }) ? "y" : contents(config), "y");
+        expect("guide-others", textOf(commands), "none");
+        PostMessageW(run.window, WM_CLOSE, 0, 0);
+        run.ended();
+        write(config, kept);
+    }
+    {
         // A kanji that is written with the mouse (大), and the one that is chosen.
         const auto data = std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) / "data");
         SetEnvironmentVariableW(L"ASTER_STROKES", (data / "strokes.tsv").wstring().c_str());

@@ -150,6 +150,8 @@ add_library(aster-input STATIC
   src/autocommit.cpp
   src/proofread.cpp
   src/sendcheck.cpp
+  src/sessionsettings.cpp
+  src/trial.cpp
   src/selection.cpp
   src/assist.cpp
   src/recentcommits.cpp
@@ -169,6 +171,7 @@ add_library(aster-input STATIC
   src/towns.cpp
   src/chordfit.cpp
   src/fill.cpp
+  src/guide.cpp
   src/grammar.cpp
   src/numberstyle.cpp
   src/ownnotation.cpp
@@ -359,7 +362,8 @@ if(ASTER_BUILD_WINDOWS)
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
-      windows/settings/usagegraph.cpp)
+      windows/settings/usagegraph.cpp windows/settings/trialfield.cpp
+      windows/settings/guidewindow.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
     target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)
@@ -439,7 +443,8 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
     linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp linux/settings/timingdialog.cpp
-    linux/settings/handwritingwindow.cpp
+    linux/settings/handwritingwindow.cpp linux/settings/trialwidget.cpp
+    linux/settings/guidedialog.cpp
     linux/settings/notationdialog.cpp
     linux/settings/diagnosispage.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp

@@ -14,6 +14,7 @@ constexpr wchar_t kNotationClass[] = L"AsterSettingsNotation";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kHandwritingClass[] = L"AsterSettingsHandwriting";
+constexpr wchar_t kGuideClass[] = L"AsterSettingsGuide";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
 constexpr wchar_t kPassphraseClass[] = L"AsterSettingsPassphrase";
 
@@ -63,6 +64,8 @@ enum SettingsControl : int {
     kIdEditRomaji,
     kIdEditChords,
     kIdFitChords,
+    kIdGuide,
+    kIdTrial,
     kIdChordStatus,
     kIdLearnFrom,
     kIdDiagnosis,
@@ -99,6 +102,13 @@ enum SettingsControl : int {
     kIdPos,
     kIdComment,
     // The window of a romaji table, or of the chords, and that of one rule or chord.
+    kIdGuideTitle = 250,
+    kIdGuideText,
+    kIdGuideSample,
+    kIdGuideTrial,
+    kIdGuideBack,
+    kIdGuideNext,
+    kIdGuideOption, // and those after it
     kIdWriting = 270,
     kIdWritingFound,
     kIdWritingUndo,

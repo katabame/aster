@@ -21,7 +21,9 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "guidewindow.h"
 #include "handwritingwindow.h"
+#include "trialfield.h"
 #include "timingwindow.h"
 #include "kanachords.h"
 #include "notationwindow.h"
@@ -337,7 +339,7 @@ public:
         wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
         wc.lpszClassName = kSettingsClass;
         RegisterClassExW(&wc);
-        RECT rc{0, 0, px(kWidth), px(kHeight)};
+        RECT rc{0, 0, px(kWidth), px(kHeight + kTrialHeight)};
         constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRect(&rc, style, FALSE);
         hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSettingsClass, L"Aster の設定", style,
@@ -372,7 +374,8 @@ private:
     static constexpr UINT kShowPreview = WM_APP + 1, kGoToFound = WM_APP + 2,
                           kShowChords = WM_APP + 3;
     static constexpr int kWidth = 822;
-    static constexpr int kHeight = 640;
+    static constexpr int kHeight = 640; // without the field to try the settings in, below it
+    static constexpr int kTrialHeight = 66;
     static constexpr int kPagesWidth = 170;
     static constexpr int kLeft = 214;
     static constexpr int kTop = 20;
@@ -800,6 +803,12 @@ private:
         add(kOther, L"BUTTON", L"ファイルから戻す...", WS_TABSTOP, kLeft + 190, y[kOther] + 102,
             180, 28, kIdRestore);
 
+        add(-1, L"BUTTON", L"はじめに(&G)...", WS_TABSTOP, 16, kHeight - 40, kPagesWidth, 28, kIdGuide);
+        trial_.emplace(hwnd_, kIdTrial, font_, dpi_,
+                       RECT{px(16), px(kHeight), px(kWidth - 16), px(kHeight + kTrialHeight - 10)},
+                       [this](SessionConfig &config) {
+                           sessionConfigOf([this](const std::string &key) { return valueNow(key); }, config);
+                       });
         add(-1, L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, kWidth - 304, kHeight - 40, 92, 28,
             IDOK);
         add(-1, L"BUTTON", L"キャンセル", WS_TABSTOP, kWidth - 206, kHeight - 40, 92, 28, IDCANCEL);
@@ -1047,10 +1056,14 @@ private:
 
     // Settings ----------------------------------------------------------------
 
-    void load() {
+    // `only`: these settings, and nothing else.
+    void load(const std::map<std::string, std::string> *only = nullptr) {
         const Settings settings = Settings::load();
         for (int i = 0; i < kFieldCount; ++i) {
             const SettingField &field = kFields[i];
+            if (only && !only->count(field.key)) {
+                continue;
+            }
             HWND control = item(kIdFirstField + i);
             switch (field.kind) {
             case Kind::Check:
@@ -1127,6 +1140,57 @@ private:
     static std::wstring shownKeys(const KeyRow &row) {
         const std::string &keys = row.value.empty() ? row.fallback : row.value;
         return keys.empty() || keys == "none" ? L"（なし）" : widen(keys);
+    }
+
+    // The same by its name, or as it was saved if it is not in the window.
+    std::string valueNow(const std::string &key) const {
+        for (int i = 0; i < kFieldCount; ++i) {
+            if (key == kFields[i].key) {
+                return value(i);
+            }
+        }
+        return Settings::load().get(key);
+    }
+
+    // The settings of a session, as the text service makes them (but for what depends on the
+    // application), for a field to try them in.
+    void sessionConfigOf(const SettingValue &of, SessionConfig &config) const {
+        readSettings(of, config);
+        if (const std::string name = of("RomajiTable"); !name.empty()) {
+            config.romajiTable = RomajiTable::load(narrow(romajiTablePath(name)), config.keepRepeats);
+        }
+        if (const std::string name = of("KanaLayout"); !name.empty()) {
+            setKanaLayout(KanaLayout::load(narrow(kanaLayoutPath(name))), config);
+        }
+        if (const std::string name = of("ChordTable"); !name.empty()) {
+            config.chordTable = ChordTable::load(narrow(chordTablePath(name)));
+        }
+        for (const auto &row : keys_) {
+            for (const auto &action : keyActions()) {
+                if (row.key == std::string("Key") + action.name) {
+                    config.keymap.set(action.action,
+                                      parseKeyBindings(row.value.empty() ? row.fallback : row.value));
+                }
+            }
+        }
+    }
+
+    // The first settings: chosen one after the other, they go into the window and are saved.
+    void openGuideWindow() {
+        const auto changes = openGuide(
+            hwnd_, font_, dpi_, [this](const std::string &key) { return valueNow(key); },
+            [this](const SettingValue &of, SessionConfig &config) { sessionConfigOf(of, config); });
+        if (changes.empty()) {
+            return;
+        }
+        if (!Settings::save(changes)) {
+            MessageBoxW(hwnd_, (L"設定を保存できません。\n" + Settings::path()).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+            return;
+        }
+        load(&changes); // (what else was changed in the window stays there)
+        tellServer(protocol::Type::Preload); // (which reads them)
+        trial_->reload();
     }
 
     // What is set in the window, as config.ini has it ("": the default).
@@ -2528,6 +2592,7 @@ private:
         case kIdEditRomaji: editRomaji(); break;
         case kIdEditChords: editChords(); break;
         case kIdFitChords: fitChords(); break;
+        case kIdGuide: openGuideWindow(); break;
         case kIdImportLayout: importLayout(); break;
         case kIdWordAdd: addWord(); break;
         case kIdWordEdit: editWord(); break;
@@ -2692,6 +2757,7 @@ private:
     const update::Source source_;
     std::optional<UpdatesPage> updates_;
     std::optional<TranslatorPage> translator_;
+    std::optional<TrialField> trial_;
     bool updated_ = false;
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
@@ -2768,14 +2834,8 @@ int run() {
         HFONT font = CreateFontW(-MulDiv(9, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                  CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Yu Gothic UI");
-        const std::wstring directory = installDirectory(reinterpret_cast<const void *>(&run)) + L"\\data\\";
-        const auto dataFile = [&directory](const wchar_t *variable, const wchar_t *name) {
-            wchar_t set[MAX_PATH];
-            const DWORD length = GetEnvironmentVariableW(variable, set, MAX_PATH);
-            return narrow(length > 0 && length < MAX_PATH ? std::wstring(set, length) : directory + name);
-        };
-        findByHandwriting(font, dpi, dataFile(L"ASTER_STROKES", L"strokes.tsv"),
-                          dataFile(L"ASTER_KANJI_PARTS", L"kanji-parts.tsv"));
+        findByHandwriting(font, dpi, dataFileHere(L"ASTER_STROKES", L"strokes.tsv"),
+                          dataFileHere(L"ASTER_KANJI_PARTS", L"kanji-parts.tsv"));
         DeleteObject(font);
         return 0;
     }

@@ -36,6 +36,8 @@ public:
         size_t before = 0; // kana that came out wrong with the times there were
         size_t after = 0;
         size_t kana = 0; // of all sentences
+        // Something else than these was typed.
+        bool isOther() const { return after * 3 > kana; }
     };
     // Those times change that make it better, as little as does.
     Result fit(const ChordTiming &now) const;

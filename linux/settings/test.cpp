@@ -3,6 +3,7 @@
 //   aster-settings-test [directory for pictures of the pages]
 
 #include "handwritingwindow.h"
+#include "trialwidget.h"
 #include "diagnosispage.h"
 #include "conf.h"
 #include "datapage.h"
@@ -18,6 +19,8 @@
 #include "window.h"
 
 #include <QGuiApplication>
+#include <QTextDocument>
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QPlainTextEdit>
 #include <QApplication>
@@ -505,6 +508,99 @@ void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &pa
     edit->click();
     expect("own-notation-emptied", read(paths.notation), "");
     std::filesystem::remove(paths.notation);
+}
+
+// The field to try the settings in, and the guide.
+class FakeConverter : public aster::Backend {
+public:
+    explicit FakeConverter(std::function<void(aster::ConversionResult)> to) : to_(std::move(to)) {}
+    void submit(aster::ConversionRequest request) override {
+        history = history || request.useHistory;
+        if (request.kind != aster::RequestKind::Conversion) return;
+        aster::ConversionResult result;
+        result.id = request.id;
+        result.kind = request.kind;
+        result.kana = request.kana;
+        result.length = request.length;
+        result.modelAvailable = true;
+        result.candidates = {"漢字" + std::to_string(request.kana.size())};
+        QMetaObject::invokeMethod(qApp, [to = to_, result] { to(result); }, Qt::QueuedConnection);
+    }
+    void cancel() override {}
+    void preload() override {}
+    void record(const std::string &, const std::string &) override { history = true; }
+    static bool history;
+
+private:
+    std::function<void(aster::ConversionResult)> to_;
+};
+bool FakeConverter::history = false;
+
+void trialTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
+                const std::string &pictures) {
+    aster::TrialWidget::makeBackend = [](std::function<void(aster::ConversionResult)> to) {
+        return std::make_unique<FakeConverter>(std::move(to));
+    };
+    auto key = [](QWidget *to, int code, const char *text, Qt::KeyboardModifiers held = Qt::NoModifier) {
+        for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent event(type, code, held, QString::fromUtf8(text));
+            QCoreApplication::sendEvent(to, &event);
+        }
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+    };
+    auto plain = [](QWidget &in, const char *name) {
+        QTextDocument text;
+        text.setHtml(child<QLabel>(in, name)->text());
+        return text.toPlainText().toStdString();
+    };
+    const std::string before = read(paths.settings);
+    auto *trial = child<QWidget>(window, "trial");
+    key(trial, Qt::Key_K, "k");
+    key(trial, Qt::Key_A, "a");
+    expect("trial-kana", plain(window, "trialText"), "か");
+    key(trial, Qt::Key_Space, " ");
+    expect("trial-converted", plain(window, "trialText"), "漢字1");
+    key(trial, Qt::Key_Return, "\r");
+    key(trial, Qt::Key_Backspace, "");
+    expect("trial-committed", plain(window, "trialText"), "漢字");
+    // Nothing is learned, and with another setting it does otherwise.
+    expect("trial-learns", FakeConverter::history ? "y" : "n", "n");
+
+    auto *open = child<QPushButton>(window, "guide");
+    withDialog([&](QDialog *guide) {
+        auto *next = child<QPushButton>(*guide, "guideNext");
+        expect("guide-first", child<QAbstractButton>(*guide, "guideOption0")->isChecked() ? "y" : "n", "y");
+        next->click();
+        child<QAbstractButton>(*guide, "guideOption1")->click(); // live conversion
+        auto *inGuide = child<QWidget>(*guide, "trial");
+        inGuide->setFocus(); // (from then on it stays as it is)
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        key(inGuide, Qt::Key_K, "k");
+        key(inGuide, Qt::Key_A, "a");
+        key(inGuide, Qt::Key_K, "k");
+        key(inGuide, Qt::Key_I, "i");
+        expect("guide-trial", plain(*guide, "trialText"), "漢字2|"); // (the caret)
+        if (!pictures.empty()) guide->grab().save(QString::fromStdString(pictures + "/guide.png"));
+        next->click();
+        next->click();
+        child<QAbstractButton>(*guide, "guideOption1")->click(); // numbers
+        child<QPushButton>(*guide, "guideBack")->click();
+        next->click();
+        expect("guide-kept", child<QAbstractButton>(*guide, "guideOption1")->isChecked() ? "y" : "n", "y");
+        next->click();
+        expect("guide-not-saved", read(paths.settings) == before ? "y" : "n", "y");
+        next->click();
+    });
+    open->click();
+    const std::string conf = read(paths.settings);
+    expect("guide-saved", aster::confValue(conf, "LiveConversion") + aster::confValue(conf, "NumberStyle") +
+                              "|" + aster::confValue(conf, "ChordInput") + aster::confValue(conf, "Profile"),
+           "Truearabic|me");
+    std::ofstream(paths.settings) << before;
+    withDialog([](QDialog *guide) { guide->reject(); });
+    open->click();
+    expect("guide-cancelled", read(paths.settings) == before ? "y" : "n", "y");
+    aster::TrialWidget::makeBackend = nullptr;
 }
 
 // A kanji that is written with the mouse.
@@ -1524,6 +1620,7 @@ int main(int argc, char **argv) {
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
     timingTests(window, paths, pictures);
+    trialTests(window, paths, pictures);
     handwritingTests(pictures);
     notationTests(window, paths, pictures);
     layoutTests(window, paths);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sessionsettings.h"
 #include "backup.h"
 #include "blocklist.h"
 #include "history.h"
@@ -31,6 +32,8 @@
 #include <vector>
 
 namespace aster {
+
+class TrialWidget;
 
 class DataPage;
 class DiagnosisPage;
@@ -158,6 +161,9 @@ private:
     void importLayout();
     void editChords();
     void fitChords();
+    TrialWidget *makeTrial(SettingValue value, QWidget *parent);
+    std::string settingNow(const std::string &key) const;
+    void openGuide();
     void editNotation();
     // Has the input method use another table. False: the settings cannot be saved.
     bool chooseTable(const char *key, const std::string &name);
@@ -197,7 +203,8 @@ private:
     std::vector<BlockList::Entry> blocked_;
     Notation notation_;
     QComboBox *romajiTable_;
-    QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *backUp_, *restore_, *ownNotation_;
+    TrialWidget *trial_;
+    QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *guide_, *backUp_, *restore_, *ownNotation_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;

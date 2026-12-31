@@ -169,6 +169,9 @@ ChordFit::Result ChordFit::fit(const ChordTiming &now) const {
             break;
         }
     }
+    if (out.isOther()) {
+        out.timing = now;
+    }
     return out;
 }
 
@@ -207,6 +210,10 @@ bool FitRun::next() {
 
 std::string describeFit(const ChordFit::Result &result) {
     const std::string all = " / " + std::to_string(result.kana) + " 字";
+    if (result.isOther()) {
+        return "文と違うものが多いので、合わせられません（" + std::to_string(result.after) + all +
+               "）。下の文のとおりに、同時押しで打ってください。";
+    }
     if (result.after >= result.before) {
         return "今の判定のままで合っています（違う字になったもの: " + std::to_string(result.before) + all +
                "）。";

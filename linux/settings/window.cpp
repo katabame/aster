@@ -13,6 +13,8 @@
 #include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
+#include "guidedialog.h"
+#include "trialwidget.h"
 #include "timingdialog.h"
 #include "romajidialog.h"
 #include "settingsearch.h"
@@ -290,6 +292,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
                                                     {"ChordTable", chordRow()}})));
     chordFit_ = button("chordFit", QStringLiteral("指に合わせる(&F)..."));
     connect(chordFit_, &QPushButton::clicked, this, [this] { fitChords(); });
+    chordFit_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     fields_[P::Input]->addBelow("ChordTiming", chordFit_);
     addPage(P::Conversion, scrolled(fieldsOf(P::Conversion)));
     addPage(P::Candidates, scrolled(fieldsOf(P::Candidates)));
@@ -380,10 +383,19 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     auto *left = new QVBoxLayout;
     left->addWidget(search_);
     left->addWidget(list_, 1);
+    guide_ = button("guide", QStringLiteral("はじめに(&G)..."));
+    guide_->setToolTip(QStringLiteral("よく使う設定を、試しながら順に選びます"));
+    connect(guide_, &QPushButton::clicked, this, [this] { openGuide(); });
+    left->addWidget(guide_);
     auto *all = new QWidget;
     auto *layout = new QHBoxLayout(all);
     layout->addLayout(left);
-    layout->addWidget(pages_, 1);
+    auto *right = new QVBoxLayout;
+    right->addWidget(pages_, 1);
+    trial_ = makeTrial([this](const std::string &key) { return settingNow(key); }, all);
+    trial_->setToolTip(QStringLiteral("今の設定で打って試せます。打ったものは学習しません"));
+    right->addWidget(trial_);
+    layout->addLayout(right, 1);
     list_->setFixedWidth(list_->sizeHintForColumn(0) + 40);
     search_->setFixedWidth(list_->width());
     setCentralWidget(all);
@@ -1324,6 +1336,88 @@ void SettingsWindow::fitChords() {
         chooseTable("ChordTiming", dialog.found.text());
         fields_[SettingsPage::Input]->load();
     }
+}
+
+// A setting as it is in the file by now.
+std::string SettingsWindow::settingNow(const std::string &key) const {
+    const auto *field = settingField(key);
+    const std::string conf = readFile(paths_.settings).value_or("");
+    return field ? settingIn(conf, *field) : confValue(conf, key);
+}
+
+TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
+    TrialWidget::Settings settings;
+    settings.config = [this, value](SessionConfig &config) {
+        readSettings(value, config);
+        if (const std::string name = value("RomajiTable"); !name.empty()) {
+            config.romajiTable = RomajiTable::load(romajiPath(name), config.keepRepeats);
+        }
+        if (const std::string name = value("KanaLayout"); !name.empty()) {
+            setKanaLayout(KanaLayout::load(name == kOwnKanaLayout ? paths_.layout : namedPath(name)), config);
+        }
+        if (const std::string name = value("ChordTable"); !name.empty()) {
+            config.chordTable = ChordTable::load(name == kStandardChordTable ? chordsFile_.toStdString()
+                                                 : name == kOwnChordTable    ? paths_.chords
+                                                                             : namedPath(name));
+        }
+        const std::string conf = readFile(paths_.settings).value_or("");
+        for (const auto &action : keyActions()) {
+            if (const auto keys = confList(conf, "Keys", action.name)) {
+                std::vector<KeyBinding> bindings;
+                for (const auto &key : *keys) {
+                    if (const auto binding = parseKeyBinding(key)) {
+                        bindings.push_back(*binding);
+                    }
+                }
+                config.keymap.set(action.action, std::move(bindings));
+            }
+        }
+    };
+    settings.arguments = [value] {
+        QStringList arguments;
+        if (const std::string preferred = value("Notation"); !preferred.empty()) {
+            arguments << QStringLiteral("--notation") << qs(preferred);
+        }
+        if (const std::string numbers = value("NumberStyle"); !numbers.empty() && numbers != "keep") {
+            arguments << QStringLiteral("--numbers") << qs(numbers);
+        }
+        if (value("EnableNames") == "true") {
+            arguments << QStringLiteral("--names");
+        }
+        return arguments;
+    };
+    return new TrialWidget(std::move(settings), parent);
+}
+
+void SettingsWindow::openGuide() {
+    GuideDialog dialog([this](const std::string &key) { return settingNow(key); },
+                       [this](SettingValue value, QWidget *parent) {
+                           return makeTrial(std::move(value), parent);
+                       },
+                       this);
+    dialog.save = [this](const std::map<std::string, std::string> &changes) {
+        auto conf = readFile(paths_.settings);
+        for (const auto &[key, value] : changes) {
+            // (Fcitx5 writes a choice as it is, and true as True.)
+            const auto *field = settingField(key);
+            const std::string written = value.empty() && field ? field->fallback : value;
+            conf = conf ? std::optional(withConfValue(*conf, key, written == "true"    ? "True"
+                                                                  : written == "false" ? "False"
+                                                                                       : written))
+                        : conf;
+        }
+        if (!conf || (!changes.empty() && !writeFile(paths_.settings, *conf))) {
+            cannotSave(paths_.settings);
+            return false;
+        }
+        reloadFcitx();
+        for (const auto &[page, fields] : fields_) {
+            fields->load();
+        }
+        trial_->reload();
+        return true;
+    };
+    dialog.exec();
 }
 
 // Pages with something to tell ------------------------------------------------------

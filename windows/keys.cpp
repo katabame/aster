@@ -186,4 +186,73 @@ std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)>
     return inputs;
 }
 
+std::optional<Key> keyOf(WPARAM vk, LPARAM lParam) {
+    using S = Key::Sym;
+    const auto isDown = [](const BYTE *keys, int key) { return (keys[key] & 0x80) != 0; };
+    BYTE state[256];
+    if (!GetKeyboardState(state)) {
+        return std::nullopt;
+    }
+    Key key;
+    key.native = vk;
+    key.time = static_cast<uint32_t>(GetMessageTime());
+    key.nativeState = static_cast<uint64_t>(lParam);
+    key.shift = isDown(state, VK_SHIFT);
+    key.ctrl = isDown(state, VK_CONTROL);
+    key.alt = isDown(state, VK_MENU);
+    key.super = isDown(state, VK_LWIN) || isDown(state, VK_RWIN);
+
+    // Which key it is. The scan codes of the main keys are those of Linux but
+    // for the keys of ろ and ー; the extended ones (the keypad's /) are not
+    // main keys.
+    const unsigned scanCode = static_cast<unsigned>((lParam >> 16) & 0xff);
+    const bool extended = (lParam & (1 << 24)) != 0;
+    key.code = extended ? 0x100 + scanCode
+               : scanCode == 0x73 ? 89
+               : scanCode == 0x7D ? 124
+                                  : scanCode;
+
+    switch (vk) {
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+    case VK_LWIN:
+    case VK_RWIN:
+    case VK_CAPITAL:
+    case VK_NUMLOCK:
+    case VK_SCROLL:
+        return std::nullopt; // modifiers alone are never for us
+    default: break;
+    }
+    key.sym = symOf(static_cast<unsigned>(vk));
+    if (key.sym != S::Other) {
+        return key;
+    }
+    if (key.ctrl && !key.alt && !key.super && vk >= 'A' && vk <= 'Z') {
+        key.sym = S::Char;
+        key.ch = static_cast<char>('a' + (vk - 'A'));
+        return key;
+    }
+    // The character the keyboard layout produces (JIS and US layouts differ
+    // in symbols), ignoring Ctrl and Alt.
+    for (int vkMod : {VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU}) {
+        state[vkMod] = 0;
+    }
+    wchar_t buf[8] = {};
+    const UINT scan = static_cast<UINT>((lParam >> 16) & 0xff);
+    // Flag 4: do not change the keyboard state (dead keys).
+    const int n = ToUnicodeEx(static_cast<UINT>(vk), scan, state, buf, 8, 4, GetKeyboardLayout(0));
+    if (n == 1 && buf[0] >= 0x21 && buf[0] <= 0x7e) {
+        key.sym = S::Char;
+        key.ch = static_cast<char>(buf[0]);
+    }
+    return key;
+}
+
 } // namespace aster::win

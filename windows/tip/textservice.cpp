@@ -7,6 +7,7 @@
 #include "langbar.h"
 #include "numberstyle.h"
 #include "ownnotation.h"
+#include "sessionsettings.h"
 #include "utf8.h"
 
 #include <inputscope.h>
@@ -113,7 +114,6 @@ bool hasBits(const ComPtr<T> &of, const GUID &guid, LONG bits) {
 
 LONG utf16Length(const std::string &utf8) { return static_cast<LONG>(widen(utf8).size()); }
 
-bool keyDown(const BYTE *state, int vk) { return (state[vk] & 0x80) != 0; }
 
 bool heldNow(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
@@ -747,55 +747,7 @@ void TextService::loadConfig() {
     }
     configLoaded_ = true;
     configTime_ = s.unreadable() ? std::filesystem::file_time_type() : time;
-    config_.profile = s.get("Profile");
-    config_.useContext = s.getBool("UseContext", true);
-    config_.numCandidates = s.getInt("NumCandidates", 6, 1, 16);
-    config_.pageSize = s.getInt("PageSize", 9, 1, 10);
-    config_.enablePrediction = s.getBool("EnablePrediction", true);
-    config_.numPredictions = s.getInt("NumPredictions", 4, 1, 9);
-    config_.enableLearning = s.getBool("EnableLearning", true);
-    config_.enableEmoji = s.getBool("EnableEmoji", true);
-    config_.fullWidthSpace = s.getBool("FullWidthSpace", true);
-    config_.comma = U'、';
-    config_.period = U'。';
-    parsePunctuation(s.get("Punctuation"), config_);
-    config_.predictNext = s.getBool("PredictNext", false);
-    config_.predictPhrases = s.getBool("PredictPhrases", false);
-    config_.hintHomophones = s.getBool("HintHomophones", false);
-    config_.checkHomophones = s.getBool("CheckHomophones", false);
-    config_.suggestWords = s.getBool("SuggestWords", false);
-    config_.enableRomaji = s.getBool("EnableRomaji", true);
-    config_.furiganaStyle = parseFuriganaStyle(s.get("FuriganaStyle", "paren"));
-    config_.alnumWidth = parseAlnumWidth(s.get("AlnumWidth", "keep"));
-    config_.autoCloseBrackets = s.getBool("AutoCloseBrackets", false);
-    config_.spaceAroundAlnum = s.getBool("SpaceAroundAlnum", false);
-    config_.enableEnglishCompletion = s.getBool("EnableEnglishCompletion", true);
-    config_.showMeanings = s.getBool("ShowMeanings", true);
-    config_.showMeaningList = s.getBool("ShowMeaningList", true);
-    config_.enableEmojiShortcodes = s.getBool("EnableEmojiShortcodes", true);
-    config_.enableSymbols = s.getBool("EnableSymbols", true);
-    config_.enableSingleKanji = s.getBool("EnableSingleKanji", true);
-    config_.enableDateTime = s.getBool("EnableDateTime", true);
-    config_.enableCalculator = s.getBool("EnableCalculator", true);
-    config_.enablePostalCode = s.getBool("EnablePostalCode", true);
-    config_.enableKanjiParts = s.getBool("EnableKanjiParts", true);
-    config_.enableTranslations = s.getBool("EnableTranslations", true);
-    config_.correctKeyShift = s.getBool("CorrectKeyShift", true);
-    config_.correctEnglish = s.getBool("CorrectEnglish", true);
-    config_.keepTyped = s.getBool("KeepTyped", true);
-    config_.correctTypos = s.getBool("CorrectTypos", true);
-    config_.chordTiming = ChordTiming::parse(s.get("ChordTiming")).value_or(ChordTiming());
-    config_.chordInput = s.getBool("ChordInput", false);
-    config_.liveConversion = s.getBool("LiveConversion", false);
-    config_.commitOnPeriod = s.getBool("CommitOnPeriod", false);
-    config_.kanaInput = s.getBool("KanaInput", false);
-    config_.thumbShift = s.getBool("ThumbShift", false);
-    config_.thumbShiftTime = s.getInt("ThumbShiftTime", 100, 20, 500);
-    config_.thumbLeft = parseKeyBinding(s.get("ThumbLeftKey", "Muhenkan"))
-                            .value_or(KeyBinding{Key::Sym::Muhenkan});
-    config_.thumbRight =
-        parseKeyBinding(s.get("ThumbRightKey", "Henkan")).value_or(KeyBinding{Key::Sym::Henkan});
-    config_.keepRepeats = s.getBool("KeepRepeatedLetters", false);
+    readSettings([&s](const std::string &key) { return s.get(key); }, config_);
     config_.romajiTable = nullptr;
     romajiPath_.clear();
     romajiTime_ = {};
@@ -829,15 +781,10 @@ void TextService::loadConfig() {
             log(L"tip", "failed to load the table of chords " + name);
         }
     }
-    setSymbols(s.get("Symbols"), s.getBool("HalfWidthSymbols", false), s.getBool("WaveDash", false),
-               config_);
     ownNotationTime_ = fileTime(ownNotationPath());
     const auto own = OwnNotation::load(narrow(ownNotationPath()));
     config_.notation = !s.get("Notation").empty() || !own || !own->empty() ||
                        parseNumberStyle(s.get("NumberStyle")) != NumberStyle::Keep;
-    config_.assistantCommands = assistantAddress(s.get("AssistantUrl"))
-                                    ? assistantCommands(s.get("AssistantCommands"))
-                                    : std::vector<AssistantCommand>{};
     tellUsage_ = s.getBool("DiscordPresence", false) || s.getBool("KeepUsage", false);
     wchar_t program[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, program, MAX_PATH);
@@ -1056,74 +1003,6 @@ TextService::Toggle TextService::toggleKey(WPARAM vk) const {
     return Toggle::None;
 }
 
-std::optional<Key> TextService::translateKey(WPARAM vk, LPARAM lParam) const {
-    using S = Key::Sym;
-    BYTE state[256];
-    if (!GetKeyboardState(state)) {
-        return std::nullopt;
-    }
-    Key key;
-    key.native = vk;
-    key.time = static_cast<uint32_t>(GetMessageTime());
-    key.nativeState = static_cast<uint64_t>(lParam);
-    key.shift = keyDown(state, VK_SHIFT);
-    key.ctrl = keyDown(state, VK_CONTROL);
-    key.alt = keyDown(state, VK_MENU);
-    key.super = keyDown(state, VK_LWIN) || keyDown(state, VK_RWIN);
-
-    // Which key it is. The scan codes of the main keys are those of Linux but
-    // for the keys of ろ and ー; the extended ones (the keypad's /) are not
-    // main keys.
-    const unsigned scanCode = static_cast<unsigned>((lParam >> 16) & 0xff);
-    const bool extended = (lParam & (1 << 24)) != 0;
-    key.code = extended ? 0x100 + scanCode
-               : scanCode == 0x73 ? 89
-               : scanCode == 0x7D ? 124
-                                  : scanCode;
-
-    switch (vk) {
-    case VK_SHIFT:
-    case VK_LSHIFT:
-    case VK_RSHIFT:
-    case VK_CONTROL:
-    case VK_LCONTROL:
-    case VK_RCONTROL:
-    case VK_MENU:
-    case VK_LMENU:
-    case VK_RMENU:
-    case VK_LWIN:
-    case VK_RWIN:
-    case VK_CAPITAL:
-    case VK_NUMLOCK:
-    case VK_SCROLL:
-        return std::nullopt; // modifiers alone are never for us
-    default: break;
-    }
-    key.sym = symOf(static_cast<unsigned>(vk));
-    if (key.sym != S::Other) {
-        return key;
-    }
-    if (key.ctrl && !key.alt && !key.super && vk >= 'A' && vk <= 'Z') {
-        key.sym = S::Char;
-        key.ch = static_cast<char>('a' + (vk - 'A'));
-        return key;
-    }
-    // The character the keyboard layout produces (JIS and US layouts differ
-    // in symbols), ignoring Ctrl and Alt.
-    for (int vkMod : {VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU}) {
-        state[vkMod] = 0;
-    }
-    wchar_t buf[8] = {};
-    const UINT scan = static_cast<UINT>((lParam >> 16) & 0xff);
-    // Flag 4: do not change the keyboard state (dead keys).
-    const int n = ToUnicodeEx(static_cast<UINT>(vk), scan, state, buf, 8, 4, GetKeyboardLayout(0));
-    if (n == 1 && buf[0] >= 0x21 && buf[0] <= 0x7e) {
-        key.sym = S::Char;
-        key.ch = static_cast<char>(buf[0]);
-    }
-    return key;
-}
-
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
     if (!foreground && candidateWindow_) {
         candidateWindow_->hide();
@@ -1161,7 +1040,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
             focusContext_ = ComPtr<ITfContext>(context); // wantsKey may read it
             askedContext_.reset();
         }
-        if (auto key = translateKey(wParam, lParam)) {
+        if (auto key = keyOf(wParam, lParam)) {
             const bool returning = returns(*key);
             returned_ = returned_ || returning;
             *eaten = !returning && session_->wantsKey(*key);
@@ -1201,7 +1080,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM l
     if (!open_) {
         return S_OK;
     }
-    const auto key = translateKey(wParam, lParam);
+    const auto key = keyOf(wParam, lParam);
     if (!key) {
         return S_OK;
     }
@@ -1286,7 +1165,7 @@ void TextService::lookWhetherHeld() {
 // The key that went up (chorded input types a chord on a release, and a thumb
 // key pressed alone does what it does otherwise).
 Key TextService::releasedKey(WPARAM vk, LPARAM lParam) const {
-    Key key = translateKey(vk, lParam).value_or(Key());
+    Key key = keyOf(vk, lParam).value_or(Key());
     if (vk >= 'A' && vk <= 'Z') {
         key.sym = Key::Sym::Char;
         key.ch = static_cast<char>('a' + (vk - 'A'));

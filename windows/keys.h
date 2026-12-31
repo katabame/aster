@@ -12,6 +12,9 @@
 
 namespace aster::win {
 
+// The key of a message (WM_KEYDOWN), or of TSF for one. nullopt: a modifier key alone.
+std::optional<Key> keyOf(WPARAM vk, LPARAM lParam);
+
 // The key with a name of its own that a virtual key is (Sym::Other: none).
 Key::Sym symOf(unsigned vk);
 
