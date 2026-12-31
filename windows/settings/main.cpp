@@ -1394,7 +1394,16 @@ private:
             loaded_[field] = kOwnChordTable;
             return true;
         };
-        if (editChordTable(hwnd_, font_, dpi_, editor, save) && !openText(path)) {
+        const auto suggest = [&editor] {
+            UserHistory history;
+            history.load(narrow(historyPath()));
+            std::vector<std::pair<std::string, size_t>> readings;
+            for (const auto &entry : history.entries()) {
+                readings.emplace_back(entry.reading, static_cast<size_t>(entry.count));
+            }
+            return suggestChords(readings, editor);
+        };
+        if (editChordTable(hwnd_, font_, dpi_, editor, save, suggest) && !openText(path)) {
             MessageBoxW(hwnd_,
                         (L"ファイルを開けません。テキストエディターで開いてください。\n" + path).c_str(),
                         L"Aster の設定", MB_OK | MB_ICONWARNING);

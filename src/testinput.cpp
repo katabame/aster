@@ -1851,6 +1851,21 @@ void chordTests() {
         editor.remove(2);
         editor.set(std::nullopt, "zx", "ぜひ");
         expect("chord-editor-text", editor.text(), "# 説明\r\nsd\tでーす\r\nky\tきょ\r\nzx\tぜひ\r\n");
+        {
+            // Chords for what is typed often: free ones, of letters of the word.
+            const aster::ChordEditor table("", "ds です\nyr よろ\n");
+            std::string all;
+            for (const auto &one : aster::suggestChords(
+                     {{"です", 90}, {"よろしく", 6}, {"よろしく", 4}, {"か", 500}, {"たまに", 2},
+                      {"しごと", 5}, {"おつかれさまです", 9}, {"あお", 3}, {"漢字", 50}}, table)) {
+                all += one.keys + one.kana + std::to_string(one.saves) + " ";
+                expect("chord-suggest " + one.kana,
+                       aster::chordProblem(one.keys, one.kana) == aster::ChordProblem::None ? "y" : "n", "y");
+            }
+            expect("chord-suggest", all, "tkおつかれさまです63 rsよろしく30 sgしごと10 ");
+            expect("chord-suggest-few",
+                   std::to_string(aster::suggestChords({{"よろしく", 9}, {"しごと", 9}}, table, 1).size()), "1");
+        }
         expect("chord-editor-empty", aster::ChordEditor("", "").text(), "");
         // A key in the place of kana.
         problems.clear();

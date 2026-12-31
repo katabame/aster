@@ -609,6 +609,33 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
     });
     edit->click();
     expect("chords-cancelled", setting() + (std::filesystem::exists(paths.chords) ? "y" : "n"), "standardn");
+    {
+        // From what was learned: only those that are chosen.
+        const std::string learned = read(paths.history);
+        std::ofstream(paths.history) << "ぎょうむれんらく\t業務連絡\t1\t20\nぶんせきけっか\t分析結果\t1\t10\n";
+        withDialog([&](QDialog *dialog) {
+            withDialog([&](QDialog *chosen) {
+                auto *list = chosen->findChild<QListWidget *>("chordSuggested");
+                expect("chords-suggested", std::to_string(list->count()), "2");
+                list->item(1)->setCheckState(Qt::Checked);
+                if (!pictures.empty()) {
+                    chosen->grab().save(QString::fromStdString(pictures + "/chords-suggested.png"));
+                }
+                chosen->accept();
+            });
+            click(dialog, "chordSuggest");
+            fill(dialog, "chordsSearch", "ぶんせき");
+            expect("chords-suggested-added",
+                   std::to_string(child<QTableView>(*dialog, "chords")->model()->rowCount()), "1");
+            fill(dialog, "chordsSearch", "ぎょうむ");
+            expect("chords-suggested-left",
+                   std::to_string(child<QTableView>(*dialog, "chords")->model()->rowCount()), "0");
+            withDialog(answerOk);
+            dialog->reject();
+        });
+        edit->click();
+        std::ofstream(paths.history) << learned;
+    }
     withDialog([&](QDialog *dialog) { click(dialog, "chordText"); });
     edit->click();
     expect("chords-copied", read(paths.chords),

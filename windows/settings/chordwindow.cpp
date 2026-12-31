@@ -85,10 +85,74 @@ private:
     std::string set_;
 };
 
+// Chooses from the chords for what the user types often.
+class SuggestedWindow : public Modal {
+public:
+    SuggestedWindow(HFONT font, int dpi, const std::vector<ChordSuggestion> &found)
+        : Modal(font, dpi), found_(found) {}
+
+    std::vector<ChordSuggestion> choose(HWND owner) {
+        run(owner, kRuleClass, L"学習した語から足す", 480, 460);
+        return std::move(chosen_);
+    }
+
+private:
+    HWND create() override {
+        control(L"STATIC",
+                L"よく選ぶ語に、空いているキーの組を割り当てました。足すものを選んでください。\n"
+                L"数は、これまでに選んだ回数から求めた、減る打鍵（同時押し）の回数です。",
+                0, 16, 12, 448, 40, -1);
+        HWND list = control(WC_LISTVIEWW, L"",
+                            WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 16, 58, 448,
+                            350, kIdRuleList);
+        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES);
+        int column = 0;
+        for (const auto &[name, width] : {std::pair{L"キー", 90}, {L"入るかな", 230}, {L"減る回数", 90}}) {
+            LVCOLUMNW made{};
+            made.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+            made.pszText = const_cast<wchar_t *>(name);
+            made.cx = px(width);
+            made.iSubItem = column;
+            SendMessageW(list, LVM_INSERTCOLUMNW, static_cast<WPARAM>(column++),
+                         reinterpret_cast<LPARAM>(&made));
+        }
+        for (size_t row = 0; row < found_.size(); ++row) {
+            const std::wstring cells[] = {widen(found_[row].keys), widen(found_[row].kana),
+                                          std::to_wstring(found_[row].saves)};
+            for (int i = 0; i < 3; ++i) {
+                LVITEMW cell{};
+                cell.mask = LVIF_TEXT;
+                cell.iItem = static_cast<int>(row);
+                cell.iSubItem = i;
+                cell.pszText = const_cast<wchar_t *>(cells[i].c_str());
+                SendMessageW(list, i == 0 ? LVM_INSERTITEMW : LVM_SETITEMW, 0,
+                             reinterpret_cast<LPARAM>(&cell));
+            }
+        }
+        control(L"BUTTON", L"足す(&A)", WS_TABSTOP | BS_DEFPUSHBUTTON, 272, 420, 92, 28, IDOK);
+        control(L"BUTTON", L"キャンセル", WS_TABSTOP, 372, 420, 92, 28, IDCANCEL);
+        return list;
+    }
+
+    void command(int id, int) override {
+        for (size_t row = 0; id == IDOK && row < found_.size(); ++row) {
+            if (SendMessageW(item(kIdRuleList), LVM_GETITEMSTATE, row, LVIS_STATEIMAGEMASK) ==
+                INDEXTOSTATEIMAGEMASK(2)) {
+                chosen_.push_back(found_[row]);
+            }
+        }
+        done_ = done_ || id == IDOK || id == IDCANCEL;
+    }
+
+    const std::vector<ChordSuggestion> &found_;
+    std::vector<ChordSuggestion> chosen_;
+};
+
 class ChordWindow : public Modal {
 public:
-    ChordWindow(HFONT font, int dpi, ChordEditor &editor, const std::function<bool(HWND)> &save)
-        : Modal(font, dpi), editor_(editor), before_(editor.text()), save_(save) {}
+    ChordWindow(HFONT font, int dpi, ChordEditor &editor, const std::function<bool(HWND)> &save,
+                const std::function<std::vector<ChordSuggestion>()> &suggest)
+        : Modal(font, dpi), editor_(editor), before_(editor.text()), save_(save), suggest_(suggest) {}
 
     bool show(HWND owner) {
         run(owner, kChordClass, L"同時押しの表の編集", kWidth, kHeight);
@@ -121,7 +185,8 @@ private:
         control(L"BUTTON", L"追加(&A)...", WS_TABSTOP, 16, 396, 92, 28, kIdRuleAdd);
         control(L"BUTTON", L"編集(&E)...", WS_TABSTOP, 114, 396, 92, 28, kIdRuleEdit);
         control(L"BUTTON", L"削除(&D)", WS_TABSTOP, 212, 396, 92, 28, kIdRuleRemove);
-        control(L"BUTTON", L"テキストで開く(&X)...", WS_TABSTOP, kWidth - 176, 396, 160, 28,
+        control(L"BUTTON", L"学習した語から(&L)...", WS_TABSTOP, 308, 396, 142, 28, kIdRuleSuggest);
+        control(L"BUTTON", L"テキストで開く(&X)...", WS_TABSTOP, kWidth - 144, 396, 128, 28,
                 kIdRuleExport);
         control(L"STATIC", L"試し打ち(&T)", SS_CENTERIMAGE, 16, 436, 84, 24, -1);
         keysField("", 104, 436, 200, kIdRuleTry);
@@ -224,6 +289,20 @@ private:
         }
     }
 
+    void addSuggested() {
+        const auto found = suggest_();
+        if (found.empty()) {
+            MessageBoxW(hwnd_,
+                        L"足せる語がありません。何度も選んだ語があると、出せるようになります。", kTitle,
+                        MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        for (const auto &one : SuggestedWindow(font_, dpi_, found).choose(hwnd_)) {
+            editor_.set(std::nullopt, one.keys, one.kana);
+        }
+        load();
+    }
+
     void remove() {
         for (const size_t i : selected()) {
             editor_.remove(rows_[i].line);
@@ -256,6 +335,7 @@ private:
         case kIdRuleAdd: edit(true); break;
         case kIdRuleEdit: edit(false); break;
         case kIdRuleRemove: remove(); break;
+        case kIdRuleSuggest: addSuggested(); break;
         case kIdRuleExport:
             done_ = asText_ = agrees(L"変更を保存してから開きますか？") && save_(hwnd_);
             break;
@@ -275,6 +355,7 @@ private:
     ChordEditor &editor_;
     const std::string before_;
     const std::function<bool(HWND)> &save_;
+    const std::function<std::vector<ChordSuggestion>()> &suggest_;
     std::vector<ChordEditor::Row> rows_; // as listed
     bool asText_ = false;
 };
@@ -282,8 +363,9 @@ private:
 } // namespace
 
 bool editChordTable(HWND owner, HFONT font, int dpi, ChordEditor &editor,
-                    const std::function<bool(HWND)> &save) {
-    return ChordWindow(font, dpi, editor, save).show(owner);
+                    const std::function<bool(HWND)> &save,
+                    const std::function<std::vector<ChordSuggestion>()> &suggest) {
+    return ChordWindow(font, dpi, editor, save, suggest).show(owner);
 }
 
 } // namespace aster::win

@@ -1282,6 +1282,15 @@ void SettingsWindow::editChords() {
         }
         return chooseChords(kOwnChordTable);
     };
+    dialog.suggest = [&] {
+        UserHistory history;
+        history.load(paths_.history);
+        std::vector<std::pair<std::string, size_t>> readings;
+        for (const auto &entry : history.entries()) {
+            readings.emplace_back(entry.reading, static_cast<size_t>(entry.count));
+        }
+        return suggestChords(readings, editor);
+    };
     dialog.openText = [&] {
         if (!openText(paths_.chords)) {
             QMessageBox::warning(

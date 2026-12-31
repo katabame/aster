@@ -1,7 +1,11 @@
 #include "chordedit.h"
 
+#include "romaji.h"
+
 #include "utf8.h"
 
+#include <map>
+#include <set>
 #include <algorithm>
 #include <sstream>
 #include <utility>
@@ -107,6 +111,78 @@ std::string ChordEditor::typed(std::string_view keys) const {
         }
     }
     return kana;
+}
+
+std::vector<ChordSuggestion> suggestChords(const std::vector<std::pair<std::string, size_t>> &readings,
+                                           const ChordEditor &table, size_t count) {
+    std::set<std::string> taken, there; // letters, sorted, and kana
+    auto sorted = [](std::string keys) {
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    };
+    for (const auto &row : table.rows()) {
+        taken.insert(sorted(row.keys));
+        there.insert(row.kana);
+    }
+    std::map<std::string, size_t> times;
+    for (const auto &[reading, chosen] : readings) {
+        times[reading] += chosen;
+    }
+    struct Word {
+        std::string kana, letters; // consonants first, in the order they are in
+        size_t saves;
+    };
+    std::vector<Word> words;
+    for (const auto &[kana, chosen] : times) {
+        const std::string keys = RomajiTable::standard().keysForText(toU32(kana));
+        const size_t length = toU32(kana).size();
+        // (One that was chosen once says little, and a long one is a sentence.)
+        if (keys.empty() || length < 2 || length > 12 || chosen < 3 || there.count(kana)) {
+            continue;
+        }
+        size_t chords = 0;
+        std::string consonants, vowels;
+        for (const char c : keys) {
+            const bool vowel = std::string_view("aiueo").find(c) != std::string_view::npos;
+            chords += vowel;
+            std::string &letters = vowel ? vowels : consonants;
+            if (c >= 'a' && c <= 'z' && letters.find(c) == std::string::npos) {
+                letters += c;
+            }
+        }
+        if (chords > 1) {
+            words.push_back({kana, consonants + vowels, (chords - 1) * chosen});
+        }
+    }
+    std::stable_sort(words.begin(), words.end(),
+                     [](const Word &a, const Word &b) { return a.saves > b.saves; });
+    std::vector<ChordSuggestion> out;
+    for (const Word &word : words) {
+        if (out.size() >= count) {
+            break;
+        }
+        // Two of its letters, the first ones if they are free, else three.
+        std::string found;
+        auto isFree = [&](const std::string &keys) {
+            return !taken.count(sorted(keys)) && chordProblem(keys, word.kana) == ChordProblem::None;
+        };
+        const std::string &l = word.letters;
+        for (size_t last = 1; last < l.size() && found.empty(); ++last) {
+            for (size_t first = 0; first < last && found.empty(); ++first) {
+                const std::string keys{l[first], l[last]};
+                found = isFree(keys) ? keys : "";
+            }
+        }
+        for (size_t last = 2; last < l.size() && found.empty(); ++last) {
+            const std::string keys{l[0], l[last - 1], l[last]};
+            found = isFree(keys) ? keys : "";
+        }
+        if (!found.empty()) {
+            taken.insert(sorted(found));
+            out.push_back({found, word.kana, word.saves});
+        }
+    }
+    return out;
 }
 
 std::string chordMessage(ChordProblem problem, const std::string &keys) {

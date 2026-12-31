@@ -116,6 +116,7 @@ enum SettingsControl : int {
     kIdRuleStatus,
     kIdRuleSave,
     kIdRuleKeys,
+    kIdRuleSuggest,
     kIdRuleKana,
     kIdRuleNext,
     kIdLongVowel,

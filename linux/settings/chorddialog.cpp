@@ -8,6 +8,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QVBoxLayout>
 
@@ -97,6 +98,8 @@ ChordDialog::ChordDialog(ChordEditor &editor, QWidget *parent)
     edit_ = button("chordChange", QStringLiteral("編集(&E)..."));
     remove_ = button("chordRemove", QStringLiteral("削除(&D)"));
     auto *open = button("chordText", QStringLiteral("テキストで開く(&X)..."));
+    auto *learned = button("chordSuggest", QStringLiteral("学習した語から(&L)..."));
+    connect(learned, &QPushButton::clicked, this, [this] { addSuggested(); });
     connect(add, &QPushButton::clicked, this, [this] { edit(true); });
     connect(edit_, &QPushButton::clicked, this, [this] { edit(false); });
     connect(remove_, &QPushButton::clicked, this, [this] { remove(); });
@@ -125,7 +128,7 @@ ChordDialog::ChordDialog(ChordEditor &editor, QWidget *parent)
     layout->addWidget(table_->search);
     layout->addWidget(table_->view, 1);
     auto *row = new QHBoxLayout;
-    for (auto *one : {add, edit_, remove_}) {
+    for (auto *one : {add, edit_, remove_, learned}) {
         row->addWidget(one);
     }
     row->addStretch(1);
@@ -195,6 +198,47 @@ void ChordDialog::edit(bool add) {
     if (dialog.exec() == QDialog::Accepted) {
         load(dialog.keys);
     }
+}
+
+// Chooses from the chords for what the user types often.
+void ChordDialog::addSuggested() {
+    const auto found = suggest ? suggest() : std::vector<ChordSuggestion>();
+    if (found.empty()) {
+        QMessageBox::information(this, kTitle,
+                                 QStringLiteral("足せる語がありません。何度も選んだ語があると、出せるようになります。"));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("学習した語から足す"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(note(QStringLiteral(
+        "よく選ぶ語に、空いているキーの組を割り当てました。足すものを選んでください。キーは、足した後に変えられます。\n"
+        "数は、これまでに選んだ回数から求めた、減る打鍵（同時押し）の回数です。")));
+    auto *list = new QListWidget;
+    list->setObjectName(QStringLiteral("chordSuggested"));
+    for (const auto &one : found) {
+        auto *item = new QListWidgetItem(
+            QStringLiteral("%1 → %2（%3 回）").arg(qs(one.keys), qs(one.kana)).arg(one.saves), list);
+        item->setCheckState(Qt::Unchecked);
+    }
+    layout->addWidget(list, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("足す(&A)"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("キャンセル"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(460, 460);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    for (int row = 0; row < list->count(); ++row) {
+        if (list->item(row)->checkState() == Qt::Checked) {
+            const auto &one = found[static_cast<size_t>(row)];
+            editor_.set(std::nullopt, one.keys, one.kana);
+        }
+    }
+    load();
 }
 
 void ChordDialog::remove() {

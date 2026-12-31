@@ -16,6 +16,7 @@ class ChordDialog : public QDialog {
 public:
     ChordDialog(ChordEditor &editor, QWidget *parent);
     std::function<bool()> save; // false: it stays open
+    std::function<std::vector<ChordSuggestion>()> suggest; // from what was learned
     std::function<void()> openText; // the file, once it is saved
     void accept() override;
     void reject() override;
@@ -25,6 +26,7 @@ private:
     void showTyped();
     void edit(bool add);
     void remove();
+    void addSuggested();
 
     ChordEditor &editor_;
     const std::string before_;

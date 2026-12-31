@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -46,6 +47,17 @@ private:
     std::vector<Line> standard_, lines_;
     bool carriageReturns_ = false;
 };
+
+// A chord for something that the user types often.
+struct ChordSuggestion {
+    std::string keys;
+    std::string kana;
+    size_t saves = 0; // so many chords less to press, as often as it was typed
+};
+// Those worth the most, up to `count`, for readings and how often each was chosen. Their keys are
+// free in the table, and letters of the words where those are.
+std::vector<ChordSuggestion> suggestChords(const std::vector<std::pair<std::string, size_t>> &readings,
+                                           const ChordEditor &table, size_t count = 30);
 
 // What to tell when a chord was not taken.
 std::string chordMessage(ChordProblem problem, const std::string &keys);
