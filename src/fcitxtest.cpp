@@ -578,6 +578,11 @@ void setup(TestRunner &t) {
         expect("えお");
         key(f, u, "Return");
     }));
+    //     (That it waits for where the words are is not shown: the next step would begin.)
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000) << ic->inputPanel().preedit().toString();
+        return ic->inputPanel().preedit().empty();
+    });
     // 6. Number key selects a candidate (the 2nd one, whichever the model says).
     t.steps.push_back(step([=] {
         typeString(f, u, "aisu");
