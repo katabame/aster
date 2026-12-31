@@ -738,6 +738,66 @@ int wmain(int argc, wchar_t **argv) {
                "Notation=ください, できる, いい\r\nRomajiTable=azik\r\n");
     }
     {
+        // A kanji that is written with the mouse (大), and the one that is chosen.
+        const auto data = std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) / "data");
+        SetEnvironmentVariableW(L"ASTER_STROKES", (data / "strokes.tsv").wstring().c_str());
+        SetEnvironmentVariableW(L"ASTER_KANJI_PARTS", (data / "kanji-parts.tsv").wstring().c_str());
+        Run run(program, L"--handwriting", kHandwritingClass);
+        HWND area = GetDlgItem(run.window, kIdWriting), found = GetDlgItem(run.window, kIdWritingFound);
+        auto stroke = [area](std::vector<POINT> points) {
+            SendMessageW(area, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(points[0].x, points[0].y));
+            for (const POINT &p : points) {
+                SendMessageW(area, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(p.x, p.y));
+            }
+            SendMessageW(area, WM_LBUTTONUP, 0, MAKELPARAM(points.back().x, points.back().y));
+        };
+        stroke({{40, 100}, {200, 96}});
+        stroke({{120, 30}, {118, 100}, {90, 160}, {40, 200}});
+        stroke({{122, 102}, {150, 160}, {205, 205}});
+        std::wstring three;
+        for (WPARAM row = 0; row < 3; ++row) {
+            std::wstring text(static_cast<size_t>(std::max<LRESULT>(SendMessageW(found, LB_GETTEXTLEN, row, 0), 0)), L'\0');
+            SendMessageW(found, LB_GETTEXT, row, reinterpret_cast<LPARAM>(text.data()));
+            three += text.substr(0, 1);
+        }
+        expect("handwriting", three.find(L"大") != std::wstring::npos ? "y" : narrow(three), "y");
+        if (argc >= 2) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-handwriting.bmp");
+        }
+        SendMessageW(found, LB_SETCURSEL, 0, 0);
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdWritingFound, LBN_SELCHANGE), reinterpret_cast<LPARAM>(found));
+        std::wstring status(200, L'\0');
+        SendMessageW(GetDlgItem(run.window, kIdWritingStatus), WM_GETTEXT, status.size(), reinterpret_cast<LPARAM>(status.data()));
+        expect("handwriting-copied", narrow(status.substr(1, 1)), narrow(three.substr(0, 1)));
+        PostMessageW(run.window, WM_CLOSE, 0, 0);
+        expect("handwriting-closed", run.ended() ? "y" : "n", "y");
+    }
+    {
+        // The times of keys pressed together, from what is typed.
+        Run run(program);
+        PostMessageW(GetDlgItem(run.window, kIdFitChords), BM_CLICK, 0, 0);
+        HWND timing = run.dialog(L"AsterChordTiming");
+        HWND typed = GetDlgItem(timing, kIdTimingTyped);
+        auto read = [timing](int id) {
+            std::wstring text(200, L'\0');
+            text.resize(static_cast<size_t>(SendMessageW(GetDlgItem(timing, id), WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()))));
+            return narrow(text);
+        };
+        const std::string first = read(kIdTimingSentence);
+        for (const WPARAM key : {WPARAM{'K'}, WPARAM{'A'}}) SendMessageW(typed, WM_KEYDOWN, key, 1);
+        for (const WPARAM key : {WPARAM{'K'}, WPARAM{'A'}}) SendMessageW(typed, WM_KEYUP, key, 0xC0000001);
+        expect("timing-typed", read(kIdTimingTyped), "か");
+        if (argc >= 2) {
+            capture(timing, std::filesystem::path(argv[1]) / "settings-timing.bmp");
+        }
+        SendMessageW(typed, WM_KEYDOWN, VK_RETURN, 1);
+        expect("timing-next", read(kIdTimingSentence) != first && read(kIdTimingTyped).empty() ? "y" : "n", "y");
+        expect("timing-not-yet", IsWindowEnabled(GetDlgItem(timing, kIdTimingUse)) ? "y" : "n", "n");
+        SendMessageW(timing, WM_COMMAND, IDCANCEL, 0);
+        PostMessageW(run.window, WM_CLOSE, 0, 0);
+        run.ended();
+    }
+    {
         // Searching: what is found is listed, and Enter goes to it.
         Run run(program);
         auto rows = [&] {

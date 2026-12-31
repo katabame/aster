@@ -1648,6 +1648,14 @@ bool FcitxHost::openSettings() {
     return false;
 }
 
+bool FcitxHost::openHandwriting() {
+    if (!inPath("aster-settings")) {
+        return false;
+    }
+    fcitx::startProcess({"aster-settings", "--handwriting"});
+    return true;
+}
+
 void AsterEngine::updateLoop() {
     int wait = update::kFirstCheckDelaySeconds;
     for (;;) {
@@ -1918,6 +1926,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::PasteAs, &keys.pasteAs},
         {KeyAction::Honorific, &keys.honorific},
         {KeyAction::Translate, &keys.translate},
+        {KeyAction::Handwriting, &keys.handwriting},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

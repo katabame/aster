@@ -3,6 +3,7 @@
 #include "tests.h"
 
 #include "chordfit.h"
+#include "handwriting.h"
 
 #include "kanachords.h"
 #include "segments.h"
@@ -3736,6 +3737,33 @@ void kanaLayoutTests() {
         c.down('a', 100);
         c.session->processKey(Key::special(S::Return));
         expect("layout-return", c.shown(), "の|");
+    }
+    {
+        // Kanji by how they are written: moved, and larger.
+        aster::Handwriting handwriting;
+        expect("handwriting-load", handwriting.load(ASTER_SOURCE_DIR "/data/strokes.tsv") ? "y" : "n", "y");
+        using Stroke = aster::Handwriting::Stroke;
+        auto place = [&handwriting](std::vector<Stroke> strokes, const std::string &kanji, float scale = 3) {
+            for (auto &stroke : strokes) {
+                for (auto &point : stroke) {
+                    point = {point.x * scale + 50, point.y * scale + 20};
+                }
+            }
+            const auto found = handwriting.find(strokes, 10);
+            const auto at = std::find(found.begin(), found.end(), kanji);
+            return at == found.end() ? std::string("no") : std::to_string(at - found.begin());
+        };
+        const Stroke across{{10, 30}, {90, 28}}, down{{50, 5}, {50, 95}}, left{{50, 30}, {35, 60}, {10, 85}},
+            right{{50, 30}, {65, 60}, {90, 85}};
+        expect("handwriting-tree", place({across, down, left, right}, "木"), "0");
+        expect("handwriting-order", place({down, across, right, left}, "木", 0.5f), "0");
+        Stroke joined = left;
+        joined.insert(joined.end(), right.begin(), right.end());
+        expect("handwriting-joined", place({across, down, joined}, "木") == "no" ? "no" : "y", "y");
+        expect("handwriting-one", place({across}, "一"), "0");
+        expect("handwriting-nothing", place({}, "一") + place({{}}, "一") + place(std::vector<Stroke>(80, across), "一"), "nonono");
+        expect("handwriting-dot", handwriting.find({{{5, 5}}}, 3).size() == 3 ? "y" : "n", "y");
+        expect("handwriting-no-file", aster::Handwriting().load("/no/such/file") ? "y" : "n", "n");
     }
     {
         // The times for one's own fingers.

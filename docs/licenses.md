@@ -32,6 +32,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | `postal-codes.tsv`（郵便番号の住所）、`towns.tsv`（町名の読み） | [日本郵便の郵便番号データ](https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html)（2026 年 12 月 28 日更新分） | 日本郵便は著作権を主張せず、自由に配布できるとしています | `build-postal.py` |
 | `romaji-azik.tsv`（AZIK のローマ字表） | [toriwasa/azik-roman-table](https://github.com/toriwasa/azik-roman-table)（AZIK の公式の配布物ではありません） | CC0 1.0 | `build-azik.py` |
 | `kanji-parts.tsv`（漢字の部品） | [EDRDG](https://www.edrdg.org/) の [KRADFILE](https://www.edrdg.org/krad/kradinf.html) と [KANJIDIC](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) | CC BY-SA 4.0 | `build-kanji-parts.py` |
+| `strokes.tsv`（漢字の書き方。手書きで探すため） | [KanjiVG](https://kanjivg.tagaini.net/)（2026 年 7 月 14 日版。Ulrich Apel） | CC BY-SA 3.0 | `build-strokes.py` |
 | `translations.tsv`（英訳） | EJDict-hand | パブリックドメイン | `build-translations.py` |
 | `synonyms.tsv`（言い換え） | [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT）。語の選び方と順序に、Mozc の辞書の品詞とコストを使っています | `synonyms-LICENSE.txt` | `build-synonyms.py` |
 | `emoji-shortcodes.tsv`（絵文字コード） | [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と、GitHub の [gemoji](https://github.com/github/gemoji) の別名、[emojibase-data](https://github.com/milesj/emojibase) の JoyPixels（Discord と同じコード）・emojibase・CLDR のコード。どれにもない絵文字は、Unicode の [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) の英語名から | MIT、[Unicode License v3](https://www.unicode.org/license.txt) | `build-shortcodes.py` |

@@ -228,6 +228,8 @@ public:
     virtual bool canTranslate() { return false; }
     // Opens the window of the settings. False: there is none.
     virtual bool openSettings() { return false; }
+    // Opens the window to find kanji by writing them.
+    virtual bool openHandwriting() { return false; }
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
@@ -897,6 +899,7 @@ private:
     void typeInOperations(char32_t c);
     void runOperation(KeyAction action);
     void openSettings();
+    void openHandwriting();
     void viewOperations(SessionView &view) const;
     // Putting in what is on the clipboard (paste.cpp).
     bool openPaste();

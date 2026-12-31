@@ -1,0 +1,9 @@
+strokes.tsv is built by scripts/build-strokes.py from KanjiVG (release 20260714),
+https://kanjivg.tagaini.net/
+
+KanjiVG is copyright (C) 2009-2026 Ulrich Apel and is released under the
+Creative Commons Attribution-Share Alike 3.0 licence, and so is strokes.tsv:
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Changes: only the shapes and the order of the strokes of kanji were taken, each
+stroke as eight points at equal distances along it, in a box of 64 by 64.

@@ -194,6 +194,7 @@ bool Session::wantsKey(const Key &key) const {
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
           (action == KeyAction::EditSelection && self.offersOperations()))) ||
         action == KeyAction::Operations || action == KeyAction::OpenSettings ||
+        action == KeyAction::Handwriting ||
         (action == KeyAction::PasteAs && !host_.sensitive()) ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
@@ -825,6 +826,10 @@ bool Session::dispatchKey(const Key &key) {
     }
     if (action == KeyAction::PauseLearning) {
         pauseLearning();
+        return true;
+    }
+    if (action == KeyAction::Handwriting) {
+        openHandwriting();
         return true;
     }
     if (action == KeyAction::OpenSettings) {

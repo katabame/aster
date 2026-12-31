@@ -2,6 +2,7 @@
 //
 //   aster-settings-test [directory for pictures of the pages]
 
+#include "handwritingwindow.h"
 #include "diagnosispage.h"
 #include "conf.h"
 #include "datapage.h"
@@ -16,6 +17,7 @@
 #include "usagepage.h"
 #include "window.h"
 
+#include <QGuiApplication>
 #include <QClipboard>
 #include <QPlainTextEdit>
 #include <QApplication>
@@ -503,6 +505,44 @@ void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &pa
     edit->click();
     expect("own-notation-emptied", read(paths.notation), "");
     std::filesystem::remove(paths.notation);
+}
+
+// A kanji that is written with the mouse.
+void handwritingTests(const std::string &pictures) {
+    aster::HandwritingWindow window(ASTER_SOURCE_DIR "/data/strokes.tsv", ASTER_SOURCE_DIR "/data/kanji-parts.tsv");
+    window.show();
+    QApplication::processEvents();
+    auto *area = static_cast<aster::WritingArea *>(child<QWidget>(window, "writing"));
+    auto *found = child<QListWidget>(window, "writingFound");
+    auto send = [area](QEvent::Type type, QPointF at) {
+        QMouseEvent event(type, at, area->mapToGlobal(at), Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(area, &event);
+    };
+    auto stroke = [&send](std::vector<QPointF> points) {
+        send(QEvent::MouseButtonPress, points.front());
+        for (const auto &point : points) send(QEvent::MouseMove, point);
+        send(QEvent::MouseButtonRelease, points.back());
+    };
+    expect("writing-none", std::to_string(found->count()), "0");
+    stroke({{40, 100}, {200, 96}}); // 大, not very well
+    stroke({{120, 30}, {118, 100}, {90, 160}, {40, 200}});
+    stroke({{122, 102}, {150, 160}, {205, 205}});
+    std::string three;
+    for (int row = 0; row < std::min(3, found->count()); ++row) three += found->item(row)->data(Qt::UserRole).toString().toStdString();
+    expect("writing-found", three.find("大") != std::string::npos ? "y" : three, "y");
+    if (!pictures.empty()) {
+        std::filesystem::create_directories(pictures);
+        window.grab().save(QString::fromStdString(pictures + "/handwriting.png"));
+    }
+    found->setCurrentRow(0);
+    emit found->itemClicked(found->item(0));
+    expect("writing-copied", QGuiApplication::clipboard()->text().toStdString(),
+           found->item(0)->data(Qt::UserRole).toString().toStdString());
+    child<QPushButton>(window, "writingUndo")->click();
+    expect("writing-undone", std::to_string(area->strokes().size()), "2");
+    child<QPushButton>(window, "writingClear")->click();
+    expect("writing-cleared", std::to_string(found->count()), "0");
 }
 
 // The times of keys pressed together, found from what is typed in a window.
@@ -1484,6 +1524,7 @@ int main(int argc, char **argv) {
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
     timingTests(window, paths, pictures);
+    handwritingTests(pictures);
     notationTests(window, paths, pictures);
     layoutTests(window, paths);
     diagnosisTests(window, dir);

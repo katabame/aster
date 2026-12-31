@@ -102,8 +102,9 @@ void selectionTests() {
              {"kyouha", "再変換 全角英数 ほかの操作…"},
              {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる 敬語にする ほかの操作…"},
              {"", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く "
-               "カーソルの左の文章を見直す"},
-             {"二\n行", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
+               "手書きで漢字を探す カーソルの左の文章を見直す"},
+             {"二\n行", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く "
+               "手書きで漢字を探す"}}) {
         Case c(config, text);
         c.session.processKey(edit);
         expect("selection-menu " + text, c.menu(), offered);
@@ -2886,9 +2887,9 @@ void operationsTests() {
         c.open();
         expect("operations", c.list() + c.host.view.aux,
                "クリップボードから整えて貼り付ける,学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,"
-               "カーソルの左の文章を見直す=Ctrl+Shift+H,操作（文字を打つと絞り込み）");
+               "手書きで漢字を探す,カーソルの左の文章を見直す=Ctrl+Shift+H,操作（文字を打つと絞り込み）");
         c.type("k");
-        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "6操作: k");
+        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "7操作: k");
         c.type("uT");
         expect("operations-typed", c.list() + c.host.view.aux,
                "クリップボードから整えて貼り付ける,句読点を ，． にする,操作: kut");

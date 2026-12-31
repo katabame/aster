@@ -21,6 +21,7 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "handwritingwindow.h"
 #include "timingwindow.h"
 #include "kanachords.h"
 #include "notationwindow.h"
@@ -2748,10 +2749,11 @@ int editWord(const std::string &typed, const std::string &text) {
 // their own, http://127.0.0.1:<port>, whose address follows.)
 int run() {
     int count = 0;
-    bool updates = false;
+    bool updates = false, handwriting = false;
     std::wstring address;
     if (wchar_t **arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
         updates = count >= 2 && lstrcmpW(arguments[1], L"--updates") == 0;
+        handwriting = count == 2 && lstrcmpW(arguments[1], L"--handwriting") == 0;
         address = updates && count >= 3 ? arguments[2] : L"";
         const bool edit = count == 4 && lstrcmpW(arguments[1], L"--edit-word") == 0;
         const std::string reading = edit ? fromHex(narrow(arguments[2])) : std::string();
@@ -2760,6 +2762,22 @@ int run() {
         if (edit) {
             return editWord(reading, text);
         }
+    }
+    if (handwriting) {
+        const int dpi = static_cast<int>(GetDpiForSystem());
+        HFONT font = CreateFontW(-MulDiv(9, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Yu Gothic UI");
+        const std::wstring directory = installDirectory(reinterpret_cast<const void *>(&run)) + L"\\data\\";
+        const auto dataFile = [&directory](const wchar_t *variable, const wchar_t *name) {
+            wchar_t set[MAX_PATH];
+            const DWORD length = GetEnvironmentVariableW(variable, set, MAX_PATH);
+            return narrow(length > 0 && length < MAX_PATH ? std::wstring(set, length) : directory + name);
+        };
+        findByHandwriting(font, dpi, dataFile(L"ASTER_STROKES", L"strokes.tsv"),
+                          dataFile(L"ASTER_KANJI_PARTS", L"kanji-parts.tsv"));
+        DeleteObject(font);
+        return 0;
     }
     // One window: bring the one that is open to the front.
     if (instanceSuffix().empty()) {

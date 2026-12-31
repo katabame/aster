@@ -224,6 +224,7 @@ public:
                                       widen(toHex(stored)));
     }
     bool openSettings() override { return service_->openSettings(); }
+    bool openHandwriting() override { return service_->openSettings(L"--handwriting"); }
     std::string clipboardText() override { return narrow(win::clipboardText()); }
     bool canTranslate() override {
         return GetFileAttributesW(translatorPath().c_str()) != INVALID_FILE_ATTRIBUTES;

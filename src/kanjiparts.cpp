@@ -71,6 +71,12 @@ const KanjiParts::Kanji *KanjiParts::find(char32_t kanji) const {
     return it != kanji_.end() && it->kanji == kanji ? &*it : nullptr;
 }
 
+std::string KanjiParts::readingsOf(const std::string &kanji) const {
+    const std::u32string text = toU32(kanji);
+    const Kanji *found = text.size() == 1 ? find(text[0]) : nullptr;
+    return found ? found->readings : std::string();
+}
+
 std::vector<KanjiParts::Found> KanjiParts::lookup(std::u32string_view typed, size_t limit) const {
     if (kanji_.empty() || typed.size() < 4 || typed.size() > kMaxReading) {
         return {};

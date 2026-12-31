@@ -216,6 +216,7 @@ add_library(aster-input STATIC
   src/segments.cpp
   src/hepburn.cpp
   src/furigana.cpp
+  src/handwriting.cpp
   src/homophones.cpp
   src/learnedwords.cpp
   src/names.cpp
@@ -353,7 +354,8 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/chordwindow.cpp windows/settings/timingwindow.cpp windows/settings/notationwindow.cpp
+      windows/settings/chordwindow.cpp windows/settings/timingwindow.cpp
+      windows/settings/handwritingwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
@@ -437,6 +439,7 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
     linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp linux/settings/timingdialog.cpp
+    linux/settings/handwritingwindow.cpp
     linux/settings/notationdialog.cpp
     linux/settings/diagnosispage.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
@@ -492,6 +495,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
                 data/usage-notes.tsv data/corrections.tsv
                 data/postal-codes.tsv data/towns.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt
+                data/strokes.tsv data/strokes-LICENSE.txt
                 data/translations.tsv data/translations-LICENSE.txt
                 data/synonyms.tsv data/synonyms-LICENSE.txt
                 data/romaji-azik.tsv data/romaji-azik-LICENSE.txt

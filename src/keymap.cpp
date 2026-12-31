@@ -142,6 +142,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::PasteAs, "PasteAs", "", "クリップボードの文章を整えて貼り付ける", false, false, true),
     info(A::Honorific, "Honorific", "", "選択した文章を敬語にする", false, false, true),
     info(A::Translate, "Translate", "", "変換中の文か、選択した文章を英語にする（英語は日本語に）", true, true, true),
+    info(A::Handwriting, "Handwriting", "", "手書きで漢字を探す窓を開く", false, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -156,7 +157,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::Translate) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::Handwriting) + 1 == kKeyActionCount);
     return kActions;
 }
 

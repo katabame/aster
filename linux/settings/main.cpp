@@ -9,6 +9,7 @@
 //                                with a tab between them (arguments could be
 //                                seen by other users)
 
+#include "handwritingwindow.h"
 #include "window.h"
 
 #include <QApplication>
@@ -55,8 +56,9 @@ int main(int argc, char **argv) {
     const bool edit = argc == 2 && std::strcmp(argv[1], "--edit-word") == 0;
     const bool data = argc == 2 && std::strcmp(argv[1], "--data") == 0;
     const bool updates = argc == 2 && std::strcmp(argv[1], "--updates") == 0;
-    if (argc > 1 && !edit && !data && !updates && argv[1][0] == '-' && argv[1][1] == '-') {
-        std::cerr << "usage: aster-settings [--data | --updates | --edit-word]\n";
+    const bool handwriting = argc == 2 && std::strcmp(argv[1], "--handwriting") == 0;
+    if (argc > 1 && !edit && !data && !updates && !handwriting && argv[1][0] == '-' && argv[1][1] == '-') {
+        std::cerr << "usage: aster-settings [--data | --updates | --handwriting | --edit-word]\n";
         return 2;
     }
     QApplication app(argc, argv);
@@ -77,6 +79,13 @@ int main(int argc, char **argv) {
                            : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                                     QStringLiteral("aster/") + name);
     };
+    if (handwriting) {
+        aster::HandwritingWindow window(
+            dataFile("ASTER_STROKES", QStringLiteral("strokes.tsv")).toStdString(),
+            dataFile("ASTER_KANJI_PARTS", QStringLiteral("kanji-parts.tsv")).toStdString());
+        window.show();
+        return QApplication::exec();
+    }
     aster::SettingsWindow window(
         paths, {dataFile("ASTER_NOTATION", QStringLiteral("notation.tsv")),
                 dataFile("ASTER_AZIK", QStringLiteral("romaji-azik.tsv")),

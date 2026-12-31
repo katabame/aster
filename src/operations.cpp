@@ -35,6 +35,7 @@ constexpr Operation kOperations[] = {
     {KeyAction::ToggleLive, U"らいぶ へんかんを おん おふにする", "live conversion toggle"},
     {KeyAction::TogglePunctuation, U"くとうてんを 、。，．に する", "punctuation comma period toggle"},
     {KeyAction::OpenSettings, U"あすたーの せっていを ひらく", "aster settings options preferences config"},
+    {KeyAction::Handwriting, U"てがきで かんじを さがす", "handwriting kanji draw"},
     {KeyAction::FixCommit, U"いま かいた ぶんしょうを みなおす", "proofread check"},
 };
 
@@ -80,6 +81,7 @@ std::string Session::operationName(KeyAction action) const {
     case KeyAction::TogglePunctuation:
         return config_.period == U'．' ? "句読点を 、。 にする" : "句読点を ，． にする";
     case KeyAction::OpenSettings: return "Aster の設定を開く";
+    case KeyAction::Handwriting: return "手書きで漢字を探す";
     case KeyAction::FixCommit: return "カーソルの左の文章を見直す";
     default: return {};
     }
@@ -112,6 +114,9 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     all.push_back(A::ToggleLive);
     all.push_back(A::TogglePunctuation);
     all.push_back(A::OpenSettings);
+    if (!converting) {
+        all.push_back(A::Handwriting);
+    }
     if (!converting && !leftToProofread(false).empty()) {
         all.push_back(A::FixCommit);
     }
@@ -202,6 +207,7 @@ void Session::runOperation(KeyAction action) {
     case A::ToggleLive:
     case A::TogglePunctuation: toggle(action); break;
     case A::OpenSettings: openSettings(); break;
+    case A::Handwriting: openHandwriting(); break;
     case A::FixCommit:
         if (const std::string left = leftToProofread(false); !left.empty()) {
             proofread(left, true);
@@ -214,6 +220,12 @@ void Session::runOperation(KeyAction action) {
 void Session::openSettings() {
     if (!host_.openSettings()) {
         host_.notify("設定画面を開けません");
+    }
+}
+
+void Session::openHandwriting() {
+    if (!host_.openHandwriting()) {
+        host_.notify("手書きの窓を開けません");
     }
 }
 

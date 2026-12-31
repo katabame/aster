@@ -182,7 +182,10 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption honorific{this, "Honorific", keyActionDescription(KeyAction::Honorific),
                                    defaultKeys(KeyAction::Honorific), keyConstrain()};
     fcitx::KeyListOption translate{this, "Translate", keyActionDescription(KeyAction::Translate),
-                                   defaultKeys(KeyAction::Translate), keyConstrain()};);
+                                   defaultKeys(KeyAction::Translate), keyConstrain()};
+    fcitx::KeyListOption handwriting{this, "Handwriting",
+                                     keyActionDescription(KeyAction::Handwriting),
+                                     defaultKeys(KeyAction::Handwriting), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -360,6 +363,7 @@ public:
     void notify(const std::string &text) override;
     bool editWord(const std::string &reading, const std::string &stored) override;
     bool openSettings() override;
+    bool openHandwriting() override;
     std::string clipboardText() override;
     bool canTranslate() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;

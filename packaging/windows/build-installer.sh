@@ -62,7 +62,7 @@ python "$src/packaging/windows/build-data.py" "$stage/data" --mozc "$work/mozc" 
     ${ASTER_DATA_CACHE:+--cache "$ASTER_DATA_CACHE"}
 mv "$stage/data/dictionary-LICENSE.txt" "$stage/licenses/dictionary-LICENSE.txt"
 mv "$stage/data/mozc-LICENSE.txt" "$stage/licenses/mozc-LICENSE.txt"
-for name in emoji-shortcodes kanji-parts mozc-extras postal-codes romaji-azik synonyms translations wiktionary-meanings; do
+for name in emoji-shortcodes kanji-parts mozc-extras postal-codes romaji-azik strokes synonyms translations wiktionary-meanings; do
     cp "$src/data/$name.tsv" "$stage/data/"
     cp "$src/data/$name-LICENSE.txt" "$stage/licenses/"
 done

@@ -119,6 +119,7 @@ Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品�
 | [ライブ変換](input.md#ライブ変換)をオン / オフにする | いつでも |
 | 句読点を ，． / 、。 にする | いつでも |
 | Aster の設定を開く | いつでも |
+| [手書きで漢字を探す](conversion.md#手書きで漢字を探す) | 何も入力していないとき |
 | カーソルの左の文章を[見直す](conversion.md#文章の見直し) | 日本語の文章の後ろ。端末と、文字を教えないアプリを除く |
 
 - キーを割り当ててある操作には、そのキーも並びます。
@@ -193,6 +194,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `RecentCommits` | なし | 何も入力していないとき: [最近の確定の一覧](conversion.md#最近の確定の一覧)から、もう一度入れる |
 | `PasteAs` | なし | 何も入力していないとき: クリップボードの文章を[整えて貼り付ける](conversion.md#整えて貼り付ける) |
 | `Operations` | なし | 何も入力していないとき、変換中: [操作の一覧](#操作の一覧)を開く |
+| `Handwriting` | なし | 何も入力していないとき: [手書きで漢字を探す](conversion.md#手書きで漢字を探す)窓を開く |
 | `OpenSettings` | なし | 何も入力していないとき、変換中: Aster の設定画面を開く |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |

@@ -28,6 +28,9 @@ public:
     // it ends in one (11かく). Best first; empty for any other reading.
     std::vector<Found> lookup(std::u32string_view reading, size_t limit = 12) const;
 
+    // How a kanji is read (empty: not known).
+    std::string readingsOf(const std::string &kanji) const;
+
 private:
     struct Kanji {
         char32_t kanji = 0;
