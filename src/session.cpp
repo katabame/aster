@@ -166,6 +166,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Rephrase && !self.rephrasings(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Rewrite && !self.rewritable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::LookUp && self.canLookUp(self.host_.selectedText())) ||
+        (action == KeyAction::Honorific && !self.honorable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
@@ -452,7 +453,8 @@ void Session::notePressed(const Key &key) {
 }
 
 bool Session::takeKey(const Key &key) {
-    if (proof_ || menu_ || assist_) { // (nothing is typed then: no chords, no thumb keys)
+    if ((proof_ || menu_ || assist_) && pendingId_ == 0) {
+        // (Nothing is typed then: no chords, no thumb keys.)
         thumbs_.forgetKey();
         return dispatchKey(key);
     }
@@ -499,10 +501,13 @@ bool Session::feedKey(const Key &key) {
             pendingId_ = formerId_ = settlingId_ = 0;
             queuedKeys_.clear();
             updateUI();
-        } else if (key.sym == Key::Sym::Escape && rewriteId_ != 0 && from_ == From::Candidate) {
+        } else if (key.sym == Key::Sym::Escape &&
+                   ((rewriteId_ != 0 && from_ == From::Candidate) || honorificId_ != 0)) {
             backend_.cancel(); // (it stays as it is)
-            pendingId_ = rewriteId_ = 0;
-            from_ = From::Selection;
+            pendingId_ = rewriteId_ = honorificId_ = 0;
+            if (!menu_) {
+                from_ = From::Selection;
+            }
             queuedKeys_.clear();
             updateUI();
         } else if (key.sym == Key::Sym::Escape && furiganaId_ != 0) {
@@ -666,6 +671,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::Rephrase && openRephrasings()) ||
         (action == KeyAction::Rewrite && openRewritings()) ||
         (action == KeyAction::LookUp && openLookUp()) ||
+        (action == KeyAction::Honorific && askHonorifics()) ||
         (action == KeyAction::Assist && openAssistant()) ||
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
@@ -1020,6 +1026,7 @@ void Session::cancelPending() {
     selectionChange_.reset();
     rewriteId_ = 0;
     rewriting_ = {};
+    honorificId_ = 0;
     settlingId_ = 0;
     arrivingId_ = 0;
     afterKeys_ = nullptr;
@@ -1082,6 +1089,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (rewriteId_ != 0 && result.id == rewriteId_) {
         onRewritten(result);
+        return true;
+    }
+    if (honorificId_ != 0 && result.id == honorificId_) {
+        onHonorifics(result);
         return true;
     }
     if (newWordId_ != 0 && result.id == newWordId_) {

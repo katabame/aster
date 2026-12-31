@@ -87,6 +87,9 @@ enum class RequestKind {
                 // was converted to, if it was: `candidates` are its segments as they
                 // are read (none: they cannot be told; servers before 0.29.0 answer
                 // with a conversion)
+    Honorific,  // `kana` is a text as it was written: `candidates` are the texts with it said
+                // out of respect, and `learned` the kind of each, for the user (servers
+                // before 0.29.0 answer with a conversion)
 };
 
 struct ConversionRequest {

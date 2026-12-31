@@ -1248,15 +1248,16 @@ int main() {
         }
     }
 
-    // Another word for the selected one: the last that is offered but one
-    // (to look it up), then the first of the words (from data\synonyms.tsv).
+    // Another word for the selected one: offered before to look it up, to say it out of
+    // respect and what else there is; then the first of the words (from data\synonyms.tsv).
     {
         SetWindowTextW(edit, L"前に重要な点だ");
         SendMessageW(edit, EM_SETSEL, 2, 5);
         pump(50);
         const bool took = typist.altSemicolon();
-        typist.key(VK_UP);
-        typist.key(VK_UP);
+        for (int i = 0; i < 4; ++i) {
+            typist.key(VK_UP);
+        }
         typist.key(VK_RETURN);
         typist.key('1');
         check("selection: another word", edit, L"前に大事な点だ");

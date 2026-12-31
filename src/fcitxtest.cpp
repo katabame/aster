@@ -1100,9 +1100,9 @@ void setup(TestRunner &t) {
         ic->updateSurroundingText();
         altKey(f, u, "semicolon");
         const auto list = ic->inputPanel().candidateList();
-        FCITX_ASSERT(list && list->size() > 2 &&
-                     list->candidate(list->size() - 3).text().toString().find("言い換え") == 0);
-        key(f, u, std::to_string(list->size() - 2).c_str());
+        FCITX_ASSERT(list && list->size() > 3 &&
+                     list->candidate(list->size() - 4).text().toString().find("言い換え") == 0);
+        key(f, u, std::to_string(list->size() - 3).c_str());
         FCITX_ASSERT(ic->inputPanel().auxUp().toString() == "「重要な」の言い換え")
             << ic->inputPanel().auxUp().toString();
         FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 2);
@@ -1158,8 +1158,9 @@ void setup(TestRunner &t) {
         ic->updateSurroundingText();
         altKey(f, u, "semicolon");
         const auto list = ic->inputPanel().candidateList();
-        FCITX_ASSERT(list && list->size() > 2 &&
-                     list->candidate(list->size() - 3).text().toString() == "LLM で書き換える");
+        FCITX_ASSERT(list && list->size() > 3 &&
+                     list->candidate(list->size() - 4).text().toString() == "LLM で書き換える");
+        key(f, u, "Up");
         key(f, u, "Up");
         key(f, u, "Up");
         key(f, u, "Up");

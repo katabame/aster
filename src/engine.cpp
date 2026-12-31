@@ -1871,6 +1871,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Operations, &keys.operations},
         {KeyAction::OpenSettings, &keys.openSettings},
         {KeyAction::PasteAs, &keys.pasteAs},
+        {KeyAction::Honorific, &keys.honorific},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

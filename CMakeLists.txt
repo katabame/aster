@@ -197,6 +197,8 @@ add_library(aster-input STATIC
   src/symbols.cpp
   src/reading.cpp
   src/restyle.cpp
+  src/sentences.cpp
+  src/honorific.cpp
   src/apps.cpp
   src/typo.cpp
   src/mixed.cpp

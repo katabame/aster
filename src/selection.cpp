@@ -9,6 +9,7 @@
 
 #include "computed.h"
 #include "furigana.h"
+#include "honorific.h"
 #include "kana.h"
 #include "letters.h"
 #include "rephrase.h"
@@ -379,6 +380,9 @@ std::vector<KeyAction> Session::changesOfText() {
     if (canLookUp(text)) {
         actions.push_back(A::LookUp);
     }
+    if (!honorable(text).empty()) {
+        actions.push_back(A::Honorific);
+    }
     return actions;
 }
 
@@ -431,6 +435,69 @@ bool Session::openRewritings() {
     menu_->words = std::move(words);
     updateUI();
     return true;
+}
+
+// The text, if there may be something in it to be said out of respect.
+std::string Session::honorable(const std::string &text) const {
+    const std::u32string chars = toU32(text);
+    if (!mayChange() || host_.sensitive() || chars.size() > kMaxSelection) {
+        return {};
+    }
+    const bool kana = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
+        return c >= U'ぁ' && c <= U'ゖ';
+    });
+    return (kana && chars.size() > 1) || !honorificsOfWord(chars).empty() ? text : std::string();
+}
+
+// Asks for the ways to say it. The list that is open stays until they are there.
+bool Session::askHonorifics() {
+    honored_ = honorable(changing());
+    if (honored_.empty()) {
+        return false;
+    }
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Honorific;
+    request.kana = toU32(honored_);
+    request.length = request.kana.size();
+    request.useHistory = false;
+    correctionId_ = 0; // superseded
+    honorificId_ = pendingId_ = request.id; // keys typed meanwhile wait
+    submit(std::move(request));
+    return true;
+}
+
+void Session::onHonorifics(const ConversionResult &result) {
+    honorificId_ = pendingId_ = 0;
+    const std::string text = std::exchange(honored_, {});
+    if (changing() != text) { // (something else is selected by now)
+        closeMenu();
+        updateUI();
+        replayQueuedKeys();
+        return;
+    }
+    if (result.kind != RequestKind::Honorific || result.candidates.empty() ||
+        result.candidates.size() != result.learned.size()) {
+        menu_.reset();
+        updateUI();
+        leaveText(result.kind != RequestKind::Honorific
+                      ? "敬語にできません（変換サーバーが古い版です）"
+                      : "敬語にできる言葉が見つかりません");
+        replayQueuedKeys();
+        return;
+    }
+    if (!menu_) {
+        menu_ = Menu{};
+        menu_->text = text;
+    }
+    menu_->chosen = KeyAction::Honorific;
+    menu_->selected = 0;
+    menu_->words.clear();
+    for (size_t i = 0; i < result.candidates.size(); ++i) {
+        menu_->words.push_back({result.candidates[i], result.learned[i]});
+    }
+    updateUI();
+    replayQueuedKeys();
 }
 
 std::vector<std::string> Session::wordsToLookUp(const std::string &text) {
@@ -605,10 +672,14 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
         break;
     case MenuKey::Forget: forgetRecent(index); break;
     case MenuKey::Back:
-        if (menu_->chosen == KeyAction::Assist && !menu_->pastes.empty()) { // to those
-            menu_->chosen = KeyAction::PasteAs;
+        if (menu_->chosen != KeyAction::PasteAs && !menu_->pastes.empty()) { // to those
+            const KeyAction from = std::exchange(menu_->chosen, KeyAction::PasteAs);
             menu_->commands.clear();
-            menu_->selected = menu_->pastes.size() - 1;
+            menu_->words.clear();
+            menu_->selected = static_cast<size_t>(
+                std::find_if(menu_->pastes.begin(), menu_->pastes.end(),
+                             [from](const Menu::Paste &paste) { return paste.then == from; }) -
+                menu_->pastes.begin());
             break;
         }
         if (menu_->further() && !menu_->actions.empty()) { // to what may be done
@@ -661,6 +732,9 @@ void Session::chooseFromMenu(size_t index) {
     if (const KeyAction action = menu_->further() ? KeyAction::Convert : menu_->actions[index];
         action == KeyAction::LookUp) {
         lookUp();
+        return;
+    } else if (action == KeyAction::Honorific) {
+        askHonorifics();
         return;
     } else if (action == KeyAction::Operations) {
         showOperations();
@@ -776,6 +850,18 @@ void Session::viewMenu(SessionView &view) const {
         view.aux = "「" + cut(text) + "」の書き方" + page;
         return;
     }
+    if (menu_->chosen == KeyAction::Honorific) {
+        constexpr size_t kSaid = 36; // characters of one in the list
+        for (const auto &word : menu_->words) {
+            view.candidates.push_back({inALine(word.text, kSaid), word.word});
+        }
+        const std::string &chosen = menu_->words[menu_->selected].text;
+        if (toU32(chosen).size() > kSaid) {
+            view.description = inALine(chosen, 2 * kRecentDescribed);
+        }
+        view.aux = "「" + inALine(menu_->text, kShown) + "」の敬語" + page;
+        return;
+    }
     if (!menu_->words.empty()) {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, ""});
@@ -813,6 +899,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Assist: name = "LLM で書き換える"; break;
         case KeyAction::Rewrite: name = "書き方を変える"; break;
         case KeyAction::LookUp: name = "調べる"; break;
+        case KeyAction::Honorific: name = "敬語にする"; break;
         case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }
@@ -831,6 +918,8 @@ void Session::viewMenu(SessionView &view) const {
             }
         } else if (action == KeyAction::LookUp) {
             becomes = "読みと意味";
+        } else if (action == KeyAction::Honorific) {
+            becomes = "尊敬語、謙譲語";
         } else if (changesSelection(action) && action != KeyAction::Furigana &&
                    !(isKanaAction(action) && hasKanji(text))) {
             becomes = cut(changed(action, text)); // (with kanji, it is to be read first)

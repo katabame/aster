@@ -173,7 +173,9 @@ FCITX_CONFIGURATION(
                                       keyActionDescription(KeyAction::OpenSettings),
                                       defaultKeys(KeyAction::OpenSettings), keyConstrain()};
     fcitx::KeyListOption pasteAs{this, "PasteAs", keyActionDescription(KeyAction::PasteAs),
-                                 defaultKeys(KeyAction::PasteAs), keyConstrain()};);
+                                 defaultKeys(KeyAction::PasteAs), keyConstrain()};
+    fcitx::KeyListOption honorific{this, "Honorific", keyActionDescription(KeyAction::Honorific),
+                                   defaultKeys(KeyAction::Honorific), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

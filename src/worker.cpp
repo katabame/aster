@@ -1,6 +1,7 @@
 #include "worker.h"
 
 #include "cpushare.h"
+#include "honorific.h"
 #include "kana.h"
 #include "reading.h"
 #include "respell.h"
@@ -514,6 +515,14 @@ void ConversionWorker::run() {
                         result.candidates.push_back(toU8(segment.text));
                         result.learned.push_back(toU8(segment.reading));
                     }
+                }
+            } else if (request->kind == RequestKind::Honorific) {
+                result.modelAvailable = data.dictionary && data.dictionary->loaded() &&
+                                        data.connection && data.connection->loaded();
+                for (const auto &one : honorifics(
+                         request->kana, {data.dictionary, data.connection, data.readings, data.user})) {
+                    result.candidates.push_back(toU8(one.text));
+                    result.learned.push_back(kindName(one.kind));
                 }
             } else if (request->kind == RequestKind::Words) {
                 const std::u32string_view asked = request->kana;

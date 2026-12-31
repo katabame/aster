@@ -2,7 +2,7 @@
 
 #include "dictionary.h"
 #include "lattice.h"
-#include "segments.h"
+#include "sentences.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -17,42 +17,7 @@ namespace aster {
 
 namespace {
 
-// Of the parts of speech in Mozc's id.def.
-struct Pos {
-    std::string kind;   // 動詞, 助動詞, ...
-    std::string sub;    // 自立, 非自立, ...
-    std::string detail; // 副詞可能, 助数詞, ...
-    std::string type;   // how it inflects (活用型)
-    std::string form;   // the form it is in (活用形)
-};
-
-Pos posOf(const Connection &connection, int id) {
-    Pos pos;
-    if (id < 0) {
-        return pos;
-    }
-    const std::string &name = connection.posName(id);
-    std::string *fields[] = {&pos.kind, &pos.sub, &pos.detail, nullptr, &pos.type, &pos.form};
-    size_t field = 0;
-    for (const char c : name) {
-        if (c == ',') {
-            if (++field >= std::size(fields)) {
-                break;
-            }
-        } else if (fields[field]) {
-            *fields[field] += c;
-        }
-    }
-    return pos;
-}
-
-struct Word {
-    std::u32string text;
-    std::u32string reading;
-    Pos pos;
-    bool known = false;
-    size_t begin = 0; // in the whole text
-};
+using Word = SentenceWord;
 
 enum Form { kBase, kContinuative, kPast, kIrrealis, kVolitional, kForms };
 constexpr const char *kFormNames[kForms] = {"基本形", "連用形", "連用タ接続", "未然形",
@@ -535,42 +500,6 @@ std::optional<Ending> endingAt(const std::vector<Word> &words, size_t last,
     return std::nullopt;
 }
 
-// The last words of a sentence that ends with found[last]. `apart`: those that are
-// several (時間がかかる, とても嬉しい, 変だ: the dictionary has many) as what they
-// are made of.
-std::vector<Word> lastWords(const std::vector<ReadWord> &found, size_t last,
-                            std::u32string_view text, bool apart, const ReadingData &data) {
-    const SegmentData parts{data.dictionary, data.connection, nullptr, data.user};
-    std::vector<Word> words;
-    std::function<void(const ReadWord &)> add = [&](const ReadWord &word) {
-        const std::u32string_view written = text.substr(word.begin, word.end - word.begin);
-        if (apart && word.known && word.lid != word.rid) {
-            const auto of = partsOf(written, word.reading, word.lid, word.rid, parts);
-            for (const auto &part : of) {
-                add({word.begin + part.textBegin, word.begin + part.textEnd,
-                     word.reading.substr(part.begin, part.end - part.begin), part.lid, part.rid,
-                     part.known});
-            }
-            if (!of.empty()) {
-                return;
-            }
-        }
-        // (What a word is at its right end counts, for what follows it.)
-        words.push_back({std::u32string(written), word.reading, posOf(*data.connection, word.rid),
-                         word.known, word.begin});
-    };
-    for (size_t i = last - std::min(last, kLongestEnding); i <= last; ++i) {
-        add(found[i]);
-    }
-    return words;
-}
-
-bool opens(char32_t c) { return std::u32string_view(U"「『（(【［[〈《“‘").find(c) != std::u32string_view::npos; }
-bool closes(char32_t c) { return std::u32string_view(U"」』）)】］]〉》”’").find(c) != std::u32string_view::npos; }
-bool endsSentence(char32_t c) {
-    return std::u32string_view(U"。．！？!?\r\n").find(c) != std::u32string_view::npos;
-}
-
 } // namespace
 
 std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &data) {
@@ -581,10 +510,6 @@ std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &dat
     if (!found) {
         return std::nullopt;
     }
-    std::vector<int> endingAtChar(text.size() + 1, -1); // the word that ends there
-    for (size_t i = 0; i < found->size(); ++i) {
-        endingAtChar[(*found)[i].end] = static_cast<int>(i);
-    }
     // The ends of the sentences, out of brackets (what is quoted stays).
     struct Place {
         size_t begin; // of the ending
@@ -593,31 +518,15 @@ std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &dat
     };
     std::vector<Place> endings;
     std::map<std::u32string, bool> suruVerbs;
-    int depth = 0;
-    for (size_t i = 0; i <= text.size(); ++i) {
-        const char32_t c = i < text.size() ? text[i] : U'\n';
-        if (opens(c)) {
-            ++depth;
-        } else if (closes(c)) {
-            depth = std::max(depth - 1, 0);
-        } else if (size_t at = i; depth == 0 && endsSentence(c)) {
-            // (Spaces before a line break, or the end, are not the sentence's.)
-            while ((c == U'\n' || c == U'\r') && at > 0 && (text[at - 1] == U' ' || text[at - 1] == U'　')) {
-                --at;
-            }
-            if (at == 0 || endsSentence(text[at - 1]) || endingAtChar[at] < 0) {
-                continue;
-            }
-            const size_t last = static_cast<size_t>(endingAtChar[at]);
-            for (const bool apart : {true, false}) {
-                const auto words = lastWords(*found, last, text, apart, data);
-                if (auto ending = endingAt(words, words.size() - 1, suruVerbs, data)) {
-                    endings.push_back({words[ending->first].begin, at, std::move(*ending)});
-                    break;
-                }
+    forEachSentence(text, *found, [&](size_t end, size_t last) {
+        for (const bool apart : {true, false}) {
+            const auto words = lastWords(*found, last, kLongestEnding, text, apart, data);
+            if (auto ending = endingAt(words, words.size() - 1, suruVerbs, data)) {
+                endings.push_back({words[ending->first].begin, end, std::move(*ending)});
+                break;
             }
         }
-    }
+    });
     if (endings.empty()) {
         return std::nullopt;
     }

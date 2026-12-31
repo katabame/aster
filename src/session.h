@@ -859,6 +859,9 @@ private:
     bool openRephrasings();
     std::vector<Rephrasing> rewritable(const std::string &text) const;
     bool openRewritings();
+    std::string honorable(const std::string &text) const;
+    bool askHonorifics();
+    void onHonorifics(const ConversionResult &result);
     // The words that a selected text may be, if anything can be told about it.
     std::vector<std::string> wordsToLookUp(const std::string &text);
     bool canLookUp(const std::string &text);
@@ -1124,7 +1127,8 @@ private:
         std::vector<KeyAction> actions;  // what may be made of it
         std::string said;                // the first of the words for it
         KeyAction chosen = KeyAction::EditSelection; // the one that has a list of its own:
-        std::vector<Rephrasing> words;   // to choose one (Rephrase, and Rewrite: with comments)
+        std::vector<Rephrasing> words;   // to choose one (Rephrase, and Rewrite and Honorific:
+                                         // with comments)
         struct Sense {
             std::string text;
             std::string word; // that has it, if it is not the text itself
@@ -1189,6 +1193,8 @@ private:
     };
     Rewriting rewriting_;
     uint64_t rewriteId_ = 0; // the request for it
+    uint64_t honorificId_ = 0; // request for the ways to say a text out of respect
+    std::string honored_;      // which is this
     uint64_t settlingId_ = 0; // waiting for the host (whenSettled)
     uint64_t arrivingId_ = 0; // waiting for a key to get to the application (waitForKey)
     Reread reread_;                 // the text whose reading was asked for

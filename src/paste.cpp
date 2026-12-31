@@ -52,6 +52,9 @@ bool Session::openPaste() {
     if (!restylable(clip_).empty()) {
         pastes.push_back({"文体をそろえる（です・ます / だ・である）", {}, KeyAction::Restyle});
     }
+    if (!honorable(clip_).empty()) {
+        pastes.push_back({"敬語にする（尊敬語、謙譲語）", {}, KeyAction::Honorific});
+    }
     if (!assistable(clip_).empty()) {
         pastes.push_back({"LLM で書き換える", {}, KeyAction::Assist});
     }
@@ -66,6 +69,10 @@ void Session::choosePaste(size_t index) {
         menu_->chosen = KeyAction::Assist;
         menu_->selected = 0;
         updateUI();
+        return;
+    }
+    if (chosen.then == KeyAction::Honorific) { // (and until there is something to choose)
+        askHonorifics();
         return;
     }
     menu_.reset();

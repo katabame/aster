@@ -1,6 +1,7 @@
 // Unit tests: what changes text that is there already.
 #include "tests.h"
 
+#include "honorific.h"
 #include "pastetext.h"
 
 void selectionTests() {
@@ -93,10 +94,10 @@ void selectionTests() {
     }
     // Only what would change it is offered, and nothing if nothing would.
     for (const auto &[text, offered] : std::vector<std::pair<std::string, std::string>>{
-             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である） ほかの操作…"},
+             {"ひらがな", "再変換 カタカナ 半角カナ 文体をそろえる（です・ます / だ・である） 敬語にする ほかの操作…"},
              {"ABC", "全角英数 ほかの操作…"},
              {"kyouha", "再変換 全角英数 ほかの操作…"},
-             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる ほかの操作…"},
+             {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる 敬語にする ほかの操作…"},
              {"", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"},
              {"二\n行", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
         Case c(config, text);
@@ -346,7 +347,7 @@ void selectionTests() {
         c.session.processKey(edit);
         // (windows/tiptest.cpp chooses the second.)
         expect("respell-list", c.menu(),
-               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに） ほかの操作…");
+               "文体をそろえる（です・ます / だ・である） 表記をそろえる（設定のとおりに） 敬語にする ほかの操作…");
         const auto &last = c.host.view.candidates.at(1);
         expect("respell-listed", last.text + " " + last.comment,
                "表記をそろえる（設定のとおりに） 4 か所");
@@ -1590,9 +1591,10 @@ void assistTests() {
     {
         Case c(config, "検当した。");
         c.key(edit);
-        const size_t count = c.host.view.candidates.size() - 2; // (調べる and others are behind it)
+        const size_t count = c.host.view.candidates.size() - 3; // (調べる and others are behind it)
         expect("assist-listed", c.host.view.candidates[count - 1].text, "LLM で書き換える");
         const std::string first = c.lines();
+        c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
         c.key(Key::special(S::Up));
@@ -1721,19 +1723,19 @@ void assistTests() {
             return std::to_string(view.candidates.size()) + "/" + std::to_string(view.pageSize) + " " +
                    view.candidates[static_cast<size_t>(std::max(view.selected, 0))].text;
         };
-        expect("menu-eleven", shown(), "13/10 再変換");
+        expect("menu-eleven", shown(), "14/10 再変換");
         const Key down = Key::special(S::PageDown), up = Key::special(S::PageUp);
         expect("menu-page-wants", session.wantsKey(down) && session.wantsKey(up) ? "y" : "n", "y");
         session.processKey(down);
-        expect("menu-page", shown(), "13/10 LLM で書き換える");
+        expect("menu-page", shown(), "14/10 LLM で書き換える");
         session.processKey(down);
-        expect("menu-page-last", shown(), "13/10 ほかの操作…");
-        session.processKey(Key::character('4')); // (there is no fourteenth)
-        expect("menu-page-none", shown(), "13/10 ほかの操作…");
+        expect("menu-page-last", shown(), "14/10 ほかの操作…");
+        session.processKey(Key::character('5')); // (there is no fifteenth)
+        expect("menu-page-none", shown(), "14/10 ほかの操作…");
         session.processKey(up);
-        expect("menu-page-first", shown(), "13/10 再変換");
+        expect("menu-page-first", shown(), "14/10 再変換");
         session.processKey(up);
-        expect("menu-page-stays", shown(), "13/10 再変換");
+        expect("menu-page-stays", shown(), "14/10 再変換");
         session.processKey(down);
         session.processKey(Key::character('1'));
         expect("menu-page-digit", c.lines() + c.host.view.aux, "直す/英語にするLLM で書き換える: Ａb書く");
@@ -1824,7 +1826,8 @@ void assistTests() {
             aster::Session session(backend, host, config);
             session.processKey(edit);
             session.processKey(Key::special(S::Up));
-            session.processKey(Key::special(S::Up)); // (over ほかの操作 and 調べる)
+            session.processKey(Key::special(S::Up)); // (over ほかの操作, 敬語 and 調べる)
+            session.processKey(Key::special(S::Up));
             session.processKey(Key::special(S::Up));
             session.processKey(Key::special(S::Return));
             session.processKey(Key::character('1'));
@@ -2857,7 +2860,7 @@ void pasteTests() {
         c.open();
         expect("paste-list", c.list() + c.host.view.aux,
                "文字だけを貼り付ける=二行の⏎文章です。,改行を取る=二行の文章です。,引用にする=> 二行の⏎> 文章です。,"
-               "文体をそろえる（です・ます / だ・である）,貼り付け: 二行の⏎文章です。");
+               "文体をそろえる（です・ます / だ・である）,敬語にする（尊敬語、謙譲語）,貼り付け: 二行の⏎文章です。");
         c.key('x'); // (nothing is typed)
         c.key('2');
         expect("paste-joined", c.host.committed + c.list(), "前。二行の文章です。");
@@ -2873,7 +2876,7 @@ void pasteTests() {
         c.press(S::Escape);
         c.open();
         c.open(); // (the key opens it anew)
-        expect("paste-again", std::to_string(c.host.view.candidates.size()), "4");
+        expect("paste-again", std::to_string(c.host.view.candidates.size()), "5");
         c.press(S::Escape);
         expect("paste-closed", c.list() + c.host.committed, "前。> 二行の\n> 文章です。");
     }
@@ -2893,10 +2896,10 @@ void pasteTests() {
         expect("paste-restyle-none", c.host.committed + "/" + c.host.notified,
                "前。二行の\n文章だ。/です・ます や だ・である で終わる文が見つかりません");
         c.open();
-        c.key('5');
+        c.key('6');
         expect("paste-assist", c.list() + c.host.view.aux, "直す,LLM で書き換える: 二行の\n文章です。");
         c.press(S::Escape);
-        expect("paste-assist-back", std::to_string(c.host.view.candidates.size()) + std::to_string(c.host.view.selected), "54");
+        expect("paste-assist-back", std::to_string(c.host.view.candidates.size()) + std::to_string(c.host.view.selected), "65");
         c.press(S::Return);
         c.press(S::Return);
         c.answer({"直した文"});
@@ -2950,5 +2953,179 @@ void pasteTests() {
         d.press(S::Return);
         d.press(S::Return);
         expect("paste-operation", d.host.committed + std::to_string(d.host.clipRead), "前。あ1");
+    }
+}
+
+// A text said out of respect (敬語).
+void honorificTests() {
+    namespace fs = std::filesystem;
+    // Alone, and with a mark behind: that needs no dictionary.
+    auto word = [](const std::u32string &text) {
+        std::string out;
+        for (const auto &one : aster::honorificsOfWord(text)) {
+            out += aster::toU8(one.text) + std::to_string(static_cast<int>(one.kind)) + " ";
+        }
+        return out;
+    };
+    expect("honorific-word", word(U"会社") + "|" + word(U"今日") + "|" + word(U"父") + "|" + word(U"雲"),
+           "御社0 貴社0 弊社1 当社1 |本日2 |お父様0 ご尊父様0 |");
+    std::string marked;
+    for (const auto &one : aster::honorifics(U"わかりました。", {})) marked += aster::toU8(one.text);
+    expect("honorific-word-marked", marked, "承知いたしました。かしこまりました。");
+
+    // As much of the dictionary as these sentences need.
+    const fs::path dir = fs::temp_directory_path() / "aster-test-honorific";
+    fs::create_directories(dir);
+    std::vector<std::string> pos = {"BOS/EOS,*,*,*,*,*,*"};
+    auto id = [&](const std::string &name) {
+        const auto there = std::find(pos.begin(), pos.end(), name);
+        if (there != pos.end()) return static_cast<size_t>(there - pos.begin());
+        pos.push_back(name);
+        return pos.size() - 1;
+    };
+    std::vector<std::string> lines;
+    auto add = [&](const std::string &reading, const std::string &text, const std::string &name) {
+        const std::string number = std::to_string(id(name));
+        lines.push_back(reading + "\t" + text + "\t100\t" + number + "\t" + number);
+    };
+    const std::string noun = "名詞,一般,*,*,*,*,*", suru = "名詞,サ変接続,*,*,*,*,*", verb = "動詞,自立,*,*,",
+                      aux = "助動詞,*,*,*,", tied = "動詞,非自立,*,*,";
+    for (const auto &[reading, text, name] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"しりょう", "資料", noun}, {"やまだ", "山田", noun}, {"れんらく", "連絡", suru}, {"しつもん", "質問", suru},
+             {"じこ", "事故", noun}, {"はっせい", "発生", suru}, {"を", "を", "助詞,格助詞,一般,*,*,*,を"},
+             {"が", "が", "助詞,格助詞,一般,*,*,*,が"}, {"に", "に", "助詞,格助詞,一般,*,*,*,に"},
+             {"と", "と", "助詞,格助詞,引用,*,*,*,と"}, {"て", "て", "助詞,接続助詞,*,*,*,*,て"},
+             {"で", "で", "助詞,接続助詞,*,*,*,*,で"}, {"か", "か", "助詞,副助詞／並立助詞／終助詞,*,*,*,*,か"},
+             {"み", "見", verb + "一段,連用形,*"}, {"みる", "見る", verb + "一段,基本形,*"}, {"み", "見", verb + "一段,未然形,*"},
+             {"いき", "行き", verb + "五段・カ行促音便,連用形,行く"}, {"いっ", "行っ", verb + "五段・カ行促音便,連用タ接続,行く"},
+             {"おこなっ", "行っ", verb + "五段動詞,連用タ接続,*"}, {"おくり", "送り", verb + "五段動詞,連用形,*"},
+             {"おくっ", "送っ", verb + "五段動詞,連用タ接続,*"}, {"おくれ", "送れ", verb + "一段,連用形,*"},
+             {"よん", "読ん", verb + "五段動詞,連用タ接続,*"}, {"なおし", "直し", verb + "五段動詞,連用形,*"},
+             {"かき", "書き", verb + "五段動詞,連用形,*"}, {"まっ", "待っ", verb + "五段動詞,連用タ接続,*"},
+             {"いい", "言い", verb + "五段動詞,連用形,*"}, {"しっ", "知っ", verb + "五段動詞,連用タ接続,*"},
+             {"し", "し", verb + "サ変・スル,連用形,する"}, {"する", "する", verb + "サ変・スル,基本形,する"},
+             {"あり", "あり", verb + "五段・ラ行アル,連用形,ある"}, {"い", "い", tied + "一段,連用形,いる"},
+             {"いる", "いる", tied + "一段,基本形,いる"}, {"ください", "ください", tied + "五段・ラ行特殊,命令ｉ,くださる"},
+             {"もらえ", "もらえ", tied + "一段,連用形,もらえる"}, {"くれ", "くれ", tied + "一段・クレル,連用形,くれる"},
+             {"たい", "たい", aux + "特殊・タイ,基本形,たい"},
+             {"ます", "ます", aux + "特殊・マス,基本形,ます"}, {"まし", "まし", aux + "特殊・マス,連用形,ます"},
+             {"ませ", "ませ", aux + "特殊・マス,未然形,ます"}, {"ん", "ん", aux + "不変化型,基本形,ん"},
+             {"た", "た", aux + "特殊・タ,基本形,た"}, {"だ", "だ", aux + "特殊・タ,基本形,だ"},
+             {"ない", "ない", aux + "特殊・ナイ,基本形,ない"}, {"です", "です", aux + "特殊・デス,基本形,です"},
+             {"きょう", "今日", "名詞,副詞可能,*,*,*,*,*"}, {"。", "。", "記号,句点,*,*,*,*,。"}, {"、", "、", "記号,読点,*,*,*,*,、"}}) {
+        add(reading, text, name);
+    }
+    std::sort(lines.begin(), lines.end(), [](const std::string &a, const std::string &b) {
+        return a.substr(0, a.find('\t')) < b.substr(0, b.find('\t'));
+    });
+    std::ofstream words(dir / "dictionary.tsv", std::ios::binary);
+    for (const auto &line : lines) words << line << "\n";
+    words.close();
+    std::string posText, connectionText = std::to_string(pos.size()) + "\n";
+    for (size_t i = 0; i < pos.size(); ++i) {
+        posText += std::to_string(i) + " " + pos[i] + "\n";
+        for (size_t j = 0; j < pos.size(); ++j) connectionText += "0\n";
+    }
+    aster::Dictionary dictionary;
+    dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+    aster::Connection connection;
+    connection.assign(connectionText, posText);
+    const aster::ReadingData data{&dictionary, &connection, nullptr, nullptr};
+    auto said = [&](const std::u32string &text, size_t most = 3) {
+        std::string out;
+        size_t count = 0;
+        for (const auto &one : aster::honorifics(text, data)) {
+            if (count++ < most) out += (out.empty() ? "" : " ") + std::to_string(static_cast<int>(one.kind)) + aster::toU8(one.text);
+        }
+        return out;
+    };
+    for (const auto &[text, want] : std::vector<std::pair<std::u32string, std::string>>{
+             {U"資料を見ました。", "0資料をご覧になりました。 1資料を拝見いたしました。 1資料を拝見しました。"},
+             {U"資料を見ません", "0資料をご覧になりません 1資料を拝見いたしません 1資料を拝見しません"},
+             {U"資料を見た。", "0資料をご覧になった。 1資料を拝見した。"}, // (いたした is not said)
+             {U"見たい", "0ご覧になりたい 1拝見したい"},
+             {U"見てください", "0ご覧ください"},
+             {U"待っています。", "0お待ちになっています。 0待っていらっしゃいます。 1お待ちいたしております。"},
+             {U"待ってます", "0お待ちになっています 0待っていらっしゃいます 1お待ちいたしております"},
+             {U"読んでいる", "0お読みになっている 0読んでいらっしゃる 1拝読している"},
+             {U"山田に行った", "0山田にいらっしゃった 0山田においでになった 0山田に行かれた"},
+             {U"質問を行った", "0質問をなさった 0質問を行われた"},
+             {U"行った", ""}, // (いった or おこなった)
+             {U"連絡します", "0連絡なさいます 0連絡されます 1ご連絡いたします"},
+             {U"連絡してください", "0ご連絡ください 0連絡なさってください"},
+             {U"発生しました", "1発生いたしました"},
+             {U"山田と言います。", "0山田とおっしゃいます。 1山田と申します。 1山田と申し上げます。"},
+             {U"知っていますか", "0ご存じですか"},
+             {U"知っています", "0ご存じです 1存じております"},
+             {U"送ってもらえますか", "1お送りいただけますか 1送っていただけますか"},
+             {U"送ってくれました", "0お送りくださいました 0送ってくださいました"},
+             {U"送れません", "0お送りになれません 1お送りできません"},
+             {U"質問があります。", "2質問がございます。"},
+             {U"山田です。", "2山田でございます。"},
+             {U"今日、送ります。", "0本日、お送りになります。 1本日、お送りいたします。 1本日、お送りします。"},
+             // One text of each kind for several sentences.
+             {U"資料を見ました。連絡します。", "0資料をご覧になりました。連絡なさいます。 1資料を拝見いたしました。ご連絡いたします。"},
+             // Not the second half of another verb, nor what is quoted or not known.
+             {U"書き直します", ""}, {U"「見ます」", ""}, {U"事故", ""}}) {
+        expect("honorific " + aster::toU8(text), said(text), want);
+    }
+
+    // In the list: of a selected text, and of a candidate.
+    using aster::Key;
+    using S = Key::Sym;
+    for (const bool candidate : {false, true}) {
+        const std::string name = candidate ? " candidate" : "";
+        aster::SessionConfig config;
+        config.enablePrediction = config.enableEmoji = config.useContext = config.correctTypos = false;
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        host.committed = "前。";
+        aster::Session session(backend, host, config);
+        auto answer = [&](std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session.onResult(result);
+        };
+        if (candidate) {
+            for (const char ch : std::string("mimasu")) session.processKey(Key::character(ch));
+            session.processKey(Key::special(S::Space));
+            answer({"見ます"});
+        } else {
+            host.selected = "見ます";
+        }
+        auto choose = [&] {
+            Key edit = Key::character(';');
+            edit.alt = true;
+            session.processKey(edit);
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                if (host.view.candidates[i].text == "敬語にする") {
+                    session.selectCandidate(static_cast<int>(i));
+                    return;
+                }
+            }
+        };
+        choose();
+        expect("honorific-asked" + name, aster::toU8(backend.submitted.back().kana) + (session.busy() ? " busy" : ""), "見ます busy");
+        session.processKey(Key::character('2')); // (typed ahead)
+        answer({"ご覧になります", "拝見します"}, {"尊敬語", "謙譲語"});
+        expect("honorific-chosen" + name, host.committed + host.view.preeditText(), "前。拝見します");
+        if (candidate) {
+            session.processKey(Key::special(S::Down));
+        } else {
+            host.selected = "見ます";
+        }
+        choose();
+        answer({"ご覧になります", "拝見します"}, {"尊敬語", "謙譲語"});
+        expect("honorific-list" + name, candidateTexts(host.view) + host.view.candidates.at(1).comment + host.view.aux,
+               "ご覧になります,拝見します,謙譲語「見ます」の敬語");
+        session.processKey(Key::special(S::Escape)); // (back to what else there is)
+        expect("honorific-back" + name, host.view.candidates.at(static_cast<size_t>(host.view.selected)).text, "敬語にする");
+        session.processKey(Key::special(S::Return));
+        session.processKey(Key::special(S::Escape)); // (while it is asked)
+        expect("honorific-escape" + name, (session.busy() ? "busy " : "") + host.view.candidates.at(static_cast<size_t>(host.view.selected)).text, "敬語にする");
+        session.processKey(Key::special(S::Return));
+        answer({});
+        const std::string told = candidate ? host.view.aux : host.notified;
+        expect("honorific-none" + name, told.find("見つかりません") != std::string::npos ? "told" : told, "told");
     }
 }

@@ -497,6 +497,7 @@ void retypingTests();
 void candidateChangesTests();
 void operationsTests();
 void pasteTests();
+void honorificTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

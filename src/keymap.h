@@ -63,6 +63,7 @@ enum class KeyAction {
     Operations,    // converting, or nothing composed: choose what else is to be done
     OpenSettings,  // the same: open the window of the settings
     PasteAs,       // nothing composed: put in what is on the clipboard, in one way or another
+    Honorific,     // text selected: choose how to say it out of respect (敬語)
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -77,7 +78,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 47;
+constexpr size_t kKeyActionCount = 48;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();
