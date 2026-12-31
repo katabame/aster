@@ -8,6 +8,7 @@
 #include "mixed.h"
 #include "names.h"
 #include "notation.h"
+#include "numberstyle.h"
 #include "request.h"
 #include "towns.h"
 #include "userdictionary.h"

@@ -563,8 +563,9 @@ void ConversionWorker::run() {
                 result.candidates =
                     convert(result.modelAvailable ? zenz_.get() : nullptr, data, *request,
                             cancelled);
-                applyNotation(result.candidates,
-                              std::u32string_view(request->kana).substr(0, request->length), data);
+                const auto reading = std::u32string_view(request->kana).substr(0, request->length);
+                dropOtherNumbers(result.candidates, reading);
+                applyNotation(result.candidates, reading, data);
             }
         }
         if (zenz_ && zenz_->lost()) {

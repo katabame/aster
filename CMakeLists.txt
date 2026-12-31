@@ -166,6 +166,7 @@ add_library(aster-input STATIC
   src/emojiuse.cpp
   src/slips.cpp
   src/towns.cpp
+  src/numberstyle.cpp
   src/ownnotation.cpp
   src/worldtime.cpp
   src/meanings.cpp

@@ -51,6 +51,7 @@ EnableEmoji=false
 | [英語にする](conversion.md#英語にする): 打った文や選択した文章を、このパソコンの中で英語に訳す | （設定はなく、モデルを取得すると使える） |
 | [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
 | 日本語と英数字の間に空白を入れる | `SpaceAroundAlnum` |
+| 数を算用数字か漢数字にそろえる | `NumberStyle` |
 | 数字と英字の幅をそろえる | `AlnumWidth` |
 | [子音の重ね打ち](input.md#子音の重ね打ち): wwww を「っっっw」にしない | `KeepRepeatedLetters` |
 | [記号の幅](#記号の幅): `(` を（、！を `!` で書く、など | `Symbols`、`HalfWidthSymbols` |
@@ -139,6 +140,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `HalfWidthSymbols` | 無効 | ！？〜 を半角の ! ? ~ で入力する（`Symbols` に `!?~` を並べたのと同じ） |
 | `WaveDash` | 無効 | 候補の全角のチルダ（～、U+FF5E）を波ダッシュ（〜、U+301C）にする（あ～ → あ〜）。`~` を打って入るのは、もともと 〜 です |
 | `FullWidthSpace` | 有効 | Space で全角の空白を入れる（[英文](input.md#英文を続けて打つ)のすぐ後では半角） |
+| `NumberStyle` | `keep` | 数の書き方。`keep`（変換結果のまま）、`arabic`（3人、20分前、500円）、`kanji`（三人、二十分前、五百円）。[くわしく](conversion.md#数の書き方) |
 | `AlnumWidth` | `keep` | 変換した数字と英字の幅。`keep`（変換結果のまま）、`half`（半角）、`full`（全角） |
 | `SpaceAroundAlnum` | 無効 | 日本語と英数字の間に半角の空白を入れる（第3回Linux入門 → 第 3 回 Linux 入門） |
 | `AutoCloseBrackets` | 無効 | [かっこを閉じる](#かっこを閉じる) |

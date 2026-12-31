@@ -1,4 +1,5 @@
 // Unit tests: what changes text that is there already.
+#include "numberstyle.h"
 #include "tests.h"
 
 #include "honorific.h"
@@ -2363,6 +2364,66 @@ void respellTests() {
 
 void notationDataTests() {
     aster::Notation notation;
+    {
+        // Numbers with what they count.
+        using aster::NumberStyle;
+        auto as = [](std::u32string_view text, aster::OwnNotation::Words words, NumberStyle style,
+                     bool written = false) {
+            size_t changed = 0;
+            const auto out = aster::inNumberStyle(text, words, style, &changed, written);
+            std::string places;
+            for (const auto &w : words) {
+                places += "|" + aster::toU8(out.substr(w.begin, w.end - w.begin));
+            }
+            return places + " " + std::to_string(changed);
+        };
+        const auto arabic = NumberStyle::Arabic, kanji = NumberStyle::Kanji;
+        for (const auto &[written, reading, digits] :
+             {std::tuple{U"三人", U"さんにん", "3人"},       {U"二十分", U"にじゅっぷん", "20分"},
+              {U"十分", U"じゅうぶん", "十分"},             {U"十分", U"じっぷん", "10分"},
+              {U"一人", U"ひとり", "一人"},                 {U"三日", U"みっか", "3日"},
+              {U"二十日", U"はつか", "20日"},               {U"一度", U"いちど", "一度"},
+              {U"一万二千五百円", U"いちまんにせんごひゃくえん", "1万2500円"},
+              {U"二〇二六年", U"にせんにじゅうろくねん", "2026年"},
+              {U"千九百八十年", U"せんきゅうひゃくはちじゅうねん", "1980年"},
+              {U"三千万円", U"さんぜんまんえん", "3000万円"}, {U"二三人", U"にさんにん", "二三人"},
+              {U"数十人", U"すうじゅうにん", "数十人"},     {U"四十九日", U"しじゅうくにち", "四十九日"},
+              {U"令和八年", U"れいわはちねん", "令和8年"},   {U"六本木", U"ろっぽんぎ", "六本木"},
+              {U"三人目", U"さんにんめ", "3人目"},           {U"二十歳", U"はたち", "二十歳"}}) {
+            expect("number " + aster::toU8(written),
+                   as(written, {{0, std::u32string_view(written).size(), reading}}, arabic),
+                   std::string("|") + digits + (digits == aster::toU8(written) ? " 0" : " 1"));
+        }
+        expect("number-kanji", as(U"3人", {{0, 2, U"さんにん"}}, kanji), "|三人 1");
+        expect("number-kanji-year",
+               as(U"2026年", {{0, 5, U"にせんにじゅうろくねん"}}, kanji), "|二〇二六年 1");
+        expect("number-kanji-many",
+               as(U"1億2千人", {{0, 5, U"いちおくにせんにん"}}, kanji) +
+                   as(U"1,000円", {{0, 6, U"せんえん"}}, kanji) +
+                   as(U"10000000円", {{0, 9, U"いっせんまんえん"}}, kanji),
+               "|1億2千人 0|千円 1|一千万円 1");
+        // What was typed in digits stays, unless it is a text that is there.
+        const aster::OwnNotation::Words typed = {{0, 1, U"3"}, {1, 2, U"にん"}};
+        expect("number-typed", as(U"3人", typed, kanji) + as(U"3人", typed, kanji, true),
+               "|3|人 0|三人 1");
+        expect("number-words",
+               as(U"約二十分の間に", {{0, 1, U"やく"}, {1, 4, U"にじゅっぷん"}, {4, 5, U"の"},
+                                       {5, 7, U"まに"}}, arabic),
+               "|約|20分|の|間に 1");
+        std::vector<std::string> candidates = {"8時間", "7時間", "七時間", "しちじかん", "市地時間"};
+        aster::dropOtherNumbers(candidates, U"しちじかん");
+        auto joined = [](const std::vector<std::string> &texts) {
+            std::string all;
+            for (const auto &text : texts) {
+                all += (all.empty() ? "" : " ") + text;
+            }
+            return all;
+        };
+        expect("number-others", joined(candidates), "7時間 七時間 しちじかん 市地時間");
+        candidates = {"8時間", "しちじかん"};
+        aster::dropOtherNumbers(candidates, U"しちじかん");
+        expect("number-others-only", joined(candidates), "8時間 しちじかん");
+    }
     expect("notation-data", notation.load(ASTER_SOURCE_DIR "/data/notation.tsv") ? "y" : "n", "y");
     auto preferred = [&](const char *setting) {
         notation.prefer(setting);

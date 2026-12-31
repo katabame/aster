@@ -5,6 +5,7 @@
 #include "displayattr.h"
 #include "dll.h"
 #include "langbar.h"
+#include "numberstyle.h"
 #include "ownnotation.h"
 #include "utf8.h"
 
@@ -828,7 +829,8 @@ void TextService::loadConfig() {
                config_);
     ownNotationTime_ = fileTime(ownNotationPath());
     const auto own = OwnNotation::load(narrow(ownNotationPath()));
-    config_.notation = !s.get("Notation").empty() || !own || !own->empty();
+    config_.notation = !s.get("Notation").empty() || !own || !own->empty() ||
+                       parseNumberStyle(s.get("NumberStyle")) != NumberStyle::Keep;
     config_.assistantCommands = assistantAddress(s.get("AssistantUrl"))
                                     ? assistantCommands(s.get("AssistantCommands"))
                                     : std::vector<AssistantCommand>{};

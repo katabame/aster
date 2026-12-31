@@ -2003,7 +2003,8 @@ void AsterEngine::applyConfig() {
     loadChords();
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
     const auto own = OwnNotation::load(ownNotationPath());
-    sessionConfig_.notation = !config_.notation->empty() || !own || !own->empty();
+    sessionConfig_.notation = !config_.notation->empty() || !own || !own->empty() ||
+                              *config_.numberStyle != AsterNumberStyle::Keep;
     const bool assisted = assistantAddress(*config_.assistantUrl).has_value();
     sessionConfig_.assistantCommands =
         assisted ? assistantCommands(*config_.assistantCommands) : std::vector<AssistantCommand>{};
@@ -2160,7 +2161,8 @@ void AsterEngine::applyConfig() {
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation,
-                          ownNotationPath());
+                          ownNotationPath(),
+                          parseNumberStyle(AsterNumberStyleToString(*config_.numberStyle)));
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
     canTranslate();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "numberstyle.h"
 #include "ownnotation.h"
 #include "segments.h"
 
@@ -41,8 +42,13 @@ public:
     // The user's own pairs, which go on from what these make of a text.
     void setOwn(OwnNotation own) { own_ = std::move(own); }
     const OwnNotation &own() const { return own_; }
+    // How numbers before what they count are written, last of all.
+    void setNumbers(NumberStyle style) { numbers_ = style; }
+    NumberStyle numbers() const { return numbers_; }
     // Whether there is anything to do.
-    bool active() const { return active_ || !own_.empty(); }
+    bool active() const {
+        return active_ || !own_.empty() || numbers_ != NumberStyle::Keep;
+    }
     const std::vector<Group> &groups() const { return groups_; }
 
     // `text`, a conversion of `reading`, written as preferred (the same text
@@ -63,6 +69,7 @@ private:
     std::vector<Group> groups_;
     bool active_ = false; // one of them is preferred
     OwnNotation own_;
+    NumberStyle numbers_ = NumberStyle::Keep;
 };
 
 } // namespace aster

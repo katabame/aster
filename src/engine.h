@@ -51,6 +51,8 @@ inline fcitx::ListConstrain<fcitx::KeyConstrain> keyConstrain() {
 
 enum class AsterFuriganaStyle { Paren, Html, Aozora };
 FCITX_CONFIG_ENUM_NAME(AsterFuriganaStyle, "paren", "html", "aozora");
+enum class AsterNumberStyle { Keep, Arabic, Kanji };
+FCITX_CONFIG_ENUM_NAME(AsterNumberStyle, "keep", "arabic", "kanji");
 enum class AsterAlnumWidth { Keep, Half, Full };
 FCITX_CONFIG_ENUM_NAME(AsterAlnumWidth, "keep", "half", "full");
 enum class AsterPunctuation { Japanese, Western, CommaWestern, PeriodWestern };
@@ -66,6 +68,9 @@ inline void nameChoices(fcitx::RawConfig &config, std::string_view key) {
 }
 struct AsterFuriganaStyleNames : fcitx::EnumAnnotation {
     static void dumpDescription(fcitx::RawConfig &config) { nameChoices(config, "FuriganaStyle"); }
+};
+struct AsterNumberStyleNames : fcitx::EnumAnnotation {
+    static void dumpDescription(fcitx::RawConfig &config) { nameChoices(config, "NumberStyle"); }
 };
 struct AsterAlnumWidthNames : fcitx::EnumAnnotation {
     static void dumpDescription(fcitx::RawConfig &config) { nameChoices(config, "AlnumWidth"); }
@@ -281,6 +286,8 @@ FCITX_CONFIGURATION(
         this, "FuriganaStyle", settingLabel("FuriganaStyle"), AsterFuriganaStyle::Paren};
     fcitx::OptionWithAnnotation<AsterAlnumWidth, AsterAlnumWidthNames> alnumWidth{
         this, "AlnumWidth", settingLabel("AlnumWidth"), AsterAlnumWidth::Keep};
+    fcitx::OptionWithAnnotation<AsterNumberStyle, AsterNumberStyleNames> numberStyle{
+        this, "NumberStyle", settingLabel("NumberStyle"), AsterNumberStyle::Keep};
     fcitx::Option<bool> autoCloseBrackets{
         this, "AutoCloseBrackets", settingLabel("AutoCloseBrackets"), false};
     fcitx::Option<bool> spaceAroundAlnum{

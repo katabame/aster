@@ -255,7 +255,7 @@ void LocalBackend::setBlockedPath(const std::string &path) {
 }
 
 void LocalBackend::setNotation(const std::string &path, const std::string &setting,
-                               const std::string &ownPath) {
+                               const std::string &ownPath, NumberStyle numbers) {
     std::shared_ptr<Notation> notation;
     const auto own = OwnNotation::load(ownPath);
     {
@@ -263,19 +263,22 @@ void LocalBackend::setNotation(const std::string &path, const std::string &setti
         if (!own) {
             return; // (another program writes it: as it was, until the next time)
         }
-        const std::string now = path + '\n' + setting + '\n' + own->text();
+        const std::string now = path + '\n' + setting + '\n' +
+                                std::to_string(static_cast<int>(numbers)) + '\n' + own->text();
         if (now == notation_) {
             return;
         }
         notation_ = now;
     }
-    if (setting.find_first_not_of(" \t") != std::string::npos || !own->empty()) {
+    if (setting.find_first_not_of(" \t") != std::string::npos || !own->empty() ||
+        numbers != NumberStyle::Keep) {
         notation = std::make_shared<Notation>();
         if (path.empty() || !notation->load(path)) {
             onError_("cannot read the spellings (notation.tsv)");
         }
         notation->prefer(setting);
         notation->setOwn(*own);
+        notation->setNumbers(numbers);
     }
     worker_.setNotation(std::move(notation));
 }

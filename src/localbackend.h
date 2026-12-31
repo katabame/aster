@@ -73,7 +73,7 @@ public:
     // those there are, and the setting.
     // The user's own (see OwnNotation) are read again when their file changed.
     void setNotation(const std::string &path, const std::string &setting,
-                     const std::string &ownPath = {});
+                     const std::string &ownPath = {}, NumberStyle numbers = NumberStyle::Keep);
 
     // The language model on this computer that RequestKind::Assist asks.
     void setAssistant(const AssistantOptions &options) { assistant_.setOptions(options); }

@@ -265,7 +265,11 @@ std::string Notation::apply(const std::string &text, std::u32string_view reading
                          : part);
         words.push_back({begin, out.size(), toU32(kana)});
     }
-    return toU8(own_.apply(out.empty() ? text32 : out, words));
+    if (out.empty()) {
+        out = text32;
+    }
+    out = inNumberStyle(out, words, numbers_);
+    return toU8(own_.apply(out, words));
 }
 
 void Notation::applyTo(std::vector<std::string> &candidates, std::u32string_view reading,

@@ -499,6 +499,7 @@ void usage() {
                  "  --encrypt        --backup encrypted with a passphrase, which is asked for\n"
                  "  --restore FILE   put them back: added to what is there, settings replaced\n"
                  "  --notation LIST  spellings to prefer (such as ください,できる; see data/notation.tsv)\n"
+                 "  --numbers arabic|kanji  write 3人 or 三人\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -614,6 +615,7 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionDa
         request.numCandidates = numCandidates;
         const auto t0 = std::chrono::steady_clock::now();
         auto candidates = aster::ConversionWorker::convert(&zenz, data, request);
+        aster::dropOtherNumbers(candidates, request.kana);
         aster::ConversionWorker::applyNotation(candidates, request.kana, data);
         times.push_back(std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t0).count());
@@ -689,7 +691,7 @@ int main(int argc, char **argv) {
     bool learn = false;
     bool learnFrom = false, showTextWords = false;
     aster::LearnedWords::Choices chosen;
-    std::string segmentsPath, preferred;
+    std::string segmentsPath, preferred, numbers;
     std::vector<std::string> inputs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -784,6 +786,7 @@ int main(int argc, char **argv) {
             }
         }
         else if (a == "--notation") preferred = next();
+        else if (a == "--numbers") numbers = next();
         else if (a == "--gpu") options.gpu = true;
         else if (a == "--gpu-state") options.gpuState = next(); // (for tests)
         else if (a == "--stats") return printStats(userPath);
@@ -858,6 +861,7 @@ int main(int argc, char **argv) {
         notation.load(findSourceData("ASTER_NOTATION", "notation.tsv"));
         notation.prefer(preferred);
     }
+    notation.setNumbers(aster::parseNumberStyle(numbers));
     if (const char *own = std::getenv("ASTER_OWN_NOTATION")) {
         notation.setOwn(aster::OwnNotation::load(own).value_or(aster::OwnNotation()));
     }
@@ -1118,6 +1122,7 @@ int main(int argc, char **argv) {
         request.condition = cond;
         request.numCandidates = n;
         std::vector<std::string> cands = aster::ConversionWorker::convert(&zenz, data, request);
+        aster::dropOtherNumbers(cands, aster::toU32(reading));
         aster::ConversionWorker::applyNotation(
             cands, std::u32string_view(request.kana).substr(0, request.length), data);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

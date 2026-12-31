@@ -199,6 +199,7 @@ Respelled respellWords(std::u32string_view text, const Notation &notation,
         out.text += toU32(now);
         places.push_back({begin, out.text.size(), word.reading});
     }
+    out.text = inNumberStyle(out.text, places, notation.numbers(), &out.changed, true);
     out.text = notation.own().apply(out.text, places, &out.changed);
     return out;
 }
