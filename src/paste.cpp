@@ -55,6 +55,9 @@ bool Session::openPaste() {
     if (!honorable(clip_).empty()) {
         pastes.push_back({"敬語にする（尊敬語、謙譲語）", {}, KeyAction::Honorific});
     }
+    if (!translatable(clip_).empty()) {
+        pastes.push_back({"英語にする", {}, KeyAction::Translate});
+    }
     if (!assistable(clip_).empty()) {
         pastes.push_back({"LLM で書き換える", {}, KeyAction::Assist});
     }
@@ -81,6 +84,8 @@ void Session::choosePaste(size_t index) {
         restyleSelection();
     } else if (chosen.then == KeyAction::Respell) {
         respellSelection();
+    } else if (chosen.then == KeyAction::Translate) {
+        translate();
     } else {
         pasteText(chosen.text, {});
     }

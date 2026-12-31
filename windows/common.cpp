@@ -4,7 +4,7 @@
 #include "kanachords.h"
 #include "ownnotation.h"
 #include "romajiedit.h"
-
+#include "translation.h"
 #include "utf8.h"
 
 #include <sddl.h>
@@ -351,6 +351,10 @@ std::wstring usagePath() { return userFile(L"ASTER_USAGE", L"usage.tsv"); }
 
 std::wstring gpuStatePath() {
     return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);
+}
+
+std::wstring translatorPath() {
+    return userFile(L"ASTER_TRANSLATOR", widen(kTranslatorFile).c_str(), localDirectory);
 }
 
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }

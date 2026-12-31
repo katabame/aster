@@ -1288,6 +1288,90 @@ int wmain(int argc, wchar_t **argv) {
         std::filesystem::remove(ownLayout, gone);
     }
     {
+        // The model for English: fetched, checked, stopped, and taken away again.
+        const std::filesystem::path model = chords.parent_path() / L"aster-test-translator.gguf";
+        std::filesystem::remove(model, gone);
+        SetEnvironmentVariableW(L"ASTER_TRANSLATOR", model.wstring().c_str());
+        const std::string bytes(3'000'000, 'm');
+        write(model, bytes);
+        std::string sum;
+        if (const HANDLE file = CreateFileW(model.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            file != INVALID_HANDLE_VALUE) {
+            sum = sha256Of(file);
+            CloseHandle(file);
+        }
+        std::filesystem::remove(model, gone);
+        std::mutex mutex;
+        TestServer::Reply file{200, bytes};
+        TestServer server([&](const TestServer::Request &) {
+            std::lock_guard lock(mutex);
+            return file;
+        });
+        auto serve = [&](TestServer::Reply other) {
+            std::lock_guard lock(mutex);
+            file = std::move(other);
+        };
+        SetEnvironmentVariableW(L"ASTER_TRANSLATOR_SOURCE",
+                                widen(server.address() + "/model " + std::to_string(bytes.size()) + " " + sum).c_str());
+        Run run(program);
+        showPage(run.window, L"LLM で書き換え");
+        auto text = [&](int id) {
+            wchar_t shown[300] = {};
+            SendMessageW(GetDlgItem(run.window, id), WM_GETTEXT, 300, reinterpret_cast<LPARAM>(shown));
+            return narrow(shown);
+        };
+        auto tells = [&](const std::string &what, const std::string &want) {
+            waitFor([&] { return text(kIdTranslatorStatus) == want ? run.window : nullptr; });
+            expect(what, text(kIdTranslatorStatus) + "|" + text(kIdTranslator), want + "|" + text(kIdTranslator));
+        };
+        auto there = [&] {
+            const bool part = std::filesystem::exists(model.wstring() + L".part");
+            return std::string(contents(model) == bytes ? "y" : std::filesystem::exists(model) ? "?" : "n") + (part ? "part" : "");
+        };
+        tells("translator-none", "まだ取得していません（3 MB）。");
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-assistant.bmp");
+        }
+        serve({404, "Not Found"});
+        press(run.window, kIdTranslator);
+        tells("translator-not-there", "取得できませんでした。ネットワークの接続を確かめて、もう一度試してください。");
+        serve({200, std::string(3'000'000, 'n')});
+        press(run.window, kIdTranslator);
+        tells("translator-wrong", "取得したファイルが正しくないので、使わずに消しました。もう一度試してください。");
+        serve({200, bytes + "m"});
+        press(run.window, kIdTranslator);
+        waitFor([&] { return text(kIdTranslator) == "取得する(&T)" ? run.window : nullptr; });
+        tells("translator-too-long", "取得したファイルが正しくないので、使わずに消しました。もう一度試してください。");
+        TestServer::Reply slow{200, bytes};
+        slow.milliseconds = 6000;
+        serve(slow);
+        press(run.window, kIdTranslator);
+        waitFor([&] { return text(kIdTranslatorStatus).starts_with("取得しています… 1 / 3") ? run.window : nullptr; });
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-translator.bmp");
+        }
+        expect("translator-fetching", text(kIdTranslator) + there(), "中止(&T)npart");
+        press(run.window, kIdTranslator);
+        tells("translator-stopped", "中止しました。");
+        expect("translator-nothing-left", there(), "n");
+        serve({200, bytes});
+        press(run.window, kIdTranslator);
+        tells("translator-fetched", "取得済みです（3 MB）。");
+        expect("translator-there", there() + text(kIdTranslator), "y削除(&T)...");
+        PostMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdTranslator, BN_CLICKED), 0);
+        HWND asks = run.dialog();
+        expect("translator-asks", asks ? "y" : "n", "y");
+        if (asks) {
+            PostMessageW(asks, WM_COMMAND, IDOK, 0);
+        }
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        tells("translator-removed", "まだ取得していません（3 MB）。");
+        expect("translator-gone", there(), "n");
+        press(run.window, IDCANCEL);
+        expect("translator-closes", run.ended() ? "y" : "n", "y");
+        SetEnvironmentVariableW(L"ASTER_TRANSLATOR_SOURCE", nullptr);
+    }
+    {
         // Words to learn in the user's texts, which this program finds here.
         SetEnvironmentVariableW(L"ASTER_SERVER", self);
         auto learnFrom = [&](const wchar_t *file, const std::function<void(Run &, HWND)> &work) {

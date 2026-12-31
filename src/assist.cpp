@@ -1,9 +1,11 @@
 // The part of the session for a text that is selected and that a language model
-// on this computer is to write in another way (see assistanttext.h). What it wrote is
-// shown first: the text in the application stays as it is until Enter.
+// on this computer is to write in another way (see assistanttext.h), or in English
+// (translation.h). What it wrote is shown first: the text in the application stays as it is
+// until Enter. What is being converted, though, is there in English at once, before the candidate.
 
 #include "session.h"
 
+#include "letters.h"
 #include "segments.h"
 #include "utf8.h"
 
@@ -90,8 +92,55 @@ bool Session::openAssistant() {
     return true;
 }
 
+// The text, if there is something in it to be said in English, and what can do that.
+std::string Session::translatable(const std::string &text) const {
+    const std::u32string chars = toU32(text);
+    return !mayChange() || host_.sensitive() || chars.size() > kMaxSelection ||
+                   std::none_of(chars.begin(), chars.end(), isJapaneseLetter) || !host_.canTranslate()
+               ? std::string()
+               : text;
+}
+
+bool Session::translate() {
+    const std::string text = translatable(changing());
+    if (text.empty()) {
+        return false;
+    }
+    askAssistant(text, {"英語にする", kToEnglish});
+    return true;
+}
+
+// Has what is converted in English: all of it, as its segments are now.
+void Session::translateCandidate(const Key &key) {
+    if (!host_.canTranslate()) {
+        host_.notify("英訳のモデルがありません。Aster の設定画面で取得してください");
+        return;
+    }
+    if (!segments_.empty()) {
+        std::string whole;
+        for (size_t i = 0; i < segments_.size(); ++i) {
+            whole += i == active_ && !candidates_.empty() ? candidates_[static_cast<size_t>(selected_)]
+                                                          : segments_[i].text;
+        }
+        leaveSegments();
+        if (pendingId_ != 0) { // (it is converted anew first)
+            queuedKeys_.push_front(key);
+            return;
+        }
+        if (candidates_[static_cast<size_t>(selected_)] != whole) {
+            offerChanged(whole, {}, false, "");
+        }
+    }
+    dismissAfterCommit();
+    from_ = From::Candidate;
+    if (!translate()) {
+        from_ = From::Selection;
+        updateUI();
+    }
+}
+
 void Session::askAssistant(const std::string &text, const AssistantCommand &command) {
-    assist_ = Assist{text, command.name, {}, {}, {}, 0};
+    assist_ = Assist{text, command.name, {}, {}, {}, 0, command.instruction == kToEnglish};
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::Assist;
@@ -99,6 +148,10 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
     request.length = request.kana.size();
     request.useHistory = false;
     assistId_ = request.id;
+    if (assist_->translates && from_ == From::Candidate) {
+        correctionId_ = 0; // superseded
+        pendingId_ = request.id; // keys typed meanwhile wait: they are for what comes
+    }
     submit(std::move(request));
     updateUI();
 }
@@ -107,6 +160,7 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
 void Session::stopAssistant() {
     from_ = From::Selection;
     clip_.clear();
+    pendingId_ = pendingId_ == assistId_ ? 0 : pendingId_;
     if (std::exchange(assistId_, 0) != 0) {
         ConversionRequest nothing;
         nothing.id = newRequestId();
@@ -118,30 +172,42 @@ void Session::stopAssistant() {
 }
 
 void Session::onAssisted(const ConversionResult &result) {
+    pendingId_ = pendingId_ == assistId_ ? 0 : pendingId_;
     assistId_ = 0;
     if (!assist_) {
+        replayQueuedKeys();
         return;
     }
+    const bool translates = assist_->translates;
     std::string told;
     if (!stillAfterCommit()) {
         // (Something else is selected by now: it is left alone.)
     } else if (result.kind != RequestKind::Assist) {
-        told = "LLM で書き換えられません（変換サーバーが古い版です）";
+        told = translates ? "英語にできません（変換サーバーが古い版です）"
+                          : "LLM で書き換えられません（変換サーバーが古い版です）";
     } else if (result.candidates.empty() || result.candidates.front().empty()) {
-        told = result.learned.empty() ? "LLM の答えが届きませんでした" : result.learned.front();
+        told = !result.learned.empty() ? result.learned.front()
+               : translates            ? "英訳が届きませんでした"
+                                       : "LLM の答えが届きませんでした";
     } else if (result.candidates.front() == assist_->text) {
         told = "「" + assist_->name + "」で変わるところはありません";
+    } else if (translates && from_ == From::Candidate) {
+        assist_.reset();
+        offerChanged(result.candidates.front(), {}, true, "英語");
+        replayQueuedKeys();
+        return;
     } else {
         assist_->written = result.candidates.front();
         const std::u32string written = toU32(assist_->written);
         assist_->lines = linesOf(written);
-        assist_->changes = changesBetween(toU32(assist_->text), written);
+        assist_->changes = translates ? std::string() : changesBetween(toU32(assist_->text), written);
         updateUI();
         return;
     }
     assist_.reset();
     if (from_ == From::Candidate) {
         leaveText(told);
+        replayQueuedKeys();
         return;
     }
     updateUI();
@@ -199,14 +265,16 @@ void Session::takeAssisted() {
     assist_.reset();
     updateUI();
     if (changing() == done.text) { // (else something else is selected by now)
-        replaceSelection(done.text, done.written, "書き換えました" + hintToUndo());
+        replaceSelection(done.text, done.written,
+                         (done.translates ? "英語にしました" : "書き換えました") + hintToUndo());
     }
 }
 
 void Session::viewAssist(SessionView &view) const {
     const std::string stop = hint(KeyAction::Cancel, " でやめる");
     if (assist_->lines.empty()) {
-        view.aux = "LLM が書き換えています（" + assist_->name + "）…  " + stop;
+        view.aux = assist_->translates ? "英語にしています…  " + stop
+                                       : "LLM が書き換えています（" + assist_->name + "）…  " + stop;
         return;
     }
     const size_t pages = (assist_->lines.size() + kLines - 1) / kLines;
@@ -222,6 +290,11 @@ void Session::viewAssist(SessionView &view) const {
     }
     if (!assist_->changes.empty()) {
         view.description = "変わるところ: " + assist_->changes;
+    } else if (assist_->translates) { // (to be compared: a small model takes some things wrongly)
+        constexpr size_t kShown = 200;
+        std::u32string text = toU32(assist_->text);
+        std::replace_if(text.begin(), text.end(), [](char32_t c) { return c < 0x20; }, U' ');
+        view.description = "元の文章: " + toU8(text.substr(0, kShown)) + (text.size() > kShown ? "…" : "");
     }
 }
 

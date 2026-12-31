@@ -175,7 +175,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption pasteAs{this, "PasteAs", keyActionDescription(KeyAction::PasteAs),
                                  defaultKeys(KeyAction::PasteAs), keyConstrain()};
     fcitx::KeyListOption honorific{this, "Honorific", keyActionDescription(KeyAction::Honorific),
-                                   defaultKeys(KeyAction::Honorific), keyConstrain()};);
+                                   defaultKeys(KeyAction::Honorific), keyConstrain()};
+    fcitx::KeyListOption translate{this, "Translate", keyActionDescription(KeyAction::Translate),
+                                   defaultKeys(KeyAction::Translate), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -343,6 +345,7 @@ public:
     bool editWord(const std::string &reading, const std::string &stored) override;
     bool openSettings() override;
     std::string clipboardText() override;
+    bool canTranslate() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     bool terminal() const override;
@@ -569,6 +572,8 @@ public:
     std::string lastSelected(const fcitx::InputContext *ic);
     // What is on the clipboard (empty: nothing, or the addon for it is off).
     std::string clipboardText(const fcitx::InputContext *ic);
+    // Whether the model that translates is there (it may have been fetched just now).
+    bool canTranslate();
     // Those of an application, which stay where they are when they change.
     const SessionConfig &sessionConfig(const std::string &program);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);

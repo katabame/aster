@@ -3,6 +3,7 @@
 
 #include "honorific.h"
 #include "pastetext.h"
+#include "translator.h"
 
 void selectionTests() {
     using aster::Key;
@@ -1488,7 +1489,10 @@ void assistantTests() {
                      told);
             },
             [](const std::string &) {});
-        backend.setAssistant({server.address(), "m"});
+        aster::AssistantOptions options;
+        options.url = server.address();
+        options.model = "m";
+        backend.setAssistant(options);
         auto ask = [&](uint64_t id, const std::u32string &kana) {
             aster::ConversionRequest request;
             request.id = id;
@@ -3129,3 +3133,326 @@ void honorificTests() {
         expect("honorific-none" + name, told.find("見つかりません") != std::string::npos ? "told" : told, "told");
     }
 }
+
+// The program that translates, as translatorTests() starts it: what it says depends on the text.
+int fakeTranslator() {
+    int count = 0;
+    while (const auto text = aster::nextToTranslate()) {
+        ++count;
+        if (*text == "ends") {
+            return 1;
+        }
+        if (*text == "slow") {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+        }
+        if (!aster::answerTranslation(*text != "fails", *text == "fails" ? "not this one" : *text + "=" + std::to_string(count))) {
+            return 1;
+        }
+        if (*text == "last") {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Text in English, from the model that does nothing else.
+void translatorTests(const std::string &self) {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = Key::Sym;
+    using Clock = std::chrono::steady_clock;
+    // What is translated of a text, and what stays.
+    auto parts = [](const std::string &text) {
+        std::string out;
+        for (const auto &part : aster::partsToTranslate(text)) {
+            out += part.translated ? "[" + part.text + "]" : part.text;
+        }
+        return out;
+    };
+    expect("translate-lines", parts("・会議は3時\n\n  - 場所 \r\nmain.cpp\nEnd"),
+           "・[会議は3時]\n\n  - [場所] \r\nmain.cpp\nEnd");
+    expect("translate-sentences", parts("短い文。次の文。"), "[短い文。次の文。]");
+    std::string sentence, all, cut;
+    for (int i = 0; i < 9; ++i) sentence += "これは長い文です、";
+    sentence += "ね？！";
+    for (int i = 0; i < 5; ++i) all += sentence; // (84 characters each)
+    expect("translate-long", parts(all),
+           "[" + sentence + sentence + "] [" + sentence + sentence + "] [" + sentence + "]");
+    for (int i = 0; i < 40; ++i) cut += "切れ目のない";
+    expect("translate-uncut", parts(cut + "。後の文。"), "[" + cut + "。] [後の文。]");
+    expect("translate-typed", aster::typedEnglish("\"I\u2019m sure.\"\n\n\"It\u2019s thread\u2011safe.\"", "確かです。"),
+           "I'm sure. It's thread-safe.");
+    expect("translate-quoted", aster::typedEnglish("\"Hello,\" he said.", "「やあ」と言った。"), "\"Hello,\" he said.");
+
+    // The program: it stays for the next text, and another takes its place if it is gone.
+    {
+        aster::Translation translation;
+        const std::vector<std::string> command = {self, aster::kTranslatorOption, "model", "0"};
+        auto ask = [&](const std::string &text, const std::vector<std::string> &with) {
+            translation.allow();
+            const auto answer = translation.ask(with, text);
+            return answer.text + (answer.error.empty() ? "" : "!" + answer.error) + (translation.running() ? "" : " (none)");
+        };
+        expect("translator-first", ask("a", command), "a=1");
+        expect("translator-kept", ask("日本", command), "日本=2");
+        expect("translator-fails", ask("fails", command), "!not this one");
+        expect("translator-goes-on", ask("b", command), "b=4");
+        expect("translator-long", std::to_string(ask(std::string(300000, 'x'), command).size()), "300002");
+        expect("translator-last", ask("last", command), "last=6");
+        expect("translator-gone", ask("c", command), "c=1");
+        const std::string died = "!英訳するプログラムが途中で終わりました（メモリが足りないのかもしれません） (none)";
+        expect("translator-ends", ask("ends", command), died);
+        expect("translator-again", ask("d", command), "d=1");
+        std::vector<std::string> other = command;
+        other.back() = "4";
+        expect("translator-other", ask("e", other), "e=1");
+        translation.end();
+        expect("translator-ended", translation.running() ? "y" : "n", "n");
+        expect("translator-missing", ask("f", {self + "-is-not-there", "x"}), "!英訳するプログラムを起動できません (none)");
+        // Stopped from another thread, soon.
+        translation.allow();
+        const auto began = Clock::now();
+        std::thread stops([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            translation.cancel();
+        });
+        const auto answer = translation.ask(command, "slow");
+        stops.join();
+        expect("translator-cancelled", answer.text + answer.error + (Clock::now() - began < std::chrono::seconds(8) ? "" : " late"), "");
+        expect("translator-not-allowed", translation.ask(command, "g").text, "");
+        expect("translator-allowed", ask("h", command), "h=1");
+    }
+    // By way of the backend: not in the way of a language model, and gone after a while.
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<std::string> answers;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::string told = r.kind == RequestKind::Assist ? "" : "other ";
+                for (const auto *list : {&r.candidates, &r.learned}) {
+                    for (const auto &text : *list) told += text + ",";
+                }
+                std::lock_guard lock(mutex);
+                answers.push_back(std::to_string(r.id) + ":" + told);
+                changed.notify_all();
+            },
+            [](const std::string &) {});
+        auto ask = [&](uint64_t id, const std::string &instruction, const std::string &text) {
+            aster::ConversionRequest request;
+            request.id = id;
+            request.kind = RequestKind::Assist;
+            if (!text.empty()) request.kana = aster::toU32(instruction) + aster::kSegmentsSeparator + aster::toU32(text);
+            request.length = request.kana.size();
+            backend.submit(request);
+        };
+        auto wait = [&](size_t count) {
+            std::unique_lock lock(mutex);
+            changed.wait_for(lock, std::chrono::seconds(20), [&] { return answers.size() >= count; });
+            return answers.size() >= count ? answers[count - 1] : "nothing";
+        };
+        ask(1, aster::kToEnglish, "x");
+        expect("translator-backend-none", wait(1), "1:英訳のモデルがありません。Aster の設定画面で取得してください,");
+        aster::AssistantOptions options;
+        options.translator = {self, aster::kTranslatorOption, "model", "0"};
+        options.kept = std::chrono::milliseconds(300);
+        backend.setAssistant(options);
+        ask(2, aster::kToEnglish, "x");
+        expect("translator-backend", wait(2), "2:x=1,");
+        ask(3, aster::kToEnglish, "y");
+        expect("translator-backend-kept", wait(3), "3:y=2,");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        ask(4, aster::kToEnglish, "z");
+        expect("translator-backend-ended", wait(4), "4:z=1,");
+        ask(5, aster::kToEnglish, "slow");
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        ask(6, {}, {}); // (nobody waits for it any more)
+        ask(7, aster::kToEnglish, "w");
+        expect("translator-backend-stopped", wait(5), "7:w=1,");
+        ask(8, "直す", "x"); // (a language model is another matter)
+        expect("translator-backend-assistant", wait(6).substr(0, 2), "8:");
+    }
+
+    // From the keys.
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        explicit Case(const std::function<void(Case &)> &prepare = {}) {
+            config.enablePrediction = config.enableEmoji = config.useContext = false;
+            config.correctTypos = config.enableRomaji = config.enableTranslations = false;
+            config.keymap.set(aster::KeyAction::Translate, {*aster::parseKeyBinding("Alt+e")});
+            host.tells = host.translates = true;
+            host.committed = "前。";
+            if (prepare) prepare(*this);
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        void type(const std::string &keys) {
+            for (const char ch : keys) session->processKey(Key::character(ch));
+        }
+        void press(S sym, bool ctrl = false) {
+            Key key = Key::special(sym);
+            key.ctrl = ctrl;
+            session->processKey(key);
+        }
+        void alt(char ch) {
+            Key key = Key::character(ch);
+            key.alt = true;
+            session->processKey(key);
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session->onResult(result);
+        }
+        std::string asked() const { // (of the translator)
+            const auto &last = backend.submitted.back();
+            const std::string text = aster::toU8(last.kana), start = std::string(aster::kToEnglish) + "\uEE01";
+            return last.kind != RequestKind::Assist ? "another" : text.starts_with(start) ? text.substr(start.size()) : text;
+        }
+        std::string state() const {
+            std::string out = host.committed + "|";
+            for (const auto &s : host.view.preedit) out += s.highlighted ? "[" + s.text + "]" : s.text + "/";
+            return out;
+        }
+        std::string list() const { // (without the kana, which come last)
+            std::string out;
+            for (const auto &c : host.view.candidates) {
+                if (c.text.starts_with("ほん")) break;
+                out += c.text + ",";
+            }
+            return out;
+        }
+        void choose(const std::string &name) {
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                if (host.view.candidates[i].text.starts_with(name)) {
+                    session->selectCandidate(static_cast<int>(i));
+                    return;
+                }
+            }
+            expect("translate-choose " + name, list(), name);
+        }
+    };
+    {
+        // What is converted, with a key: it takes the place at once, and Enter commits it.
+        Case c;
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む", "翻を読む"});
+        c.alt('e');
+        expect("translate-asked", c.asked() + c.state() + c.host.view.aux, "本を読む前。|[本を読む]英語にしています…  Esc でやめる");
+        c.answer({"I read a book."});
+        expect("translate-candidate", c.state() + c.list() + c.host.view.candidates.at(0).comment,
+               "前。|[I read a book.]I read a book.,本を読む,翻を読む,英語");
+        c.press(S::Down);
+        expect("translate-back", c.state(), "前。|[本を読む]");
+        c.press(S::Up);
+        c.press(S::Return);
+        expect("translate-commit", c.state() + std::to_string(c.backend.recorded.size()), "前。I read a book.|0");
+        c.press(S::BackSpace, true);
+        expect("translate-undone", c.state(), "前。|[I read a book.]");
+    }
+    {
+        // Before it is converted, with keys typed ahead: they are for what comes.
+        Case c;
+        c.type("honwoyomu");
+        c.alt('e');
+        c.press(S::Return);
+        c.type("a");
+        c.answer({"本を読む"});
+        expect("translate-typed-asked", c.asked() + c.state(), "本を読む前。|[本を読む]");
+        c.answer({"I read a book."});
+        expect("translate-typed", c.state(), "前。I read a book.|あ/");
+    }
+    {
+        // Escape stops it, and only it; so does what goes wrong.
+        Case c;
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む"});
+        c.alt('e');
+        const auto late = c.backend.submitted.back();
+        c.press(S::Escape);
+        expect("translate-stopped", c.state() + c.list() + (c.session->busy() ? "busy" : "") +
+                                        std::to_string(c.backend.submitted.back().kana.size()),
+               "前。|[本を読む]本を読む,0");
+        auto result = resultFor(late, {"I read a book."});
+        c.session->onResult(result);
+        expect("translate-late", c.state() + c.list(), "前。|[本を読む]本を読む,");
+        c.alt('e');
+        c.type("a");
+        c.answer({}, {"うまく訳せませんでした"});
+        expect("translate-fails", c.state(), "前。本を読む|あ/");
+        c.press(S::Escape);
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む"});
+        c.alt('e');
+        c.answer({}, {"うまく訳せませんでした"});
+        expect("translate-told", c.state() + c.host.view.aux.substr(c.host.view.aux.find("うまく")), "前。本を読む|[本を読む]うまく訳せませんでした");
+        // The field is left: what is seen goes in.
+        c.alt('e');
+        c.session->reset();
+        expect("translate-left", c.state(), "前。本を読む本を読む|");
+        c.host.translates = false;
+        c.type("a");
+        c.alt('e');
+        expect("translate-no-model", c.state() + c.host.notified, "前。本を読む本を読む|あ/英訳のモデルがありません。Aster の設定画面で取得してください");
+    }
+    {
+        // All segments, as they are now; from the list, the one that is chosen.
+        Case c;
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む"});
+        c.press(S::Right);
+        c.answer({"本を", "読む"}, {"ほんを", "よむ"});
+        c.answer({"本を", "翻を"});
+        c.press(S::Down);
+        expect("translate-segments", c.state(), "前。|[翻を]読む/");
+        c.alt('e');
+        expect("translate-segments-asked", c.asked() + c.state(), "翻を読む前。|[翻を読む]");
+        c.answer({"I read it."});
+        expect("translate-segments-done", c.state() + c.list(), "前。|[I read it.]I read it.,翻を読む,本を読む,");
+    }
+    {
+        // A selected text: what comes is shown first, with what it is.
+        Case c;
+        c.host.selected = "本を読む。";
+        c.alt(';');
+        c.choose("英語にする");
+        expect("translate-selected-asked", c.asked() + c.host.view.aux, "本を読む。英語にしています…  Esc でやめる");
+        c.answer({"I read a book."});
+        expect("translate-selected", c.state() + c.list() + c.host.view.aux + c.host.view.description,
+               "前。|I read a book.,英語にする: Enter で置き換え  Esc でやめる元の文章: 本を読む。");
+        c.press(S::Return);
+        expect("translate-replaced", c.host.committed + c.host.selected + c.host.notified,
+               "前。I read a book.英語にしました（Ctrl+BackSpace で戻せます）");
+        // With the key; not where there is nothing Japanese, or no model.
+        c.host.selected = "本";
+        c.alt('e');
+        expect("translate-selected-key", c.asked(), "本");
+        c.press(S::Escape);
+        Key key = Key::character('e');
+        key.alt = true;
+        c.host.selected = "book";
+        const bool english = c.session->wantsKey(key);
+        c.host.selected = "本";
+        const bool japanese = c.session->wantsKey(key);
+        c.host.translates = false;
+        expect("translate-wants", std::string(english ? "y" : "n") + (japanese ? "y" : "n") + (c.session->wantsKey(key) ? "y" : "n"), "nyn");
+        c.alt(';');
+        expect("translate-not-listed", c.list().find("英語") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // From the clipboard, put in once it is seen.
+        Case c([](Case &made) { made.config.keymap.set(aster::KeyAction::PasteAs, {*aster::parseKeyBinding("Alt+v")}); });
+        c.host.clip = "本を読む。";
+        c.alt('v');
+        c.choose("英語にする");
+        c.answer({"I read a book."});
+        c.press(S::Return);
+        expect("translate-pasted", c.state(), "前。I read a book.|");
+    }
+}
+

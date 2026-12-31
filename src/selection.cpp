@@ -383,6 +383,9 @@ std::vector<KeyAction> Session::changesOfText() {
     if (!honorable(text).empty()) {
         actions.push_back(A::Honorific);
     }
+    if (!translatable(text).empty()) {
+        actions.push_back(A::Translate);
+    }
     return actions;
 }
 
@@ -783,6 +786,8 @@ void Session::chooseFromMenu(size_t index) {
         restyleSelection();
     } else if (action == KeyAction::Respell) {
         respellSelection();
+    } else if (action == KeyAction::Translate) {
+        translate();
     } else {
         changeSelection(action);
     }
@@ -900,6 +905,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Rewrite: name = "書き方を変える"; break;
         case KeyAction::LookUp: name = "調べる"; break;
         case KeyAction::Honorific: name = "敬語にする"; break;
+        case KeyAction::Translate: name = "英語にする"; break;
         case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }
@@ -981,7 +987,8 @@ void Session::leaveText(const std::string &told) {
 
 // What was made of the candidate comes before it, and is chosen. (It is not learned: it is
 // not what the reading is converted to.) `asIs`: not in the width that is set.
-void Session::offerChanged(const std::string &after, const std::string &told, bool asIs) {
+void Session::offerChanged(const std::string &after, const std::string &told, bool asIs,
+                           const char *comment) {
     from_ = From::Selection;
     clearFurigana();
     const auto there = std::find(candidates_.begin(), candidates_.end(), after);
@@ -992,7 +999,7 @@ void Session::offerChanged(const std::string &after, const std::string &told, bo
         std::erase(candidates_, text);
         selected_ = std::min(selected_, static_cast<int>(candidates_.size()));
         candidates_.insert(candidates_.begin() + selected_, text);
-        candidateComments_[text] = "書き換え";
+        candidateComments_[text] = comment;
         computed_.insert(text);
         verbatim_.insert(text);
         noMeaning_.insert(text);

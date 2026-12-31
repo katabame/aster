@@ -21,6 +21,8 @@
 #include "restyle.h"
 #include "secret.h"
 #include "segments.h"
+#include "translation.h"
+#include "translator.h"
 #include "typedkeys.h"
 #include "typo.h"
 #include "userdictionary.h"
@@ -415,6 +417,31 @@ int rewriteTexts(const aster::AssistantOptions &options, std::string instruction
     return ok ? 0 : 1;
 }
 
+// In English, with the model that does nothing else.
+int translateTexts(int threads, const std::vector<std::string> &texts) {
+    aster::Translator translator;
+    std::string error;
+    const std::string model = findDataFile("ASTER_TRANSLATOR", aster::kTranslatorFile);
+    if (model.empty()) {
+        std::cerr << "no " << aster::kTranslatorFile << ": run aster-download-model --only translate\n";
+        return 1;
+    }
+    if (!translator.load(model, threads, &error)) {
+        std::cerr << error << "\n";
+        return 1;
+    }
+    bool ok = true;
+    for (const auto &text : texts) {
+        const auto began = std::chrono::steady_clock::now();
+        const auto english = translator.translate(text);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - began).count();
+        ok = ok && english;
+        std::cout << text << "\t" << english.value_or("(no translation)") << "\t" << ms << " ms\n";
+    }
+    return ok ? 0 : 1;
+}
+
 void usage() {
     std::cerr << "usage: aster-cli [-m model.gguf] [-d dictionary.tsv|-D] [-n N] [-c left-context] [-p profile] "
                  "[-r] [-P] [-l N] [reading...]\n"
@@ -440,6 +467,8 @@ void usage() {
                  "  --assist URL INSTRUCTION  have a language model on this computer rewrite the\n"
                  "      given texts (AssistantUrl; --assist-model NAME: as AssistantModel does):\n"
                  "      text, what differs, how long it took\n"
+                 "  --translate  show the given texts in English, by the model that\n"
+                 "      aster-download-model --only translate fetches\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "  -E  find what is no kana in keys typed as romaji (githubnipushsuru): English\n"
@@ -626,6 +655,11 @@ int evaluateFile(const std::string &path, aster::Zenz &zenz, aster::ConversionDa
 } // namespace
 
 int main(int argc, char **argv) {
+    // (What the input method starts: see translation.h.)
+    if (argc == 4 && std::string_view(argv[1]) == aster::kTranslatorOption) {
+        aster::askForShortSlices();
+        return aster::runTranslator(argv[2], std::atoi(argv[3]));
+    }
     aster::ZenzOptions options;
     aster::askForShortSlices(); // (as the worker does)
     options.modelPath = defaultModelPath();
@@ -646,6 +680,7 @@ int main(int argc, char **argv) {
     bool showRespelled = false;
     aster::AssistantOptions assistant;
     std::string instruction;
+    bool translates = false;
     bool showEnglish = false;
     bool chorded = false;
     std::shared_ptr<const aster::ChordTable> chordTable;
@@ -727,6 +762,7 @@ int main(int argc, char **argv) {
             instruction = next();
         }
         else if (a == "--assist-model") assistant.model = next();
+        else if (a == "--translate") translates = true;
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "-E") showEnglish = true;
@@ -792,6 +828,9 @@ int main(int argc, char **argv) {
     }
     if (!assistant.url.empty()) {
         return rewriteTexts(assistant, instruction, inputs);
+    }
+    if (translates) {
+        return translateTexts(options.threads, inputs);
     }
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME

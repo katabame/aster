@@ -15,11 +15,15 @@
 #                         titles of the Japanese Wikipedia (see
 #                         names-LICENSE.txt); only with --only names, and used
 #                         only with the setting EnableNames
+#   cat-translate-0.8b.gguf  model that puts Japanese into English (MIT, by
+#                         CyberAgent; see cat-translate-LICENSE.txt); only with
+#                         --only translate
 #
 # What was fetched is written to data-version.txt there.
 #
 # Usage: aster-download-model [--only PART[,PART...]] [--versions]
-#   --only PART...   only these: model, dictionary, english, meanings, names
+#   --only PART...   only these: model, dictionary, english, meanings, names,
+#                    translate
 #   --no-dictionary  the same as --only model
 #   --versions       only prints what there is to fetch: the name of each part,
 #                    its version and its file, with tabs between them
@@ -34,6 +38,10 @@ ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
 wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
 names_rev=v2026.12.21.215743
 names_sha256=f1c7c776748d97fdc70a02f643f37cf511c9b8797fb1f5a29e8612726727146c
+# (Windows: windows/settings/translatorpage.cpp.)
+translate_rev=c770a1944b55223ccbe766c770882c30c9866445
+translate_sha256=4218077dd3189e2037b8535c1135d9365c4231861ae7d88a56dc5538468a1bc2
+translate_license_rev=b555f93ef67846b6ed2773e0d2f16ceb0d30adb9
 
 versions() {
     printf '%s\t%s\t%s\n' \
@@ -41,7 +49,8 @@ versions() {
         dictionary "$mozc_rev-1" dictionary.tsv \
         english "$wordfreq_rev-1" english.txt \
         meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv \
-        names "$names_rev-1" names.tsv
+        names "$names_rev-1" names.tsv \
+        translate "$translate_rev" cat-translate-0.8b.gguf
 }
 
 parts=model,dictionary,english,meanings
@@ -54,14 +63,14 @@ while [ $# -gt 0 ]; do
         shift
         ;;
     --versions) versions; exit 0 ;;
-    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 for part in $(echo "$parts" | tr , ' '); do
     case $part in
-    model | dictionary | english | meanings | names) ;;
+    model | dictionary | english | meanings | names | translate) ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
     esac
 done
@@ -312,4 +321,25 @@ mv "$work/names.tsv" "$dest/names.tsv"
 fetched names
 echo "saved: $dest/names.tsv ($(wc -l < "$dest/names.tsv") names)"
 echo "used only with EnableNames=True (Fcitx5: the settings of Aster)"
+fi
+
+# The model that puts Japanese into English, for the entry of that name in the list of Alt+;.
+if wants translate; then
+hub="https://huggingface.co"
+echo "Downloading the translation model..."
+get "$work/translate-LICENSE" "$hub/cyberagent/CAT-Translate-0.8b/resolve/$translate_license_rev/LICENSE"
+get "$work/translate.gguf" "$hub/mmnga-o/CAT-Translate-0.8b-gguf/resolve/$translate_rev/CAT-Translate-0.8b-Q4_K_M.gguf" --progress-bar
+if command -v sha256sum > /dev/null; then
+    echo "$translate_sha256  $work/translate.gguf" | sha256sum -c > /dev/null
+fi
+mv "$work/translate.gguf" "$dest/cat-translate-0.8b.gguf"
+{
+    echo "cat-translate-0.8b.gguf: CAT-Translate-0.8b by CyberAgent,"
+    echo "https://huggingface.co/cyberagent/CAT-Translate-0.8b, made smaller (Q4_K_M) by mmnga-o,"
+    echo "https://huggingface.co/mmnga-o/CAT-Translate-0.8b-gguf (revision $translate_rev)."
+    echo
+    cat "$work/translate-LICENSE"
+} > "$dest/cat-translate-LICENSE.txt"
+fetched translate
+echo "saved: $dest/cat-translate-0.8b.gguf"
 fi

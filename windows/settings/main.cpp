@@ -32,6 +32,8 @@
 #include "synckey.h"
 #include "textwordswindow.h"
 #include "update.h"
+#include "translation.h"
+#include "translatorpage.h"
 #include "updatespage.h"
 #include "usagegraph.h"
 #include "userdictionary.h"
@@ -342,6 +344,7 @@ public:
             return false;
         }
         updates_.emplace(hwnd_, source_, [this] { return closeForUpdate(); });
+        translator_.emplace(hwnd_);
         createControls();
         updates_->attach(font_, dpi_);
         load();
@@ -611,6 +614,17 @@ private:
             L"自分の指示から選べます。書き換えた文を見て、Enter で置き換えます。\n\n"
             L"送るのは、選択した文章と指示だけです。ほかのパソコンには送りません。",
             0, kLeft, y[kAssistant] + 10, kInner, 100, -1);
+        add(kAssistant, L"STATIC",
+            L"英訳のモデル（CAT-Translate-0.8b）を取得すると、LLM がなくても、Alt+; の「英語にする」で、変換中の文や"
+            L"選択した文章を英語にできます。このパソコンの中だけで動き、文章はどこにも送りません。使っている間は、"
+            L"メモリを約 800 MB 使います。",
+            0, kLeft, y[kAssistant] + 130, kInner, 60, -1);
+        add(kAssistant, L"BUTTON", L"取得する(&T)", WS_TABSTOP, kLeft, y[kAssistant] + 196, 120, 28,
+            kIdTranslator);
+        add(kAssistant, L"STATIC", L"", 0, kLeft + 134, y[kAssistant] + 201, kInner - 134, 40,
+            kIdTranslatorStatus);
+        add(kAssistant, PROGRESS_CLASSW, L"", 0, kLeft, y[kAssistant] + 240, kInner, 14,
+            kIdTranslatorProgress);
 
         // Colors.
         add(kView, L"STATIC",
@@ -878,6 +892,7 @@ private:
         if (page == kDiagnosis) {
             showDiagnosis();
         }
+        translator_->show(); // (its progress is seen on its page only)
         if (page == kUpdates) {
             // (Who does not want Aster to look for them is not to be surprised, either.)
             updates_->open(SendMessageW(fieldNamed("CheckForUpdates"), BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -2001,13 +2016,16 @@ private:
         const std::wstring installed =
             installDirectory(reinterpret_cast<const void *>(&chooseTextWords));
         what.data = [installed](const std::string &name) {
-            return narrow(installed + L"\\data\\" + widen(name));
+            return narrow(name == kTranslatorFile ? translatorPath() // (fetched by the user)
+                                                  : installed + L"\\data\\" + widen(name));
         };
         what.fetch = "Aster のインストーラをもう一度実行してください。";
         const Settings settings = Settings::load();
         what.setting = [&settings](const std::string &key) { return settings.get(key); };
         what.table = [](const std::string &key, const std::string &name) {
-            return narrow(key == "RomajiTable" ? romajiTablePath(name) : chordTablePath(name));
+            return narrow(key == "RomajiTable"  ? romajiTablePath(name)
+                          : key == "KanaLayout" ? kanaLayoutPath(name)
+                                                : chordTablePath(name));
         };
         what.gpuState = narrow(gpuStatePath());
         what.history = narrow(historyPath());
@@ -2512,6 +2530,7 @@ private:
         case kIdUpdate:
         case kIdReleases:
         case kIdReleasePage: updates_->command(id, code); break;
+        case kIdTranslator: translator_->press(); break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdOwnNotation: editOwnNotation(); break;
@@ -2589,6 +2608,8 @@ private:
                 self->showGpu();
             } else if (self && wParam == kUpdatesTimer) {
                 self->updates_->tick();
+            } else if (self && wParam == kTranslatorTimer) {
+                self->translator_->tick();
             }
             return 0;
         case kShowUpdates:
@@ -2635,6 +2656,7 @@ private:
 
     const update::Source source_;
     std::optional<UpdatesPage> updates_;
+    std::optional<TranslatorPage> translator_;
     bool updated_ = false;
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;

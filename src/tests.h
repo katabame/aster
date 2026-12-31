@@ -167,6 +167,8 @@ struct FakeHost : aster::SessionHost {
         ++clipRead;
         return clip;
     }
+    bool translates = false;
+    bool canTranslate() override { return translates; }
     bool opensSettings = false;
     int settingsOpened = 0;
     bool openSettings() override {
@@ -498,6 +500,8 @@ void candidateChangesTests();
 void operationsTests();
 void pasteTests();
 void honorificTests();
+void translatorTests(const std::string &self); // (the path of this program, which plays another)
+int fakeTranslator();
 void kanaLayoutTests();
 void englishTests();
 void mixedTests();

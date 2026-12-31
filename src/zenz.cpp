@@ -3,6 +3,7 @@
 #include "cpushare.h"
 #include "gpustate.h"
 #include "kana.h"
+#include "llamacpu.h"
 #include "utf8.h"
 
 #include <llama.h>
@@ -255,6 +256,22 @@ std::string findGpu() {
 
 } // namespace
 
+const char *missingInProcessor() {
+#if defined(ASTER_NEEDS_DOTPROD) || defined(ASTER_NEEDS_AVX2)
+    return processorFits() ? nullptr : kNeeded;
+#else
+    return nullptr;
+#endif
+}
+
+void readyLlama(bool gpu) {
+    static const bool ready = [gpu] {
+        findBackends(gpu);
+        return true;
+    }();
+    (void)ready;
+}
+
 Zenz::Zenz() = default;
 
 Zenz::~Zenz() { unload(); }
@@ -297,20 +314,14 @@ bool Zenz::takesRightContext(std::string_view modelPath) {
 
 bool Zenz::load(const ZenzOptions &options, std::string *error) {
     std::unique_lock lock(mutex_);
-#if defined(ASTER_NEEDS_DOTPROD) || defined(ASTER_NEEDS_AVX2)
-    if (!processorFits()) {
+    if (const char *needed = missingInProcessor()) {
         unload();
         if (error) {
-            *error = std::string("this processor is too old for the model (it needs ") + kNeeded + ")";
+            *error = std::string("this processor is too old for the model (it needs ") + needed + ")";
         }
         return false;
     }
-#endif
-    static const bool backendReady = [&options] {
-        findBackends(options.gpu);
-        return true;
-    }();
-    (void)backendReady;
+    readyLlama(options.gpu);
 
     unload();
     options_ = options;

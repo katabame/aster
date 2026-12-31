@@ -1,0 +1,327 @@
+#include "translator.h"
+
+#include "assistant.h"
+#include "cpushare.h"
+#include "letters.h"
+#include "llamacpu.h"
+#include "translation.h"
+#include "utf8.h"
+
+#include <llama.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+
+namespace aster {
+
+namespace {
+
+constexpr const char *kAsked = "Translate the following Japanese text into English.\n\n";
+constexpr const char *kSpace = "\xE2\x96\x81"; // ▁, as the model has a space
+constexpr int kContext = 1024;     // tokens: the text and what is made of it
+constexpr size_t kLongPart = 200;  // characters
+
+size_t lengthAt(std::string_view text, size_t at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    const size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    return std::min(length, text.size() - at);
+}
+
+bool endsSentence(char32_t c) {
+    return c == U'。' || c == U'！' || c == U'？' || c == U'．' || c == U'!' || c == U'?';
+}
+
+bool isSpace(char32_t c) { return c == U' ' || c == U'　' || c == U'\t'; }
+
+} // namespace
+
+std::vector<TextPart> partsToTranslate(const std::string &text) {
+    std::vector<TextPart> parts;
+    auto add = [&parts](std::u32string_view piece, bool translated) {
+        if (piece.empty()) {
+            return;
+        }
+        if (!translated && !parts.empty() && !parts.back().translated) {
+            parts.back().text += toU8(piece);
+        } else {
+            parts.push_back({toU8(piece), translated});
+        }
+    };
+    const std::u32string chars = toU32(text);
+    const std::u32string_view all = chars;
+    for (size_t begin = 0; begin < all.size();) {
+        const size_t end = std::min(all.find_first_of(U"\r\n", begin), all.size());
+        std::u32string_view line = all.substr(begin, end - begin);
+        begin = std::min(all.find_first_not_of(U"\r\n", end), all.size());
+        const std::u32string_view ending = all.substr(end, begin - end);
+        if (!std::any_of(line.begin(), line.end(), isJapaneseLetter)) {
+            add(line, false);
+            add(ending, false);
+            continue;
+        }
+        // (Spaces before it and marks of a list stay as they are.)
+        size_t first = 0;
+        while (first < line.size() && (isSpace(line[first]) || line[first] == U'・' || line[first] == U'-' ||
+                                       line[first] == U'*' || line[first] == U'>' || line[first] == U'#')) {
+            ++first;
+        }
+        add(line.substr(0, first), false);
+        line.remove_prefix(first);
+        size_t last = line.size();
+        while (last > 0 && isSpace(line[last - 1])) {
+            --last;
+        }
+        const std::u32string_view after = line.substr(last);
+        line = line.substr(0, last);
+        bool again = false;
+        while (!line.empty()) {
+            size_t cut = line.size();
+            if (cut > kLongPart) {
+                // After the last sentence that ends early enough, or else the first one.
+                size_t good = 0;
+                for (size_t i = 0; i + 1 < line.size() && (i < kLongPart || good == 0); ++i) {
+                    if (endsSentence(line[i]) && !endsSentence(line[i + 1]) && line[i + 1] != U'」' &&
+                        line[i + 1] != U'）' && line[i + 1] != U'』') {
+                        good = i + 1;
+                    }
+                }
+                cut = good == 0 ? line.size() : good;
+            }
+            if (again) {
+                add(U" ", false);
+            }
+            add(line.substr(0, cut), true);
+            line.remove_prefix(cut);
+            again = true;
+        }
+        add(after, false);
+        add(ending, false);
+    }
+    return parts;
+}
+
+std::string typedEnglish(std::string_view answer, std::string_view original) {
+    std::u32string text;
+    for (const char32_t c : toU32(tidyAnswer(answer, original))) {
+        text += c == U'‘' || c == U'’'                     ? U'\''
+                : c == U'“' || c == U'”'                   ? U'"'
+                : c == U'\u2010' || c == U'\u2011'         ? U'-'
+                : c == U'\u00A0' || c == U'\u202F'         ? U' '
+                                                           : c;
+    }
+    // Between sentences, one space.
+    std::u32string line;
+    for (size_t i = 0; i < text.size();) {
+        const size_t end = std::min(text.find_first_not_of(U" \r\n", i), text.size());
+        const std::u32string_view spaces = std::u32string_view(text).substr(i, end - i);
+        line += spaces.find_first_of(U"\r\n") != std::u32string_view::npos ? std::u32string(U" ")
+                                                                          : std::u32string(spaces);
+        i = std::min(text.find_first_of(U" \r\n", end), text.size());
+        line += text.substr(end, i - end);
+    }
+    // It likes to quote what is said in a chat.
+    const bool quotes = toU32(original).find_first_of(U"\"「『“”") != std::u32string::npos;
+    if (!quotes && line.starts_with(U'"')) {
+        std::erase(line, U'"');
+    }
+    return toU8(line);
+}
+
+Translator::~Translator() {
+    if (context_) {
+        llama_free(context_);
+    }
+    if (model_) {
+        llama_model_free(model_);
+    }
+}
+
+bool Translator::load(const std::string &path, int threads, std::string *error) {
+    auto fails = [error](const std::string &why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (const char *needed = missingInProcessor()) {
+        return fails(std::string("this processor is too old for the model (it needs ") + needed + ")");
+    }
+    readyLlama(false);
+    auto options = llama_model_default_params();
+    options.n_gpu_layers = 0;
+    model_ = llama_model_load_from_file(path.c_str(), options);
+    if (!model_) {
+        return fails("failed to load model: " + path);
+    }
+    vocab_ = llama_model_get_vocab(model_);
+    const int count = llama_vocab_n_tokens(vocab_);
+    bytes_.assign(256, -1);
+    pieces_.reserve(static_cast<size_t>(count));
+    float least = 0.0f;
+    for (int id = 0; id < count; ++id) {
+        const std::string_view piece = llama_vocab_get_text(vocab_, id);
+        const auto kind = llama_vocab_get_attr(vocab_, id);
+        if (unsigned byte = 0; piece.size() == 6 && std::sscanf(piece.data(), "<0x%2X>", &byte) == 1) {
+            bytes_[byte & 0xFF] = id;
+        } else if ((kind & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_UNKNOWN |
+                            LLAMA_TOKEN_ATTR_USER_DEFINED)) != 0) {
+            user_ = piece == "<|user|>" ? id : user_;
+            assistant_ = piece == "<|assistant|>" ? id : assistant_;
+            end_ = piece == "</s>" ? id : end_;
+        } else if (!piece.empty()) {
+            const float score = llama_vocab_get_score(vocab_, id);
+            least = std::min(least, score);
+            longest_ = std::max(longest_, piece.size());
+            pieces_.try_emplace(std::string(piece), Piece{id, score});
+        }
+    }
+    unknown_ = least - 10.0f; // (as SentencePiece has it)
+    if (user_ < 0 || assistant_ < 0 || end_ < 0 ||
+        std::find(bytes_.begin(), bytes_.end(), -1) != bytes_.end()) {
+        return fails("not a model for this: " + path);
+    }
+    cpus_ = cpuCount();
+    fixedThreads_ = threads > 0;
+    threads_ = fixedThreads_ ? threads : std::clamp(cpus_ / 2, 1, 16);
+    auto context = llama_context_default_params();
+    context.n_ctx = context.n_batch = context.n_ubatch = kContext;
+    context.n_seq_max = 1;
+    context.n_threads = context.n_threads_batch = threads_;
+    context.no_perf = true;
+    context_ = llama_init_from_model(model_, context);
+    return context_ ? true : fails("failed to create llama context");
+}
+
+std::vector<int> Translator::tokenize(std::string_view given) const {
+    std::string text;
+    for (const char c : given) {
+        text += c == ' ' ? std::string(kSpace) : std::string(1, c);
+    }
+    // The way with the best sum of scores (Unigram).
+    struct Best {
+        float score = -std::numeric_limits<float>::infinity();
+        size_t from = 0;
+        int id = -1; // (-1: in no piece)
+    };
+    std::vector<Best> best(text.size() + 1);
+    best[0].score = 0.0f;
+    for (size_t i = 0; i < text.size(); i += lengthAt(text, i)) {
+        const size_t one = lengthAt(text, i);
+        bool known = false;
+        for (size_t end = i + one; end <= std::min(text.size(), i + longest_);
+             end += end < text.size() ? lengthAt(text, end) : 1) {
+            const auto piece = pieces_.find(std::string_view(text).substr(i, end - i));
+            if (piece == pieces_.end()) {
+                continue;
+            }
+            known = known || end == i + one;
+            if (const float score = best[i].score + piece->second.score; score > best[end].score) {
+                best[end] = {score, i, piece->second.id};
+            }
+        }
+        if (const float score = best[i].score + unknown_; !known && score > best[i + one].score) {
+            best[i + one] = {score, i, -1};
+        }
+    }
+    std::vector<int> tokens;
+    for (size_t end = text.size(); end > 0; end = best[end].from) {
+        if (best[end].id >= 0) {
+            tokens.push_back(best[end].id);
+            continue;
+        }
+        for (size_t i = end; i > best[end].from; --i) {
+            tokens.push_back(bytes_[static_cast<unsigned char>(text[i - 1])]);
+        }
+    }
+    std::reverse(tokens.begin(), tokens.end());
+    return tokens;
+}
+
+std::optional<std::string> Translator::translate(const std::string &text,
+                                                 const std::function<bool()> &cancelled) {
+    std::string out;
+    for (const TextPart &part : partsToTranslate(text)) {
+        if (!part.translated) {
+            out += part.text;
+            continue;
+        }
+        const auto written = translatePart(part.text, cancelled);
+        if (!written || written->empty()) {
+            return std::nullopt;
+        }
+        out += *written;
+    }
+    return out;
+}
+
+int runTranslator(const std::string &path, int threads) {
+    Translator translator;
+    std::string error;
+    const bool loaded = translator.load(path, threads, &error);
+    if (!loaded) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+    }
+    while (const auto text = nextToTranslate()) {
+        if (!loaded) {
+            answerTranslation(false, missingInProcessor()
+                                         ? "このパソコンの CPU では、英訳のモデルを使えません"
+                                         : "英訳のモデルを読み込めません。取得し直してください");
+            return 1;
+        }
+        const auto written = translator.translate(*text);
+        if (!answerTranslation(written.has_value(), written.value_or("うまく訳せませんでした"))) {
+            break;
+        }
+    }
+    return 0;
+}
+
+std::optional<std::string> Translator::translatePart(const std::string &text,
+                                                     const std::function<bool()> &cancelled) {
+    std::vector<int> tokens = {user_};
+    const std::vector<int> asked = tokenize(kAsked + text);
+    tokens.insert(tokens.end(), asked.begin(), asked.end());
+    tokens.push_back(end_);
+    tokens.push_back(assistant_);
+    // (One that goes round in circles is to end some time.)
+    const size_t most = std::min<size_t>(3 * asked.size() + 32, kContext);
+    if (tokens.size() + asked.size() > kContext) {
+        return std::nullopt;
+    }
+    llama_memory_clear(llama_get_memory(context_), false);
+    std::string out;
+    size_t read = 0;
+    for (size_t written = 0; written < most && read + tokens.size() <= kContext; ++written) {
+        if (cancelled && cancelled()) {
+            return std::nullopt;
+        }
+        if (!fixedThreads_) {
+            const int threads = threadsBeside(othersRunning(), cpus_, threads_);
+            llama_set_n_threads(context_, threads, threads);
+        }
+        if (llama_decode(context_, llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()))) != 0) {
+            return std::nullopt;
+        }
+        read += tokens.size();
+        const float *scores = llama_get_logits_ith(context_, -1);
+        const int next = static_cast<int>(
+            std::max_element(scores, scores + llama_vocab_n_tokens(vocab_)) - scores);
+        if (next == end_ || llama_vocab_is_eog(vocab_, next)) {
+            return typedEnglish(out, text);
+        }
+        if (const auto byte = std::find(bytes_.begin(), bytes_.end(), next); byte != bytes_.end()) {
+            out += static_cast<char>(byte - bytes_.begin());
+        } else if ((llama_vocab_get_attr(vocab_, next) & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
+            out += llama_vocab_get_text(vocab_, next);
+            for (size_t at = 0; (at = out.find(kSpace, at)) != std::string::npos;) {
+                out.replace(at, 3, " ");
+            }
+        }
+        tokens = {next};
+    }
+    return std::nullopt;
+}
+
+} // namespace aster

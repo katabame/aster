@@ -219,6 +219,8 @@ public:
     }
     // The text on the clipboard (empty: there is none, or it cannot be read).
     virtual std::string clipboardText() { return {}; }
+    // Whether there is a model that translates (RequestKind::Assist with kToEnglish).
+    virtual bool canTranslate() { return false; }
     // Opens the window of the settings. False: there is none.
     virtual bool openSettings() { return false; }
     // The zenz-v3 profile for this application, if it has its own.
@@ -843,7 +845,8 @@ private:
     void leaveText(const std::string &told);
     void replaceSelection(const std::string &before, const std::string &after,
                           const std::string &told = {}, bool asIs = false);
-    void offerChanged(const std::string &after, const std::string &told, bool asIs);
+    void offerChanged(const std::string &after, const std::string &told, bool asIs,
+                      const char *comment = "書き換え");
     std::string hintToUndo() const;
     std::vector<KeyAction> changesOfText();
     bool openSelectionMenu();
@@ -908,6 +911,10 @@ private:
     void handleAssistKey(AssistKey key);
     void takeAssisted();
     void viewAssist(SessionView &view) const;
+    // The same, with the model that only translates.
+    std::string translatable(const std::string &text) const;
+    bool translate();
+    void translateCandidate(const Key &key);
 
     // A commit before the last one that goes on with it: to be taken back as well.
     struct Former {
@@ -1188,6 +1195,7 @@ private:
         std::vector<std::string> lines; // the same, to be shown
         std::string changes; // what differs, if that can be told
         size_t page = 0;     // of the lines
+        bool translates = false; // (in English)
     };
     std::optional<Assist> assist_;
     uint64_t assistId_ = 0; // request for it

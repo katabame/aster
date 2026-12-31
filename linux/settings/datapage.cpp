@@ -36,6 +36,10 @@ std::vector<About> abouts() {
             {"names", QStringLiteral("固有名詞"),
              QStringLiteral("人名、作品名、地名などの候補を増やします。「変換」のページで"
                             "「固有名詞の辞書を使う」を有効にしたときだけ使います。"),
+             true},
+            {"translate", QStringLiteral("英訳のモデル"),
+             QStringLiteral("約 530 MB。取得すると、Alt+; の一覧の「英語にする」で、変換中の文や選択した文章を"
+                            "英語にできます。このパソコンの中だけで動き、使っている間はメモリを約 800 MB 使います。"),
              true}};
 }
 
@@ -62,7 +66,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
       message_(new QLabel) {
     auto *layout = new QVBoxLayout(this);
     auto *intro = new QLabel(QStringLiteral(
-        "変換に使うデータです。パッケージには入っていないので、ここで取得します（すべてで約 210 MB）。"));
+        "変換に使うデータです。パッケージには入っていないので、ここで取得します（英訳のモデルのほかは、すべてで約 210 MB）。"));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *grid = new QGridLayout;

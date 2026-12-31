@@ -175,6 +175,7 @@ add_library(aster-input STATIC
   src/http.cpp
   src/assistanttext.cpp
   src/assistant.cpp
+  src/translation.cpp
   src/update.cpp
   src/releasenotes.cpp
   src/usage.cpp
@@ -245,6 +246,7 @@ if(NOT ASTER_TIP_ONLY)
   # Converter core: zenz on llama.cpp ----------------------------------------
   add_library(aster-core STATIC
     src/zenz.cpp
+    src/translator.cpp
     src/worker.cpp
     src/localbackend.cpp
     src/evaluation.cpp
@@ -349,7 +351,8 @@ if(ASTER_BUILD_WINDOWS)
       windows/settings/chordwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
-      windows/settings/updatespage.cpp windows/settings/usagegraph.cpp)
+      windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
+      windows/settings/usagegraph.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe
       "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows/settings/aster-settings.manifest\"")
     target_link_libraries(aster-settings PRIVATE aster-win comctl32 comdlg32 gdi32 imm32)

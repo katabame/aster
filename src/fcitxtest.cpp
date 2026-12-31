@@ -1797,6 +1797,36 @@ void setup(TestRunner &t) {
         aster->setConfig(config);
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
     }));
+    //     What is typed goes in in English, once there is a model for that: by another program,
+    //     in the place of aster-cli here, that says the same of all.
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
+        config.setValueByPath("Keys/Translate/0", "Alt+r");
+        aster->setConfig(config);
+        typeString(f, u, "neko");
+        altKey(f, u, "r");
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "ねこ") << ic->inputPanel().preedit().toString();
+        key(f, u, "Escape");
+        std::ofstream(std::string(std::getenv("XDG_DATA_HOME")) + "/aster/cat-translate-0.8b.gguf") << "model";
+        typeString(f, u, "neko");
+        altKey(f, u, "r");
+        expect("Hello, you.");
+        key(f, u, "Return"); // (waits for it, as does what comes next)
+        typeString(f, u, "a");
+    }));
+    t.steps.push_back([=, ic = t.ic, tries = std::make_shared<int>(0)] {
+        FCITX_ASSERT(++*tries < 4000) << ic->inputPanel().preedit().toString()
+                                      << ic->inputPanel().auxUp().toString();
+        return ic->inputPanel().preedit().toString() == "あ";
+    });
+    t.steps.push_back(step([=] {
+        key(f, u, "Escape");
+        std::filesystem::remove(std::string(std::getenv("XDG_DATA_HOME")) + "/aster/cat-translate-0.8b.gguf");
+        RawConfig config;
+        config.setValueByPath("Keys/Translate", "");
+        aster->setConfig(config);
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
+    }));
     // 35. Return comes before Fcitx knows what the application told of the last
     //     letter: the commit waits for that, and the next keys wait for it.
     auto app = std::make_shared<std::unique_ptr<WaylandContext>>();
@@ -2343,6 +2373,11 @@ int main() {
             << "#!/bin/sh\nread -r word\nprintf '%s %s\\n' \"$1\" \"$word\" > \"$HOME/edited\"\n";
         std::filesystem::permissions(tmp / "bin" / "aster-settings",
                                      std::filesystem::perms::owner_all);
+        // And of the program that translates: the length of what it says, and that.
+        std::ofstream(tmp / "bin" / "aster-cli")
+            << "#!/bin/sh\n[ \"$1\" = --translator ] || exit 1\nprintf '\\014\\000\\000\\000+Hello, you.'\n"
+               "exec cat > \"$HOME/translated\"\n";
+        std::filesystem::permissions(tmp / "bin" / "aster-cli", std::filesystem::perms::owner_all);
         setenv("PATH", ((tmp / "bin").string() + ":" + std::getenv("PATH")).c_str(), 1);
     }
 

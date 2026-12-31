@@ -5,6 +5,7 @@
 #include "gpustate.h"
 #include "romaji.h"
 #include "settingfields.h"
+#include "translation.h"
 #include "update.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -111,6 +112,12 @@ std::vector<Finding> diagnose(const Installed &what) {
         } else if (isOn(what, "EnableNames")) {
             out.push_back({Kind::Bad, name, "使う設定ですが、データがありません", what.fetch});
         }
+    }
+    if (const auto size = sizeAt(what.data(kTranslatorFile)); size > 0) {
+        const bool whole = size >= kSmallest;
+        out.push_back({whole ? Kind::Good : Kind::Bad, "英訳のモデル",
+                       whole ? sizeOf(size) : "ファイルが壊れています",
+                       whole ? "" : "取得し直してください。"});
     }
     if (isOn(what, "UseGpu")) {
         const GpuState state = readGpuState(what.gpuState);

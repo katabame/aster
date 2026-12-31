@@ -1593,6 +1593,8 @@ bool inPath(const std::string &program) {
 
 std::string FcitxHost::clipboardText() { return engine_->clipboardText(ic_); }
 
+bool FcitxHost::canTranslate() { return engine_->canTranslate(); }
+
 bool FcitxHost::openSettings() {
     for (const char *program : {"aster-settings", "fcitx5-configtool"}) {
         if (inPath(program)) {
@@ -1872,6 +1874,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::OpenSettings, &keys.openSettings},
         {KeyAction::PasteAs, &keys.pasteAs},
         {KeyAction::Honorific, &keys.honorific},
+        {KeyAction::Translate, &keys.translate},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -2127,7 +2130,7 @@ void AsterEngine::applyConfig() {
                           ownNotationPath());
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
-    backend_->setAssistant({*config_.assistantUrl, *config_.assistantModel});
+    canTranslate();
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 
@@ -2308,6 +2311,21 @@ std::string AsterEngine::lastSelected(const fcitx::InputContext *ic) {
 std::string AsterEngine::clipboardText(const fcitx::InputContext *ic) {
     auto *addon = clipboard();
     return addon ? addon->call<fcitx::IClipboard::clipboard>(ic) : std::string();
+}
+
+bool AsterEngine::canTranslate() {
+    const std::string model = resolveDataFile("", "ASTER_TRANSLATOR", kTranslatorFile);
+    std::error_code ec;
+    AssistantOptions options;
+    options.url = *config_.assistantUrl;
+    options.model = *config_.assistantModel;
+    if (std::filesystem::is_regular_file(model, ec)) {
+        const char *program = std::getenv("ASTER_CLI"); // (for tests)
+        options.translator = {program && *program ? program : "aster-cli", kTranslatorOption, model,
+                              std::to_string(*config_.threads)};
+    }
+    backend_->setAssistant(options);
+    return !options.translator.empty();
 }
 
 std::vector<std::string> AsterEngine::lookupEmoji(const std::vector<std::string> &keys) {

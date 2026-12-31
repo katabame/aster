@@ -6,6 +6,7 @@
 // With a server path, starts a private server (it needs the model: data\ next
 // to the server, or $ASTER_MODEL) and converts through it.
 
+#include "assistanttext.h"
 #include "colors.h"
 #include "common.h"
 #include "gpustate.h"
@@ -474,6 +475,8 @@ void serverTests(const std::wstring &server) {
             << "[Aster]\r\nAppDictionaries=aster-win-test.exe = asterhere; other.exe = asterthere\r\n";
     }
     SetEnvironmentVariableW(L"ASTER_CONFIG", config.wstring().c_str());
+    const std::filesystem::path translator = config.parent_path() / L"aster-test-translator.gguf";
+    SetEnvironmentVariableW(L"ASTER_TRANSLATOR", translator.wstring().c_str());
     const auto gpuState = words.parent_path() / "aster-win-test-gpu.txt";
     std::filesystem::remove(gpuState);
     SetEnvironmentVariableW(L"ASTER_GPU_STATE", gpuState.wstring().c_str());
@@ -657,6 +660,19 @@ void serverTests(const std::wstring &server) {
                    join(result.learned));
             std::ofstream(config, std::ios::binary) << before;
             backend.preload();
+            // In English: another program does that, once there is a model. (This is none: it says so.)
+            ask(backend, 50, toU32(kToEnglish));
+            expect("server-translate-none", results.waitFor(50, result, 30) &&
+                                                join(result.learned).starts_with("英訳のモデルがありません"),
+                   join(result.learned));
+            std::ofstream(translator, std::ios::binary) << "no model";
+            backend.preload();
+            ask(backend, 51, toU32(kToEnglish));
+            expect("server-translate", results.waitFor(51, result, 60) && result.candidates.empty() &&
+                                           join(result.learned) == "英訳のモデルを読み込めません。取得し直してください",
+                   join(result.candidates) + join(result.learned));
+            std::error_code error;
+            std::filesystem::remove(translator, error);
         }
 
         // How much was written on a day is kept while that is wanted.

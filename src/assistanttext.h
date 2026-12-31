@@ -18,6 +18,10 @@ struct AssistantCommand {
     bool operator==(const AssistantCommand &) const = default;
 };
 
+// What stands for an instruction where not a language model is asked, but the small one that
+// only translates (translation.h).
+inline constexpr const char *kToEnglish = "英語にする（Aster の翻訳モデル）";
+
 // Where the interface begins (http://localhost:11434/v1), for a setting like
 // localhost:11434 or http://127.0.0.1:8080/v1/. nullopt: that is not on this
 // computer, or no address.

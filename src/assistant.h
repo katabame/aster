@@ -2,8 +2,12 @@
 
 // Rewriting text with a language model that runs on this computer (ollama,
 // llama-server …): through the interface those have in common, OpenAI's. The
-// text and what is to be made of it go there, and nowhere else.
+// text and what is to be made of it go there, and nowhere else. Or in English, with a
+// model that Aster runs itself.
 
+#include "translation.h"
+
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -23,6 +27,9 @@ class Http;
 struct AssistantOptions {
     std::string url;   // of the server: http://localhost:11434 (empty: not used)
     std::string model; // (empty: the first that the server has)
+    // For kToEnglish: the program that translates, with its arguments (none: there is no model),
+    std::vector<std::string> translator;
+    std::chrono::milliseconds kept = std::chrono::minutes(10); // and how long it waits for more
 
     bool operator==(const AssistantOptions &) const = default;
 };
@@ -66,13 +73,15 @@ private:
         std::string text;
     };
     void run();
+    Answer translate(const AssistantOptions &options, const std::string &text);
 
     Callback onAnswer_;
+    Translation translation_;
     std::mutex mutex_; // guards everything below
     std::condition_variable wake_;
     AssistantOptions options_;
-    std::optional<Job> job_;        // to be done
-    std::shared_ptr<Http> running_; // for the one being done
+    std::optional<Job> job_;     // to be done
+    std::function<void()> stop_; // the one being done (none: nobody waits for it)
     bool stopping_ = false;
     std::thread thread_; // made when something is asked for
 };

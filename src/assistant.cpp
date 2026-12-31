@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace aster {
 
@@ -237,31 +238,51 @@ void Assistant::ask(uint64_t id, std::string instruction, std::string text) {
 void Assistant::cancel() {
     std::lock_guard lock(mutex_);
     job_.reset();
-    if (running_) {
-        running_->cancel();
-        running_.reset();
+    if (stop_) {
+        std::exchange(stop_, nullptr)();
     }
+}
+
+Assistant::Answer Assistant::translate(const AssistantOptions &options, const std::string &text) {
+    if (options.translator.empty()) {
+        return {"", "英訳のモデルがありません。Aster の設定画面で取得してください"};
+    }
+    auto [written, error] = translation_.ask(options.translator, text);
+    return {std::move(written), std::move(error)};
 }
 
 void Assistant::run() {
     std::unique_lock lock(mutex_);
+    const auto called = [this] { return stopping_ || job_; };
     while (true) {
-        wake_.wait(lock, [this] { return stopping_ || job_; });
+        if (translation_.running() && !wake_.wait_for(lock, options_.kept, called)) {
+            lock.unlock();
+            translation_.end(); // (it takes several hundred MB)
+            lock.lock();
+        }
+        wake_.wait(lock, called);
         if (stopping_) {
             return;
         }
         const Job job = std::move(*job_);
         job_.reset();
+        const bool translates = job.instruction == kToEnglish;
         const auto http = std::make_shared<Http>();
-        running_ = http;
+        if (translates) {
+            translation_.allow();
+            stop_ = [this] { translation_.cancel(); };
+        } else {
+            stop_ = [http] { http->cancel(); };
+        }
         const AssistantOptions options = options_;
         lock.unlock();
-        Answer answer = rewrite(options, job.instruction, job.text, *http);
+        Answer answer = translates ? translate(options, job.text)
+                                   : rewrite(options, job.instruction, job.text, *http);
         lock.lock();
-        if (running_ != http) {
+        if (!stop_) {
             continue; // (nobody waits for it any more)
         }
-        running_.reset();
+        stop_ = nullptr;
         lock.unlock();
         onAnswer_(job.id, std::move(answer));
         lock.lock();

@@ -180,6 +180,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::LookUp && self.canLookUp(self.host_.selectedText())) ||
         (action == KeyAction::Honorific && !self.honorable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Translate && !self.translatable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
@@ -620,6 +621,10 @@ bool Session::feedKey(const Key &key) {
             }
             queuedKeys_.clear();
             updateUI();
+        } else if (key.sym == Key::Sym::Escape && pendingId_ == assistId_) {
+            stopAssistant(); // (the same)
+            queuedKeys_.clear();
+            updateUI();
         } else if (key.sym == Key::Sym::Escape && furiganaId_ != 0) {
             backend_.cancel();
             pendingId_ = 0;
@@ -783,6 +788,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Honorific && askHonorifics()) ||
         (action == KeyAction::Assist && openAssistant()) ||
+        (action == KeyAction::Translate && state == KeyState::Idle && translate()) ||
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
         (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||
@@ -3226,6 +3232,18 @@ bool Session::handleInputKey(const Key &key) {
             openCandidateMenu();
         }
         return true;
+    case A::Translate: // the same
+        if (!host_.canTranslate()) {
+            translateCandidate(key); // (which tells)
+            return true;
+        }
+        convertTyped();
+        if (pendingId_ != 0) {
+            queuedKeys_.push_front(key);
+        } else if (mode_ == Mode::Conversion) {
+            translateCandidate(key);
+        }
+        return true;
     case A::Cancel:
         if (!restoreReconverted()) {
             clear();
@@ -3383,6 +3401,7 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Block: blockSelected(); return true;
     case A::Furigana: nextFurigana(); return true;
     case A::EditSelection: openCandidateMenu(); return true;
+    case A::Translate: translateCandidate(key); return true;
     case A::Cancel:
     case A::Backspace:
         if (*action == A::Cancel && hasFurigana()) {
@@ -4971,7 +4990,7 @@ void Session::updateUI() {
             }
             view.cursor = view.preedit.front().text.size();
         }
-        if (pendingId_ != 0) {
+        if (pendingId_ != 0 && pendingId_ != assistId_) {
             view.aux = "変換中…";
         } else if (menu_ || assist_) { // (what to make of it)
             viewAfterCommit(view);

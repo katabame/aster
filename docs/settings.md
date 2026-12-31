@@ -48,6 +48,7 @@ EnableEmoji=false
 | [固有名詞の辞書](dictionary.md#固有名詞の辞書): Wikipedia の見出しにある名前も使う | `EnableNames` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
 | [LLM で書き換える](conversion.md#llm-で書き換える): このパソコンで動く LLM に、選択した文章を直させる | `AssistantUrl` |
+| [英語にする](conversion.md#英語にする): 打った文や選択した文章を、このパソコンの中で英語に訳す | （設定はなく、モデルを取得すると使える） |
 | [かっこを閉じる](#かっこを閉じる): 「 を打つと「」を入れる | `AutoCloseBrackets` |
 | 日本語と英数字の間に空白を入れる | `SpaceAroundAlnum` |
 | 数字と英字の幅をそろえる | `AlnumWidth` |
@@ -255,6 +256,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | 意味 | `meanings.tsv` | `$ASTER_MEANINGS` |
 | 英単語 | `english.txt` | `$ASTER_ENGLISH` |
 | 固有名詞 | `names.tsv` | `$ASTER_NAMES` |
+| 英訳のモデル | `cat-translate-0.8b.gguf` | `$ASTER_TRANSLATOR` |
 
 Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
 
@@ -295,11 +297,11 @@ foot, WindowsTerminal.exe = LiveConversion=false, FullWidthSpace=false; WINWORD.
 
 ## モデルと辞書の取得
 
-Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 180 MB。固有名詞の辞書は、ほかに約 29 MB）。
+Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 180 MB。ほかに、固有名詞の辞書は約 29 MB、英訳のモデルは約 530 MB）。
 
-- 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞のそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
-- [固有名詞の辞書](dictionary.md#固有名詞の辞書)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。「固有名詞」の「取得」か、`aster-download-model --only names` で取得します
-- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
+- 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞、英訳のモデルのそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
+- [固有名詞の辞書](dictionary.md#固有名詞の辞書)と[英訳のモデル](conversion.md#英語にする)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。それぞれの「取得」か、`aster-download-model --only names`（英訳は `--only translate`）で取得します
+- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`、`translate`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
 - 取得先が混んでいるときや、途中で切れたときは、少し待ってやり直します（1 つのファイルにつき 4 回まで、長くて 3 分半ほど）。それでも取得できなければ、今あるデータを残して終わります
 - モデルがないまま使い始めると、一度だけ通知で知らせます
 

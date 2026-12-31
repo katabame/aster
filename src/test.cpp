@@ -1,7 +1,11 @@
 // Minimal unit tests for the parts that do not need the model: runs them all.
 #include "tests.h"
+#include "translation.h"
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc > 1 && std::string(argv[1]) == aster::kTranslatorOption) {
+        return fakeTranslator();
+    }
     sessionTests();
     translationTests();
     romajiCandidateTests();
@@ -53,6 +57,7 @@ int main() {
     operationsTests();
     pasteTests();
     honorificTests();
+    translatorTests(argv[0]);
     kanaLayoutTests();
     undoTests();
     formerTests();

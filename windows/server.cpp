@@ -12,6 +12,8 @@
 //   aster-server --learn-from FILE...  look for words to learn in texts of the
 //                            user's, for the settings window (textwords.h); no
 //                            running server is asked
+//   aster-server --translator MODEL THREADS  put texts into English, for the
+//                            running server (translation.h)
 
 #include "common.h"
 #include "discord.h"
@@ -21,6 +23,8 @@
 #include "localbackend.h"
 #include "pipe.h"
 #include "resource.h"
+#include "translation.h"
+#include "translator.h"
 #include "update.h"
 #include "utf8.h"
 
@@ -290,7 +294,16 @@ private:
                              settings.get("Notation"), narrow(ownNotationPath()));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setKeepContexts(settings.getBool("UseContext", true));
-        backend_.setAssistant({settings.get("AssistantUrl"), settings.get("AssistantModel")});
+        AssistantOptions assistant;
+        assistant.url = settings.get("AssistantUrl");
+        assistant.model = settings.get("AssistantModel");
+        if (GetFileAttributesW(translatorPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const auto directory = moduleDirectory(reinterpret_cast<const void *>(&findDataFile));
+            assistant.translator = {narrow(directory + L"\\aster-server.exe"), kTranslatorOption,
+                                    narrow(translatorPath()),
+                                    std::to_string(settings.getInt("Threads", 0, 0, 64))};
+        }
+        backend_.setAssistant(assistant);
         backend_.setSyncFolder(settings.get("SyncFolder"));
     }
 
@@ -757,6 +770,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     }
     if (command == L"--learn-from") {
         return aster::win::learnFromTexts(files);
+    }
+    if (command == aster::win::widen(aster::kTranslatorOption) && files.size() == 2) {
+        return aster::runTranslator(files[0], std::atoi(files[1].c_str()));
     }
     return aster::win::runServer();
 }
