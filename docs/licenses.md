@@ -36,7 +36,7 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | `emoji-shortcodes.tsv`（絵文字コード） | [iamcal/emoji-data](https://github.com/iamcal/emoji-data)（Slack と同じコード）と、GitHub の [gemoji](https://github.com/github/gemoji) の別名、[emojibase-data](https://github.com/milesj/emojibase) の JoyPixels（Discord と同じコード）・emojibase・CLDR のコード。どれにもない絵文字は、Unicode の [emoji-test.txt](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) の英語名から | MIT、[Unicode License v3](https://www.unicode.org/license.txt) | `build-shortcodes.py` |
 | `wiktionary-meanings.tsv`（日本語の意味） | [ウィクショナリー日本語版](https://ja.wiktionary.org/)（2026 年 12 月 1 日のダンプ） | CC BY-SA 4.0 | `build-wiktionary.py` |
 
-`notation.tsv`（表記の組）、`english-names.tsv`（英語の名前）、`chords-standard.tsv`（同時押しの表）、`usage-notes.tsv`（使い分けの説明）は、Aster のために手で書いたものです。
+`notation.tsv`（表記の組）、`english-names.tsv`（英語の名前）、`chords-standard.tsv`（同時押しの表）、`usage-notes.tsv`（使い分けの説明）、`corrections.tsv`（覚え間違い）は、Aster のために手で書いたものです。
 
 ## 組み込んだライブラリ
 

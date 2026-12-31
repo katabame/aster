@@ -31,6 +31,8 @@ public:
     bool empty() const { return names_.empty(); }
     // How it is written; nullptr: it is not there.
     const std::string *find(const std::string &typed) const;
+    // The one that a word with a mistake in it was meant to be (gihtub: github), as it is typed.
+    std::optional<std::string> meant(const std::string &typed) const;
     // Whether one of them is longer than this and begins with it.
     bool continues(std::string_view typed) const;
 
@@ -52,7 +54,7 @@ struct MixedData {
 struct MixedReading {
     struct Word {
         std::string typed;
-        std::string written; // the same, or as it is usually written
+        std::string written; // the same, or as it is usually written (or should be: adress, address)
     };
     std::u32string reading; // kana, with the words as they were typed
     std::vector<Word> words; // and the tokens
@@ -84,6 +86,14 @@ std::optional<MixedReading> bestMixed(const TypedKeys &typed, const MixedData &d
 // the fingers.
 std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
                                         const std::function<bool()> &cancelled = {});
+
+// The English word that the keys were meant to be, if they have a mistake in them and make kana
+// that are no Japanese (seperate, せぺらて: separate).
+std::optional<std::string> misspelledWord(const TypedKeys &typed, const MixedData &data);
+
+// Whether a word that was found was typed with a mistake (adress and address, not github and
+// GitHub, or nodejs and Node.js).
+bool isMisspelled(std::string_view typed, std::string_view written);
 
 // The word before the period at the end of the keys, if it may as well be the name of a
 // file or a site that goes on (main. of main.cpp) as the end of a sentence.

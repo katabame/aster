@@ -49,6 +49,8 @@ constexpr int kNothingElse = 8000;
 constexpr int kBeforeSpace = 2500;
 constexpr size_t kNameRank = 2000;    // of a name in the list of words
 constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
+constexpr size_t kLeastMisspelled = 5; // letters of a word that a mistake is looked for in
+constexpr int kMisspelled = 5000;      // and what one costs
 
 bool isLetter(char c) { return c >= 'a' && c <= 'z'; }
 bool isDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
@@ -239,6 +241,7 @@ struct Node {
     bool cut = false; // ends in a ん that is one only if no kana follows
     bool open = false; // a token that might as well go on
     int costInRun = kInfinity; // of a word of English after another one and a space
+    std::string meant = {};    // the word that was meant, if this one has a mistake in it
     size_t run = 0; // how many of these follow each other, up to here
     int total = kInfinity;
     size_t before = kNone;
@@ -345,6 +348,20 @@ std::optional<int> costOf(const std::string &word, const MixedData &data, bool l
     return costOfRank(*rank) + more;
 }
 
+// The word that one with a mistake in it was meant to be, and what that costs.
+std::optional<std::pair<std::string, int>> meantBy(const std::string &word, const MixedData &data) {
+    if (word.size() < kLeastMisspelled) {
+        return std::nullopt;
+    }
+    std::optional<std::string> meant = data.names ? data.names->meant(word) : std::nullopt;
+    if (!meant && data.words) {
+        meant = data.words->meant(word);
+    }
+    const auto rank = meant ? rankOf(*meant, data) : std::nullopt;
+    return rank ? std::optional(std::pair(std::move(*meant), costOfRank(*rank) + kMisspelled))
+                : std::nullopt;
+}
+
 // Which of the keys are the symbols of a number, as the composer has it: one
 // begins with a digit, or with a minus before anything else.
 std::vector<bool> numberSymbolsIn(std::string_view typed) {
@@ -424,6 +441,24 @@ void EnglishNames::assign(std::string_view text) {
 const std::string *EnglishNames::find(const std::string &typed) const {
     const auto it = names_.find(typed);
     return it == names_.end() ? nullptr : &it->second;
+}
+
+std::optional<std::string> EnglishNames::meant(const std::string &typed) const {
+    if (typed.empty() || names_.count(typed) > 0) {
+        return std::nullopt; // (it is one)
+    }
+    for (const auto &[name, written] : names_) {
+        if (name.front() != typed.front() || name.size() + 1 < typed.size() ||
+            name.size() > typed.size() + 1) {
+            continue; // (hardly anybody gets the first letter wrong)
+        }
+        // (Another letter makes other words of the short ones.)
+        const auto far = mistakeIn(typed, name);
+        if (far && *far < (typed.size() > kLeastMisspelled ? 3 : 2)) {
+            return name;
+        }
+    }
+    return std::nullopt;
 }
 
 bool EnglishNames::continues(std::string_view typed) const {
@@ -665,6 +700,13 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                 mayHaveEnglish(readingOf(word))) {
                 *cost -= 5000; // a unit (5km, but not 5man)
             }
+            std::string meant;
+            if (!cost && !inRun && !typing && !capital && mayHaveEnglish(readingOf(word))) {
+                if (auto found = meantBy(word, data)) {
+                    meant = std::move(found->first);
+                    cost = found->second;
+                }
+            }
             if (!cost && !inRun) {
                 continue;
             }
@@ -676,6 +718,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                                 cost ? std::min(*cost + more, kInfinity) : kInfinity,
                                 Node::Kind::English, false, false,
                                 inRun ? *inRun + more - (particle ? kBeforeSpace : 0) : kInfinity});
+                here.back().meant = meant;
             }
         }
         // The best way to each of them.
@@ -796,14 +839,15 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
             }
             continue;
         }
+        const std::string &meant = nodes[p].meant.empty() ? word : nodes[p].meant;
         const std::vector<std::string> own =
-            data.user ? data.user->lookup(word) : std::vector<std::string>{};
-        const std::string *name = data.names ? data.names->find(word) : nullptr;
+            data.user ? data.user->lookup(meant) : std::vector<std::string>{};
+        const std::string *name = data.names ? data.names->find(meant) : nullptr;
         // (With a capital letter it is written as it is meant.)
         const std::string written = isCapital(text.front()) ? text
                                     : !own.empty()          ? own.front()
                                     : name                  ? *name
-                                                            : word;
+                                                            : meant;
         if (joins) { // pullrequest: pull request
             auto &after = found.words.front();
             after = {text + after.typed, written + " " + after.written};
@@ -859,6 +903,37 @@ std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData 
         return std::nullopt;
     }
     return found;
+}
+
+std::optional<std::string> misspelledWord(const TypedKeys &typed, const MixedData &data) {
+    constexpr size_t kLeast = 6;    // letters: short ones are Japanese more often
+    constexpr int kMargin = 7000;   // that the Japanese has to be so much worse
+    const std::string word = PressedKeys(typed.keys, typed.chords).keys();
+    if (!data.words || !data.lattice || !data.lattice->available() || word.size() < kLeast ||
+        !std::all_of(word.begin(), word.end(), isLetter)) {
+        return std::nullopt;
+    }
+    const auto meant = meantBy(word, data);
+    if (!meant) {
+        return std::nullopt;
+    }
+    const auto paths = data.lattice->convert(readingOf(typed.keys), 1, 0, data.user);
+    if (!paths.empty() && paths.front().cost < meant->second + kMargin) {
+        return std::nullopt;
+    }
+    const std::string *name = data.names ? data.names->find(meant->first) : nullptr;
+    return name ? *name : meant->first;
+}
+
+bool isMisspelled(std::string_view typed, std::string_view written) {
+    std::string letters;
+    for (const char c : lowerCase(std::string(written))) {
+        if (c != ' ') {
+            letters += c;
+        }
+    }
+    return letters != lowerCase(std::string(typed)) &&
+           std::all_of(letters.begin(), letters.end(), isLetter) && mistakeIn(typed, letters);
 }
 
 std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &data,

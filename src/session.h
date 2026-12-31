@@ -16,6 +16,7 @@
 #include "thumbshift.h"
 #include "rephrase.h"
 #include "request.h"
+#include "slips.h"
 #include "symbols.h"
 #include "typedkeys.h"
 
@@ -268,6 +269,10 @@ public:
     // Corrections, symbols, emoticons and single kanji for a reading, or the
     // variants of a kanji (Mozc's data), best first.
     virtual std::vector<Extra> lookupExtras(const std::string & /*key*/) { return {}; }
+    // A word in a reading that is often remembered wrongly.
+    virtual std::optional<Slips::Found> findSlip(const std::u32string & /*reading*/) {
+        return std::nullopt;
+    }
     // Emoji whose reading starts with `prefix` (Extras::emojiStartingWith).
     virtual std::vector<std::pair<std::string, std::string>>
     lookupEmojiStartingWith(const std::string & /*prefix*/, size_t /*limit*/) {
@@ -622,6 +627,9 @@ private:
     const std::string &asStored(const std::string &text) const;
     void addMeanings(SessionView &view);
     void requestCorrection();
+    bool requestSlip();
+    void requestTypo();
+    void offerCorrected(const std::string &text, const std::string &reading, const std::string &told);
     void onCorrection(ConversionResult &result);
     void insertComputed(std::vector<std::string> &candidates, const std::u32string &reading,
                         bool whole);
@@ -966,6 +974,7 @@ private:
     // are any, it was for them that the reading was corrected.
     std::vector<std::pair<std::string, std::string>> englishWords_;
     uint64_t correctionId_ = 0;     // request for what was meant, if the keys were a slip
+    std::optional<Slips::Found> slip_; // that is for this word, not for the keys
     std::string corrected_;         // the candidate for it
     std::string correctedReading_;  // and how it reads
     bool predicted_ = false;        // the candidates are predictions: the

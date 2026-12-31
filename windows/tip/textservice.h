@@ -260,6 +260,9 @@ private:
     std::string meaningsPath_;
     std::string japaneseMeaningsPath_;
     std::string notesPath_;
+    Slips slips_; // read on first use, too
+    std::string slipsPath_;
+    bool slipsLoaded_ = false;
     bool meaningsLoaded_ = false;
     Extras extras_; // mapped on first use
     std::string extrasPath_;

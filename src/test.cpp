@@ -45,6 +45,7 @@ int main() {
     textWordTests();
     computedTests();
     momentTests();
+    misspelledTests();
     undoTests();
     formerTests();
     punctuationTests();
@@ -55,6 +56,7 @@ int main() {
     blockTests();
     formsTests();
     emojiUseTests();
+    slipTests();
     punctuationCandidateTests();
     modelNameTests();
     cpuShareTests();

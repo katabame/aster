@@ -118,7 +118,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `ThumbShiftTime` | 100 | 親指シフトで同時とみなす時間（ミリ秒） |
 | `ChordInput` | 無効 | ローマ字の[同時押し](input.md#同時押し入力)で入力する |
 | `ChordTable` | 空 | 同時押しで[語を 1 回で入れる](input.md#語を-1-回で入れる)表。空なら使わず、`standard` なら付属の表（D+S → です）、`chords.txt` なら自分の表、ほかはファイルのパス |
-| `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)を直した候補を出す（arigatuo → ありがとう） |
+| `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)（arigatuo → ありがとう）と、[覚え間違い](conversion.md#候補に出るもの)（しゅみれーしょん → シミュレーション）を直した候補を出す |
 | `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |
 | `CorrectEnglish` | 有効 | [かなのまま打った英単語](input.md#かなのまま打った英単語correctenglish)と[英文](input.md#英文を続けて打つ)を見分ける（へっぉ → hello、ぎてゅbに → githubに、`push␣it` → push it） |
 | `KeepTyped` | 有効 | [URL、ファイル名、数の記号など](input.md#打ったとおりに入れる文字列)を打ったとおりに入れる（https://…、main.cpp、3.14） |

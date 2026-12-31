@@ -397,6 +397,7 @@ public:
     std::vector<std::pair<std::string, std::string>> lookupShortcodes(const std::string &prefix,
                                                                       size_t limit) override;
     std::string shortcodeOf(const std::string &emoji, const std::string &prefix) override;
+    std::optional<Slips::Found> findSlip(const std::u32string &reading) override;
 
 private:
     struct Around {
@@ -557,6 +558,7 @@ public:
     RecentCommits &recentCommits() { return recentCommits_; }
     const Meanings &meanings() const { return *meanings_; }
     const Shortcodes &shortcodes() const { return shortcodes_; }
+    const Slips &slips() const { return slips_; }
     const Extras &extras() const { return *extras_; }
     const Dictionary &postalCodes() const { return *postalCodes_; }
     const Dictionary &translations() const { return *translations_; }
@@ -618,6 +620,8 @@ private:
     std::unique_ptr<Meanings> meanings_ = std::make_unique<Meanings>(); // not movable
     std::string meaningsPath_;
     Shortcodes shortcodes_;
+    Slips slips_;
+    std::string slipsPath_;
     std::unique_ptr<Extras> extras_ = std::make_unique<Extras>(); // not movable
     std::string extrasPath_;
     std::unique_ptr<Dictionary> postalCodes_ = std::make_unique<Dictionary>(); // not movable

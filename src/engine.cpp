@@ -1316,6 +1316,10 @@ FcitxHost::lookupShortcodes(const std::string &prefix, size_t limit) {
     return engine_->shortcodes().complete(prefix, limit);
 }
 
+std::optional<Slips::Found> FcitxHost::findSlip(const std::u32string &reading) {
+    return engine_->slips().find(reading);
+}
+
 std::string FcitxHost::shortcodeOf(const std::string &emoji, const std::string &prefix) {
     return engine_->shortcodes().codeOf(emoji, prefix);
 }
@@ -1994,6 +1998,15 @@ void AsterEngine::applyConfig() {
             FCITX_WARN() << "aster: failed to load " << shortcodesPath;
         }
         shortcodesPath_ = shortcodesPath;
+    }
+
+    if (const std::string path = resolveDataFile("", "ASTER_CORRECTIONS", "corrections.tsv");
+        path != slipsPath_) {
+        slips_ = Slips();
+        if (!path.empty() && !slips_.load(path)) {
+            FCITX_WARN() << "aster: failed to load " << path;
+        }
+        slipsPath_ = path;
     }
 
     // Meanings and English words (optional, like the dictionary).

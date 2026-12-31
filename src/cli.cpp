@@ -920,6 +920,9 @@ int main(int argc, char **argv) {
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count() / 2;
             std::cout << input << "\t" << (best ? aster::toU8(best->reading) : "-");
+            if (const auto word = best ? std::nullopt : aster::misspelledWord(typed, data)) {
+                std::cout << "\t" << *word << "\t(all kana, but misspelled)";
+            }
             if (best) {
                 std::cout << "\t";
                 for (size_t i = 0; i < best->words.size(); ++i) {

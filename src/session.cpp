@@ -1286,8 +1286,17 @@ bool Session::onResult(ConversionResult &result) {
             }
         }
     }
+    std::string misspelled; // as these words should be
+    for (const auto &[typed, written] : englishWords_) {
+        if (isMisspelled(typed, written)) {
+            misspelled += (misspelled.empty() ? "もしかして: " : ", ") + written;
+        }
+    }
     if (!englishWords_.empty() && !merged.empty()) { // GitHub, after github
         if (std::string written = withEnglishWritten(merged.front()); !listed(written)) {
+            if (!misspelled.empty()) {
+                candidateComments_[written] = misspelled;
+            }
             merged.insert(merged.begin() + 1, std::move(written));
         }
     }
@@ -1319,6 +1328,9 @@ bool Session::onResult(ConversionResult &result) {
         if (std::string written = withEnglishWritten(englishTyped_);
             std::find(candidates_.begin(), candidates_.end(), written) == candidates_.end()) {
             verbatim_.insert(written);
+            if (!misspelled.empty()) {
+                candidateComments_[written] = misspelled;
+            }
             candidates_.insert(candidates_.begin() + static_cast<std::ptrdiff_t>(at),
                                std::move(written));
         }
@@ -1368,15 +1380,47 @@ void Session::selectAsShown(Segment &segment) {
     selected_ = static_cast<int>(it - candidates_.begin());
 }
 
-// Asks whether the keys typed were a slip (arigatuo), once the conversion of
-// what they say is there.
+// Looks for what may be meant instead, once the conversion of what was typed is there.
 void Session::requestCorrection() {
+    if (!requestSlip()) {
+        requestTypo();
+    }
+}
+
+// A word that is often remembered wrongly (しゅみれーしょん): asks how the reading is converted as
+// it should be.
+bool Session::requestSlip() {
+    const std::u32string kana = composer_.kana();
+    if (!config_.correctTypos || mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 ||
+        !corrected_.empty() || !learned_.empty() || !segments_.empty() || predicted_ ||
+        convLength_ != kana.size()) {
+        return false; // (what was learned for the reading is what is meant)
+    }
+    slip_ = host_.findSlip(kana);
+    if (!slip_) {
+        return false;
+    }
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kana = slip_->reading;
+    request.length = request.kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.useHistory = canLearn();
+    correctionId_ = request.id;
+    submit(std::move(request));
+    return true;
+}
+
+// Asks whether the keys typed were a slip (arigatuo).
+void Session::requestTypo() {
     if (!config_.correctTypos || config_.kanaInput || config_.romajiTable ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
         !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
         !learned_.empty() || !segments_.empty() || goesOn()) {
         return; // (what was learned for the reading is what is meant)
     }
+    slip_.reset();
     const std::u32string kana = composer_.kana();
     if (hasRepeats() || convLength_ != kana.size() || typedEdited_ || !typedMakes(kana)) {
         return;
@@ -1395,8 +1439,36 @@ void Session::requestCorrection() {
 
 void Session::onCorrection(ConversionResult &result) {
     correctionId_ = 0;
-    if (result.kind != RequestKind::Correction || result.candidates.empty() ||
-        mode_ != Mode::Conversion || pendingId_ != 0 || convLength_ != composer_.kana().size()) {
+    const auto slip = std::exchange(slip_, std::nullopt);
+    if (mode_ != Mode::Conversion || pendingId_ != 0 || convLength_ != composer_.kana().size()) {
+        return;
+    }
+    if (slip) {
+        // The first one that has the word as it is written.
+        const std::string typed = toU8(composer_.kana()), reading = toU8(slip->reading);
+        auto isRight = [&slip](const std::string &text) {
+            return std::any_of(slip->texts.begin(), slip->texts.end(), [&](const std::string &right) {
+                return text.find(right) != std::string::npos;
+            });
+        };
+        auto found = result.kind == RequestKind::Conversion ? std::move(result.candidates)
+                                                            : std::vector<std::string>();
+        std::erase_if(found, [&](const std::string &text) { return !isRight(text); });
+        if (slip->whole) {
+            found.push_back(slip->texts.front());
+        }
+        removeBlocked(found, typed, false);
+        removeBlocked(found, reading, false);
+        constexpr size_t kShown = 14; // kana of a sentence, in the comment
+        if (found.empty() || (!candidates_.empty() && isRight(candidates_.front()))) {
+            requestTypo();
+        } else {
+            offerCorrected(found.front(), reading,
+                           slip->reading.size() <= kShown ? reading : toU8(slip->right));
+        }
+        return;
+    }
+    if (result.kind != RequestKind::Correction || result.candidates.empty()) {
         return;
     }
     expandTemplates(result);
@@ -1406,14 +1478,21 @@ void Session::onCorrection(ConversionResult &result) {
     if (result.candidates.empty()) {
         return;
     }
-    const std::string text = std::move(result.candidates.front());
+    const std::string reading = toU8(result.kana);
+    offerCorrected(result.candidates.front(), reading, reading);
+}
+
+// Puts a text that may be meant, which reads so, after the first candidate. `told`: of its
+// reading.
+void Session::offerCorrected(const std::string &text, const std::string &reading,
+                             const std::string &told) {
     const auto it = std::find(candidates_.begin(), candidates_.end(), text);
     if (it != candidates_.end() && it - candidates_.begin() <= 1) {
         return; // it is there anyway
     }
     corrected_ = text;
-    correctedReading_ = toU8(result.kana);
-    candidateComments_[text] = "もしかして: " + correctedReading_;
+    correctedReading_ = reading;
+    candidateComments_[text] = "もしかして: " + told;
     if (selected_ == 0) {
         if (it != candidates_.end()) {
             candidates_.erase(it);
@@ -2190,6 +2269,7 @@ void Session::selectSuggestions() {
     clearPrediction();
     mode_ = Mode::Conversion;
     correctionId_ = 0;
+    slip_.reset();
     corrected_.clear();
     candidates_ = std::move(candidates);
     candidateComments_.clear();
@@ -3192,6 +3272,7 @@ void Session::beginCandidates(const std::u32string &reading, bool whole) {
     mode_ = Mode::Conversion;
     candidates_ = std::move(candidates);
     correctionId_ = 0;
+    slip_.reset();
     corrected_.clear();
     learned_.clear();
     unlearned_.clear();
@@ -4569,6 +4650,7 @@ void Session::clear() {
     templates_.clear();
     carets_.clear();
     correctionId_ = 0;
+    slip_.reset();
     corrected_.clear();
     predicted_ = false;
     composer_.clear();

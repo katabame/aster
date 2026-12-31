@@ -42,7 +42,7 @@ constexpr Row kRows[] = {
     {{P::Input, K::Key, "ThumbLeftKey", "左親指キー", "Muhenkan"}},
     {{P::Input, K::Key, "ThumbRightKey", "右親指キー（US 配列では space など）", "Henkan"}},
     {{P::Input, K::Number, "ThumbShiftTime", "親指シフトで同時とみなす時間（ミリ秒）", "100", 20, 500}},
-    {{P::Input, K::Check, "CorrectTypos", "打ち間違いを直した候補を出す（arigatuo → ありがとう）",
+    {{P::Input, K::Check, "CorrectTypos", "打ち間違いと覚え間違いを直した候補を出す（arigatuo → ありがとう、あぼがど → アボカド）",
       "true"}},
     {{P::Input, K::Check, "CorrectKeyShift", "手が 1 キー横にずれた入力を補正する（lupijs → きょうは）",
       "true"}},

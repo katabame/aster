@@ -330,6 +330,10 @@ struct FakeHost : aster::SessionHost {
     std::string shortcodeOf(const std::string &emoji, const std::string &prefix) override {
         return shortcodes.codeOf(emoji, prefix);
     }
+    aster::Slips slips;
+    std::optional<aster::Slips::Found> findSlip(const std::u32string &reading) override {
+        return slips.find(reading);
+    }
     aster::EmojiUse emojiUsed;
     aster::EmojiUse *emojiUse() override {
         emojiUsed.refresh();
@@ -412,6 +416,7 @@ void sessionStateTests();
 void addWordTests();
 void formsTests();
 void emojiUseTests();
+void slipTests();
 void formerTests();
 void undoTests();
 void punctuationTests();
@@ -468,6 +473,7 @@ void typoTests();
 void nameTests();
 void computedTests();
 void momentTests();
+void misspelledTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

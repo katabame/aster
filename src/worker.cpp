@@ -521,6 +521,13 @@ void ConversionWorker::run() {
             }
         }
         if (zenz_ && zenz_->lost()) {
+                if (const auto word = !reading && findEnglish_
+                                          ? misspelledWord(TypedKeys::ofRequest(request->kana), mixed)
+                                          : std::nullopt) {
+                    result.kana = toU32(*word);
+                    result.length = result.kana.size();
+                    result.candidates = {*word};
+                }
             // The GPU failed meanwhile: the same once more, on the CPU.
             std::lock_guard lock(mutex_);
             if (!pending_ && !cancelled()) {

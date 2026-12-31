@@ -1935,6 +1935,102 @@ void emojiUseTests() {
     expect("emoji-forget-key", aster::nameOf(config.keymap.keys(A::Forget)[0]), "Ctrl+Delete");
 }
 
+// Words that are often remembered wrongly.
+void slipTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    using K = aster::RequestKind;
+    aster::Slips slips;
+    slips.assign("# comment\nしゅみれーしょん\tしみゅれーしょん\tシミュレーション\tab\r\nうるおぼえ\tうろおぼえ\tうろ覚え\n"
+                 "ゆういつ\tゆいいつ\t唯一\nまとをえ\tまとをい\t的を射|的をい\tb\nあ\t\tx\nい\n");
+    auto find = [&](const std::u32string &reading) {
+        const auto found = slips.find(reading);
+        return found ? aster::toU8(found->reading) + (found->whole ? "!" : "") + " " : std::string("- ");
+    };
+    expect("slip-size", std::to_string(slips.size()), "4");
+    expect("slip-found", find(U"しゅみれーしょん") + find(U"りゅうたいしゅみれーしょんげーむ") + find(U"うるおぼえ") +
+                             find(U"うるおぼえなので") + find(U"かれはうるおぼえだ") + find(U"まとをえたいけん"),
+           "しみゅれーしょん りゅうたいしみゅれーしょんげーむ うろおぼえ! うろおぼえなので かれはうろおぼえだ まとをいたいけん ");
+    // Not in the middle of other words.
+    expect("slip-other", find(U"りゆういつも") + find(U"ゆういつき") + find(U"つまとをえた") + find(U"きょう") + find(U""),
+           "- - - - - ");
+    {
+        // The data: every entry can be found, and leads to something else.
+        aster::Slips data;
+        const std::string path = std::string(ASTER_SOURCE_DIR) + "/data/corrections.tsv";
+        expect("slip-data", data.load(path) && data.size() > 150 ? "y" : "n", "y");
+        std::ifstream in(path);
+        std::string line, wrong;
+        while (std::getline(in, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            const auto reading = aster::toU32(line.substr(0, line.find('\t')));
+            const auto found = data.find(reading);
+            const auto again = found ? data.find(found->reading) : std::nullopt;
+            wrong += !found || found->reading == reading || again ? aster::toU8(reading) + "," : "";
+        }
+        expect("slip-data-entries", wrong, "");
+    }
+
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    FakeBackend backend;
+    FakeHost host;
+    host.slips = slips;
+    aster::Session session(backend, host, config);
+    auto convert = [&](const std::string &keys, std::vector<std::string> answer) {
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, keys);
+        session.processKey(Key::special(S::Space));
+        answerNoEnglish(session, backend);
+        auto result = resultFor(backend.submitted.back(), std::move(answer));
+        session.onResult(result);
+    };
+    auto answer = [&](std::vector<std::string> texts) {
+        auto result = resultFor(backend.submitted.back(), std::move(texts));
+        session.onResult(result);
+    };
+    convert("shumire-shonnga", {"シュミレーションが"});
+    expect("slip-asked", aster::toU8(backend.submitted.back().kana), "しみゅれーしょんが");
+    answer({"染みレーションが", "シミュレーションが"});
+    expect("slip-offered", host.view.candidates[0].text + "," + host.view.candidates[1].text,
+           "シュミレーションが,シミュレーションが");
+    expect("slip-comment", host.view.candidates[1].comment, "もしかして: しみゅれーしょんが");
+    // It is learned as it should be read.
+    session.processKey(Key::special(S::Space));
+    session.processKey(Key::special(S::Return));
+    expect("slip-learned", backend.recorded.empty() ? "" : backend.recorded.back().first + "=" +
+                                                                backend.recorded.back().second,
+           "しみゅれーしょんが=シミュレーションが");
+    // The answer does not have it: a whole word is written nevertheless, a part is not.
+    convert("uruoboe", {"うる覚え"});
+    answer({"ウロ覚え"});
+    expect("slip-whole", host.view.candidates[1].text, "うろ覚え");
+    convert("matowoetaikenn", {"的を得た意見"});
+    answer({"的を居た意見"});
+    expect("slip-not-there", backend.submitted.back().kind == K::Correction ? "typo" : "-", "typo");
+    // It is right already, or it was chosen before.
+    convert("shumire-shonn", {"シミュレーション"});
+    answer({"シミュレーション"});
+    expect("slip-right", host.view.candidates[1].comment, "");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+    typeKeys(session, "uruoboe");
+    session.processKey(Key::special(S::Space));
+    auto learned = resultFor(backend.submitted.back(), {"うる覚え"}, {"うる覚え"});
+    session.onResult(learned);
+    expect("slip-chosen", aster::toU8(backend.submitted.back().kana), "うるおぼえ");
+    // A key that is pressed meanwhile goes first.
+    convert("uruoboe", {"うる覚え"});
+    session.processKey(Key::special(S::Return));
+    answer({"うろ覚え"});
+    expect("slip-late", host.committed.substr(host.committed.size() - 12) + std::to_string(host.view.candidates.size()),
+           "うる覚え0");
+    config.correctTypos = false;
+    convert("uruoboe", {"うる覚え"});
+    expect("slip-off", aster::toU8(backend.submitted.back().kana), "うるおぼえ");
+}
+
 // How dates and numbers were written before comes first.
 void formsTests() {
     namespace fs = std::filesystem;

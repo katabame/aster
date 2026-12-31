@@ -1331,6 +1331,75 @@ void nameTests() {
     fs::remove_all(dir, ec);
 }
 
+// English words with a mistake in them.
+void misspelledTests() {
+    aster::WordList words;
+    words.assign("the\nother\nwith\nreceive\nwhich\naddress\ntheir\ntomorrow\nseparate\ndress\nembarrass\ncat\n"
+                 "database\n");
+    std::string got;
+    for (const char *word : {"adress", "thier", "recieve", "tommorow", "Embarass", "databse", "seperate", "address",
+                             "cta", "xyzzy", "adre-s", "ohter", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""}) {
+        got += words.meant(word).value_or("-") + " ";
+    }
+    expect("misspelled-meant", got,
+           "address their receive tomorrow embarrass database separate - - - - other - - ");
+    expect("misspelled-again", words.meant("adress").value_or("-"), "address");
+    words.assign("adress\n");
+    expect("misspelled-other-list", words.meant("addres").value_or("-"), "adress");
+    aster::WordList none;
+    expect("misspelled-empty", none.meant("adress").value_or("-"), "-");
+
+    aster::EnglishNames names;
+    names.assign("github\tGitHub\nios\tiOS\nvscode\tVS Code\n");
+    got.clear();
+    for (const char *word : {"gihtub", "gthub", "githubb", "vsocde", "ois", "hitgub", "github", "gitrub"}) {
+        got += names.meant(word).value_or("-") + " ";
+    }
+    expect("misspelled-names", got, "github - github vscode - - - github ");
+    got.clear();
+    for (const auto &[typed, written] : std::vector<std::pair<std::string, std::string>>{
+             {"adress", "address"}, {"github", "GitHub"}, {"gihtub", "GitHub"}, {"vscode", "VS Code"},
+             {"pullreqest", "pull request"}, {"nodejs", "Node.js"}, {"csharp", "C#"}, {"asterime", "Aster IME"}}) {
+        got += aster::isMisspelled(typed, written) ? "y" : "n";
+    }
+    expect("misspelled-told", got, "ynynynnn");
+
+    // In the session: after what was typed, and it says so.
+    using aster::Key;
+    using S = aster::Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    FakeBackend backend;
+    FakeHost host;
+    aster::Session session(backend, host, config);
+    typeKeys(session, "adress");
+    session.processKey(Key::special(S::Space));
+    auto english = resultFor(backend.submitted.back(), {"adress"}, {"address"});
+    english.kana = U"adress";
+    english.length = 6;
+    session.onResult(english);
+    if (host.view.candidates.empty()) {
+        auto converted = resultFor(backend.submitted.back(), {"アドレス"});
+        session.onResult(converted);
+    }
+    expect("misspelled-offered", host.view.candidates.size() > 1 ? host.view.candidates[0].text + " " +
+                                                                       host.view.candidates[1].text + " " +
+                                                                       host.view.candidates[1].comment : "-",
+           "adress address もしかして: address");
+    session.processKey(Key::special(S::Escape));
+    session.processKey(Key::special(S::Escape));
+    typeKeys(session, "kyouhaadresswo");
+    session.processKey(Key::special(S::Space));
+    english = resultFor(backend.submitted.back(), {"adress"}, {"address"});
+    english.kana = U"きょうはadressを";
+    english.length = 14;
+    session.onResult(english);
+    auto converted = resultFor(backend.submitted.back(), {"今日はadressを"});
+    session.onResult(converted);
+    expect("misspelled-within", host.view.candidates[1].text + " " + host.view.candidates[1].comment,
+           "今日はaddressを もしかして: address");
+}
+
 // A day with a time, the time elsewhere, ages and prices.
 void momentTests() {
     auto join = [](const std::vector<aster::Computed> &list) {
