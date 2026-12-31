@@ -57,6 +57,7 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | Ctrl+Shift+Delete | 選んでいる候補を、この読みでは今後出さない（[候補に出さない語](dictionary.md#候補に出さない語)） |
 | Ctrl+Shift+D | 選んでいる候補を[ユーザー辞書](dictionary.md#ユーザー辞書)に登録 |
 | Ctrl+Shift+F | 選んでいる候補に[ふりがな](conversion.md#ふりがな)を付ける。続けて押すと形が変わる |
+| Alt+; | 選んでいる候補か文節の[変え方の一覧](conversion.md#変換中の候補を変える)（言い換え、文体、LLM など） |
 
 ### 確定の直後と、文字の選択中
 
@@ -163,7 +164,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Rewrite` | なし | 日付や数を選択しているとき: 変え方の一覧を出さずに、[書き方](conversion.md#日付や数の書き方を変える)を選ぶ |
 | `LookUp` | なし | 語を選択しているとき: 変え方の一覧を出さずに、[読みと意味](conversion.md#選択した語を調べる)を見る |
 | `Assist` | なし | 文章を選択しているとき: 変え方の一覧を出さずに、[LLM で書き換える](conversion.md#llm-で書き換える)内容を選ぶ |
-| `EditSelection` | Alt+semicolon | 文字を選択しているとき: 変え方の一覧を出す、選択していないとき: カーソルの左を再変換 |
+| `EditSelection` | Alt+semicolon | 文字を選択しているとき: 変え方の一覧を出す、変換中: 選んでいる候補の[変え方の一覧](conversion.md#変換中の候補を変える)を出す、どちらでもないとき: カーソルの左を再変換 |
 | `RecentCommits` | なし | 何も入力していないとき: [最近の確定の一覧](conversion.md#最近の確定の一覧)から、もう一度入れる |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |
 | `Toggle`（Windows） | Zenkaku_Hankaku Alt+grave | オン/オフ |

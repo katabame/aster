@@ -337,10 +337,10 @@ bool Session::stillAfterCommit() {
         return host_.selectedText() == proof_->shown;
     }
     if (menu_) {
-        return host_.selectedText() == menu_->text;
+        return changing() == menu_->text;
     }
     if (assist_) {
-        return host_.selectedText() == assist_->text;
+        return changing() == assist_->text;
     }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());

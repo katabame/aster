@@ -167,7 +167,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Rewrite && !self.rewritable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::LookUp && self.canLookUp(self.host_.selectedText())) ||
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
-        (action == KeyAction::EditSelection && !self.selectionActions().empty()) ||
+        (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty())) ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
@@ -496,6 +496,12 @@ bool Session::feedKey(const Key &key) {
             pendingId_ = formerId_ = settlingId_ = 0;
             queuedKeys_.clear();
             updateUI();
+        } else if (key.sym == Key::Sym::Escape && rewriteId_ != 0 && from_ == From::Candidate) {
+            backend_.cancel(); // (it stays as it is)
+            pendingId_ = rewriteId_ = 0;
+            from_ = From::Selection;
+            queuedKeys_.clear();
+            updateUI();
         } else if (key.sym == Key::Sym::Escape && furiganaId_ != 0) {
             backend_.cancel();
             pendingId_ = 0;
@@ -573,7 +579,7 @@ bool Session::dispatchKey(const Key &key) {
         afterChord_ = afterChord_ && !key.pressed.empty();
     }
     if (nextSelected_ < 0 && !silent) {
-        if (const auto doing = menuKey(key); doing && state == KeyState::Idle) {
+        if (const auto doing = menuKey(key); doing && state != KeyState::Input) {
             handleMenuKey(doing->first, doing->second);
             return true;
         }
@@ -581,7 +587,7 @@ bool Session::dispatchKey(const Key &key) {
             handleProofKey(*doing);
             return true;
         }
-        if (const auto doing = assistKey(key); doing && state == KeyState::Idle) {
+        if (const auto doing = assistKey(key); doing && state != KeyState::Input) {
             handleAssistKey(*doing);
             return true;
         }
@@ -604,7 +610,7 @@ bool Session::dispatchKey(const Key &key) {
                 return true;
             }
         }
-        if (dismissAfterCommit() && state == KeyState::Idle) {
+        if (dismissAfterCommit() && state != KeyState::Input) {
             updateUI();
         }
     }
@@ -665,7 +671,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::Rewrite && openRewritings()) ||
         (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Assist && openAssistant()) ||
-        (action == KeyAction::EditSelection && openSelectionMenu()) ||
+        (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft())) {
         return true;
     }
@@ -1354,6 +1360,12 @@ bool Session::onResult(ConversionResult &result) {
         const std::string &text = segments_[active_].text;
         if (std::find(candidates_.begin(), candidates_.end(), text) == candidates_.end()) {
             candidates_.insert(candidates_.begin(), text);
+            if (segments_[active_].computed) { // (something was made of a candidate)
+                computed_.insert(text);
+            }
+            if (segments_[active_].symbol) {
+                verbatim_.insert(text);
+            }
         }
     }
     if (segments_.empty() && result.length == result.kana.size()) {
@@ -3084,6 +3096,14 @@ bool Session::handleInputKey(const Key &key) {
     case A::WordLeft:
     case A::WordRight:
     case A::DeleteWord: goByWord(key, *action); return true;
+    case A::EditSelection: // of what it is converted to
+        convertTyped();
+        if (pendingId_ != 0) {
+            queuedKeys_.push_front(key);
+        } else if (mode_ == Mode::Conversion) {
+            openCandidateMenu();
+        }
+        return true;
     case A::Cancel:
         if (!restoreReconverted()) {
             clear();
@@ -3240,6 +3260,7 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Forget: forgetSelected(); return true;
     case A::Block: blockSelected(); return true;
     case A::Furigana: nextFurigana(); return true;
+    case A::EditSelection: openCandidateMenu(); return true;
     case A::Cancel:
     case A::Backspace:
         if (*action == A::Cancel && hasFurigana()) {
@@ -4741,8 +4762,8 @@ std::string Session::leftContext() {
 // reading apart (意思, 意志): only when there is something to compare.
 void Session::addMeanings(SessionView &view) {
     constexpr size_t kMaxLength = 16;
-    if (!config_.showMeanings || !config_.showMeaningList || mode_ != Mode::Conversion ||
-        !view.conversion || view.selected < 0) {
+    if (!config_.showMeanings || !config_.showMeaningList || mode_ != Mode::Conversion || menu_ ||
+        assist_ || !view.conversion || view.selected < 0) {
         return;
     }
     const size_t pageSize = static_cast<size_t>(view.pageSize);
@@ -4815,6 +4836,8 @@ void Session::updateUI() {
         }
         if (pendingId_ != 0) {
             view.aux = "変換中…";
+        } else if (menu_ || assist_) { // (what to make of it)
+            viewAfterCommit(view);
         } else {
             view.conversion = true;
             view.selected = selected_;

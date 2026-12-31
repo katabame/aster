@@ -66,6 +66,33 @@ std::u32string changed(KeyAction action, std::u32string_view text) {
 
 } // namespace
 
+// The text that is to be changed, as it is now.
+std::string Session::changing() {
+    if (from_ == From::Candidate) {
+        return mode_ == Mode::Conversion && !candidates_.empty()
+                   ? candidates_[static_cast<size_t>(selected_)]
+                   : std::string();
+    }
+    return host_.selectedText();
+}
+
+bool Session::mayChange() const {
+    return from_ == From::Candidate ? mode_ == Mode::Conversion : !composing();
+}
+
+// What comes after it.
+std::u32string Session::afterChanging() {
+    std::u32string after = toU32(host_.textAfterCaret());
+    if (from_ == From::Candidate) {
+        std::u32string rest;
+        for (size_t i = active_ + 1; i < segments_.size(); ++i) {
+            rest += toU32(segments_[i].text);
+        }
+        after.insert(0, segments_.empty() ? composer_.kana().substr(convLength_) : rest);
+    }
+    return after;
+}
+
 // The selected text, if the action changes it (empty: it does not, or nothing
 // is selected).
 std::string Session::selectionFor(KeyAction action) {
@@ -75,7 +102,7 @@ std::string Session::selectionFor(KeyAction action) {
 
 // The same for this text (as selected).
 std::string Session::selectionFor(KeyAction action, const std::string &text) const {
-    if (!changesSelection(action) || composing()) {
+    if (!changesSelection(action) || !mayChange()) {
         return {};
     }
     const std::u32string chars = toU32(text);
@@ -123,7 +150,7 @@ void Session::onSelectionChange(const ConversionResult &result) {
     }
     SelectionChange &change = *selectionChange_;
     // (The selection changed meanwhile: leave the text alone.)
-    const bool same = host_.selectedText() == change.text;
+    const bool same = changing() == change.text;
     if (change.reading.empty()) { // its reading
         if (!same || result.kind != RequestKind::Reading || result.candidates.empty() ||
             result.candidates.front().empty()) {
@@ -186,7 +213,7 @@ void Session::onSelectionChange(const ConversionResult &result) {
 
 // The text (as selected), if it is Japanese text whose style may be changed.
 std::string Session::restylable(const std::string &text) const {
-    if (composing()) {
+    if (!mayChange()) {
         return {};
     }
     const std::u32string chars = toU32(text);
@@ -197,7 +224,7 @@ std::string Session::restylable(const std::string &text) const {
 }
 
 bool Session::restyleSelection() {
-    const std::string text = restylable(host_.selectedText());
+    const std::string text = restylable(changing());
     if (text.empty()) {
         return false;
     }
@@ -209,7 +236,7 @@ bool Session::restyleSelection() {
 // the backend to find.
 std::string Session::respellable(const std::string &text) const {
     const std::u32string chars = toU32(text);
-    if (composing() || host_.sensitive() || chars.size() > kMaxSelection) {
+    if (!mayChange() || host_.sensitive() || chars.size() > kMaxSelection) {
         return {};
     }
     const bool words =
@@ -218,7 +245,7 @@ std::string Session::respellable(const std::string &text) const {
 }
 
 bool Session::respellSelection() {
-    const std::string text = respellable(host_.selectedText());
+    const std::string text = respellable(changing());
     if (text.empty()) {
         return false;
     }
@@ -240,6 +267,7 @@ void Session::requestRewriting(RequestKind kind, const std::string &text) {
         request.length = request.kana.size();
         request.useHistory = false;
         rewriting_ = {kind, text};
+        correctionId_ = 0; // superseded
         rewriteId_ = pendingId_ = request.id; // keys typed meanwhile wait
         submit(std::move(request));
     });
@@ -251,7 +279,7 @@ void Session::onRewritten(const ConversionResult &result) {
     pendingId_ = 0;
     if (asked.kind == RequestKind::Restyle) {
         restyle(asked.text, result);
-    } else if (host_.selectedText() == asked.text) {
+    } else if (changing() == asked.text) {
         // (Without an answer the marks are still changed.)
         const bool found = result.kind == RequestKind::Respell && !result.candidates.empty() &&
                            !result.learned.empty();
@@ -267,7 +295,7 @@ void Session::restyle(const std::string &text, const ConversionResult &result) {
         told = "文体を変えられません（変換サーバーが古い版です）";
     } else if (!result.modelAvailable) {
         told = "辞書のデータがないので、文体を変えられません";
-    } else if (host_.selectedText() != text) {
+    } else if (changing() != text) {
         // (Something else is selected by now: it is left alone.)
     } else if (result.candidates.empty() || result.learned.size() < 3) {
         told = "です・ます や だ・である で終わる文が見つかりません";
@@ -277,9 +305,7 @@ void Session::restyle(const std::string &text, const ConversionResult &result) {
         if (changed == "0") {
             told = "書き換えられる文末がありません（" + style + " にそろえるところでした）";
         } else {
-            std::string done =
-                changed + " 文を " + style + " に書き換えました" +
-                hint(KeyAction::UndoCommit, " で戻せます）", "（");
+            std::string done = changed + " 文を " + style + " に書き換えました" + hintToUndo();
             if (left != "0") {
                 done += "。" + left + " 文は書き換えられませんでした";
             }
@@ -301,32 +327,39 @@ void Session::respell(const std::string &text, std::u32string_view words, size_t
         return;
     }
     replaceSelection(text, toU8(respelled.text),
-                     std::to_string(changed) + " か所を設定のとおりに書き換えました" +
-                         hint(KeyAction::UndoCommit, " で戻せます）", "（"));
+                     std::to_string(changed) + " か所を設定のとおりに書き換えました" + hintToUndo());
 }
 
-// What may be done with the selected text (none: nothing is selected, or nothing
-// would change it).
-std::vector<KeyAction> Session::selectionActions() {
+// How what replaced a text is taken back.
+std::string Session::hintToUndo() const {
+    return from_ == From::Candidate ? std::string() // (the candidate is still there)
+                                    : hint(KeyAction::UndoCommit, " で戻せます）", "（");
+}
+
+// What may be done with the text (none: nothing is selected, or nothing would change it).
+std::vector<KeyAction> Session::changesOfText() {
     using A = KeyAction;
     std::vector<KeyAction> actions;
-    if (composing()) {
+    if (!mayChange()) {
         return actions;
     }
-    const std::string text = host_.selectedText(); // (asked once: Windows reads it each time)
-    if (!reconvertible(text).empty()) {
+    const std::string text = changing(); // (asked once: Windows reads it each time)
+    const bool candidate = from_ == From::Candidate;
+    if (!candidate && !reconvertible(text).empty()) {
         actions.push_back(A::Reconvert);
     }
     for (const KeyAction action :
          {A::Hiragana, A::Katakana, A::HalfKatakana, A::FullAlpha, A::HalfAlpha, A::Furigana}) {
-        if (!selectionFor(action, text).empty()) {
+        // (Its kana are candidates as well.)
+        if ((!candidate || action == A::Furigana) && !selectionFor(action, text).empty()) {
             actions.push_back(action);
         }
     }
     if (!restylable(text).empty()) {
         actions.push_back(A::Restyle);
     }
-    if (!respellable(text).empty()) {
+    // (A candidate is as the settings have it.)
+    if (!candidate && !respellable(text).empty()) {
         actions.push_back(A::Respell);
     }
     if (!rephrasings(text).empty()) {
@@ -348,15 +381,15 @@ std::vector<KeyAction> Session::selectionActions() {
 // What may be said for the text (none: it is no word, or no other is known).
 std::vector<Rephrasing> Session::rephrasings(const std::string &text) {
     const std::u32string chars = toU32(text);
-    if (composing() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
+    if (!mayChange() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
         return {};
     }
-    return rephrase(chars, toU32(host_.textAfterCaret()),
+    return rephrase(chars, afterChanging(),
                     [this](const std::string &word) { return host_.lookupSynonyms(word); });
 }
 
 bool Session::openRephrasings() {
-    std::string text = host_.selectedText();
+    std::string text = changing();
     std::vector<Rephrasing> words = rephrasings(text);
     if (words.empty()) {
         return false;
@@ -373,7 +406,7 @@ bool Session::openRephrasings() {
 // The other ways to write the text, if it is a date or a number (`word`: what is told of it).
 std::vector<Rephrasing> Session::rewritable(const std::string &text) const {
     std::vector<Rephrasing> out;
-    if (!composing() && !host_.sensitive()) {
+    if (mayChange() && !host_.sensitive()) {
         for (auto &one : rewritings(text, host_.now())) {
             out.push_back({std::move(one.text), std::move(one.comment)});
         }
@@ -382,7 +415,7 @@ std::vector<Rephrasing> Session::rewritable(const std::string &text) const {
 }
 
 bool Session::openRewritings() {
-    std::string text = host_.selectedText();
+    std::string text = changing();
     std::vector<Rephrasing> words = rewritable(text);
     if (words.empty()) {
         return false;
@@ -398,7 +431,7 @@ bool Session::openRewritings() {
 
 std::vector<std::string> Session::wordsToLookUp(const std::string &text) {
     const std::u32string chars = toU32(text);
-    if (composing() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
+    if (!mayChange() || host_.sensitive() || chars.empty() || chars.size() > kMaxRephrased) {
         return {};
     }
     return dictionaryForms(
@@ -407,12 +440,12 @@ std::vector<std::string> Session::wordsToLookUp(const std::string &text) {
 
 bool Session::canLookUp(const std::string &text) {
     // (What has kanji can at least be read.)
-    return !composing() && !host_.sensitive() &&
+    return mayChange() && !host_.sensitive() &&
            ((hasKanji(toU32(text)) && !wordIn(text).empty()) || !wordsToLookUp(text).empty());
 }
 
 bool Session::openLookUp() {
-    std::string text = host_.selectedText();
+    std::string text = changing();
     if (!canLookUp(text)) {
         return false;
     }
@@ -442,6 +475,7 @@ void Session::lookUp() {
         request.length = request.kana.size();
         request.useHistory = canLearn();
         menu_->asked = true;
+        correctionId_ = 0; // superseded
         lookUpId_ = request.id; // (keys do not wait for it)
         submit(std::move(request));
     }
@@ -460,14 +494,29 @@ void Session::onLookedUp(const ConversionResult &result) {
     updateUI();
 }
 
+// Of the candidate that is chosen, or that of the active segment.
+void Session::openCandidateMenu() {
+    dismissAfterCommit();
+    from_ = From::Candidate;
+    if (!openChanges()) {
+        from_ = From::Selection;
+        notice_ = "この候補の変え方はありません";
+        updateUI();
+    }
+}
+
 bool Session::openSelectionMenu() {
-    std::vector<KeyAction> actions = selectionActions();
+    dismissAfterCommit();
+    return openChanges();
+}
+
+bool Session::openChanges() {
+    std::vector<KeyAction> actions = changesOfText();
     if (actions.empty()) {
         return false;
     }
-    dismissAfterCommit();
     menu_ = Menu{};
-    menu_->text = host_.selectedText();
+    menu_->text = changing();
     menu_->actions = std::move(actions);
     if (std::count(menu_->actions.begin(), menu_->actions.end(), KeyAction::Rephrase) > 0) {
         for (const auto &[text, word] : rephrasings(menu_->text)) {
@@ -555,12 +604,17 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
                 menu_->actions.begin());
             break;
         }
-        menu_.reset();
+        closeMenu();
         break;
-    case MenuKey::Stop: menu_.reset(); break;
+    case MenuKey::Stop: closeMenu(); break;
     case MenuKey::Nothing: return;
     }
     updateUI();
+}
+
+void Session::closeMenu() {
+    menu_.reset();
+    from_ = From::Selection;
 }
 
 void Session::chooseFromMenu(size_t index) {
@@ -570,7 +624,7 @@ void Session::chooseFromMenu(size_t index) {
     }
     if (menu_->chosen == KeyAction::LookUp) { // (there is nothing to do with it)
         lookUpId_ = 0;
-        menu_.reset();
+        closeMenu();
         updateUI();
         return;
     }
@@ -591,7 +645,7 @@ void Session::chooseFromMenu(size_t index) {
         menu_->chosen = action;
         menu_->selected = 0;
         if (!menu_->further()) {
-            menu_.reset(); // (what follows the text has changed, or the setting)
+            closeMenu(); // (what follows the text has changed, or the setting)
         }
         updateUI();
         return;
@@ -599,11 +653,13 @@ void Session::chooseFromMenu(size_t index) {
     const Menu menu = std::move(*menu_);
     menu_.reset();
     updateUI();
-    if (host_.selectedText() != menu.text) {
+    if (changing() != menu.text) {
+        from_ = From::Selection;
         return; // (something else is selected by now)
     }
     if (!menu.words.empty()) {
-        replaceSelection(menu.text, menu.words[index].text);
+        // (A number is in the width that it is chosen in.)
+        replaceSelection(menu.text, menu.words[index].text, {}, menu.chosen == KeyAction::Rewrite);
         return;
     }
     if (!menu.commands.empty()) {
@@ -611,7 +667,10 @@ void Session::chooseFromMenu(size_t index) {
         return;
     }
     const KeyAction action = menu.actions[index];
-    if (action == KeyAction::Reconvert) {
+    if (from_ == From::Candidate && action == KeyAction::Furigana) {
+        from_ = From::Selection;
+        nextFurigana();
+    } else if (action == KeyAction::Reconvert) {
         reconvertSelected();
     } else if (action == KeyAction::Restyle) {
         restyleSelection();
@@ -730,12 +789,18 @@ void Session::viewMenu(SessionView &view) const {
         }
         view.candidates.push_back({name, becomes});
     }
-    view.aux = "選択した文字列を: " + cut(text) + page;
+    view.aux =
+        (from_ == From::Candidate ? "変換中の「" + cut(text) + "」を" : "選択した文字列を: " + cut(text)) +
+        page;
 }
 
 // Runs `then`, which replaces text in the application, once that is safe. Keys
 // typed meanwhile wait.
 void Session::whenSettled(const std::string &selected, std::function<void()> then) {
+    if (from_ != From::Selection) { // (nothing in the application goes)
+        then();
+        return;
+    }
     const uint64_t id = newRequestId();
     settlingId_ = pendingId_ = id;
     host_.settle(selected, [this, id, then = std::move(then)](bool safe) {
@@ -754,7 +819,7 @@ void Session::whenSettled(const std::string &selected, std::function<void()> the
 
 // Asks for something about the selected text, which is replaced when the answer is there.
 void Session::askAbout(const std::string &selected, std::function<void()> ask) {
-    if (host_.settlesAtKeys()) {
+    if (from_ == From::Selection && host_.settlesAtKeys()) {
         whenSettled(selected, std::move(ask));
     } else {
         ask();
@@ -764,15 +829,47 @@ void Session::askAbout(const std::string &selected, std::function<void()> ask) {
 // Tells why a text in the application stays as it is. Keys typed ahead are not
 // for that: they would take its place.
 void Session::leaveText(const std::string &told) {
-    host_.unsettle();
+    if (from_ == From::Candidate) { // (nothing would: they go on as after any candidate)
+        from_ = From::Selection;
+        notice_ = told;
+        updateUI();
+        return;
+    }
     queuedKeys_.clear();
+    host_.unsettle();
     host_.notify(told);
+}
+
+// What was made of the candidate comes before it, and is chosen. (It is not learned: it is
+// not what the reading is converted to.) `asIs`: not in the width that is set.
+void Session::offerChanged(const std::string &after, const std::string &told, bool asIs) {
+    from_ = From::Selection;
+    clearFurigana();
+    const auto there = std::find(candidates_.begin(), candidates_.end(), after);
+    if (there != candidates_.end()) {
+        selected_ = static_cast<int>(there - candidates_.begin());
+    } else {
+        const std::string text = asIs ? after : shown(after);
+        std::erase(candidates_, text);
+        selected_ = std::min(selected_, static_cast<int>(candidates_.size()));
+        candidates_.insert(candidates_.begin() + selected_, text);
+        candidateComments_[text] = "書き換え";
+        computed_.insert(text);
+        verbatim_.insert(text);
+        noMeaning_.insert(text);
+    }
+    notice_ = told;
+    updateUI();
 }
 
 // Puts `after` in the place of the selected text, `before`, and tells the user
 // `told`; Ctrl+BackSpace puts that back.
 void Session::replaceSelection(const std::string &before, const std::string &after,
-                               const std::string &told) {
+                               const std::string &told, bool asIs) {
+    if (from_ == From::Candidate) {
+        offerChanged(after, told, asIs);
+        return;
+    }
     whenSettled(before, [this, before, after, told] {
         clear();
         pieces_.clear();

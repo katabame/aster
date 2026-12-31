@@ -49,6 +49,7 @@ int main() {
     townTests();
     ownNotationTests();
     retypingTests();
+    candidateChangesTests();
     undoTests();
     formerTests();
     punctuationTests();

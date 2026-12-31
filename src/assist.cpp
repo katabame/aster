@@ -70,7 +70,7 @@ std::string Session::assistable(const std::string &text) const {
     const bool written = std::any_of(chars.begin(), chars.end(), [](char32_t c) {
         return c > U' ' && c != U'　';
     });
-    return config_.assistantCommands.empty() || composing() || host_.sensitive() || !written ||
+    return config_.assistantCommands.empty() || !mayChange() || host_.sensitive() || !written ||
                    chars.size() > kMaxSelection
                ? std::string()
                : text;
@@ -78,7 +78,7 @@ std::string Session::assistable(const std::string &text) const {
 
 // Shows what it may be asked to do.
 bool Session::openAssistant() {
-    std::string text = assistable(host_.selectedText());
+    std::string text = assistable(changing());
     if (text.empty()) {
         return false;
     }
@@ -105,6 +105,7 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
 
 // Nothing is waited for any more: the model need not go on.
 void Session::stopAssistant() {
+    from_ = From::Selection;
     if (std::exchange(assistId_, 0) != 0) {
         ConversionRequest nothing;
         nothing.id = newRequestId();
@@ -138,6 +139,10 @@ void Session::onAssisted(const ConversionResult &result) {
         return;
     }
     assist_.reset();
+    if (from_ == From::Candidate) {
+        leaveText(told);
+        return;
+    }
     updateUI();
     if (!told.empty()) {
         host_.notify(told);
@@ -192,9 +197,8 @@ void Session::takeAssisted() {
     const Assist done = std::move(*assist_);
     assist_.reset();
     updateUI();
-    if (host_.selectedText() == done.text) { // (else something else is selected by now)
-        replaceSelection(done.text, done.written,
-                         "書き換えました" + hint(KeyAction::UndoCommit, " で戻せます）", "（"));
+    if (changing() == done.text) { // (else something else is selected by now)
+        replaceSelection(done.text, done.written, "書き換えました" + hintToUndo());
     }
 }
 

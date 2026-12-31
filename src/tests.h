@@ -482,6 +482,7 @@ void misspelledTests();
 void townTests();
 void ownNotationTests();
 void retypingTests();
+void candidateChangesTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

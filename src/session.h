@@ -394,9 +394,10 @@ public:
     // The host turns the input method off because of an Escape: what was typed
     // after that, ahead of a conversion, is for the application as well.
     void giveBackQueued();
-    // Whether something is offered after a commit (nothing is composed).
+    // Whether something is offered after a commit (nothing is composed), which goes when the
+    // caret does.
     bool offering() const {
-        return nextSelected_ < 0 &&
+        return nextSelected_ < 0 && mode_ != Mode::Conversion &&
                (!next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_);
     }
     // The application asks to convert the text that is selected in it again (a menu
@@ -811,6 +812,9 @@ private:
     void viewProof(SessionView &view) const;
 
     // Changing a selected text: its letters, or its readings (selection.cpp).
+    std::string changing();
+    bool mayChange() const;
+    std::u32string afterChanging();
     std::string selectionFor(KeyAction action);
     std::string selectionFor(KeyAction action, const std::string &text) const;
     std::string restylable(const std::string &text) const;
@@ -820,9 +824,14 @@ private:
     void askAbout(const std::string &selected, std::function<void()> ask);
     void leaveText(const std::string &told);
     void replaceSelection(const std::string &before, const std::string &after,
-                          const std::string &told = {});
-    std::vector<KeyAction> selectionActions();
+                          const std::string &told = {}, bool asIs = false);
+    void offerChanged(const std::string &after, const std::string &told, bool asIs);
+    std::string hintToUndo() const;
+    std::vector<KeyAction> changesOfText();
     bool openSelectionMenu();
+    void openCandidateMenu();
+    bool openChanges();
+    void closeMenu();
     std::vector<std::string> recentTexts();
     bool openRecentCommits();
     void forgetRecent(size_t index);
@@ -1114,6 +1123,12 @@ private:
         }
     };
     std::optional<Menu> menu_; // what to do with a selected text (or what to put in), being chosen
+    // What text that is, or that a language model or the backend was asked about:
+    enum class From {
+        Selection, // what is selected in the application, or
+        Candidate, // the candidate that is chosen (or that of the active segment)
+    };
+    From from_ = From::Selection;
     struct Assist {
         std::string text;    // selected
         std::string name;    // of what is made of it

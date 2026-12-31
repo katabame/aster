@@ -2364,3 +2364,236 @@ void notationDataTests() {
     const std::string none = preferred(" ");
     expect("notation-off", none + (notation.active() ? "y" : "n"), "n");
 }
+
+// Alt+; while something is converted: what may be made of the candidate that is chosen.
+void candidateChangesTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = Key::Sym;
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        explicit Case(const std::function<void(Case &)> &prepare = {}) {
+            config.enablePrediction = config.enableEmoji = config.useContext = false;
+            config.correctTypos = config.enableRomaji = config.enableTranslations = false;
+            host.tells = true;
+            host.committed = "前。";
+            host.synonyms = {{"検討する", {"考慮する SS"}}, {"検討", {"考慮", "吟味"}}, {"本", {"書物", "図書"}}};
+            if (prepare) prepare(*this);
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        void type(const std::string &keys) {
+            for (const char ch : keys) session->processKey(Key::character(ch));
+        }
+        void press(S sym) { session->processKey(Key::special(sym)); }
+        void edit() {
+            Key key = Key::character(';');
+            key.alt = true;
+            session->processKey(key);
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session->onResult(result);
+        }
+        void convert(const std::string &keys, std::vector<std::string> candidates) {
+            type(keys);
+            press(S::Space);
+            answer(std::move(candidates));
+        }
+        std::string state() const {
+            std::string out = host.committed + "|";
+            for (const auto &s : host.view.preedit) out += s.highlighted ? "[" + s.text + "]" : s.text + "/";
+            return out + " ";
+        }
+        std::string list() const {
+            std::string out;
+            for (const auto &c : host.view.candidates) out += c.text.substr(0, c.text.find("（")) + ",";
+            return out;
+        }
+        void choose(const std::string &name) {
+            for (size_t i = 0; i < host.view.candidates.size(); ++i) {
+                if (host.view.candidates[i].text.starts_with(name)) {
+                    session->selectCandidate(static_cast<int>(i));
+                    return;
+                }
+            }
+            expect("candidate-changes " + name, list(), name);
+        }
+        std::string recorded() {
+            std::string out;
+            for (const auto &[reading, text] : backend.recorded) out += reading + "=" + text + ";";
+            backend.recorded.clear();
+            return out;
+        }
+    };
+    {
+        Case c;
+        c.convert("hon", {"本", "翻"});
+        c.edit();
+        expect("candidate-menu", c.state() + c.list() + c.host.view.aux, "前。|[本] ふりがな,言い換え,調べる,変換中の「本」を");
+        c.type("a"); // (nothing is typed)
+        c.press(S::Escape);
+        expect("candidate-menu-closed", c.state() + c.host.view.candidates.at(1).text, "前。|[本] 翻");
+        c.edit();
+        c.choose("言い換え");
+        expect("candidate-words", c.state() + c.list(), "前。|[本] 書物,図書,");
+        c.press(S::Down);
+        c.press(S::Return);
+        expect("candidate-changed", c.state() + c.host.view.candidates.at(0).text +
+                                        c.host.view.candidates.at(0).comment + c.host.view.candidates.at(1).text,
+               "前。|[図書] 図書書き換え本");
+        c.press(S::Down); // what it was is next
+        expect("candidate-before", c.state(), "前。|[本] ");
+        c.press(S::Up);
+        c.press(S::Return);
+        expect("candidate-commit", c.state() + c.recorded(), "前。図書| ");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        c.session->processKey(undo);
+        expect("candidate-undone", c.state(), "前。|[図書] ");
+        // Another list for what it is now; a key that moves on closes it.
+        c.edit();
+        expect("candidate-again", c.host.view.aux, "変換中の「図書」を");
+        c.press(S::Right);
+        expect("candidate-moves-on", c.state(), "前。|ほん/ "); // (as from a date: it has no segments)
+    }
+    {
+        // One segment: what comes after it tells what kind of word it is.
+        Case c;
+        c.convert("honwokentoushita", {"本を検討した"});
+        c.press(S::Right);
+        c.answer({"本を", "検討した"}, {"ほんを", "けんとうした"});
+        c.answer({"本を"});
+        c.press(S::Right);
+        c.answer({"検討した", "健闘した"});
+        c.edit();
+        c.choose("言い換え");
+        c.choose("考慮した");
+        expect("candidate-segment", c.state(), "前。|本を/[考慮した] ");
+        c.press(S::Left);
+        c.answer({"本を", "翻を"});
+        c.press(S::Right);
+        c.answer({"検討した", "健闘した"});
+        expect("candidate-segment-stays", c.state(), "前。|本を/[考慮した] ");
+        c.press(S::Return);
+        expect("candidate-segment-commit", c.state() + c.recorded(), "前。本を考慮した| ");
+    }
+    {
+        // What the backend is asked for: the style of a sentence.
+        Case c;
+        c.convert("honwoyomimasu", {"本を読みます"});
+        c.edit();
+        c.choose("文体");
+        c.type("a"); // (waits, and is typed after it)
+        expect("candidate-restyle-asked", std::to_string(static_cast<int>(c.backend.submitted.back().kind)),
+               std::to_string(static_cast<int>(RequestKind::Restyle)));
+        c.answer({"本を読む"}, {"plain", "1", "0"});
+        expect("candidate-restyled", c.state(), "前。本を読む|あ/ ");
+        c.press(S::Escape);
+        c.convert("honwoyomimasu", {"本を読みます"});
+        c.edit();
+        c.choose("文体");
+        c.press(S::Escape); // (only that is stopped)
+        expect("candidate-restyle-stopped", c.state() + (c.session->busy() ? "busy" : ""), "前。本を読む|[本を読みます] ");
+        c.edit();
+        c.choose("文体");
+        c.answer({});
+        expect("candidate-restyle-none", c.state() + c.host.view.aux.substr(c.host.view.aux.find("です")),
+               "前。本を読む|[本を読みます] です・ます や だ・である で終わる文が見つかりません");
+        expect("candidate-restyle-told", c.host.notified, "");
+        // (What is typed ahead is not lost.)
+        c.edit();
+        c.choose("文体");
+        c.type("a");
+        c.answer({});
+        expect("candidate-restyle-ahead", c.state(), "前。本を読む本を読みます|あ/ ");
+    }
+    {
+        // A language model.
+        Case c([](Case &made) { made.config.assistantCommands = {{"直す", "Fix."}, {"長く", "More."}}; });
+        c.convert("honwoyomu", {"本を読む"});
+        c.edit();
+        c.choose("LLM");
+        c.choose("長く");
+        expect("candidate-assist-waits", c.state() + c.host.view.aux.substr(0, std::string("LLM が").size()), "前。|[本を読む] LLM が");
+        c.answer({"本を\n読みます。"});
+        expect("candidate-assist", c.state() + c.list(), "前。|[本を読む] 本を,読みます。,");
+        c.press(S::Return);
+        expect("candidate-assisted", c.state(), "前。|[本を⏎読みます。] ");
+        c.press(S::Return);
+        expect("candidate-assisted-commit", c.state() + c.recorded(), "前。本を\n読みます。| ");
+        c.convert("honwoyomu", {"本を読む"});
+        c.edit();
+        c.choose("LLM");
+        c.choose("直す");
+        c.answer({"本を読む"});
+        expect("candidate-assist-same", c.state() + (c.host.view.aux.find("変わるところはありません") != std::string::npos ? "told" : c.host.view.aux),
+               "前。本を\n読みます。|[本を読む] told");
+        c.edit();
+        c.choose("LLM");
+        c.choose("直す");
+        c.press(S::Escape);
+        expect("candidate-assist-stopped", c.state() + c.host.view.candidates.at(0).text, "前。本を\n読みます。|[本を読む] 本を読む");
+        // The field is left meanwhile: what is seen goes in.
+        c.edit();
+        c.choose("LLM");
+        c.choose("直す");
+        c.host.committed.clear();
+        c.session->reset();
+        c.answer({"別の文"});
+        expect("candidate-assist-left", c.state(), "本を読む| ");
+    }
+    {
+        // While it is typed: once it is converted. And right after a commit, twice, also in a
+        // terminal, which tells of nothing.
+        for (const bool terminal : {false, true}) {
+            Case c([&](Case &made) {
+                made.host.isTerminal = terminal;
+                made.host.tells = !terminal;
+                made.host.committed.clear();
+            });
+            c.type("hon");
+            c.edit();
+            c.answer({"本"});
+            expect("candidate-typed", c.state() + c.host.view.aux, "|[本] 変換中の「本」を");
+            c.press(S::Escape);
+            c.press(S::Return);
+            c.recorded();
+            c.edit();
+            expect("candidate-taken-back", c.state(), "|[本] ");
+            c.edit();
+            c.choose("言い換え");
+            c.choose("書物");
+            c.press(S::Return);
+            expect("candidate-put-again", c.state(), "書物| ");
+        }
+    }
+    {
+        // A number stays in the width that it was chosen in.
+        Case c([](Case &made) { made.config.alnumWidth = aster::SessionConfig::AlnumWidth::Full; });
+        c.convert("1234", {"1234"});
+        c.edit();
+        c.choose("書き方");
+        c.choose("1,234");
+        expect("candidate-width", c.state(), "前。|[1,234] ");
+        // Its meaning, and how it is read.
+        Case d([](Case &made) { made.host.meanings["本"] = "ほんのいみ"; });
+        d.convert("hon", {"本"});
+        d.edit();
+        d.choose("調べる");
+        d.answer({"ほん"});
+        expect("candidate-look-up", d.state() + d.list() + d.host.view.aux, "前。|[本] ほんのいみ,「本」（ほん）");
+        d.press(S::Return);
+        d.press(S::Return);
+        expect("candidate-looked-up", d.state() + d.recorded(), "前。本| ほん=本;");
+    }
+    {
+        // There is nothing to make of it.
+        Case c;
+        c.convert("ka", {"カ"});
+        c.edit();
+        expect("candidate-nothing", c.state() + (c.host.view.aux.find("変え方はありません") != std::string::npos ? "told" : ""), "前。|[カ] told");
+    }
+}
