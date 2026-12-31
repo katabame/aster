@@ -54,6 +54,7 @@
 #include "update.h"
 #include "apps.h"
 #include "computed.h"
+#include "worldtime.h"
 #include "reading.h"
 #include "rephrase.h"
 #include "respell.h"
@@ -466,6 +467,7 @@ void alphaTests();
 void typoTests();
 void nameTests();
 void computedTests();
+void momentTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

@@ -44,6 +44,7 @@ int main() {
     nameTests();
     textWordTests();
     computedTests();
+    momentTests();
     undoTests();
     formerTests();
     punctuationTests();

@@ -35,6 +35,21 @@ std::vector<Computed> typedDateCandidates(std::u32string_view reading, const std
 // (14:35-15:10 → 35分).
 std::vector<Computed> timeCandidates(std::u32string_view reading, const std::tm &now);
 
+// A day and a time of it (あしたの21じ → 2027/01/01 21:00, 1月1日（金）21時), for Discord also
+// as what it shows everyone in their own time (<t:1798804800:F>).
+std::vector<Computed> momentCandidates(std::u32string_view reading, const std::tm &now,
+                                       bool discord = false);
+
+// The time elsewhere now (にゅーよーくのいま), and what a time there is here (ろんどんの9じ).
+std::vector<Computed> worldTimeCandidates(std::u32string_view reading, const std::tm &now);
+
+// How old somebody is who was born then (1985ねんうまれ), and the animal of a year (2027ねんのえと).
+std::vector<Computed> ageCandidates(std::u32string_view reading, const std::tm &now);
+
+// A price with something taken off (1000えんの3わりびき → 700円), and with or without the
+// consumption tax (1000えんぜいこみ → 1,100円).
+std::vector<Computed> priceCandidates(std::u32string_view reading);
+
 // The seconds since 1970 (unixtime), and new identifiers (uuid). `text` is what was
 // typed or its reading.
 std::vector<Computed> unixTimeCandidates(std::string_view text, const std::tm &now);

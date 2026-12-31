@@ -38,6 +38,8 @@ bool leavesKey(KeyAction action, const KeyBinding &key, std::string_view program
 
 // Whether the program is a terminal, by its name (on Linux many tell it themselves).
 bool isTerminal(std::string_view program);
+// Whether it is Discord (or another program for it).
+bool isDiscord(std::string_view program);
 
 // Whether the program is in the list of those where a command is typed as it is (設定
 // CommandApps), in which "terminal" stands for all terminals.

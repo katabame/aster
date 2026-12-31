@@ -1,9 +1,9 @@
 #include "session.h"
 
-#include "kanalayout.h"
-
+#include "apps.h"
 #include "hepburn.h"
 #include "kana.h"
+#include "kanalayout.h"
 #include "keyshift.h"
 #include "letters.h"
 #include "mixed.h"
@@ -1502,6 +1502,9 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         insert(1, relativeDateCandidates(reading, now));
         insert(1, typedDateCandidates(reading, now));
         insert(1, timeCandidates(reading, now));
+        insert(1, momentCandidates(reading, now, isDiscord(host_.program())));
+        insert(1, worldTimeCandidates(reading, now));
+        insert(1, ageCandidates(reading, now));
         insert(1, fromKeys([&](const std::string &keys) { return unixTimeCandidates(keys, now); }));
     }
     size_t at = 1;
@@ -1533,6 +1536,7 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
             }
         }
         at = insert(at, results);
+        at = insert(at, priceCandidates(reading));
         at = insert(at, fromKeys(unitCandidates));
         at = insert(at, fromKeys(uuidCandidates));
         insert(at, numberCandidates(reading));

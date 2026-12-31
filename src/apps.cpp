@@ -187,6 +187,12 @@ bool isTerminal(std::string_view program) {
                     program);
 }
 
+bool isDiscord(std::string_view program) {
+    return listsApp("discord, discordcanary, discordptb, discord-canary, discord-ptb, equibop, "
+                    "legcord, vesktop, webcord",
+                    program);
+}
+
 bool takesCommands(std::string_view list, std::string_view program, bool terminal) {
     return listsApp(list, program) || (terminal && listsApp(list, "terminal"));
 }

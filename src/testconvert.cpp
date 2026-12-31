@@ -1331,6 +1331,122 @@ void nameTests() {
     fs::remove_all(dir, ec);
 }
 
+// A day with a time, the time elsewhere, ages and prices.
+void momentTests() {
+    auto join = [](const std::vector<aster::Computed> &list) {
+        std::string out;
+        for (const auto &c : list) out += c.text + ",";
+        return out;
+    };
+    auto first = [](const std::vector<aster::Computed> &list) { return list.empty() ? "-" : list[0].text; };
+    auto told = [](const std::vector<aster::Computed> &list) {
+        return list.empty() ? "-" : list[0].text + " " + list[0].comment;
+    };
+    std::tm now{}; // Wednesday
+    now.tm_year = 126, now.tm_mon = 11, now.tm_mday = 16, now.tm_hour = 14, now.tm_min = 5;
+    auto seconds = [](int month, int day, int hour, int minute = 0, int year = 2026) {
+        std::tm t{};
+        t.tm_year = year - 1900, t.tm_mon = month - 1, t.tm_mday = day, t.tm_hour = hour, t.tm_min = minute;
+        t.tm_isdst = -1;
+        return std::mktime(&t);
+    };
+    auto moment = [&](const std::u32string &reading) { return aster::momentCandidates(reading, now); };
+    expect("moment", join(moment(U"あしたの21じ")),
+           "2026/12/17 21:00,12月17日（木）21時,12月17日（木）21:00,2026年12月17日 21:00,2026-12-17T21:00,");
+    expect("moment-half", moment(U"きょうの9じはん")[1].text, "12月16日（水）9時30分");
+    std::string firsts;
+    for (const char32_t *reading :
+         {U"あさってごご3じ", U"らいしゅうのげつようびの10じ15ふん", U"きんようびのよる8じ", U"すいようの18:30",
+          U"3にちごのごぜん7じ", U"2しゅうかんごの12じ", U"12/25の18:00", U"12がつ25にち19じ", U"2027/1/5のしょうご",
+          U"きのうのくじ", U"あすのれいじ", U"どようのじゅうにじさんじゅっぷん", U"あしたの25じ"}) {
+        firsts += first(moment(reading)) + "|";
+    }
+    expect("moment-days", firsts,
+           "2026/12/18 15:00|2026/12/21 10:15|2026/12/18 20:00|2026/12/16 18:30|2026/12/19 07:00|"
+           "2026/12/30 12:00|2026/12/25 18:00|2026/12/25 19:00|2027/01/05 12:00|2026/12/15 09:00|"
+           "2026/12/17 00:00|2026/12/19 12:30|2026/12/18 01:00|");
+    std::string none;
+    for (const char32_t *reading : {U"あした", U"21じ", U"あしたの", U"あしたの21じから", U"あしたの3じかん", U"きょうごご12じ",
+                                    U"あしたの31じ", U"あしたのじ", U"きょうとの9じ", U"きょうかいの9じ"}) {
+        none += join(moment(reading));
+    }
+    expect("moment-none", none, "");
+    expect("moment-told", told(moment(U"あしたの9じ")), "2026/12/17 09:00 明日");
+    // In Discord also as what everyone sees in their own time.
+    const std::string at = std::to_string(static_cast<long long>(seconds(12, 17, 21)));
+    expect("moment-discord", join(aster::momentCandidates(U"あしたの21じ", now, true)).substr(0, 60),
+           ("2026/12/17 21:00,<t:" + at + ":F>,<t:" + at + ":R>,12月17日（木）21時").substr(0, 60));
+    expect("moment-discord-programs",
+           std::string(aster::isDiscord("C:\\x\\Discord.exe") ? "y" : "n") +
+               (aster::isDiscord("com.discordapp.Discord") ? "y" : "n") + (aster::isDiscord("vesktop") ? "y" : "n") +
+               (aster::isDiscord("discordant") ? "y" : "n") + (aster::isDiscord("") ? "y" : "n"),
+           "yyynn");
+
+    // Elsewhere: whatever the time zone of this computer is.
+    auto elsewhere = [&](int hours, std::time_t from) {
+        const std::time_t there = from + hours * 3600;
+        std::tm t = *std::gmtime(&there);
+        char text[8];
+        std::snprintf(text, sizeof text, "%02d:%02d", t.tm_hour, t.tm_min);
+        return std::string(text);
+    };
+    auto world = [&](const std::u32string &reading, const std::tm &when) {
+        return first(aster::worldTimeCandidates(reading, when));
+    };
+    std::tm summer = now;
+    summer.tm_mon = 6;
+    const std::time_t winterAt = seconds(12, 16, 14, 5), summerAt = seconds(7, 16, 14, 5);
+    expect("world-now", world(U"にゅーよーくのいま", now) + world(U"ニューヨークのじこく", summer) +
+                            world(U"ろんどんじかん", now) + world(U"ろんどんのじこく", summer) +
+                            world(U"しどにーのいま", now) + world(U"しどにーのいま", summer),
+           elsewhere(-5, winterAt) + elsewhere(-4, summerAt) + elsewhere(0, winterAt) + elsewhere(1, summerAt) +
+               elsewhere(11, winterAt) + elsewhere(10, summerAt));
+    // 9:00 in India is 3:30 UTC, on whatever day that is there now.
+    {
+        const std::time_t there = winterAt + 5 * 3600 + 1800;
+        std::tm day = *std::gmtime(&there);
+        const std::time_t meant = there - (day.tm_hour * 3600 + day.tm_min * 60 + day.tm_sec) + 9 * 3600 -
+                                  (5 * 3600 + 1800);
+        std::tm here = *std::localtime(&meant);
+        char text[8];
+        std::snprintf(text, sizeof text, "%02d:%02d", here.tm_hour, here.tm_min);
+        const std::string got = world(U"いんどの9じ", now);
+        expect("world-there", got == "-" && here.tm_hour == 9 ? text : got, text);
+    }
+    expect("world-none", world(U"にゅーよーく", now) + world(U"にゅーよーくの", now) + world(U"どいつのいぬ", now) +
+                             world(U"ぱりじぇんぬ", now) + world(U"どこかのいま", now),
+           "-----");
+    {
+        std::string_view text = "おーくらんどの";
+        const auto place = aster::takeWorldPlace(text);
+        namespace chrono = std::chrono;
+        const chrono::sys_seconds shown = chrono::sys_days(chrono::year(2026) / 1 / 15) + chrono::hours(9);
+        expect("world-moment", place ? std::to_string((shown - aster::worldMoment(*place, shown)).count() / 3600) +
+                                           std::string(text) : "-", "13の");
+    }
+
+    auto age = [&](const std::u32string &reading) { return join(aster::ageCandidates(reading, now)); };
+    expect("age", age(U"1985ねんうまれ") + age(U"しょうわ60ねんうまれ") + age(U"へいせいがんねんうまれ"),
+           "41歳,40歳,41歳,40歳,37歳,36歳,");
+    expect("age-birthday", age(U"1985/12/16うまれ") + age(U"1985/12/17うまれ") + age(U"1985ねん6がつ1にちうまれ"),
+           "41歳,40歳,41歳,");
+    expect("age-none", age(U"2027ねんうまれ") + age(U"1985ねん") + age(U"85ねんうまれ") + age(U"うまれ"), "");
+    expect("age-animal", age(U"2027ねんのえと") + age(U"ことしのえと") + age(U"しょうわ60ねんのえと"),
+           "未,未年,ひつじ年,丁未,午,午年,うま年,丙午,丑,丑年,うし年,乙丑,");
+
+    auto price = [&](const std::u32string &reading) { return join(aster::priceCandidates(reading)); };
+    expect("price-off", price(U"1000えんの3わりびき") + price(U"1000えん3わりびき") + price(U"12800の25%びき") +
+                            price(U"1,000えんの3わり5ぶびき"),
+           "700円,700円,9,600,9600,650円,");
+    expect("price-part", price(U"12000えんの3わり") + price(U"12000えんの５%"), "3,600円,3600円,600円,");
+    expect("price-floor", told(aster::priceCandidates(U"999えんの3わりびき")), "699円 999円の3割引き（1 円未満は切り捨て）");
+    expect("price-tax", price(U"1000えんぜいこみ") + price(U"1100えんのぜいぬき") + price(U"980えんぜいこみ"),
+           "1,100円,1,080円,1100円,1080円,1,000円,1,019円,1000円,1019円,1,078円,1,058円,1078円,1058円,");
+    expect("price-none", price(U"1000えん") + price(U"3わりびき") + price(U"1000えんの") + price(U"1000えんの0わりびき") +
+                             price(U"1000えんのひと") + price(U"1000ばい") + price(U"1234567890123えんぜいこみ"),
+           "");
+}
+
 void computedTests() {
     auto join = [](const std::vector<aster::Computed> &list) {
         std::string out;

@@ -159,6 +159,7 @@ add_library(aster-input STATIC
   src/blocklist.cpp
   src/forms.cpp
   src/emojiuse.cpp
+  src/worldtime.cpp
   src/meanings.cpp
   src/shortcodes.cpp
   src/extras.cpp
