@@ -114,6 +114,27 @@ Key toKey(const fcitx::Key &fkey) {
     return key;
 }
 
+// And back. (One that was not pressed, such as a letter of a chord, has no key of Fcitx's: a
+// character is its own key symbol.)
+fcitx::Key fromKey(const Key &key) {
+    using S = Key::Sym;
+    static constexpr std::pair<S, fcitx::KeySym> kSyms[] = {
+        {S::Space, FcitxKey_space},   {S::Return, FcitxKey_Return}, {S::BackSpace, FcitxKey_BackSpace},
+        {S::Delete, FcitxKey_Delete}, {S::Left, FcitxKey_Left},     {S::Right, FcitxKey_Right},
+        {S::Up, FcitxKey_Up},         {S::Down, FcitxKey_Down},     {S::Home, FcitxKey_Home},
+        {S::End, FcitxKey_End},       {S::PageUp, FcitxKey_Page_Up}, {S::PageDown, FcitxKey_Page_Down},
+        {S::Tab, FcitxKey_Tab},       {S::Escape, FcitxKey_Escape}, {S::Henkan, FcitxKey_Henkan},
+        {S::Muhenkan, FcitxKey_Muhenkan}, {S::F6, FcitxKey_F6},     {S::F7, FcitxKey_F7},
+        {S::F8, FcitxKey_F8},         {S::F9, FcitxKey_F9},         {S::F10, FcitxKey_F10}};
+    auto sym = static_cast<fcitx::KeySym>(key.native != 0 ? key.native : key.ch);
+    for (const auto &[named, native] : kSyms) {
+        if (key.native == 0 && named == key.sym) {
+            sym = native;
+        }
+    }
+    return fcitx::Key(sym, fcitx::KeyStates(static_cast<uint32_t>(key.nativeState)));
+}
+
 // What a key of the keypad is on the main keyboard (None: not of the keypad).
 fcitx::KeySym keypadSym(fcitx::KeySym sym) {
     if (sym >= FcitxKey_KP_0 && sym <= FcitxKey_KP_9) {
@@ -997,10 +1018,7 @@ void FcitxHost::passOn(const Key &key) {
         return;
     }
     forgetExpected();
-    // (The letters of a chord come as characters, which are their key symbols.)
-    const fcitx::Key fkey(static_cast<fcitx::KeySym>(key.native != 0 ? key.native : key.ch),
-                          fcitx::KeyStates(static_cast<uint32_t>(key.nativeState)));
-    press(fkey);
+    press(fromKey(key));
     engine_->keyPassed(key, ic_);
 }
 

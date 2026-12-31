@@ -1840,17 +1840,104 @@ void chordTests() {
                  {"d", "で"}, {"dd", "で"}, {"d1", "で"}, {"kan", "かん"}, {"zx", "是非"}, {"sd", "そで"}}) {
             problems += std::to_string(static_cast<int>(editor.set(std::nullopt, keys, kana)));
         }
-        expect("chord-editor-problems", problems, "111234");
+        expect("chord-editor-problems", problems, "111235");
         expect("chord-editor-same", editor.set(1, "sd", "でーす") == Problem::None ? "y" : "n", "y");
         expect("chord-editor-typed", editor.typed("ds") + editor.typed("ky") + editor.typed("zx"), "でーす");
         editor.remove(2);
         editor.set(std::nullopt, "zx", "ぜひ");
         expect("chord-editor-text", editor.text(), "# 説明\r\nsd\tでーす\r\nky\tきょ\r\nzx\tぜひ\r\n");
         expect("chord-editor-empty", aster::ChordEditor("", "").text(), "");
+        // A key in the place of kana.
+        problems.clear();
+        for (const char *meant : {"{Space}", "{enter}", "{Control+BackSpace}", "{F7}", "{;}", "{a}", "{foo}",
+                                  "{}", "{Space", "Space"}) {
+            problems += std::to_string(static_cast<int>(aster::chordProblem("fj", meant)));
+        }
+        expect("chord-key-problems", problems, "0000044443");
+        std::string unknown;
+        for (const char *name : aster::chordKeyNames()) {
+            unknown += aster::chordKey(name) ? "" : name;
+        }
+        expect("chord-key-names", unknown, "");
+        aster::ChordEditor keys("", "fj\t{Space}\n");
+        expect("chord-key-editor", keys.typed("jf") + keys.rows()[0].kana, "{Space}{Space}");
+    }
+    {
+        // A chord that stands for a key does what that does, also in the application.
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.chordInput = true;
+        config.chordTable = aster::ChordTable::parse(
+            "ds\tです\nfj\t{Space}\njk\t{Enter}\ndf\t{Control+BackSpace}\nfl\t{Shift+Return}\ndl\t{Left}\n");
+        aster::Session session(backend, host, config);
+        host.passed = [&](const Key &key) { session.keyPassed(key); };
+        uint32_t now = 1000;
+        auto chord = [&](const std::string &letters) {
+            now += 200;
+            for (const char c : letters) {
+                Key key = Key::character(c);
+                key.time = now += 5;
+                session.processKey(key);
+            }
+            for (const char c : letters) {
+                Key key = Key::character(c);
+                key.time = now += 60;
+                session.releaseKey(key);
+            }
+        };
+        chord("ka");
+        chord("fj");
+        auto answer = resultFor(backend.submitted.back(), {"蚊", "課"});
+        session.onResult(answer);
+        expect("chord-key-convert", host.view.preeditText() + std::to_string(host.view.selected), "蚊0");
+        chord("jf");
+        expect("chord-key-next", host.view.preeditText(), "課");
+        chord("kj");
+        expect("chord-key-commit", host.committed + std::to_string(host.forwarded.size()), "課0");
+        chord("jk");
+        expect("chord-key-enter", host.forwarded.empty() ? "-"
+                                      : std::to_string(host.forwarded.size()) +
+                                            (host.forwarded[0].sym == S::Return ? "Return" : "?"), "1Return");
+        // (That was another key: the commit is not taken back any more.)
+        chord("df");
+        expect("chord-key-no-undo", host.committed + std::to_string(host.forwarded.size()), "課1");
+        chord("ka");
+        chord("jk");
+        chord("df");
+        expect("chord-key-undo", host.committed + "|" + host.view.preeditText(), "課|か");
+        // With a modifier key it is for Aster alone.
+        chord("jk");
+        chord("fl");
+        expect("chord-key-modifier", std::to_string(host.forwarded.size()), "1");
+        // The space of nothing composed, and a key ahead of an answer.
+        host.committed.clear();
+        chord("fj");
+        expect("chord-key-space", host.committed, "　");
+        host.committed.clear();
+        chord("ka");
+        chord("fj");
+        chord("jk");
+        chord("jk");
+        answer = resultFor(backend.submitted.back(), {"蚊"});
+        session.onResult(answer);
+        expect("chord-key-ahead", host.committed + std::to_string(host.forwarded.size()), "蚊2");
+        // The keys one after the other are letters.
+        now += 200;
+        for (const char c : std::string("fj")) {
+            Key key = Key::character(c);
+            key.time = now += 100;
+            session.processKey(key);
+            key.time = now += 20;
+            session.releaseKey(key);
+        }
+        expect("chord-key-apart", host.view.preeditText(), "fj");
     }
         expect("chord-table-unusable", table ? aster::describeChords(*table) : "-",
                "3 組を使えます。使えない組: ky、ka、ss、kb、x、abcdefghi（ローマ字の音と重なるか、"
-               "かなにできないもの）");
+               "かなにもキーにもできないもの）");
         expect("chord-table-none", aster::ChordTable::parse("# ds です\nky\tきょ\n") ? "y" : "n", "n");
         expect("chord-table-any-order", read("sd", {100, 120}, table.get()) + " " +
                                             read("tsm", {}, table.get()),

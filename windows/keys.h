@@ -33,6 +33,10 @@ bool besideKeypad(unsigned vk);
 // The lParam of the message for a registered key, which TSF does not tell.
 LPARAM preservedLParam(unsigned vk);
 
+// A key that was not pressed (of a chord), as the keyboard would send it: with its virtual key
+// and scan code, and Shift if a character needs it.
+Key withCodes(Key key);
+
 // A key as a keyboard would send it once more: down and up (`times` times), and
 // with it those of its modifiers that are not held any more. Shift and Control
 // that went down since are up for it.

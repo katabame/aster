@@ -38,7 +38,7 @@ public:
 
     // The keys that were set ("": cancelled).
     std::string ask(HWND owner) {
-        run(owner, kRuleClass, row_ ? L"語の編集" : L"語の追加", 420, 172);
+        run(owner, kRuleClass, row_ ? L"語の編集" : L"語の追加", 420, 212);
         return set_;
     }
 
@@ -47,14 +47,19 @@ private:
         control(L"STATIC", L"同時に押すキー(&K)", 0, 12, 16, 130, 20, -1);
         HWND keys = keysField(row_ ? row_->keys : "", 146, 12, 262, kIdRuleKeys);
         control(L"STATIC", L"入るかな(&O)", 0, 12, 48, 130, 20, -1);
-        control(L"EDIT", widen(row_ ? row_->kana : ""), WS_TABSTOP | ES_AUTOHSCROLL, 146, 44, 262, 24,
-                kIdRuleKana);
+        // (Kana are typed, a key is chosen.)
+        HWND kana = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                            146, 44, 262, 200, kIdRuleKana);
+        for (const char *name : chordKeyNames()) {
+            SendMessageW(kana, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(widen(name).c_str()));
+        }
+        SetWindowTextW(kana, widen(row_ ? row_->kana : "").c_str());
         control(L"STATIC",
                 L"押す順番は問いません。ローマ字の音か、その途中になる組（ka、kan、ky、sh など）は"
-                L"使えません。",
-                0, 12, 80, 396, 40, -1);
-        control(L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 222, 132, 88, 28, IDOK);
-        control(L"BUTTON", L"キャンセル", WS_TABSTOP, 318, 132, 88, 28, IDCANCEL);
+                L"使えません。\nかなの代わりに、一覧からキーも選べます。{Space} は変換、{Enter} は確定です。",
+                0, 12, 80, 396, 80, -1);
+        control(L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 222, 172, 88, 28, IDOK);
+        control(L"BUTTON", L"キャンセル", WS_TABSTOP, 318, 172, 88, 28, IDCANCEL);
         return keys;
     }
 

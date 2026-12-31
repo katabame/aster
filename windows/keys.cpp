@@ -112,15 +112,28 @@ LPARAM preservedLParam(unsigned vk) {
            1 << 29; // (Alt is held)
 }
 
-std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)> &held,
-                              size_t times) {
-    Key key = pressed;
-    if (key.native == 0 && key.ch != 0) { // a letter of a chord, as a character
+Key withCodes(Key key) {
+    if (key.native != 0) {
+        return key;
+    }
+    if (key.ch != 0) {
         const SHORT found = VkKeyScanW(static_cast<wchar_t>(key.ch));
         key.native = LOBYTE(found);
-        key.nativeState = MapVirtualKeyW(LOBYTE(found), MAPVK_VK_TO_VSC) << 16;
         key.shift = (HIBYTE(found) & 1) != 0;
     }
+    for (const auto &[vk, sym] : kSyms) {
+        if (key.native == 0 && sym == key.sym) {
+            key.native = vk;
+        }
+    }
+    const auto vk = static_cast<unsigned>(key.native);
+    key.nativeState = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16 | (besideKeypad(vk) ? 1u << 24 : 0u);
+    return key;
+}
+
+std::vector<INPUT> pressAgain(const Key &pressed, const std::function<bool(int)> &held,
+                              size_t times) {
+    const Key key = withCodes(pressed);
     std::vector<INPUT> inputs;
     auto add = [&inputs](WORD vk, UINT scan, DWORD flags) {
         INPUT input{};

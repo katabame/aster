@@ -421,6 +421,7 @@ private:
     }
     bool isChordKey(const Key &key) const;
     void typeChords(const std::vector<ChordKeys> &chords);
+    void pressInstead(const KeyBinding &binding);
     size_t closedBrackets(const std::string &text);
     size_t closedWithin(const std::string &text);
     // What is composed was in the application with its closing bracket: that

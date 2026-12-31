@@ -169,7 +169,7 @@ std::optional<std::string> oneChord(const Letters &letters) {
 
 // A chord of the user's table: only of keys pressed together (ん and か, typed
 // fast one after the other, are not この).
-const std::string *ofTable(const Letters &letters, const ChordTable *table) {
+const ChordTable::Meaning *ofTable(const Letters &letters, const ChordTable *table) {
     return table && letters.longestGap() < kApart ? table->find(letters.keys) : nullptr;
 }
 
@@ -177,12 +177,15 @@ std::optional<std::vector<ChordKeys>> chordsOf(const std::vector<Letters> &parts
                                                const ChordTable *table = nullptr) {
     std::vector<ChordKeys> out;
     for (const auto &part : parts) {
-        const std::string *own = ofTable(part, table);
-        auto romaji = own ? std::optional(*own) : oneChord(part);
+        if (const auto *own = ofTable(part, table)) {
+            out.push_back({part.keys, own->romaji, part.longestGap(), own->key});
+            continue;
+        }
+        auto romaji = oneChord(part);
         if (!romaji) {
             return std::nullopt;
         }
-        out.push_back({part.keys, std::move(*romaji), part.longestGap()});
+        out.push_back({part.keys, std::move(*romaji), part.longestGap(), {}});
     }
     return out;
 }
@@ -197,13 +200,13 @@ std::vector<ChordKeys> readChord(std::string_view letters, const std::vector<uin
     Letters all{std::string(letters), {}};
     const std::string &keys = all.keys;
     auto whole = [&all](const std::string &romaji) {
-        return std::vector<ChordKeys>(1, ChordKeys{all.keys, romaji, all.longestGap()});
+        return std::vector<ChordKeys>(1, ChordKeys{all.keys, romaji, all.longestGap(), {}});
     };
     if (times.size() == keys.size() && std::find(times.begin(), times.end(), 0u) == times.end()) {
         all.times = times;
     }
-    if (const std::string *romaji = ofTable(all, table)) {
-        return whole(*romaji);
+    if (const auto *own = ofTable(all, table)) {
+        return {ChordKeys{all.keys, own->romaji, all.longestGap(), own->key}};
     }
     if (keys.size() > kMaxLetters) {
         return whole(keys);
@@ -308,7 +311,25 @@ bool isChordOfRomaji(std::string_view letters) {
     return false;
 }
 
-ChordProblem chordProblem(std::string_view keys, const std::string &kana) {
+std::optional<KeyBinding> chordKey(std::string_view meant) {
+    if (meant.size() < 3 || !meant.starts_with('{') || !meant.ends_with('}')) {
+        return std::nullopt;
+    }
+    const auto key = parseKeyBinding(meant.substr(1, meant.size() - 2));
+    const bool letter = key && key->sym == Key::Sym::Char && key->ch >= 'a' && key->ch <= 'z' &&
+                        !key->ctrl && !key->alt && !key->super;
+    return letter ? std::nullopt : key;
+}
+
+std::span<const char *const> chordKeyNames() {
+    static constexpr const char *kNames[] = {
+        "{Space}", "{Enter}", "{Esc}",   "{BackSpace}", "{Tab}",  "{Left}",
+        "{Right}", "{Up}",    "{Down}",  "{Home}",      "{End}",  "{F7}",
+        "{Control+BackSpace}"};
+    return kNames;
+}
+
+ChordProblem chordProblem(std::string_view keys, const std::string &meant) {
     std::string letters(keys);
     std::sort(letters.begin(), letters.end());
     const bool pressable =
@@ -317,8 +338,10 @@ ChordProblem chordProblem(std::string_view keys, const std::string &kana) {
         std::adjacent_find(letters.begin(), letters.end()) == letters.end();
     return !pressable                 ? ChordProblem::Letters
            : isChordOfRomaji(letters) ? ChordProblem::Romaji
-           : RomajiTable::standard().keysForText(toU32(kana)).empty() ? ChordProblem::Kana
-                                                                      : ChordProblem::None;
+           : meant.starts_with('{')
+               ? (chordKey(meant) ? ChordProblem::None : ChordProblem::Key)
+           : RomajiTable::standard().keysForText(toU32(meant)).empty() ? ChordProblem::Kana
+                                                                       : ChordProblem::None;
 }
 
 std::shared_ptr<const ChordTable> ChordTable::load(const std::string &path) {
@@ -340,27 +363,29 @@ std::shared_ptr<const ChordTable> ChordTable::parse(std::string_view text) {
     std::string line;
     while (std::getline(lines, line)) {
         std::istringstream fields(line);
-        std::string keys, kana;
-        fields >> keys >> kana;
+        std::string keys, meant;
+        fields >> keys >> meant;
         if (keys.empty() || keys.front() == '#') {
             continue;
         }
-        if (chordProblem(keys, kana) == ChordProblem::None) {
+        if (chordProblem(keys, meant) == ChordProblem::None) {
             std::string letters = keys;
             std::sort(letters.begin(), letters.end());
-            table->romaji_[letters] = RomajiTable::standard().keysForText(toU32(kana));
+            const auto key = chordKey(meant);
+            table->meanings_[letters] = {
+                key ? "" : RomajiTable::standard().keysForText(toU32(meant)), key};
         } else {
             table->unusable_.push_back(keys);
         }
     }
-    return table->romaji_.empty() ? nullptr : table;
+    return table->meanings_.empty() ? nullptr : table;
 }
 
-const std::string *ChordTable::find(std::string_view letters) const {
+const ChordTable::Meaning *ChordTable::find(std::string_view letters) const {
     std::string sorted(letters);
     std::sort(sorted.begin(), sorted.end());
-    const auto it = romaji_.find(sorted);
-    return it == romaji_.end() ? nullptr : &it->second;
+    const auto it = meanings_.find(sorted);
+    return it == meanings_.end() ? nullptr : &it->second;
 }
 
 std::string describeChords(const ChordTable &table) {
@@ -373,7 +398,7 @@ std::string describeChords(const ChordTable &table) {
     if (unusable.size() > kShown) {
         out += " など " + std::to_string(unusable.size()) + " 組";
     }
-    return unusable.empty() ? out : out + "（ローマ字の音と重なるか、かなにできないもの）";
+    return unusable.empty() ? out : out + "（ローマ字の音と重なるか、かなにもキーにもできないもの）";
 }
 
 void Chord::press(char letter, uint32_t time) {

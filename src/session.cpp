@@ -381,11 +381,29 @@ bool Session::releaseKey(const Key &key) {
 
 void Session::typeChords(const std::vector<ChordKeys> &chords) {
     for (const auto &chord : chords) {
+        if (chord.key) {
+            pressInstead(*chord.key);
+            continue;
+        }
         Key key = Key::character(chord.romaji.front());
         key.pressed = chord.pressed;
         key.romaji = chord.romaji;
         key.gap = chord.gap;
         feedKey(key);
+    }
+}
+
+// A chord that stands for another key (fj: Space) does what that one does, also in the
+// application. One with a modifier key does so only here: on Wayland the application would
+// get it without that.
+void Session::pressInstead(const KeyBinding &binding) {
+    Key key = binding.sym == Key::Sym::Char ? Key::character(binding.ch) : Key::special(binding.sym);
+    key.shift = binding.shift;
+    key.ctrl = binding.ctrl;
+    key.alt = binding.alt;
+    key.super = binding.super;
+    if (!feedKey(key) && !hasModifier(key) && !key.shift) {
+        giveBack(key);
     }
 }
 

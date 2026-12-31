@@ -116,7 +116,11 @@ std::string chordMessage(ChordProblem problem, const std::string &keys) {
         return "押すキーは、2〜8 個の英字にしてください（同じキーは 1 回だけ）。";
     case ChordProblem::Romaji:
         return "「" + keys + "」は、ローマ字の音か、その途中になるので使えません（ka、kan、ky、sh など）。";
-    case ChordProblem::Kana: return "入るかなは、ひらがなで書いてください。";
+    case ChordProblem::Kana:
+        return "入るかなは、ひらがなで書いてください。キーは {Space} のように、名前をかっこに入れて書きます。";
+    case ChordProblem::Key:
+        return "その名前のキーは使えません。{Space}、{Enter}、{Esc}、{BackSpace}、{Control+BackSpace} "
+               "のように書いてください。";
     case ChordProblem::Taken: return "「" + keys + "」と同じキーの組が、もうあります。";
     }
     return {};

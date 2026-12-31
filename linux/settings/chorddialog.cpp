@@ -2,6 +2,8 @@
 
 #include "common.h"
 
+#include <QComboBox>
+#include <QCompleter>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -27,16 +29,25 @@ public:
     OneChordDialog(ChordEditor &editor, const std::optional<ChordEditor::Row> &row, QWidget *parent)
         : QDialog(parent), editor_(editor), line_(row ? std::optional(row->line) : std::nullopt),
           keys_(keysField("chordKeys", row ? row->keys : "")),
-          kana_(new QLineEdit(row ? qs(row->kana) : QString())) {
+          kana_(new QComboBox) {
         setWindowTitle(row ? QStringLiteral("語の編集") : QStringLiteral("語の追加"));
-        kana_->setObjectName(QStringLiteral("chordKana"));
+        // (Kana are typed, a key is chosen.)
+        kana_->setEditable(true);
+        kana_->setInsertPolicy(QComboBox::NoInsert);
+        kana_->setCompleter(nullptr);
+        for (const char *name : chordKeyNames()) {
+            kana_->addItem(QString::fromLatin1(name));
+        }
+        kana_->setEditText(row ? qs(row->kana) : QString());
+        kana_->lineEdit()->setObjectName(QStringLiteral("chordKana"));
         keys_->setPlaceholderText(QStringLiteral("例: ds"));
-        kana_->setPlaceholderText(QStringLiteral("例: です"));
+        kana_->lineEdit()->setPlaceholderText(QStringLiteral("例: です"));
         auto *form = new QFormLayout(this);
         form->addRow(QStringLiteral("同時に押すキー(&K)"), keys_);
         form->addRow(QStringLiteral("入るかな(&O)"), kana_);
         form->addRow(note(QStringLiteral(
-            "押す順番は問いません。ローマ字の音か、その途中になる組（ka、kan、ky、sh など）は使えません。")));
+            "押す順番は問いません。ローマ字の音か、その途中になる組（ka、kan、ky、sh など）は使えません。\n"
+            "かなの代わりに、一覧からキーも選べます。{Space} は変換、{Enter} は確定です。")));
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("キャンセル"));
         connect(buttons, &QDialogButtonBox::accepted, this, &OneChordDialog::accept);
@@ -47,7 +58,7 @@ public:
 
     void accept() override {
         keys = trimmed(keys_->text().toLower());
-        const auto problem = editor_.set(line_, keys, trimmed(kana_->text()));
+        const auto problem = editor_.set(line_, keys, trimmed(kana_->currentText()));
         if (problem != ChordProblem::None) {
             QMessageBox::information(this, kTitle, qs(chordMessage(problem, keys)));
             return;
@@ -60,7 +71,8 @@ public:
 private:
     ChordEditor &editor_;
     const std::optional<size_t> line_;
-    QLineEdit *keys_, *kana_;
+    QLineEdit *keys_;
+    QComboBox *kana_;
 };
 
 QString stateName(const ChordEditor::Row &row) {
@@ -102,7 +114,7 @@ ChordDialog::ChordDialog(ChordEditor &editor, QWidget *parent)
     });
     connect(table_->view, &QTableView::doubleClicked, this, [this] { edit(false); });
     keys_ = keysField("chordTry");
-    keys_->setPlaceholderText(QStringLiteral("ここで、一緒に押すキーを打つと、右にかなが出ます"));
+    keys_->setPlaceholderText(QStringLiteral("ここで、一緒に押すキーを打つと、右に入るものが出ます"));
     typed_ = new QLabel;
     typed_->setObjectName(QStringLiteral("chordTyped"));
     connect(keys_, &QLineEdit::textChanged, this, [this] { showTyped(); });

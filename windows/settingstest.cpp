@@ -1213,7 +1213,7 @@ int wmain(int argc, wchar_t **argv) {
         write(chords, "ds です\r\nky\tきょ\r\n");
         choose(2);
         expect("chords-status", textOf(kIdChordStatus),
-               "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにできないもの）");
+               "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにもキーにもできないもの）");
         choose(0);
         press(run.window, IDOK);
         expect("chords-closes", run.ended() ? "y" : "n", "y");

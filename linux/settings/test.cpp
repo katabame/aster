@@ -459,6 +459,7 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
             withDialog(answerOk);
             one(added, "ky", "きょ");
             expect("chords-refused", added->isVisible() ? "y" : "n", "y");
+            expect("chords-keys-listed", added->findChild<QComboBox *>()->itemText(0).toStdString(), "{Space}");
             one(added, "ZX", "ぜひとも");
         });
         click(dialog, "chordAdd");
@@ -488,7 +489,7 @@ void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
     edit->click();
     expect("chords-kept", read(paths.chords), "ds です\nky\tきょ\n");
     expect("chords-status", status->text().toStdString(),
-           "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにできないもの）");
+           "1 組を使えます。使えない組: ky（ローマ字の音と重なるか、かなにもキーにもできないもの）");
     std::ofstream(paths.chords) << "# nothing\n";
     choose(2);
     expect("chords-empty", status->text().toStdString(),

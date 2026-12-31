@@ -17,7 +17,7 @@ public:
     struct Row {
         size_t line = 0; // which one it is, for `set` and `remove`
         std::string keys;
-        std::string kana;
+        std::string kana; // or a key ({Space})
         State state = State::Same;
         ChordProblem problem = ChordProblem::None;
     };

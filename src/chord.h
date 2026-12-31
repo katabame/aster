@@ -1,8 +1,11 @@
 #pragma once
 
+#include "keymap.h"
+
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,25 +23,32 @@ struct ChordKeys {
     std::string romaji;
     unsigned gap = 0; // the longest time between two of them, in milliseconds
                       // (0: not known)
+    std::optional<KeyBinding> key; // the key they stand for instead (ChordTable)
     friend bool operator==(const ChordKeys &, const ChordKeys &) = default;
 };
 
 // Chords for whole words (the setting ChordTable): letters that make no syllable
-// together, and the kana that they type (ds: です).
+// together, and the kana that they type (ds: です), or the key that they stand for
+// (fj: {Space}).
 class ChordTable {
 public:
-    // A chord a line: its letters, a tab (or spaces) and the kana. Lines that
-    // begin with # are comments. nullptr if it cannot be read or has none.
+    struct Meaning {
+        std::string romaji; // of the kana
+        std::optional<KeyBinding> key;
+    };
+    // A chord a line: its letters, a tab (or spaces) and the kana, or the name of a key
+    // as in the settings, in braces ({Control+BackSpace}). Lines that begin with # are
+    // comments. nullptr if it cannot be read or has none.
     static std::shared_ptr<const ChordTable> load(const std::string &path);
     static std::shared_ptr<const ChordTable> parse(std::string_view text);
-    // The romaji to type for the letters, in whatever order they were pressed.
-    const std::string *find(std::string_view letters) const;
-    size_t size() const { return romaji_.size(); }
+    // What to type for the letters, in whatever order they were pressed.
+    const Meaning *find(std::string_view letters) const;
+    size_t size() const { return meanings_.size(); }
     // The letters of the lines that cannot be used (ky), as they are there.
     const std::vector<std::string> &unusable() const { return unusable_; }
 
 private:
-    std::unordered_map<std::string, std::string> romaji_; // by the letters, sorted
+    std::unordered_map<std::string, Meaning> meanings_; // by the letters, sorted
     std::vector<std::string> unusable_;
 };
 
@@ -57,9 +67,16 @@ enum class ChordProblem {
     Letters, // fewer than two, more than a hand has, one of them twice, or no letters
     Romaji,  // see isChordOfRomaji
     Kana,    // no romaji makes it
+    Key,     // there is no such key ({foo}), or it types a letter
     Taken,
 };
-ChordProblem chordProblem(std::string_view letters, const std::string &kana);
+// `meant`: what is in the table for it, kana or a key in braces.
+ChordProblem chordProblem(std::string_view letters, const std::string &meant);
+
+// The key that is meant by its name in braces (nullopt: that is none).
+std::optional<KeyBinding> chordKey(std::string_view meant);
+// Those to choose from, as they are in a table.
+std::span<const char *const> chordKeyNames();
 
 // Whether romaji needs the letters itself: they make a syllable (ka, kan), or
 // begin one (ky), in some order.

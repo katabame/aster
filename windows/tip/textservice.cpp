@@ -435,7 +435,8 @@ public:
 
 private:
     // The key comes back through the key sink, which lets it through (see returns).
-    bool press(const Key &key, size_t times) {
+    bool press(const Key &pressed, size_t times) {
+        const Key key = withCodes(pressed);
         auto inputs = pressAgain(key, heldNow, times);
         const auto count = static_cast<UINT>(inputs.size());
         if (!service_->messageWindow_ ||
