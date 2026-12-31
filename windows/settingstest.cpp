@@ -745,7 +745,7 @@ int wmain(int argc, wchar_t **argv) {
                    (IsWindowVisible(GetDlgItem(run.window, kIdFound)) ? "" : " hidden");
         };
         setText(run.window, kIdSearch, L"らいぶ");
-        expect("search", rows(), "3");
+        expect("search", rows(), "4");
         setText(run.window, kIdSearch, L"commitonperiod");
         expect("search-name", rows(), "1");
         setText(run.window, kIdSearch, L"そんな設定はない");

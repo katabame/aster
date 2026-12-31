@@ -116,7 +116,7 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
          true),
     info(A::Furigana, "Furigana", "Control+Shift+f", "選んでいる候補にふりがなを付ける", false, true),
     info(A::FixCommit, "FixCommit", "Control+Shift+h",
-         "誤変換の指摘のとおりに直す", false, false, true),
+         "誤変換の指摘のとおりに直す（入力中は、もう一方の同音語に替える）", true, false, true),
     info(A::Restyle, "Restyle", "",
          "選択した文章の文体を変える（です・ます / だ・である）", false, false, true),
     info(A::Respell, "Respell", "",

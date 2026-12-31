@@ -226,6 +226,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> predictNext{this, "PredictNext", settingLabel("PredictNext"), false};
     fcitx::Option<bool> predictPhrases{
         this, "PredictPhrases", settingLabel("PredictPhrases"), false};
+    fcitx::Option<bool> hintHomophones{
+        this, "HintHomophones", settingLabel("HintHomophones"), false};
     fcitx::Option<bool> checkHomophones{
         this, "CheckHomophones", settingLabel("CheckHomophones"), false};
     fcitx::Option<bool> suggestWords{this, "SuggestWords", settingLabel("SuggestWords"), false};

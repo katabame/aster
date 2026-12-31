@@ -443,7 +443,22 @@ void ConversionWorker::run() {
                     }
                 }
             } else if (request->kind == RequestKind::Review) {
-                if (result.modelAvailable) {
+                const size_t what = request->kana.rfind(kSegmentsSeparator);
+                if (result.modelAvailable && what != std::u32string::npos &&
+                    std::u32string_view(request->kana).substr(what + 1) == U"rival") {
+                    // While it is typed. Measured on 1,525 sentences: with this, 2.7 of 100 that
+                    // are right have such a word, and of 56 that are right with another one 27.
+                    constexpr float kNearly = 0.75f;
+                    const size_t first = request->kana.find(kSegmentsSeparator);
+                    const size_t second = request->kana.find(kSegmentsSeparator, first + 1);
+                    if (const auto other = rival(*zenz_, *request, request->kana.substr(0, first),
+                                                 request->kana.substr(first + 1, second - first - 1),
+                                                 cancelled, data);
+                        other && other->behind <= kNearly) {
+                        result.candidates.push_back(other->text);
+                        result.learned = {toU8(other->word), toU8(other->instead)};
+                    }
+                } else if (result.modelAvailable) {
                     if (auto text = review(*zenz_, *request, cancelled, data); !text.empty()) {
                         result.candidates.push_back(std::move(text));
                     }
@@ -1147,6 +1162,49 @@ std::string ConversionWorker::review(Zenz &zenz, const ConversionRequest &reques
     const auto scores =
         zenz.score(toU8(whole.kana), request.condition, {toU8(text), other}, cancelled);
     return scores.size() == 2 && scores[1] >= scores[0] + kLikelier ? other : std::string();
+}
+
+std::optional<ConversionWorker::Rival>
+ConversionWorker::rival(Zenz &zenz, const ConversionRequest &request, const std::u32string &reading,
+                        const std::u32string &text, const std::function<bool()> &cancelled,
+                        const ConversionData &data) {
+    if (!data.dictionary || !data.connection || !data.lattice) {
+        return std::nullopt;
+    }
+    ConversionRequest whole = request;
+    whole.kind = RequestKind::Conversion;
+    whole.kana = reading;
+    whole.length = reading.size();
+    std::vector<Homophone> words;
+    constexpr size_t kLookedAt = 5;
+    const auto candidates = convert(&zenz, data, whole, cancelled);
+    for (size_t i = 0; i < candidates.size() && i < kLookedAt; ++i) {
+        if (candidates[i] == toU8(text)) {
+            continue;
+        }
+        for (auto &word : homophonesOf(text, toU32(candidates[i]), reading,
+                                       {data.dictionary, data.connection, data.lattice, data.user})) {
+            if (std::find(words.begin(), words.end(), word) == words.end()) {
+                words.push_back(std::move(word));
+            }
+        }
+    }
+    if (words.empty() || (cancelled && cancelled())) {
+        return std::nullopt;
+    }
+    std::vector<std::string> texts = {toU8(text)};
+    for (const auto &word : words) {
+        std::u32string with = text;
+        texts.push_back(toU8(with.replace(word.begin, word.length, word.instead)));
+    }
+    const auto scores = zenz.score(toU8(reading), request.condition, texts, cancelled);
+    const auto best = std::max_element(scores.begin() + 1, scores.end());
+    if (!std::isfinite(scores[0]) || !std::isfinite(*best)) {
+        return std::nullopt;
+    }
+    const auto i = static_cast<size_t>(best - scores.begin());
+    const Homophone &word = words[i - 1];
+    return Rival{texts[i], text.substr(word.begin, word.length), word.instead, scores[0] - *best};
 }
 
 std::optional<std::u32string> ConversionWorker::read(Zenz *zenz, const ConversionData &data,

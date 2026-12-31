@@ -44,6 +44,7 @@ EnableEmoji=false
 | [句点で確定する](input.md#句点で確定する): ライブ変換中に 。！？ を打つと確定する | `CommitOnPeriod` |
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
 | [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
+| [迷った同音語](conversion.md#迷った同音語): 打っている間に、もう一方の同音語を知らせる | `HintHomophones` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
 | [固有名詞の辞書](dictionary.md#固有名詞の辞書): Wikipedia の見出しにある名前も使う | `EnableNames` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
@@ -77,6 +78,7 @@ EnableEmoji=false
 | `NumPredictions` | 4 | 予測候補の数 |
 | `PredictNext` | 無効 | 確定した後に、[続きの言葉](conversion.md#続きの予測)を出す |
 | `PredictPhrases` | 無効 | 分けて確定した文を 2 回書いたら、[文全体を予測](conversion.md#文全体の予測)に出す |
+| `HintHomophones` | 無効 | ライブ変換で、どちらもありそうな同音語があるとき、打っている間に[知らせる](conversion.md#迷った同音語) |
 | `CheckHomophones` | 無効 | 同音の誤変換らしい語を、確定した後に[知らせる](conversion.md#誤変換の指摘) |
 | `NumCandidates` | 6 | モデルが出す候補の数 |
 | `BeamWidth` | 6 | 探索の幅（大きいほど遅い） |

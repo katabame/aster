@@ -759,6 +759,7 @@ void TextService::loadConfig() {
     parsePunctuation(s.get("Punctuation"), config_);
     config_.predictNext = s.getBool("PredictNext", false);
     config_.predictPhrases = s.getBool("PredictPhrases", false);
+    config_.hintHomophones = s.getBool("HintHomophones", false);
     config_.checkHomophones = s.getBool("CheckHomophones", false);
     config_.suggestWords = s.getBool("SuggestWords", false);
     config_.enableRomaji = s.getBool("EnableRomaji", true);

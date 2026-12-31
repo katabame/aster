@@ -65,6 +65,8 @@ constexpr Row kRows[] = {
     {{P::Conversion, K::Check, "PredictNext", "確定した後に、続きの言葉を出す（Tab で選ぶ）", "false"}},
     {{P::Conversion, K::Check, "PredictPhrases", "分けて確定した文を 2 回書いたら、文全体を予測に出す",
       "false"}},
+    {{P::Conversion, K::Check, "HintHomophones",
+      "ライブ変換で迷った同音語を、打っている間に知らせる", "false"}},
     {{P::Conversion, K::Check, "CheckHomophones", "同音の誤変換らしい語を、確定した後に知らせる",
       "false"}},
     {{P::Conversion, K::Number, "NumCandidates", "モデルが出す候補の数", "6", 1, 16}},

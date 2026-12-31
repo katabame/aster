@@ -267,6 +267,70 @@ void Session::requestReview() {
     submit(std::move(request));
 }
 
+// Once nothing else is asked for, and so while the user pauses.
+void Session::requestRival() {
+    if (!config_.hintHomophones || !config_.liveConversion || mode_ != Mode::Input ||
+        liveId_ != 0 || predictionId_ != 0 || pendingId_ != 0 || rivalId_ != 0 ||
+        host_.sensitive()) {
+        return;
+    }
+    const Live *live = liveShown();
+    if (!live || live->plain || live->guessed || !live->words.empty() || !live->word.empty() ||
+        live->kana != composer_.displayText() || !hasKanji(toU32(live->text)) ||
+        // (What was chosen for this before is what is meant.)
+        std::find(live->learned.begin(), live->learned.end(), live->text) != live->learned.end() ||
+        (rivalAsked_.kana == live->kana && rivalAsked_.text == live->text) ||
+        (rival_.kana == live->kana && (rival_.text == live->text || rival_.other == live->text))) {
+        return;
+    }
+    rival_ = {};
+    rivalAsked_ = {live->kana, live->text, {}, {}, {}};
+    ConversionRequest request;
+    request.id = newRequestId();
+    request.kind = RequestKind::Review;
+    // (The last part says what is asked. Servers before 0.30 look for what is likelier than
+    // the text, and find nothing: it is their own.)
+    request.kana = live->reading + kSegmentsSeparator + toU32(live->text) + kSegmentsSeparator +
+                   std::u32string(live->reading.size(), U'0') + kSegmentsSeparator + U"rival";
+    request.length = request.kana.size();
+    request.numCandidates = config_.numCandidates;
+    request.condition = condition();
+    request.useHistory = false;
+    rivalId_ = request.id;
+    submit(std::move(request));
+}
+
+void Session::onRival(const ConversionResult &result) {
+    rivalId_ = 0;
+    if (result.kind == RequestKind::Review && result.candidates.size() == 1 &&
+        result.learned.size() == 2) {
+        rival_ = rivalAsked_;
+        rival_.other = result.candidates[0];
+        rival_.mine = result.learned[0];
+        rival_.word = result.learned[1];
+    }
+    updateUI(); // (and asks for that of what was typed meanwhile)
+}
+
+const Session::Rival *Session::rivalShown() const {
+    const Live *live = rival_.other.empty() || !config_.hintHomophones ? nullptr : liveShown();
+    return live && mode_ == Mode::Input && live->kana == rival_.kana && live->text == rival_.text &&
+                   live->kana == composer_.displayText()
+               ? &rival_
+               : nullptr;
+}
+
+// Shows the other in its place, and that one as the other.
+bool Session::takeRival() {
+    if (!rivalShown() || !liveShown() || liveShown() != &live_) {
+        return false;
+    }
+    live_.text = rival_.other;
+    std::swap(rival_.text, rival_.other);
+    std::swap(rival_.mine, rival_.word);
+    return true;
+}
+
 void Session::onNext(const ConversionResult &result) {
     nextId_ = 0;
     if (!stillAfterCommit()) {

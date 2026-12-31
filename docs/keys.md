@@ -67,7 +67,7 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | Ctrl+BackSpace | 確定を取り消して変換中に戻す |
 | Ctrl+Shift+D | 確定した文字列か、選択した文字列を[ユーザー辞書に登録](dictionary.md#キーで登録する) |
 | Tab | 続きの言葉を選ぶ（[`PredictNext`](conversion.md#続きの予測) を有効にし、出ているときだけ） |
-| Ctrl+Shift+H | 誤変換の指摘のとおりに直す（[`CheckHomophones`](conversion.md#誤変換の指摘) を有効にし、出ているときだけ） |
+| Ctrl+Shift+H | 入力中は、[迷った同音語](conversion.md#迷った同音語)のもう一方に替える（出ているときだけ）。確定した後は、誤変換の指摘のとおりに直す（[`CheckHomophones`](conversion.md#誤変換の指摘) を有効にし、出ているときだけ） |
 | Ctrl+Shift+H（文章を選択しているとき） | [誤変換らしい所を探す](conversion.md#文章の見直し) |
 | 変換、Alt+; | カーソルの左を[再変換](conversion.md#確定の取り消しと再変換)。確定した直後なら、その確定を変換中に戻す |
 | 変換（文字を選択しているとき） | 選択した文字列を再変換 |

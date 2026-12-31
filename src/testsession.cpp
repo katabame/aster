@@ -160,6 +160,67 @@ void afterCommitTests() {
         expect("next-not-asked", c.asked(RequestKind::Next) ? "asked" : "no", "no");
     }
 
+    {
+        // While typing: another homophone that is nearly as likely.
+        aster::SessionConfig config;
+        config.liveConversion = config.hintHomophones = true;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto answer = [&](std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates),
+                                    std::move(learned));
+            session.onResult(result);
+        };
+        auto isRival = [&] {
+            return backend.submitted.back().kind == RequestKind::Review
+                       ? aster::toU8(backend.submitted.back().kana)
+                       : std::string("none");
+        };
+        typeKeys(session, "ishi");
+        expect("rival-not-yet", isRival(), "none");
+        answer({"意思", "意志"});
+        expect("rival-asked", isRival(), "いし\uEE01意思\uEE0100\uEE01rival");
+        answer({"意志"}, {"意思", "意志"});
+        expect("rival-told", host.view.preeditText() + "|" + host.view.aux,
+               "意思|意思 / 意志（Ctrl+Shift+H で替える）");
+        const size_t asked = backend.submitted.size();
+        session.processKey(fix);
+        expect("rival-taken", host.view.preeditText() + "|" + host.view.aux,
+               "意志|意志 / 意思（Ctrl+Shift+H で替える）");
+        expect("rival-asked-once", std::to_string(backend.submitted.size() - asked), "0");
+        session.processKey(fix);
+        expect("rival-back", host.view.preeditText(), "意思");
+        session.processKey(fix);
+        backend.recorded.clear();
+        session.processKey(enter);
+        expect("rival-committed", host.committed + (backend.recorded.empty()
+                                                        ? "" : "|" + backend.recorded[0].second),
+               "意志|意志");
+        // It goes when more is typed, and what comes late is not shown.
+        host.committed.clear();
+        typeKeys(session, "ishi");
+        answer({"意思"});
+        auto late = resultFor(backend.submitted.back(), {"意志"}, {"意思", "意志"});
+        typeKeys(session, "ga");
+        answer({"意思が"});
+        session.onResult(late);
+        expect("rival-late", host.view.preeditText() + "|" + host.view.aux, "意思が|");
+        expect("rival-asked-again", isRival(), "いしが\uEE01意思が\uEE01000\uEE01rival");
+        session.processKey(fix);
+        expect("rival-nothing", host.view.preeditText(), "意思が");
+        // An old server: nothing, or what is no answer to this.
+        answer({"石が"});
+        expect("rival-old-server", host.view.preeditText() + "|" + host.view.aux, "意思が|");
+        session.processKey(enter);
+        expect("rival-enter", host.committed, "意思が");
+        // What was chosen before is what is meant.
+        typeKeys(session, "ishi");
+        answer({"意思"}, {"意思"});
+        expect("rival-learned", isRival(), "none");
+    }
+
     auto wrong = [&](Case &c, int down = 0, std::vector<std::string> learned = {}) {
         c.host.committed.clear();
         c.commit("igai", {"以外", "意外"}, down, std::move(learned));

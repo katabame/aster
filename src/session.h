@@ -61,6 +61,7 @@ struct SessionConfig {
     bool predictNext = false;            // what may come next, after a commit
     bool suggestWords = false;           // 山田, 花子 often: 登録しますか: 山田花子
     bool checkHomophones = false;        // 以外と簡単 → もしかして: 意外と簡単
+    bool hintHomophones = false;         // while typing: 以外 may be 意外 (live conversion)
     bool predictPhrases = false;         // learn a sentence written in pieces, to predict it
     bool enableRomaji = true;            // とうきょう → Tokyo
     bool enableTranslations = true;      // りんご → apple
@@ -789,6 +790,17 @@ private:
     void requestReview();
     void onNext(const ConversionResult &result);
     void onReview(const ConversionResult &result);
+    // Another homophone in what the live conversion shows, nearly as likely as its own.
+    struct Rival {
+        std::u32string kana;     // what was typed
+        std::string text, other; // all of it as it is shown, and with the other
+        std::string word;        // the other
+        std::string mine;        // that it is in place of
+    };
+    void requestRival();
+    void onRival(const ConversionResult &result);
+    const Rival *rivalShown() const;
+    bool takeRival();
     bool dismissAfterCommit();
     bool stillAfterCommit();
     bool wantsAfterCommit(const Key &key) const;
@@ -1121,6 +1133,9 @@ private:
     void keepSentence(const Piece *piece); // (nullptr: none that is kept)
     std::vector<Piece> pieces_; // the last commits of the sentence
     std::vector<Piece> sentence_; // all of them since it began (PredictPhrases)
+    uint64_t rivalId_ = 0;      // request for another homophone
+    Rival rivalAsked_;          // of what (without `other`)
+    Rival rival_;
     uint64_t reviewId_ = 0;     // request to look at them again
     struct Fix {
         std::string shown;   // what was committed

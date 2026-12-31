@@ -1935,6 +1935,7 @@ void AsterEngine::applyConfig() {
     parsePunctuation(AsterPunctuationToString(*config_.punctuation), sessionConfig_);
     sessionConfig_.predictNext = *config_.predictNext;
     sessionConfig_.predictPhrases = *config_.predictPhrases;
+    sessionConfig_.hintHomophones = *config_.hintHomophones;
     sessionConfig_.checkHomophones = *config_.checkHomophones;
     sessionConfig_.suggestWords = *config_.suggestWords;
     sessionConfig_.enableRomaji = *config_.enableRomaji;

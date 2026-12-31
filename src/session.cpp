@@ -73,7 +73,7 @@ Session::Session(Backend &backend, SessionHost &host, const SessionConfig &confi
 
 Session::~Session() {
     if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0 ||
-        proofId_ != 0) {
+        rivalId_ != 0 ||        proofId_ != 0) {
         backend_.cancel();
     }
     stopAssistant();
@@ -1282,6 +1282,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (nextId_ != 0 && result.id == nextId_) {
         onNext(result);
+        return true;
+    }
+    if (rivalId_ != 0 && result.id == rivalId_) {
+        onRival(result);
         return true;
     }
     if (reviewId_ != 0 && result.id == reviewId_) {
@@ -3342,6 +3346,11 @@ bool Session::handleInputKey(const Key &key) {
             convertTyped();
         }
         return true;
+    case A::FixCommit:
+        if (takeRival()) {
+            updateUI();
+        }
+        return true;
     case A::Hiragana: selectVariant(0); return true;
     case A::Katakana: selectVariant(1); return true;
     case A::HalfKatakana: selectVariant(2); return true;
@@ -5008,6 +5017,7 @@ void Session::updateUI() {
         // (Chosen already: nothing to predict. Nor is there in the middle of a sentence.)
     } else if (completions_.empty() && !shortcodeMode_) {
         requestPrediction();
+        requestRival(); // (after all that is shown first)
     } else if (mode_ == Mode::Input && pendingId_ == 0) {
         clearPrediction(); // the completions take their place
     }
@@ -5112,6 +5122,10 @@ void Session::updateUI() {
                 view.candidates.push_back({shown(s), ""});
             }
             view.aux += hint(KeyAction::Predict, " で予測を選択", view.aux.empty() ? "" : "  ");
+        }
+        if (const Rival *rival = rivalShown()) {
+            view.aux += (view.aux.empty() ? "" : "  ") + rival->mine + " / " + rival->word +
+                        hint(KeyAction::FixCommit, " で替える）", "（");
         }
         const Live *live = liveShown();
         if (englishId_ != 0 && !englishTyped_.empty()) { // (how it is written is asked for)

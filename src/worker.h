@@ -142,6 +142,17 @@ public:
     // What was committed with a word in other kanji (see RequestKind::Review).
     static std::string review(Zenz &zenz, const ConversionRequest &request,
                               const std::function<bool()> &cancelled, const ConversionData &data);
+    // `text`, the best conversion of `reading`, with one word in other kanji that are nearly
+    // as likely there: by how much less (natural logarithms), and which word.
+    struct Rival {
+        std::string text;
+        std::u32string word, instead;
+        float behind = 0.0f;
+    };
+    static std::optional<Rival> rival(Zenz &zenz, const ConversionRequest &request,
+                                      const std::u32string &reading, const std::u32string &text,
+                                      const std::function<bool()> &cancelled,
+                                      const ConversionData &data);
     // Puts the first candidate for `reading` with the words the user chose
     // before in place of its own first, if it is nearly as likely, or second.
     // `score` tells how likely texts are (natural logarithms).

@@ -884,7 +884,8 @@ void fieldTests(const std::string &pictures) {
     search->setText(QStringLiteral("らいぶ"));
     expect("search", names(), "ライブ変換（入力しながら変換する）/変換\n"
                               "ライブ変換中に 。！？ を打つと確定する/変換\n"
-                              "キー: ライブ変換をオン / オフにする/キー\n");
+                              "ライブ変換で迷った同音語を、打っている間に知らせる/変換\n"
+                               "キー: ライブ変換をオン / オフにする/キー\n");
     expect("search-shown", found->isVisible() ? "y" : "n", "y");
     if (!pictures.empty()) {
         window.grab().save(QString::fromStdString(pictures + "/search.png"));
