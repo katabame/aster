@@ -23,7 +23,7 @@ endif()
 
 include(GNUInstallDirs)
 
-if(WIN32)
+if(WIN32 OR EMSCRIPTEN)
   set(ASTER_FCITX_DEFAULT OFF)
 else()
   set(ASTER_FCITX_DEFAULT ON)
@@ -43,6 +43,13 @@ if(WIN32)
   else()
     add_link_options(-static -static-libgcc -static-libstdc++)
   endif()
+endif()
+if(EMSCRIPTEN)
+  # The page to try Aster in (web/): one thread, since GitHub Pages cannot send the headers
+  # that more of them need.
+  add_compile_options(-msimd128 -fwasm-exceptions
+    "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cerrno -include stdlib.h>") # (llama.cpp needs them)
+  add_link_options(-fwasm-exceptions)
 endif()
 if(MSVC)
   set(ASTER_WARNINGS /W3)
@@ -73,7 +80,7 @@ elseif(ASTER_BUNDLED_LLAMA)
     URL_HASH SHA256=6a786175a32873ec25ef66be623fca5d74636cf5128574e1caf6f1e13f43780d
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     EXCLUDE_FROM_ALL)
-  if(WIN32)
+  if(WIN32 OR EMSCRIPTEN)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
   else()
     # Libraries of our own, for the addon and aster-cli: with its shaders the one for
@@ -92,10 +99,11 @@ elseif(ASTER_BUNDLED_LLAMA)
   # ggml would otherwise drop every SIMD extension when SOURCE_DATE_EPOCH is
   # set (as makepkg does), making conversion about 8 times slower.
   set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
-  if(WIN32)
+  if(WIN32 OR EMSCRIPTEN)
     # OpenMP would need vcomp140.dll / libgomp next to the server.
     set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
   endif()
+  set(LLAMA_WASM_MEM64 OFF CACHE BOOL "" FORCE) # (Safari does not have that)
   set(GGML_VULKAN ${ASTER_VULKAN} CACHE BOOL "" FORCE)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     foreach(ext SSE42 AVX AVX2 FMA F16C BMI2)
@@ -276,7 +284,27 @@ if(NOT ASTER_TIP_ONLY)
     endif()
   endforeach()
   target_compile_options(aster-core PRIVATE ${ASTER_WARNINGS})
+endif()
 
+# The page to try Aster in ----------------------------------------------------
+if(EMSCRIPTEN)
+  foreach(part input convert)
+    add_executable(aster-${part}-web web/${part}.cpp)
+    set_target_properties(aster-${part}-web PROPERTIES OUTPUT_NAME aster-${part})
+    target_compile_options(aster-${part}-web PRIVATE ${ASTER_WARNINGS})
+    target_link_options(aster-${part}-web PRIVATE -sMODULARIZE -sALLOW_MEMORY_GROWTH
+      -sEXPORT_NAME=${part}Module -sFORCE_FILESYSTEM -sSTACK_SIZE=1MB
+      -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,UTF8ToString
+      -sEXPORTED_FUNCTIONS=_malloc,_free)
+  endforeach()
+  target_link_libraries(aster-input-web PRIVATE aster-input)
+  target_link_options(aster-input-web PRIVATE -sENVIRONMENT=web,node)
+  target_link_libraries(aster-convert-web PRIVATE aster-core)
+  target_link_options(aster-convert-web PRIVATE -sENVIRONMENT=worker,node -sMAXIMUM_MEMORY=1GB)
+  return()
+endif()
+
+if(NOT ASTER_TIP_ONLY)
   # Command line tool for testing conversion -------------------------------
   add_executable(aster-cli src/cli.cpp)
   target_link_libraries(aster-cli PRIVATE aster-core)

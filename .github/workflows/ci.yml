@@ -434,6 +434,26 @@ jobs:
 
   # GitHub keeps 10 GB for a repository and drops what was used least recently.
   # Every run saves about 1 GB: only the newest of each kind is of any use.
+  # The page of https://aster.kataba.me/try/ (repository.yml publishes it).
+  web:
+    name: Page to try Aster in
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # actions/checkout cannot hold this SHA-256 repository (see above).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 -b main .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+
+      - name: Build and try it
+        run: packaging/build-web.sh try
+
   clean:
     name: Delete old caches
     needs: [build, windows]

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ブラウザーで試す - Aster</title>
+<meta name="description" content="日本語入力 Aster の変換を、ブラウザーの中で試せます。入力した内容はどこにも送りません。">
+<meta name="theme-color" content="#2b1458">
+<link rel="icon" href="../fcitx-aster.svg" type="image/svg+xml">
+<!-- packaging/build-web.sh puts in the version. Nothing is loaded from elsewhere. -->
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f9f6ff, #1a1030); --ink: light-dark(#21182f, #efeaf6);
+  --soft: light-dark(#5d5370, #b9aecb); --line: light-dark(#d6c8f0, #463766);
+  --code: light-dark(#ede5fc, #281a47); --link: light-dark(#5a31b0, #c3a9ff);
+  --night: #2b1458; --petal: #d2bfff; --violet: #5a31b0;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.8;
+  font-family: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+header, main { padding-inline: max(5vw, 20px, calc(50vw - 420px)); }
+header { background: var(--night); color: #fff; padding-block: 1.2rem 2.4rem; }
+header a { color: inherit; text-decoration: none; font-weight: 700; font-size: 1.3rem; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); line-height: 1.35; margin: 1.6rem 0 .4rem; }
+h2 { font-size: 1.3rem; margin: 2.6rem 0 .4rem; }
+header p { color: #e9e0fb; margin: 0; max-width: 40rem; }
+main { padding-block: 2rem 4rem; }
+a { color: var(--link); }
+:focus-visible { outline: 3px solid light-dark(var(--violet), var(--petal)); outline-offset: 3px; }
+button { font: inherit; padding: .4rem 1.2rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); color: inherit; cursor: pointer; }
+button:hover { border-color: currentColor; }
+#start { padding: .8rem 1.6rem; border: 0; font-weight: 700; background: light-dark(var(--violet), var(--petal)); color: light-dark(#fff, var(--night)); }
+#start:disabled { opacity: .6; cursor: default; }
+progress { display: block; width: 100%; max-width: 26rem; margin: 1rem 0 0; accent-color: var(--violet); }
+.box { position: relative; min-height: 26rem; }
+#field { position: relative; padding: 1rem 1.2rem; min-height: 6rem; font-size: 1.35rem; border: 2px solid var(--line); border-radius: .7rem;
+  background: light-dark(#fff, #1b1922); white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.box:focus-within #field { border-color: light-dark(var(--violet), var(--petal)); }
+#field u { text-underline-offset: .3em; text-decoration-thickness: 1.5px; }
+#field u.on { background: light-dark(#e4daf6, #4d3f6e); }
+#field i { display: inline-block; width: 2px; height: 1.25em; margin-right: -2px; vertical-align: -.2em; background: currentColor; }
+.box:not(:focus-within) #field i { visibility: hidden; }
+#keys { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; font-size: 16px; }
+#list { position: absolute; z-index: 1; list-style: none; margin: 0; padding: .3rem 0; max-width: 100%; font-size: 1.1rem;
+  background: light-dark(#fff, #26242b); color: light-dark(#1f1f1f, #f0f0f0); border: 1px solid light-dark(#b4a8cc, #5f5576); box-shadow: 0 10px 30px #12052f40; }
+#list li { display: flex; gap: .8rem; align-items: baseline; padding: .12rem 1.2rem .12rem .7rem; cursor: default; }
+#list li.on { background: light-dark(#e4daf6, #4d3f6e); }
+#list span, #list small { color: light-dark(#5d5370, #d9cfe8); }
+#told { min-height: 1.8em; margin: .3rem 0; color: var(--soft); }
+#other { padding: .6rem 1rem; border-left: 4px solid light-dark(#b3261e, #ff8a80); background: var(--code); }
+kbd { font-family: inherit; font-size: .88em; padding: .1em .45em; border: 1px solid var(--line); border-radius: .3em; background: var(--code); }
+.note { color: var(--soft); font-size: .93rem; }
+</style>
+</head>
+<body>
+<header>
+<a href="../">Aster</a>
+<h1>ブラウザーで試す</h1>
+<p>変換はすべて、このブラウザーの中で動きます。入力した内容は、どこにも送りません。</p>
+</header>
+<main>
+<div id="begin">
+<button id="start" type="button">試してみる（約 80 MB を読み込む）</button>
+<progress id="progress" value="0" hidden aria-label="読み込み"></progress>
+<p id="state" role="status"></p>
+<p class="note">読み込んだモデルはブラウザーに残すので、次からはすぐに始まります。パソコンの Chrome、Edge、Firefox、Safari 向けです。</p>
+</div>
+<div id="trial" hidden>
+<p id="other" role="alert" hidden>お使いの日本語入力がオンになっています。オフ（半角英数）にしてから、ローマ字で打ってください。</p>
+<button id="convert" type="button">変換</button>
+<button id="commit" type="button">確定</button>
+<button id="clear" type="button">全部消す</button>
+<p id="told" role="status"></p>
+<div class="box">
+<textarea id="keys" aria-label="ここに打つ" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+<div id="field" aria-hidden="true"></div>
+<ul id="list" hidden></ul>
+</div>
+<h2>打ち方</h2>
+<p>ローマ字で打ち、<kbd>Space</kbd> で変換、<kbd>Enter</kbd> で確定します。候補は <kbd>Space</kbd>・<kbd>↑</kbd>・<kbd>↓</kbd> か数字で選びます。<kbd>Ctrl</kbd> + <kbd>BackSpace</kbd> で、確定した直後の語を変換に戻せます。</p>
+<p>「はんにんをおう」と「せきにんをおう」のように、同じ読みの語が、前の言葉で変わることを試してみてください。</p>
+</div>
+<h2>入れて使うときとの違い</h2>
+<p>ページで読み込むのはモデルだけです。単語の辞書がないので、人名や専門用語は苦手です。文節ごとの選び直し、打ち間違いの補正、英単語の見分け、語の意味、学習もありません。CPU を 1 つしか使えないので、変換も遅くなります（入れて使うと、20 文字でおよそ 0.1 秒です）。</p>
+<p><a href="../#windows">Windows に入れる</a> ・ <a href="../#linux">Linux に入れる</a></p>
+<h2>使っているもの</h2>
+<p class="note">Aster @VERSION@（<a href="https://github.com/katabame/aster">ソースコード</a>、MIT License）。変換モデルは Miwa-Keita さんの <a href="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf">zenz-v3.2-small</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja">CC BY-SA 4.0</a>。変更していません）です。モデルは llama.cpp（MIT License）で動かします。記号と絵文字の候補の出典は、<a href="https://github.com/katabame/aster/blob/main/docs/licenses.md">データの出典とライセンス</a>にあります。</p>
+<p class="note"><a href="licenses.txt">含まれるソフトウェアのライセンス</a></p>
+</main>
+<script src="aster-input.js"></script>
+<script src="try.js"></script>
+</body>
+</html>

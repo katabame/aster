@@ -44,6 +44,10 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 
 バックアップと共有の暗号化に、[Monocypher](https://monocypher.org/) 4.0.3（BSD 2-Clause と CC0 1.0 のどちらか。無改変）を使っています。ソースは `third_party/monocypher/` にあり、ライセンス表記は `/usr/share/aster/monocypher-LICENSE.txt` にも入ります。
 
+## ブラウザーで試すページ
+
+[ページ](https://aster.kataba.me/try/)が読み込むのは、変換モデル（変更していません）、`mozc-extras.tsv`、`emoji-shortcodes.tsv` と、WebAssembly にした Aster・llama.cpp・Monocypher・Emscripten の実行時ライブラリ（どれも MIT、BSD 2-Clause など）です。ライセンス表記は、ページの「含まれるソフトウェアのライセンス」にあります。
+
 ## Linux のパッケージ
 
 Aster 専用の llama.cpp（MIT）が入っています。ライセンス表記は `/usr/share/aster/llama.cpp-LICENSE.txt` にあります。

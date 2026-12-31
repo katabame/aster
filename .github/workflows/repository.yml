@@ -1,7 +1,7 @@
 name: Package repository
 
 # Makes https://aster.kataba.me/ anew, out of the packages of the last three releases: what
-# dnf, apt and pacman install and update Aster from. release.yml starts it when the packages
+# dnf, apt and pacman install and update Aster from, and the page to try it in (try/). release.yml starts it when the packages
 # of a new release are attached. By hand: gh workflow run repository.yml
 on:
   workflow_dispatch:
@@ -57,6 +57,15 @@ jobs:
         run: |
           printf '%s\n' "$KEY" | docker run -i --rm -v "$PWD:/aster" -w /aster \
             registry.fedoraproject.org/fedora:45 bash packaging/build-repository.sh releases site
+
+      # (Built by the runner's user, and what is there by root.)
+      - name: Build the page to try Aster in
+        run: |
+          packaging/build-web.sh try
+          sudo cp -r try site/try
+          size=$(du -sm site | cut -f 1)
+          echo "$size MB"
+          [ "$size" -lt 950 ] || { echo "::error::too much for GitHub Pages"; exit 1; }
 
       - name: Install and update from it
         run: packaging/test-repository.sh site
