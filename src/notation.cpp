@@ -246,27 +246,31 @@ std::string Notation::applyToWord(std::string word, const std::string &reading, 
 
 std::string Notation::apply(const std::string &text, std::u32string_view reading,
                             const SegmentData &data) const {
-    if (!active_) {
+    if (!active()) {
         return text;
     }
     const std::u32string text32 = toU32(text);
     const std::u32string_view whole = text32;
-    std::string out;
+    std::u32string out;
+    OwnNotation::Words words;
     for (const auto &word : alignWords(text32, reading, data)) {
         const std::string part = toU8(whole.substr(word.textBegin, word.textEnd - word.textBegin));
         const std::string kana =
             toU8(katakanaToHiragana(reading.substr(word.begin, word.end - word.begin)));
-        out += word.known && !word.user
-                   ? applyToWord(part, kana, word.lid, word.rid,
-                                 whole.substr(0, word.textBegin), whole.substr(word.textEnd), data)
-                   : part;
+        const size_t begin = out.size();
+        out += toU32(active_ && word.known && !word.user
+                         ? applyToWord(part, kana, word.lid, word.rid,
+                                       whole.substr(0, word.textBegin), whole.substr(word.textEnd),
+                                       data)
+                         : part);
+        words.push_back({begin, out.size(), toU32(kana)});
     }
-    return out.empty() ? text : out;
+    return toU8(own_.apply(out.empty() ? text32 : out, words));
 }
 
 void Notation::applyTo(std::vector<std::string> &candidates, std::u32string_view reading,
                        const SegmentData &data) const {
-    if (!active_) {
+    if (!active()) {
         return;
     }
     std::vector<std::string> out;

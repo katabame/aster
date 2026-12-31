@@ -25,6 +25,7 @@ struct Paths {
     std::string blocked;
     std::string romaji; // the user's own tables (kOwnRomajiTable, kOwnChordTable)
     std::string chords;
+    std::string notation; // (kOwnNotation)
 };
 
 #ifndef _WIN32
@@ -58,6 +59,7 @@ struct Restored {
     bool settings = false;
     bool romaji = false; // the tables were put in place
     bool chords = false;
+    bool notation = false;
     bool otherSettings = false; // those of another system: not used
 };
 

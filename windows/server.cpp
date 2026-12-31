@@ -287,7 +287,7 @@ private:
         backend_.setHistoryPath(narrow(historyPath()));
         backend_.setBlockedPath(narrow(blockedPath()));
         backend_.setNotation(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
-                             settings.get("Notation"));
+                             settings.get("Notation"), narrow(ownNotationPath()));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setKeepContexts(settings.getBool("UseContext", true));
         backend_.setAssistant({settings.get("AssistantUrl"), settings.get("AssistantModel")});

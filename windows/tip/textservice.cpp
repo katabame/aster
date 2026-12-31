@@ -5,6 +5,7 @@
 #include "displayattr.h"
 #include "dll.h"
 #include "langbar.h"
+#include "ownnotation.h"
 #include "utf8.h"
 
 #include <inputscope.h>
@@ -713,7 +714,7 @@ static std::filesystem::file_time_type fileTime(const std::filesystem::path &pat
 void TextService::refreshConfig() {
     if (!session_ || session_->composing() || session_->busy() ||
         (fileTime(Settings::path()) == configTime_ && fileTime(romajiPath_) == romajiTime_ &&
-         fileTime(chordsPath_) == chordsTime_ &&
+         fileTime(chordsPath_) == chordsTime_ && fileTime(ownNotationPath()) == ownNotationTime_ &&
          globalNumber(kCompartmentSwitched) == switched_)) {
         return;
     }
@@ -809,7 +810,9 @@ void TextService::loadConfig() {
     }
     setSymbols(s.get("Symbols"), s.getBool("HalfWidthSymbols", false), s.getBool("WaveDash", false),
                config_);
-    config_.notation = !s.get("Notation").empty();
+    ownNotationTime_ = fileTime(ownNotationPath());
+    const auto own = OwnNotation::load(narrow(ownNotationPath()));
+    config_.notation = !s.get("Notation").empty() || !own || !own->empty();
     config_.assistantCommands = assistantAddress(s.get("AssistantUrl"))
                                     ? assistantCommands(s.get("AssistantCommands"))
                                     : std::vector<AssistantCommand>{};

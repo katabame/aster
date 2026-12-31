@@ -1331,6 +1331,96 @@ void nameTests() {
     fs::remove_all(dir, ec);
 }
 
+// The user's own ways to write words.
+void ownNotationTests() {
+    using Own = aster::OwnNotation;
+    using P = Own::Problem;
+    Own own;
+    own.assign("\xEF\xBB\xBF# mine\r\nサーバー\tサーバ\r\nお問い合わせ\tお問合せ\tお問い合せ\r\nだけ\nx\tx\n"
+               "行う\t行なう\n子ども達\t子供たち\n");
+    expect("own-notation-text", own.text(),
+           "# mine\nサーバー\tサーバ\nお問い合わせ\tお問合せ\tお問い合せ\n行う\t行なう\n子ども達\t子供たち\n");
+    auto apply = [&](const std::u32string &text, const Own::Words &words = {}) {
+        return aster::toU8(own.apply(text, words)) + " ";
+    };
+    expect("own-notation-words",
+           apply(U"新しいサーバです", {{0, 3}, {3, 6}, {6, 8}}) + apply(U"サーバーとサーバント", {{0, 4}, {4, 5}, {5, 10}}) +
+               apply(U"ファイルサーバに", {{0, 7}, {7, 8}}) + apply(U"お問合せ先", {{0, 1}, {1, 4}, {4, 5}}),
+           "新しいサーバーです サーバーとサーバント ファイルサーバーに お問い合わせ先 ");
+    // However the verb ends, but not where the word goes on otherwise.
+    expect("own-notation-verb",
+           apply(U"会議を行なった", {{0, 2}, {2, 3}, {3, 6}, {6, 7}}) + apply(U"行なう", {{0, 3}}) +
+               apply(U"行なわない", {{0, 3}, {3, 5}}) + apply(U"行列", {{0, 2}}),
+           "会議を行った 行う 行わない 行列 ");
+    // More kana than there were: only where it is read so.
+    Own more;
+    more.assign("行なう\t行う\nお問い合わせ\tお問い\n");
+    expect("own-notation-reading",
+           aster::toU8(more.apply(U"会議を行った", {{0, 2}, {2, 3}, {3, 5, U"おこなっ"}, {5, 6}})) +
+               aster::toU8(more.apply(U"学校に行った", {{0, 2}, {2, 3}, {3, 5, U"いっ"}, {5, 6}})) +
+               aster::toU8(more.apply(U"行なった", {{0, 3, U"おこなっ"}, {3, 4}})) +
+               aster::toU8(more.apply(U"行った")) + aster::toU8(more.apply(U"行う")) +
+               aster::toU8(more.apply(U"お問い合わせ", {{0, 3}, {3, 6}})),
+           "会議を行なった学校に行った行なった行った行なうお問い合わせ");
+    // Without the words, by the kinds of the characters.
+    expect("own-notation-plain", apply(U"サーバを見る") + apply(U"サーバント") + apply(U"Webサーバ"),
+           "サーバーを見る サーバント Webサーバー ");
+    expect("own-notation-not-within", apply(U"子供たちの", {{0, 4}, {4, 5}}) + apply(U"子供たちの", {{0, 2}, {2, 5}}),
+           "子ども達の 子供たちの ");
+    size_t changed = 0;
+    own.apply(U"サーバとサーバ", {}, &changed);
+    expect("own-notation-changed", std::to_string(changed), "2");
+    // The long vowel at the end.
+    own = Own();
+    own.setLongVowel(Own::LongVowel::Omitted);
+    expect("own-notation-omitted",
+           apply(U"ユーザーのメモリーとコーヒー") + apply(U"ドラマーがカレンダーを見る") + own.text(),
+           "ユーザのメモリとコーヒー ドラマーがカレンダーを見る ＊\t＊ー\n");
+    expect("own-notation-omitted-within",
+           apply(U"ファイルサーバーとサブフォルダー") + apply(U"ゴブリンスレイヤーとスプリンターとプレイヤー") +
+               apply(U"自動車メーカーのセンサー", {{0, 7}, {7, 8}, {8, 12}}),
+           "ファイルサーバとサブフォルダ ゴブリンスレイヤーとスプリンターとプレイヤー 自動車メーカーのセンサ ");
+    own.assign("＊ー\t＊\n");
+    expect("own-notation-written", apply(U"ユーザのメモリとドラマ") + apply(U"データベースサーバ", {{0, 9}}),
+           "ユーザーのメモリーとドラマ データベースサーバー ");
+    expect("own-notation-written-within",
+           apply(U"ハマスタとフレイヤ") + apply(U"ラッパとセキュリティ") + apply(U"リアモニタとバスドライバ"),
+           "ハマスタとフレイヤ ラッパとセキュリティ リアモニターとバスドライバー ");
+    expect("own-notation-empty", std::string(own.empty() ? "y" : "n") + (Own().empty() ? "y" : "n"), "ny");
+
+    std::string problems;
+    own = Own();
+    auto set = [&](std::optional<size_t> index, const char *preferred, const char *others) {
+        problems += std::to_string(static_cast<int>(own.set(index, preferred, others)));
+    };
+    set(std::nullopt, "サーバー", " サーバ / サバ、");
+    set(std::nullopt, "", "あ");
+    set(std::nullopt, "あ", " 、 ");
+    set(std::nullopt, "あ", "い、あ");
+    set(std::nullopt, "サーバ", "あ");
+    set(std::nullopt, "い", "サーバー");
+    set(std::nullopt, "#あ", "い");
+    set(0, "サーバー", "サーバ");
+    expect("own-notation-problems", problems + own.text(), "01123340サーバー\tサーバ\n");
+    own.remove(0);
+    own.remove(5);
+    expect("own-notation-removed", own.text(), "");
+
+    // In conversions: the other form comes next.
+    aster::Notation notation;
+    notation.assign("がっこう\t名詞\tstem\tがっこう=がっこう\t学校=学校\n");
+    own.assign("サーバー\tサーバ\n");
+    notation.setOwn(own);
+    expect("own-notation-active", notation.active() ? "y" : "n", "y");
+    std::vector<std::string> list = {"サーバを", "鯖を"};
+    notation.applyTo(list, U"さーばを", {});
+    std::string all;
+    for (const auto &text : list) all += text + ",";
+    expect("own-notation-list", all, "サーバーを,サーバを,鯖を,");
+    const auto respelled = aster::respellWords(U"サーバを見る", notation, {});
+    expect("own-notation-respelled", aster::toU8(respelled.text) + std::to_string(respelled.changed), "サーバーを見る1");
+}
+
 // The towns of addresses.
 void townTests() {
     namespace fs = std::filesystem;

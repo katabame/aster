@@ -262,6 +262,7 @@ private:
     std::string notesPath_;
     Slips slips_; // read on first use, too
     std::string slipsPath_;
+    std::filesystem::file_time_type ownNotationTime_{}; // (whether there is one at all)
     bool slipsLoaded_ = false;
     Towns towns_; // mapped on first use
     std::string townsPath_;

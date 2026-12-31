@@ -415,6 +415,60 @@ void diagnosisTests(aster::SettingsWindow &window, const std::string &dir) {
     window.showPage(aster::SettingsPage::Input);
 }
 
+// The user's own ways to write words.
+void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
+                   const std::string &pictures) {
+    auto *edit = child<QPushButton>(window, "ownNotationEdit");
+    auto click = [](QDialog *dialog, const char *name) {
+        child<QPushButton>(*dialog, name)->click();
+    };
+    auto add = [&](QDialog *dialog, const char *preferred, const char *others, bool refused = false) {
+        withDialog([=](QDialog *one) {
+            fill(one, "notationPreferred", preferred);
+            fill(one, "notationOthers", others);
+            if (refused) {
+                withDialog(answerOk);
+                one->accept();
+                expect("own-notation-refused", one->isVisible() ? "y" : "n", "y");
+                one->reject();
+                return;
+            }
+            one->accept();
+        });
+        click(dialog, "notationAdd");
+    };
+    withDialog([&](QDialog *dialog) {
+        add(dialog, "お問い合わせ", "お問合せ、お問い合せ");
+        add(dialog, "サーバー", "サーバ");
+        add(dialog, "行う", "行う", true);
+        child<QComboBox>(*dialog, "longVowel")->setCurrentIndex(1);
+        if (!pictures.empty()) {
+            QApplication::processEvents();
+            dialog->grab().save(QString::fromStdString(pictures + "/own-notation.png"));
+        }
+        dialog->accept();
+    });
+    edit->click();
+    expect("own-notation-saved", read(paths.notation), "＊ー\t＊\nお問い合わせ\tお問合せ\tお問い合せ\nサーバー\tサーバ\n");
+    withDialog([&](QDialog *dialog) {
+        child<QTableView>(*dialog, "ownNotation")->selectRow(0);
+        click(dialog, "notationRemove");
+        withDialog(answerOk);
+        dialog->reject();
+    });
+    edit->click();
+    expect("own-notation-cancelled", read(paths.notation).substr(0, 11), "＊ー\t＊\n");
+    withDialog([&](QDialog *dialog) {
+        child<QTableView>(*dialog, "ownNotation")->selectAll();
+        click(dialog, "notationRemove");
+        child<QComboBox>(*dialog, "longVowel")->setCurrentIndex(0);
+        dialog->accept();
+    });
+    edit->click();
+    expect("own-notation-emptied", read(paths.notation), "");
+    std::filesystem::remove(paths.notation);
+}
+
 // The table of chords: chosen, changed in its window, and as a text.
 void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
                 const std::string &pictures) {
@@ -637,7 +691,8 @@ void fieldTests(const std::string &pictures) {
     const std::string dir = home.path().toStdString();
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
-                                     dir + "/romaji.tsv", dir + "/chords.txt"};
+                                     dir + "/romaji.tsv", dir + "/chords.txt",
+                                     dir + "/own-notation.tsv"};
     std::ofstream(paths.settings) << "# ライブ変換\n# LiveConversion=False\nPageSize=7\nPunctuation=，．\n"
                                      "ThumbLeftKey=\nChordInput=True\n\n[Keys/Commit]\n0=Return\n";
     aster::SettingsWindow window(paths, {});
@@ -821,7 +876,8 @@ void encryptionTests(const std::string &pictures) {
     const std::string dir = home.path().toStdString(), shared = dir + "/shared";
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
-                                     dir + "/romaji.tsv", dir + "/chords.txt"};
+                                     dir + "/romaji.tsv", dir + "/chords.txt",
+                                     dir + "/own-notation.tsv"};
     std::ofstream(paths.settings) << "PageSize=5\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\n";
     aster::SettingsWindow window(paths, {});
@@ -1116,7 +1172,8 @@ void updatesTests(const std::string &pictures) {
     QTemporaryDir home;
     const std::string dir = home.path().toStdString();
     aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv", dir + "/history.tsv",
-                               dir + "/blocked.tsv", dir + "/romaji.tsv", dir + "/chords.txt"};
+                               dir + "/blocked.tsv", dir + "/romaji.tsv", dir + "/chords.txt",
+                                     dir + "/own-notation.tsv"};
     {
         std::ofstream(paths.settings) << "CheckForUpdates=False\n";
         aster::SettingsWindow window(paths, {}, source);
@@ -1231,7 +1288,8 @@ int main(int argc, char **argv) {
     updatesTests(pictures);
     const aster::backup::Paths paths{"linux", dir + "/aster.conf", dir + "/user-dictionary.tsv",
                                      dir + "/history.tsv", dir + "/blocked.tsv",
-                                     dir + "/romaji.tsv", dir + "/chords.txt"};
+                                     dir + "/romaji.tsv", dir + "/chords.txt",
+                                     dir + "/own-notation.tsv"};
     std::ofstream(paths.settings) << "Profile=me\nNotation=下さい\n\n[Keys/Commit]\n0=Return\n";
     std::ofstream(paths.userDictionary) << "# mine\nあすた\tAster\t固有名詞\tIME\nずんだ\tズンダ\t名詞\n";
     std::ofstream(paths.history) << "きょう\t今日\t100\t5\nあした\t明日\t90\t2\n";
@@ -1317,6 +1375,7 @@ int main(int argc, char **argv) {
 
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
+    notationTests(window, paths, pictures);
     diagnosisTests(window, dir);
 
     // A file that cannot be read is not written over.

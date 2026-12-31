@@ -39,6 +39,7 @@
 #include "mixed.h"
 #include "protocol.h"
 #include "notation.h"
+#include "ownnotation.h"
 #include "backup.h"
 #include "secret.h"
 #include "segments.h"
@@ -479,6 +480,7 @@ void computedTests();
 void momentTests();
 void misspelledTests();
 void townTests();
+void ownNotationTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

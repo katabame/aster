@@ -161,6 +161,7 @@ add_library(aster-input STATIC
   src/emojiuse.cpp
   src/slips.cpp
   src/towns.cpp
+  src/ownnotation.cpp
   src/worldtime.cpp
   src/meanings.cpp
   src/shortcodes.cpp
@@ -338,7 +339,7 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/chordwindow.cpp
+      windows/settings/chordwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/usagegraph.cpp)
@@ -421,6 +422,7 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
     linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp
+    linux/settings/notationdialog.cpp
     linux/settings/diagnosispage.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
     linux/settings/usagepage.cpp linux/settings/window.cpp)

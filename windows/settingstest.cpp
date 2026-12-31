@@ -553,6 +553,10 @@ int wmain(int argc, wchar_t **argv) {
                standardChords = std::filesystem::absolute(std::filesystem::path(ASTER_SOURCE_DIR) /
                                                           "data" / "chords-standard.tsv");
     SetEnvironmentVariableW(L"ASTER_OWN_CHORDS", chords.wstring().c_str());
+    const auto ownNotation = chords.parent_path() / L"own-notation.tsv";
+    std::error_code gone;
+    std::filesystem::remove(ownNotation, gone);
+    SetEnvironmentVariableW(L"ASTER_OWN_NOTATION", ownNotation.wstring().c_str());
     SetEnvironmentVariableW(L"ASTER_CHORDS", standardChords.wstring().c_str());
     wchar_t self[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -1218,6 +1222,37 @@ int wmain(int argc, wchar_t **argv) {
         press(run.window, IDOK);
         expect("chords-closes", run.ended() ? "y" : "n", "y");
         expect("chords-off", contents(config).find("ChordTable") == std::string::npos ? "y" : "n", "y");
+    }
+    {
+        // The user's own ways to write words.
+        Run run(program);
+        showPage(run.window, L"表記");
+        press(run.window, kIdOwnNotation);
+        HWND editor = run.dialog(kNotationClass);
+        expect("own-notation-window", editor ? "y" : "n", "y");
+        press(editor, kIdRuleAdd);
+        HWND one = run.dialog(kRuleClass);
+        setText(one, kIdRuleKeys, L"お問い合わせ");
+        setText(one, kIdRuleKana, L"お問合せ、お問い合せ");
+        if (argc > 1) {
+            capture(one, std::filesystem::path(argv[1]) / "settings-notation-pair.bmp");
+        }
+        press(one, IDOK);
+        waitFor([&] { return IsWindow(one) ? nullptr : editor; });
+        waitFor([&] { return IsWindowEnabled(editor) ? editor : nullptr; });
+        SendMessageW(GetDlgItem(editor, kIdLongVowel), CB_SETCURSEL, 2, 0);
+        SendMessageW(editor, WM_COMMAND, MAKEWPARAM(kIdLongVowel, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(GetDlgItem(editor, kIdLongVowel)));
+        if (argc > 1) {
+            capture(editor, std::filesystem::path(argv[1]) / "settings-notation-own.bmp");
+        }
+        press(editor, kIdRuleSave);
+        waitFor([&] { return IsWindow(editor) ? nullptr : run.window; });
+        expect("own-notation-saved", contents(ownNotation), "＊\t＊ー\nお問い合わせ\tお問合せ\tお問い合せ\n");
+        std::filesystem::remove(ownNotation, gone);
+        waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        press(run.window, IDCANCEL);
+        expect("own-notation-closes", run.ended() ? "y" : "n", "y");
     }
     {
         // Words to learn in the user's texts, which this program finds here.

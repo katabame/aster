@@ -818,6 +818,9 @@ int main(int argc, char **argv) {
         notation.load(findSourceData("ASTER_NOTATION", "notation.tsv"));
         notation.prefer(preferred);
     }
+    if (const char *own = std::getenv("ASTER_OWN_NOTATION")) {
+        notation.setOwn(aster::OwnNotation::load(own).value_or(aster::OwnNotation()));
+    }
     if (showRestyled || showRespelled || showWords) {
         aster::KanjiReadings kanji;
         if (!extrasPath.empty()) {

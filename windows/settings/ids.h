@@ -10,6 +10,7 @@ constexpr wchar_t kSettingsClass[] = L"AsterSettings";
 constexpr wchar_t kWordClass[] = L"AsterSettingsWord";
 constexpr wchar_t kRomajiClass[] = L"AsterSettingsRomaji";
 constexpr wchar_t kChordClass[] = L"AsterSettingsChords";
+constexpr wchar_t kNotationClass[] = L"AsterSettingsNotation";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
@@ -49,6 +50,7 @@ enum SettingsControl : int {
     kIdHistoryRemove,
     kIdNotationList,
     kIdNotationForm,
+    kIdOwnNotation,
     kIdOpenDictionaries,
     kIdBackup,
     kIdRestore,
@@ -106,6 +108,7 @@ enum SettingsControl : int {
     kIdRuleKeys,
     kIdRuleKana,
     kIdRuleNext,
+    kIdLongVowel,
     // The window of the words found in texts.
     kIdTextStatus = 400,
     kIdTextProgress,

@@ -1,11 +1,13 @@
 #pragma once
 
+#include "ownnotation.h"
 #include "segments.h"
 
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -36,8 +38,11 @@ public:
     // The setting with another choice for the word at `group` (none: no form is
     // preferred). Names that are not known go.
     std::string settingWith(size_t group, std::optional<size_t> form) const;
+    // The user's own pairs, which go on from what these make of a text.
+    void setOwn(OwnNotation own) { own_ = std::move(own); }
+    const OwnNotation &own() const { return own_; }
     // Whether there is anything to do.
-    bool active() const { return active_; }
+    bool active() const { return active_ || !own_.empty(); }
     const std::vector<Group> &groups() const { return groups_; }
 
     // `text`, a conversion of `reading`, written as preferred (the same text
@@ -56,7 +61,8 @@ public:
 
 private:
     std::vector<Group> groups_;
-    bool active_ = false;
+    bool active_ = false; // one of them is preferred
+    OwnNotation own_;
 };
 
 } // namespace aster

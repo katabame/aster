@@ -159,14 +159,18 @@ Respelled respellMarks(std::u32string_view text, const SessionConfig &config) {
 Respelled respellWords(std::u32string_view text, const Notation &notation,
                        const ReadingData &data) {
     Respelled out{std::u32string(text), 0};
-    if (!notation.active() || !data.dictionary || !data.connection || !data.connection->loaded()) {
+    if (!notation.active()) {
         return out;
     }
-    const auto words = findWords(text, data);
+    const auto words = data.dictionary && data.connection && data.connection->loaded()
+                           ? findWords(text, data)
+                           : std::nullopt;
     if (!words) {
+        out.text = notation.own().apply(text, {}, &out.changed);
         return out;
     }
     out.text.clear();
+    OwnNotation::Words places;
     for (const auto &word : *words) {
         const std::string written = toU8(text.substr(word.begin, word.end - word.begin));
         const std::string reading = toU8(word.reading);
@@ -191,8 +195,11 @@ Respelled respellWords(std::u32string_view text, const Notation &notation,
             now = written;
         }
         out.changed += now != written;
+        const size_t begin = out.text.size();
         out.text += toU32(now);
+        places.push_back({begin, out.text.size(), word.reading});
     }
+    out.text = notation.own().apply(out.text, places, &out.changed);
     return out;
 }
 

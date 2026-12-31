@@ -83,6 +83,7 @@ std::wstring emojiUsePath(); // which emoji were put in
 std::wstring usagePath();   // how much was written on each day (KeepUsage)
 // The spellings to choose from (data\\notation.tsv next to the programs).
 std::wstring notationPath();
+std::wstring ownNotationPath(); // the user's own (kOwnNotation)
 // The file of a romaji table, by its name in the settings: "azik", that of the
 // user (kOwnRomajiTable), or a path (a name alone: next to config.ini).
 std::wstring romajiTablePath(const std::string &name);

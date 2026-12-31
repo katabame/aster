@@ -71,7 +71,9 @@ public:
 
     // The ways to write words the user prefers (see Notation): the file of
     // those there are, and the setting.
-    void setNotation(const std::string &path, const std::string &setting);
+    // The user's own (see OwnNotation) are read again when their file changed.
+    void setNotation(const std::string &path, const std::string &setting,
+                     const std::string &ownPath = {});
 
     // The language model on this computer that RequestKind::Assist asks.
     void setAssistant(const AssistantOptions &options) { assistant_.setOptions(options); }

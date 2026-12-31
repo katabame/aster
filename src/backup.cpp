@@ -4,6 +4,7 @@
 #include "chord.h"
 #include "dictionaries.h"
 #include "history.h"
+#include "ownnotation.h"
 #include "romajiedit.h"
 #include "secret.h"
 #include "userdictionary.h"
@@ -53,6 +54,13 @@ const Table kTables[] = {
      [](const std::string &text) { return RomajiTable::parse(text) != nullptr; }},
     {"chords", "ChordTable", kOwnChordTable, &Paths::chords, &Restored::chords,
      [](const std::string &text) { return ChordTable::parse(text) != nullptr; }},
+    // (No setting names it: it is used when it is there.)
+    {"notation", "", kOwnNotation, &Paths::notation, &Restored::notation,
+     [](const std::string &text) {
+         OwnNotation own;
+         own.assign(text);
+         return !own.empty();
+     }},
 };
 
 // nullopt: cannot be read. A file that is not there is empty.
@@ -275,7 +283,8 @@ Paths pathsHere() {
     }
     return {"linux", config + "/fcitx5/conf/aster.conf", data + "/aster/user-dictionary.tsv",
             data + "/aster/history.tsv", data + "/aster/blocked.tsv",
-            data + "/aster/" + kOwnRomajiTable, data + "/aster/" + kOwnChordTable};
+            data + "/aster/" + kOwnRomajiTable, data + "/aster/" + kOwnChordTable,
+            data + "/aster/" + kOwnNotation};
 }
 #endif
 

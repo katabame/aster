@@ -21,6 +21,7 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "notationwindow.h"
 #include "diagnosis.h"
 #include "romajiwindow.h"
 #include "resource.h"
@@ -571,15 +572,19 @@ private:
         HWND spellings = add(kNotation, WC_LISTVIEWW, L"",
                              WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                                  LVS_NOSORTHEADER,
-                             kLeft, y[kNotation] + 10, kInner, 320, kIdNotationList);
+                             kLeft, y[kNotation] + 10, kInner, 280, kIdNotationList);
         addColumns(spellings, {{L"選べる表記", 330}, {L"先に出す表記", 225}});
         add(kNotation, L"STATIC", L"選んだ語で先に出す表記", SS_CENTERIMAGE, kLeft,
-            y[kNotation] + 342, 190, 24, -1);
+            y[kNotation] + 302, 190, 24, -1);
         add(kNotation, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 200,
-            y[kNotation] + 342, 200, 160, kIdNotationForm);
+            y[kNotation] + 302, 200, 160, kIdNotationForm);
         add(kNotation, L"STATIC",
             L"文の途中の語にも効きます。元の表記は次の候補に残り、自分で選んで学習した候補が優先します。",
-            0, kLeft, y[kNotation] + 378, kInner, 40, -1);
+            0, kLeft, y[kNotation] + 338, kInner, 40, -1);
+        add(kNotation, L"BUTTON", L"自分の表記(&O)...", WS_TABSTOP, kLeft, y[kNotation] + 386, 150, 28,
+            kIdOwnNotation);
+        add(kNotation, L"STATIC", L"一覧にない語の表記（サーバー / サーバ など）を決めます。", SS_CENTERIMAGE,
+            kLeft + 162, y[kNotation] + 386, kInner - 162, 28, -1);
         notation_.load(narrow(notationPath()));
         for (size_t i = 0; i < notation_.groups().size(); ++i) {
             std::wstring forms;
@@ -914,6 +919,7 @@ private:
               {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
               {L"候補に出さない語をまた出すようにする", kBlocked, kIdBlockedList},
+              {L"自分の表記を決める（サーバー / サーバ など）", kNotation, kIdOwnNotation},
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
               {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
@@ -1354,6 +1360,26 @@ private:
                         (L"ファイルを開けません。テキストエディターで開いてください。\n" + path).c_str(),
                         L"Aster の設定", MB_OK | MB_ICONWARNING);
         }
+    }
+
+    // The user's own ways to write words, used at once.
+    void editOwnNotation() {
+        const std::wstring path = ownNotationPath();
+        auto own = OwnNotation::load(narrow(path));
+        if (!own) {
+            MessageBoxW(hwnd_, (L"ファイルを読み込めません。\n" + path).c_str(), L"Aster の設定",
+                        MB_OK | MB_ICONERROR);
+            return;
+        }
+        editNotation(hwnd_, font_, dpi_, *own, [&](HWND window) {
+            if (!writeTable(path, own->text())) {
+                MessageBoxW(window, (L"保存できません。\n" + path).c_str(), L"Aster の設定",
+                            MB_OK | MB_ICONERROR);
+                return false;
+            }
+            tellServer(protocol::Type::Preload); // (reads it)
+            return true;
+        });
     }
 
     // Opens a file as Windows does, or with the program in $ASTER_EDITOR (tests).
@@ -2074,7 +2100,8 @@ private:
     static backup::Paths backupPaths() {
         return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
                 narrow(historyPath()), narrow(blockedPath()),
-                narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable))};
+                narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable)),
+                narrow(ownNotationPath())};
     }
 
     void tell(const std::wstring &text, UINT icon) {
@@ -2124,7 +2151,7 @@ private:
         if (path.empty() ||
             MessageBoxW(hwnd_,
                         L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                        L"設定（この画面で変更中のものも含む）と、自分の表（ローマ字、同時押し）は、バックアップの"
+                        L"設定（この画面で変更中のものも含む）と、自分の表（ローマ字、同時押し、表記）は、バックアップの"
                         L"ものに置き換えます（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
                         L"バックアップから戻しますか？",
                         L"Aster の設定", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
@@ -2391,6 +2418,7 @@ private:
         case kIdReleasePage: updates_->command(id, code); break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
+        case kIdOwnNotation: editOwnNotation(); break;
         case kIdNotationForm:
             if (code == CBN_SELCHANGE) {
                 chooseNotation();

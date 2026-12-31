@@ -9,6 +9,7 @@
 #include "fields.h"
 #include "gpustate.h"
 #include "keyspage.h"
+#include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
 #include "romajidialog.h"
@@ -436,6 +437,7 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
     for (const auto &[label, page, target] : std::initializer_list<std::tuple<const char *, P, QWidget *>>{
              {"ローマ字表を編集する（キーとかなの割り当て、インポート）", P::Input, romajiEdit_},
              {"同時に押して語を入れるキーの組を編集する（D+S → です）", P::Input, chordEdit_},
+             {"自分の表記を決める（サーバー / サーバ など）", P::Notation, ownNotation_},
              {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
              {"ほかの IME の辞書をファイルから取り込む（インポート）", P::Words, wordImport_},
              {"候補に出さない語をまた出すようにする", P::Blocked, blockedTable_->view},
@@ -849,8 +851,14 @@ void SettingsWindow::unblock() {
 QWidget *SettingsWindow::notationPage() {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
+    ownNotation_ = button("ownNotationEdit", QStringLiteral("自分の表記(&O)..."));
+    connect(ownNotation_, &QPushButton::clicked, this, [this] { editNotation(); });
+    auto *ownRow = new QHBoxLayout;
+    ownRow->addWidget(ownNotation_);
+    ownRow->addWidget(note(QStringLiteral("一覧にない語の表記（サーバー / サーバ など）を決めます。")), 1);
     if (notationFile_.isEmpty() || !notation_.load(notationFile_.toStdString())) {
         layout->addWidget(note(QStringLiteral("表記の一覧（notation.tsv）が見つかりません。")));
+        layout->addLayout(ownRow);
         layout->addStretch(1);
         return page;
     }
@@ -879,7 +887,28 @@ QWidget *SettingsWindow::notationPage() {
     scroll->setWidgetResizable(true);
     scroll->setWidget(list);
     layout->addWidget(scroll, 1);
+    layout->addLayout(ownRow);
     return page;
+}
+
+// The user's own ways to write words.
+void SettingsWindow::editNotation() {
+    auto own = OwnNotation::load(paths_.notation);
+    if (!own) {
+        QMessageBox::warning(this, kTitle,
+                             QStringLiteral("ファイルを読み込めません。\n") + qs(paths_.notation));
+        return;
+    }
+    NotationDialog dialog(*own, this);
+    dialog.save = [&] {
+        if (!writeFile(paths_.notation, own->text())) {
+            cannotSave(paths_.notation);
+            return false;
+        }
+        reloadFcitx();
+        return true;
+    };
+    dialog.exec();
 }
 
 void SettingsWindow::loadNotation() {
@@ -1239,7 +1268,7 @@ void SettingsWindow::restoreBackup() {
         QMessageBox::question(
             this, kTitle,
             QStringLiteral("辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
-                           "設定と、自分の表（ローマ字、同時押し）は、バックアップのものに置き換えます"
+                           "設定と、自分の表（ローマ字、同時押し、表記）は、バックアップのものに置き換えます"
                            "（直前のものは、名前の最後に .bak を付けて残します）。\n\n"
                            "バックアップから戻しますか？"),
             QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) {
@@ -1256,7 +1285,7 @@ void SettingsWindow::restoreBackup() {
         error = backup::restore(paths_, path.toStdString(), &done, asked.passphrase());
         about = QStringLiteral("この合言葉では読めません（合言葉が違うか、ファイルが壊れています）。もう一度入れてください。");
     }
-    if (done.settings || done.romaji || done.chords) {
+    if (done.settings || done.romaji || done.chords || done.notation) {
         reloadFcitx();
     }
     load();

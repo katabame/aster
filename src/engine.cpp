@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "apps.h"
+#include "ownnotation.h"
 #include "utf8.h"
 
 #include <clipboard_public.h>
@@ -1552,7 +1553,7 @@ std::string expandHome(const std::string &path) {
     return home && path.compare(0, 2, "~/") == 0 ? home + path.substr(1) : path;
 }
 
-// A file of what the user was told already ("": no home directory).
+// A file next to the user's dictionary ("": no home directory).
 std::string statePathOf(const char *name) {
     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
         return std::string(xdg) + "/aster/" + name;
@@ -1562,6 +1563,8 @@ std::string statePathOf(const char *name) {
     }
     return {};
 }
+
+std::string ownNotationPath() { return statePathOf(kOwnNotation); }
 
 std::string updateStatePath() { return statePathOf("update-notified"); }
 
@@ -1934,7 +1937,8 @@ void AsterEngine::applyConfig() {
     }
     loadChords();
     setSymbols(*config_.symbols, *config_.halfWidthSymbols, *config_.waveDash, sessionConfig_);
-    sessionConfig_.notation = !config_.notation->empty();
+    const auto own = OwnNotation::load(ownNotationPath());
+    sessionConfig_.notation = !config_.notation->empty() || !own || !own->empty();
     const bool assisted = assistantAddress(*config_.assistantUrl).has_value();
     sessionConfig_.assistantCommands =
         assisted ? assistantCommands(*config_.assistantCommands) : std::vector<AssistantCommand>{};
@@ -2090,7 +2094,8 @@ void AsterEngine::applyConfig() {
                     stampOf(options.namesPath) + stampOf(options.townsPath);
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
-    backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation);
+    backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation,
+                          ownNotationPath());
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
     backend_->setAssistant({*config_.assistantUrl, *config_.assistantModel});
