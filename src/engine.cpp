@@ -260,12 +260,12 @@ void FcitxHost::insertInto(const std::string &left, const std::string &right,
         }
     }
     expect(before, after);
-    composing_ = false;
+    const bool alone = !std::exchange(composing_, false);
     dropped_ = 0;
     composition_ = {};
     composed_.reset(); // (it is told again as it was, if it was committed so)
     bare_ = std::move(after);
-    if (std::exchange(deleted_, false)) {
+    if (std::exchange(deleted_, false) || alone) {
         askAgain();
     }
 }
@@ -567,8 +567,10 @@ std::optional<FcitxHost::Around> FcitxHost::aroundSelected() {
 // Firefox (162) composes what follows a deletion as if the caret were still where
 // it was before it. What it tells until the commit, and on Wayland after that, is
 // that much too far to the right; or, if that is behind the end of the text, it
-// tells nothing, and nothing more as the caret moves. It tells again what there is,
-// once it knows better, if an empty text is committed (which it leaves alone).
+// tells nothing, and nothing more as the caret moves. After a commit with nothing composed
+// before it, it tells what there was before that, and no more: GTK goes by what it told last
+// when it counts the characters to be deleted, and would take others along. It tells again
+// what there is, once it knows better, if an empty text is committed (which it leaves alone).
 void FcitxHost::askAgain() {
     if (!onWayland() || !firefox()) {
         return;

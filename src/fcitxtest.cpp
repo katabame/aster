@@ -129,6 +129,10 @@ public:
     // are composed, and once more without as many as there are more than before (or with as
     // many of these as there are fewer).
     bool leavesOut = false;
+    // As Firefox does, it tells of the paragraph that the caret is in; and after a commit with
+    // nothing composed, of what there was before that, until an empty text is committed. GTK
+    // counts what is to be deleted in what it told last.
+    bool keepsOld = false;
 
 private:
     // As GTK 4 does: at once, and again when it has drawn it.
@@ -152,8 +156,20 @@ private:
         }
         return all;
     }
+    std::pair<std::string, size_t> paragraph() const {
+        const std::u32string all = aster::toU32(text);
+        const size_t before = caret() < 2 ? std::u32string::npos : all.rfind(U'\n', caret() - 2);
+        const size_t begin = before == std::u32string::npos ? 0 : before + 1;
+        const size_t end = std::min(all.find(U'\n', caret()), all.size());
+        return {aster::toU8(all.substr(begin, end - begin)), caret() - begin};
+    }
     void send() {
-        onTheirWay_.emplace_back(told(), caret());
+        if (keepsOld && composed.empty()) {
+            last_ = old_ ? *old_ : paragraph();
+            onTheirWay_.push_back(last_);
+        } else {
+            onTheirWay_.emplace_back(told(), caret());
+        }
         after(8000, [this] {
             const auto [all, caret] = onTheirWay_.front();
             onTheirWay_.pop_front();
@@ -177,6 +193,11 @@ private:
             return;
         }
         loseSelected();
+        if (committed.empty()) {
+            old_.reset();
+        } else if (keepsOld && composed.empty()) {
+            old_ = paragraph();
+        }
         text.insert(utf8::ncharByteLength(text.begin(), caret()), committed);
         tell();
     }
@@ -195,6 +216,8 @@ private:
         FCITX_ASSERT(composed.empty() && selected_ == 0 && offset <= 0 && from >= 0 && to >= at &&
                      to <= static_cast<int>(utf8::length(text)))
             << text << "|" << composed << " " << offset << " " << size;
+        FCITX_ASSERT(!keepsOld || (last_ == paragraph() && static_cast<int>(last_.second) + offset >= 0))
+            << text << " " << offset << ", told: " << last_.first;
         const auto begin = utf8::ncharByteLength(text.begin(), from);
         text.erase(begin, utf8::ncharByteLength(text.begin(), to) - begin);
         behind_ -= static_cast<size_t>(to - at);
@@ -222,6 +245,7 @@ private:
             }
             before_ = utf8::length(composed);
             composed = now;
+            old_.reset();
             tell();
         }
     }
@@ -233,6 +257,8 @@ private:
     size_t selected_ = 0; // of these
     size_t before_ = 0;   // characters composed before the last change
     std::deque<std::pair<std::string, size_t>> onTheirWay_;
+    std::optional<std::pair<std::string, size_t>> old_; // with keepsOld: what it goes on telling
+    std::pair<std::string, size_t> last_;               // and what it told last
     std::vector<std::unique_ptr<EventSourceTime>> timers_;
     int busy_ = 0, told_ = 0, known_ = 0;
     bool terminal_ = false, shift_ = false;
@@ -2229,6 +2255,41 @@ void setup(TestRunner &t) {
         set("AutoCloseBrackets", false);
         app->reset();
     }));
+    //     What was put in with nothing composed before it (from the clipboard) it does not
+    //     tell of until it is asked again, and then of the last line only: a line is taken
+    //     back; two of them stay, since what is left of them cannot be counted.
+    for (const bool lines : {false, true}) {
+        t.steps.push_back(step([=, &t] {
+            *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "firefox");
+            (*app)->keepsOld = true;
+            (*app)->start("foo 前。後", 1);
+            (*app)->focusIn();
+            instance->setCurrentInputMethod(app->get(), "aster", false);
+            RawConfig config;
+            config.setValueByPath("Keys/PasteAs/0", "Alt+r");
+            aster->setConfig(config);
+            instance->addonManager().addon("clipboard", true)->call<IClipboard::setClipboard>(
+                "", lines ? "一行目\n二行目" : "今日は");
+        }));
+        t.steps.push_back(arrive(100000));
+        t.steps.push_back(step([=] { (*app)->type("Alt+r 1"); }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == (lines ? "foo 前。一行目\n二行目後" : "foo 前。今日は後"))
+                << (*app)->text;
+            (*app)->type("Control+BackSpace");
+        }));
+        t.steps.push_back(arrive(300000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == (lines ? "foo 前。一行目\n二行目後" : "foo 前。後") &&
+                         (*app)->composed.empty() && (*app)->lost == 0)
+                << (*app)->text << "|" << (*app)->composed << ", lost: " << (*app)->lost;
+            app->reset();
+            RawConfig config;
+            config.setValueByPath("Keys/PasteAs", "");
+            aster->setConfig(config);
+        }));
+    }
     //     LibreOffice tells of the selected text alone: it is a part of the sentence that
     //     it told of before. An arrow key into it shows whether it is.
     auto office = std::make_shared<std::unique_ptr<OfficeContext>>();
