@@ -1,6 +1,8 @@
 // Unit tests: what changes text that is there already.
 #include "tests.h"
 
+#include "pastetext.h"
+
 void selectionTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -95,8 +97,8 @@ void selectionTests() {
              {"ABC", "全角英数 ほかの操作…"},
              {"kyouha", "再変換 全角英数 ほかの操作…"},
              {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる ほかの操作…"},
-             {"", "学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"},
-             {"二\n行", "学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
+             {"", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"},
+             {"二\n行", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
         Case c(config, text);
         c.session.processKey(edit);
         expect("selection-menu " + text, c.menu(), offered);
@@ -2651,19 +2653,19 @@ void operationsTests() {
         Case c([](Case &made) { made.config.keymap.set(KeyAction::PauseLearning, {*aster::parseKeyBinding("Control+q")}); });
         c.open();
         expect("operations", c.list() + c.host.view.aux,
-               "学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,操作（文字を打つと絞り込み）");
+               "クリップボードから整えて貼り付ける,学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,操作（文字を打つと絞り込み）");
         c.type("k");
-        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "4操作: k");
+        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "5操作: k");
         c.type("uT");
         expect("operations-typed", c.list() + c.host.view.aux,
-               "学習を止める=Ctrl+Q,句読点を ，． にする,Aster の設定を開く,操作: kut");
+               "クリップボードから整えて貼り付ける,句読点を ，． にする,操作: kut");
         c.type("o");
         expect("operations-found", c.list() + c.host.view.aux, "句読点を ，． にする,操作: kuto");
         c.type("a"); // (くとあ fits none)
         expect("operations-unfit", c.host.view.aux, "操作: kuto");
         c.press(S::BackSpace);
         c.press(S::BackSpace);
-        expect("operations-erased", c.host.view.aux + std::to_string(c.host.view.candidates.size()), "操作: ku3");
+        expect("operations-erased", c.host.view.aux + std::to_string(c.host.view.candidates.size()), "操作: ku2");
         c.press(S::BackSpace);
         c.press(S::BackSpace);
         c.type("live");
@@ -2678,7 +2680,7 @@ void operationsTests() {
         expect("operations-settings", std::to_string(c.host.settingsOpened) + c.host.telling, "1");
         c.host.opensSettings = false;
         c.open();
-        c.type("4");
+        c.type("5");
         expect("operations-no-settings", c.host.notified, "設定画面を開けません");
         // Escape and the key itself close it; an arrow does and moves the caret.
         c.open();
@@ -2698,17 +2700,17 @@ void operationsTests() {
         Case c([](Case &made) { made.host.selected = "ABC"; });
         c.open();
         c.type("2");
-        expect("operations-behind", c.list().substr(0, std::string("学習を止める").size()), "学習を止める");
+        expect("operations-behind", c.list().substr(0, std::string("クリップボード").size()), "クリップボード");
         c.type("gaku");
         c.press(S::BackSpace);
         c.press(S::Escape);
         expect("operations-back", c.list() + std::to_string(c.host.view.selected), "全角英数=ＡＢＣ,ほかの操作…,1");
         c.press(S::Return);
-        c.type("1");
+        c.type("2");
         expect("operations-paused", std::string(c.host.paused ? "y" : "n") + c.host.selected, "yABC");
         c.host.selected.clear();
         c.open();
-        expect("operations-resume", c.host.view.candidates.at(0).text, "学習を再開する");
+        expect("operations-resume", c.host.view.candidates.at(1).text, "学習を再開する");
     }
     {
         // What was committed lately.
@@ -2793,6 +2795,160 @@ void operationsTests() {
         Key ku = Key::character('h');
         ku.code = 35; // く
         c.session->processKey(ku);
-        expect("operations-kana", c.host.view.aux + c.list(), "操作: く学習を止める,句読点を ，． にする,Aster の設定を開く,");
+        expect("operations-kana", c.host.view.aux + c.list(), "操作: くクリップボードから整えて貼り付ける,句読点を ，． にする,");
+    }
+}
+
+// What is on the clipboard, put in in one way or another.
+void pasteTests() {
+    using aster::Key;
+    using aster::KeyAction;
+    using S = Key::Sym;
+    auto plain = [](const std::u32string &text) { return aster::toU8(aster::plainPaste(text)); };
+    expect("paste-plain", plain(U"\uFEFF一\r\n二\r三\n\u001B[31m赤\u0007\u202E。\t終\n\n"), "一\n二\n三\n[31m赤。\t終");
+    auto join = [](const std::u32string &text, bool paragraphs = false) {
+        return aster::toU8(aster::joinLines(text, paragraphs));
+    };
+    expect("paste-join", join(U"改行の多い\n文章です。\n\n　次の段落 \nも one\ntwo,\nthree日本\nabc\n"),
+           "改行の多い文章です。次の段落も one two, three日本abc");
+    expect("paste-paragraphs", join(U"改行の多い\n文章です。\n\n　次の段落\nです。\n・一つ\n目\n・二つ目\n- three\n4\n1. five\n10時に\n始まる\n", true),
+           "改行の多い文章です。\n　次の段落です。\n・一つ目\n・二つ目\n- three 4\n1. five 10時に始まる");
+    expect("paste-join-none", join(U"") + join(U"\n \n") + join(U"\n\n", true) + join(U"一行"), "一行");
+    expect("paste-quote", aster::toU8(aster::quoteLines(U"一\n\n二")), "> 一\n>\n> 二");
+
+    struct Case {
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        std::unique_ptr<aster::Session> session;
+        explicit Case(const std::string &clip, const std::function<void(Case &)> &prepare = {}) {
+            config.enablePrediction = config.enableEmoji = config.useContext = config.correctTypos = false;
+            config.keymap.set(KeyAction::PasteAs, {*aster::parseKeyBinding("Control+q")});
+            host.tells = true;
+            host.committed = "前。";
+            host.clip = clip;
+            if (prepare) prepare(*this);
+            session = std::make_unique<aster::Session>(backend, host, config);
+        }
+        void key(char ch, bool ctrl = false) {
+            Key key = Key::character(ch);
+            key.ctrl = ctrl;
+            session->processKey(key);
+        }
+        void open() { key('q', true); }
+        void press(S sym, bool ctrl = false) {
+            Key key = Key::special(sym);
+            key.ctrl = ctrl;
+            session->processKey(key);
+        }
+        std::string list() const {
+            std::string out;
+            for (const auto &c : host.view.candidates) out += c.text + (c.comment.empty() ? "" : "=" + c.comment) + ",";
+            return out;
+        }
+        void answer(std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+            session->onResult(result);
+        }
+    };
+    {
+        Case c("二行の\r\n文章です。\r\n");
+        expect("paste-not-read", std::to_string(c.host.clipRead), "0");
+        c.open();
+        expect("paste-list", c.list() + c.host.view.aux,
+               "文字だけを貼り付ける=二行の⏎文章です。,改行を取る=二行の文章です。,引用にする=> 二行の⏎> 文章です。,"
+               "文体をそろえる（です・ます / だ・である）,貼り付け: 二行の⏎文章です。");
+        c.key('x'); // (nothing is typed)
+        c.key('2');
+        expect("paste-joined", c.host.committed + c.list(), "前。二行の文章です。");
+        c.press(S::BackSpace, true);
+        expect("paste-undone", c.host.committed, "前。");
+        c.open();
+        c.press(S::Down);
+        c.press(S::Down);
+        c.press(S::Return);
+        expect("paste-quoted", c.host.committed, "前。> 二行の\n> 文章です。");
+        expect("paste-not-recent", std::to_string(c.host.recent.texts().size()), "0");
+        c.open();
+        c.press(S::Escape);
+        c.open();
+        c.open(); // (the key opens it anew)
+        expect("paste-again", std::to_string(c.host.view.candidates.size()), "4");
+        c.press(S::Escape);
+        expect("paste-closed", c.list() + c.host.committed, "前。> 二行の\n> 文章です。");
+    }
+    {
+        // In another style, or by a language model.
+        Case c("二行の\n文章です。", [](Case &made) { made.config.assistantCommands = {{"直す", "Fix."}}; });
+        c.open();
+        c.key('4');
+        expect("paste-restyle-asked", aster::toU8(c.backend.submitted.back().kana), "二行の\n文章です。");
+        c.key('a'); // (typed after it)
+        c.answer({"二行の\n文章だ。"}, {"plain", "1", "0"});
+        expect("paste-restyled", c.host.committed + c.host.view.preeditText(), "前。二行の\n文章だ。あ");
+        c.press(S::Escape);
+        c.open();
+        c.key('4');
+        c.answer({}, {});
+        expect("paste-restyle-none", c.host.committed + "/" + c.host.notified,
+               "前。二行の\n文章だ。/です・ます や だ・である で終わる文が見つかりません");
+        c.open();
+        c.key('5');
+        expect("paste-assist", c.list() + c.host.view.aux, "直す,LLM で書き換える: 二行の\n文章です。");
+        c.press(S::Escape);
+        expect("paste-assist-back", std::to_string(c.host.view.candidates.size()) + std::to_string(c.host.view.selected), "54");
+        c.press(S::Return);
+        c.press(S::Return);
+        c.answer({"直した文"});
+        expect("paste-assist-shown", c.list(), "直した文,");
+        c.host.committed.clear();
+        c.press(S::Return);
+        expect("paste-assisted", c.host.committed, "直した文");
+    }
+    {
+        // As the settings have it. Where they have nothing against it, as it is.
+        Case c("これは，１つ目．");
+        c.open();
+        c.key('3');
+        expect("paste-respelled", c.host.committed, "前。これは、１つ目。");
+        Case d("これは、１つ目。", [](Case &made) { made.config.notation = true; });
+        d.open();
+        d.key('3');
+        d.answer({"これは、１つ目。"}, {"0"});
+        expect("paste-respell-none", d.host.committed + d.host.notified, "前。これは、１つ目。設定と違う表記はないので、そのまま貼り付けました");
+    }
+    {
+        // A line break would be Enter in a terminal, and Escape more than that.
+        Case c("rm a\n\u001B[1mrm b\n", [](Case &made) {
+            made.host.isTerminal = true;
+            made.host.tells = false;
+        });
+        c.open();
+        expect("paste-terminal", c.list(), "文字だけを貼り付ける=rm a [1mrm b,");
+        c.key('1');
+        expect("paste-terminal-done", c.host.committed, "前。rm a [1mrm b");
+    }
+    {
+        // Nothing there, too much of it, and a password.
+        Case c("\n");
+        c.open();
+        expect("paste-nothing", c.host.notified + c.list(), "クリップボードに文字がありません");
+        c.host.clip = std::string(aster::kMaxSelection + 1, 'a');
+        c.open();
+        expect("paste-long", c.host.notified + c.list(), "長すぎるので、整えられません（1000 文字まで）");
+        c.host.isSensitive = true;
+        Key key = Key::character('q');
+        key.ctrl = true;
+        expect("paste-password", c.session->wantsKey(key) ? "y" : "n", "n");
+        // From the list of operations.
+        Case d("あ");
+        Key edit = Key::character(';');
+        edit.alt = true;
+        d.session->processKey(edit);
+        for (const char ch : std::string("paste")) d.key(ch);
+        expect("paste-operation-reads", std::to_string(d.host.clipRead), "0");
+        d.press(S::Return);
+        d.press(S::Return);
+        expect("paste-operation", d.host.committed + std::to_string(d.host.clipRead), "前。あ1");
     }
 }

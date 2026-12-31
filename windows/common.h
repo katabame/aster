@@ -69,6 +69,9 @@ std::wstring installDirectory(const void *moduleAddress);
 // Opens the settings window that is installed next to this program or DLL.
 bool openSettings(const std::wstring &arguments = {});
 
+// The text on the clipboard (empty: there is none).
+std::wstring clipboardText();
+
 // %APPDATA%\Aster (settings, learned history) and %LOCALAPPDATA%\Aster (log).
 std::wstring roamingDirectory();
 std::wstring localDirectory();

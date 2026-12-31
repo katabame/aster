@@ -171,7 +171,9 @@ FCITX_CONFIGURATION(
                                     defaultKeys(KeyAction::Operations), keyConstrain()};
     fcitx::KeyListOption openSettings{this, "OpenSettings",
                                       keyActionDescription(KeyAction::OpenSettings),
-                                      defaultKeys(KeyAction::OpenSettings), keyConstrain()};);
+                                      defaultKeys(KeyAction::OpenSettings), keyConstrain()};
+    fcitx::KeyListOption pasteAs{this, "PasteAs", keyActionDescription(KeyAction::PasteAs),
+                                 defaultKeys(KeyAction::PasteAs), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -337,6 +339,7 @@ public:
     void notify(const std::string &text) override;
     bool editWord(const std::string &reading, const std::string &stored) override;
     bool openSettings() override;
+    std::string clipboardText() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     bool terminal() const override;
@@ -561,6 +564,8 @@ public:
     Backend &backend() { return *backend_; }
     // What was selected last, in any application (as far as Fcitx knows).
     std::string lastSelected(const fcitx::InputContext *ic);
+    // What is on the clipboard (empty: nothing, or the addon for it is off).
+    std::string clipboardText(const fcitx::InputContext *ic);
     // Those of an application, which stay where they are when they change.
     const SessionConfig &sessionConfig(const std::string &program);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);

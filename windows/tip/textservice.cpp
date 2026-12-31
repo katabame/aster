@@ -223,6 +223,7 @@ public:
                                       widen(toHex(stored)));
     }
     bool openSettings() override { return service_->openSettings(); }
+    std::string clipboardText() override { return narrow(win::clipboardText()); }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool learningDisabled() const override { return service_->learningDisabled_; }
     std::optional<std::string> textBeforeCaret(size_t length) override {

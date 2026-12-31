@@ -172,6 +172,7 @@ bool Session::wantsKey(const Key &key) const {
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
           (action == KeyAction::EditSelection && self.offersOperations()))) ||
         action == KeyAction::Operations || action == KeyAction::OpenSettings ||
+        (action == KeyAction::PasteAs && !host_.sensitive()) ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
     }
@@ -669,7 +670,8 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
         (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||
-        (action == KeyAction::Operations && openOperations())) {
+        (action == KeyAction::Operations && openOperations()) ||
+        (action == KeyAction::PasteAs && openPaste())) {
         return true;
     }
     // (『 is typed z[: there may be a letter already. A bracket that comes back

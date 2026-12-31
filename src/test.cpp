@@ -51,6 +51,7 @@ int main() {
     retypingTests();
     candidateChangesTests();
     operationsTests();
+    pasteTests();
     undoTests();
     formerTests();
     punctuationTests();

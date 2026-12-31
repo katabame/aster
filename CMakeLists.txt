@@ -153,6 +153,8 @@ add_library(aster-input STATIC
   src/recentcommits.cpp
   src/retyping.cpp
   src/operations.cpp
+  src/paste.cpp
+  src/pastetext.cpp
   src/reconvert.cpp
   src/dictionary.cpp
   src/protocol.cpp

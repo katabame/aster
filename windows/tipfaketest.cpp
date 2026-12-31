@@ -807,6 +807,20 @@ void settingTests(App &app, Field &field) {
     app.type("[a]i");
     app.press(VK_RETURN);
     expect("brackets: typed on", field, "前「あ」い後");
+    // What is on the clipboard, without its line break.
+    app.configure("KeyPasteAs=Control+q\r\n", &field);
+    field.set(L"前後", 1, 1);
+    const wchar_t clip[] = L"二行の\r\n文章\r\n";
+    if (HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, sizeof(clip)); data && OpenClipboard(nullptr)) {
+        std::memcpy(GlobalLock(data), clip, sizeof(clip));
+        GlobalUnlock(data);
+        EmptyClipboard();
+        SetClipboardData(CF_UNICODETEXT, data);
+        CloseClipboard();
+    }
+    app.press('Q', Ctrl);
+    app.press('2');
+    expect("clipboard", field, "前二行の文章後");
     // A setting switched with a key, in this field and the next, until the settings are written.
     app.configure("KeyTogglePunctuation=Control+q\r\n", &field);
     app.press('Q', Ctrl);

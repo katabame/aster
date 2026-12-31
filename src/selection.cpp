@@ -73,7 +73,7 @@ std::string Session::changing() {
                    ? candidates_[static_cast<size_t>(selected_)]
                    : std::string();
     }
-    return host_.selectedText();
+    return from_ == From::Clipboard ? clip_ : host_.selectedText();
 }
 
 bool Session::mayChange() const {
@@ -322,6 +322,10 @@ void Session::restyle(const std::string &text, const ConversionResult &result) {
 void Session::respell(const std::string &text, std::u32string_view words, size_t changed) {
     const Respelled respelled = respellMarks(words, config_);
     changed += respelled.changed;
+    if (changed == 0 && from_ == From::Clipboard) {
+        pasteText(text, "設定と違う表記はないので、そのまま貼り付けました");
+        return;
+    }
     if (changed == 0) {
         leaveText("設定と違う表記はありません");
         return;
@@ -601,6 +605,12 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
         break;
     case MenuKey::Forget: forgetRecent(index); break;
     case MenuKey::Back:
+        if (menu_->chosen == KeyAction::Assist && !menu_->pastes.empty()) { // to those
+            menu_->chosen = KeyAction::PasteAs;
+            menu_->commands.clear();
+            menu_->selected = menu_->pastes.size() - 1;
+            break;
+        }
         if (menu_->further() && !menu_->actions.empty()) { // to what may be done
             const KeyAction from = std::exchange(menu_->chosen, KeyAction::EditSelection);
             menu_->words.clear();
@@ -626,6 +636,7 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
 void Session::closeMenu() {
     menu_.reset();
     from_ = From::Selection;
+    clip_.clear();
 }
 
 void Session::chooseFromMenu(size_t index) {
@@ -635,6 +646,10 @@ void Session::chooseFromMenu(size_t index) {
     }
     if (menu_->chosen == KeyAction::Operations) {
         runOperation(menu_->operations[index]);
+        return;
+    }
+    if (menu_->chosen == KeyAction::PasteAs) {
+        choosePaste(index);
         return;
     }
     if (menu_->chosen == KeyAction::LookUp) { // (there is nothing to do with it)
@@ -724,6 +739,16 @@ void Session::viewMenu(SessionView &view) const {
     }
     if (menu_->chosen == KeyAction::Operations) {
         viewOperations(view);
+        return;
+    }
+    if (menu_->chosen == KeyAction::PasteAs) {
+        for (const auto &paste : menu_->pastes) {
+            view.candidates.push_back({paste.name, inALine(paste.text, 2 * kShown)});
+        }
+        view.aux = "貼り付け: " + inALine(menu_->text, 2 * kShown) + page;
+        if (const std::string &chosen = menu_->pastes[menu_->selected].text; !chosen.empty()) {
+            view.description = inALine(chosen, kRecentDescribed);
+        }
         return;
     }
     if (menu_->chosen == KeyAction::LookUp) {
@@ -859,6 +884,8 @@ void Session::leaveText(const std::string &told) {
         return;
     }
     queuedKeys_.clear();
+    from_ = From::Selection;
+    clip_.clear();
     host_.unsettle();
     host_.notify(told);
 }
@@ -891,6 +918,10 @@ void Session::replaceSelection(const std::string &before, const std::string &aft
                                const std::string &told, bool asIs) {
     if (from_ == From::Candidate) {
         offerChanged(after, told, asIs);
+        return;
+    }
+    if (from_ == From::Clipboard) {
+        pasteText(after, told);
         return;
     }
     whenSettled(before, [this, before, after, told] {

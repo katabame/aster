@@ -161,6 +161,12 @@ struct FakeHost : aster::SessionHost {
     bool isSensitive = false;
     std::string edited = "-"; // the word to change
     bool canEdit = true;
+    std::string clip; // what is on the clipboard, and how often it was read
+    int clipRead = 0;
+    std::string clipboardText() override {
+        ++clipRead;
+        return clip;
+    }
     bool opensSettings = false;
     int settingsOpened = 0;
     bool openSettings() override {
@@ -490,6 +496,7 @@ void ownNotationTests();
 void retypingTests();
 void candidateChangesTests();
 void operationsTests();
+void pasteTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

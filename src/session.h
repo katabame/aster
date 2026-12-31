@@ -212,6 +212,8 @@ public:
     virtual bool editWord(const std::string & /*reading*/, const std::string & /*stored*/) {
         return false;
     }
+    // The text on the clipboard (empty: there is none, or it cannot be read).
+    virtual std::string clipboardText() { return {}; }
     // Opens the window of the settings. False: there is none.
     virtual bool openSettings() { return false; }
     // The zenz-v3 profile for this application, if it has its own.
@@ -845,6 +847,10 @@ private:
     void runOperation(KeyAction action);
     void openSettings();
     void viewOperations(SessionView &view) const;
+    // Putting in what is on the clipboard (paste.cpp).
+    bool openPaste();
+    void choosePaste(size_t index);
+    void pasteText(const std::string &pasted, const std::string &told);
     std::vector<std::string> recentTexts();
     bool openRecentCommits();
     void forgetRecent(size_t index);
@@ -1130,6 +1136,12 @@ private:
         std::vector<std::string> recent; // or a list of its own: the last commits
         std::vector<KeyAction> operations; // the same, for Operations
         std::string typed;                 // to find one
+        struct Paste {
+            std::string name;
+            std::string text; // what is put in, or
+            KeyAction then = KeyAction::PasteAs; // what is to be made of it first
+        };
+        std::vector<Paste> pastes; // the same, for PasteAs
         size_t selected = 0;
         bool further() const {
             return !words.empty() || !commands.empty() || chosen == KeyAction::LookUp ||
@@ -1138,6 +1150,7 @@ private:
         size_t size() const {
             return chosen == KeyAction::LookUp ? std::max<size_t>(senses.size(), 1)
                    : chosen == KeyAction::Operations ? operations.size()
+                   : chosen == KeyAction::PasteAs    ? pastes.size()
                    : further() ? words.size() + commands.size()
                                : actions.size() + recent.size();
         }
@@ -1146,9 +1159,11 @@ private:
     // What text that is, or that a language model or the backend was asked about:
     enum class From {
         Selection, // what is selected in the application, or
-        Candidate, // the candidate that is chosen (or that of the active segment)
+        Candidate, // the candidate that is chosen (or that of the active segment), or
+        Clipboard, // what is there, to be put in: clip_
     };
     From from_ = From::Selection;
+    std::string clip_;
     struct Assist {
         std::string text;    // selected
         std::string name;    // of what is made of it

@@ -110,6 +110,27 @@ std::wstring installDirectory(const void *moduleAddress) {
     return dir;
 }
 
+std::wstring clipboardText() {
+    // (Another program may have it open for a moment.)
+    bool open = false;
+    for (int i = 0; i < 5 && !(open = OpenClipboard(nullptr) != FALSE); ++i) {
+        Sleep(10);
+    }
+    if (!open) {
+        return {};
+    }
+    std::wstring text;
+    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto *chars = static_cast<const wchar_t *>(GlobalLock(data))) {
+            const size_t most = GlobalSize(data) / sizeof(wchar_t); // (there may be no zero)
+            text.assign(chars, wcsnlen(chars, most));
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    return text;
+}
+
 bool openSettings(const std::wstring &arguments) {
     const std::wstring path =
         installDirectory(reinterpret_cast<const void *>(&openSettings)) + L"\\aster-settings.exe";

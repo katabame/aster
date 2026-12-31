@@ -1,0 +1,100 @@
+// The part of the session that puts in what is on the clipboard (KeyAction::PasteAs), without
+// its line breaks, quoted, or changed as a selected text can be. The clipboard is read when
+// that is asked for, and never else.
+
+#include "session.h"
+
+#include "pastetext.h"
+#include "utf8.h"
+
+#include <utility>
+
+namespace aster {
+
+bool Session::openPaste() {
+    if (host_.sensitive()) {
+        return false;
+    }
+    dismissAfterCommit();
+    updateUI(); // (before what is told)
+    std::u32string text = plainPaste(toU32(host_.clipboardText()));
+    if (host_.terminal()) {
+        text = joinLines(text, false); // (a line break is Enter there)
+    }
+    if (text.empty()) {
+        host_.notify("クリップボードに文字がありません");
+        return true;
+    }
+    if (text.size() > kMaxSelection) {
+        host_.notify("長すぎるので、整えられません（" + std::to_string(kMaxSelection) + " 文字まで）");
+        return true;
+    }
+    from_ = From::Clipboard;
+    clip_ = toU8(text);
+    menu_ = Menu{};
+    menu_->text = clip_;
+    menu_->chosen = KeyAction::PasteAs;
+    auto &pastes = menu_->pastes;
+    pastes.push_back({"文字だけを貼り付ける", clip_});
+    if (const std::u32string joined = joinLines(text, false); joined != text) {
+        pastes.push_back({"改行を取る", toU8(joined)});
+        if (const std::u32string paragraphs = joinLines(text, true);
+            paragraphs != text && paragraphs != joined) {
+            pastes.push_back({"段落の中の改行だけを取る", toU8(paragraphs)});
+        }
+    }
+    if (!host_.terminal()) {
+        pastes.push_back({"引用にする", toU8(quoteLines(text))});
+    }
+    if (!respellable(clip_).empty()) {
+        pastes.push_back({"表記をそろえる（設定のとおりに）", {}, KeyAction::Respell});
+    }
+    if (!restylable(clip_).empty()) {
+        pastes.push_back({"文体をそろえる（です・ます / だ・である）", {}, KeyAction::Restyle});
+    }
+    if (!assistable(clip_).empty()) {
+        pastes.push_back({"LLM で書き換える", {}, KeyAction::Assist});
+    }
+    updateUI();
+    return true;
+}
+
+void Session::choosePaste(size_t index) {
+    const Menu::Paste chosen = menu_->pastes[index];
+    if (chosen.then == KeyAction::Assist) { // (the list stays, with what may be asked for)
+        menu_->commands = config_.assistantCommands;
+        menu_->chosen = KeyAction::Assist;
+        menu_->selected = 0;
+        updateUI();
+        return;
+    }
+    menu_.reset();
+    updateUI();
+    if (chosen.then == KeyAction::Restyle) {
+        restyleSelection();
+    } else if (chosen.then == KeyAction::Respell) {
+        respellSelection();
+    } else {
+        pasteText(chosen.text, {});
+    }
+}
+
+// Puts it in, as if it had been typed. Ctrl+BackSpace takes it away.
+void Session::pasteText(const std::string &pasted, const std::string &told) {
+    const std::string text =
+        host_.terminal() ? toU8(joinLines(plainPaste(toU32(pasted)), false)) : pasted;
+    clip_.clear();
+    clear();
+    pieces_.clear();
+    host_.commit(text);
+    noteAdded(toU32(text));
+    Undo undo;
+    undo.text = undo.shown = text;
+    undo_ = std::move(undo); // (not among the last commits: it is on the clipboard)
+    updateUI();
+    if (!told.empty()) {
+        host_.notify(told);
+    }
+}
+
+} // namespace aster

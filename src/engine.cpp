@@ -1591,6 +1591,8 @@ bool inPath(const std::string &program) {
 
 } // namespace
 
+std::string FcitxHost::clipboardText() { return engine_->clipboardText(ic_); }
+
 bool FcitxHost::openSettings() {
     for (const char *program : {"aster-settings", "fcitx5-configtool"}) {
         if (inPath(program)) {
@@ -1868,6 +1870,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::DeleteWord, &keys.deleteWord},
         {KeyAction::Operations, &keys.operations},
         {KeyAction::OpenSettings, &keys.openSettings},
+        {KeyAction::PasteAs, &keys.pasteAs},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -2289,6 +2292,11 @@ void AsterEngine::onResult(ConversionResult result) {
 std::string AsterEngine::lastSelected(const fcitx::InputContext *ic) {
     auto *addon = clipboard();
     return addon ? addon->call<fcitx::IClipboard::primary>(ic) : std::string();
+}
+
+std::string AsterEngine::clipboardText(const fcitx::InputContext *ic) {
+    auto *addon = clipboard();
+    return addon ? addon->call<fcitx::IClipboard::clipboard>(ic) : std::string();
 }
 
 std::vector<std::string> AsterEngine::lookupEmoji(const std::vector<std::string> &keys) {

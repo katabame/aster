@@ -19,21 +19,22 @@ namespace {
 
 struct Operation {
     KeyAction action;
-    const char32_t *reading; // of its name,
+    const char32_t *reading; // of the words of its name,
     const char *words;       // and what else it may be looked for by
 };
 
 constexpr Operation kOperations[] = {
     // (Of the candidate that is chosen.)
-    {KeyAction::AddWord, U"このこうほをゆーざーじしょにとうろく", "add word dictionary register"},
-    {KeyAction::Forget, U"このこうほのがくしゅうをけす", "forget learned"},
-    {KeyAction::Block, U"このこうほをこんごださない", "block hide never"},
+    {KeyAction::AddWord, U"この こうほを ゆーざー じしょに とうろく", "add word dictionary register"},
+    {KeyAction::Forget, U"この こうほの がくしゅうを けす", "forget learned"},
+    {KeyAction::Block, U"この こうほを こんご ださない", "block hide never"},
     // (While nothing is composed.)
-    {KeyAction::RecentCommits, U"さいきんのかくていからいれる", "recent history"},
-    {KeyAction::PauseLearning, U"がくしゅうをとめるさいかいする", "learning pause stop resume"},
-    {KeyAction::ToggleLive, U"らいぶへんかんをおんおふにする", "live conversion toggle"},
-    {KeyAction::TogglePunctuation, U"くとうてんを、。，．にする", "punctuation comma period toggle"},
-    {KeyAction::OpenSettings, U"あすたーのせっていをひらく", "aster settings options preferences config"},
+    {KeyAction::RecentCommits, U"さいきんの かくていから いれる", "recent history"},
+    {KeyAction::PasteAs, U"くりっぷぼーどから ととのえて はりつける", "paste clipboard"},
+    {KeyAction::PauseLearning, U"がくしゅうを とめる さいかいする", "learning pause stop resume"},
+    {KeyAction::ToggleLive, U"らいぶ へんかんを おん おふにする", "live conversion toggle"},
+    {KeyAction::TogglePunctuation, U"くとうてんを 、。，．に する", "punctuation comma period toggle"},
+    {KeyAction::OpenSettings, U"あすたーの せっていを ひらく", "aster settings options preferences config"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -41,10 +42,22 @@ const Operation &operationOf(KeyAction action) {
                          [action](const Operation &one) { return one.action == action; });
 }
 
-// Whether a word of `words` begins with this.
-bool beginsWord(std::string_view words, std::string_view typed) {
-    for (size_t at = words.find(typed); at != std::string_view::npos; at = words.find(typed, at + 1)) {
-        if (at == 0 || words[at - 1] == ' ') {
+// Whether this is how one of the words begins, or it and those after it.
+template <typename Char>
+bool beginsWord(std::basic_string_view<Char> words, std::basic_string_view<Char> typed) {
+    for (size_t begin = 0; begin < words.size(); ++begin) {
+        if (begin > 0 && words[begin - 1] != ' ') {
+            continue;
+        }
+        size_t at = begin, same = 0;
+        for (; at < words.size() && same < typed.size(); ++at) {
+            if (words[at] == typed[same]) {
+                ++same;
+            } else if (words[at] != ' ') {
+                break;
+            }
+        }
+        if (same == typed.size()) {
             return true;
         }
     }
@@ -59,6 +72,7 @@ std::string Session::operationName(KeyAction action) const {
     case KeyAction::Forget: return "この候補の学習を消す";
     case KeyAction::Block: return "この候補を今後出さない";
     case KeyAction::RecentCommits: return "最近の確定から入れる";
+    case KeyAction::PasteAs: return "クリップボードから整えて貼り付ける";
     case KeyAction::PauseLearning: return host_.learningPaused() ? "学習を再開する" : "学習を止める";
     case KeyAction::ToggleLive:
         return config_.liveConversion ? "ライブ変換をオフにする" : "ライブ変換をオンにする";
@@ -69,8 +83,7 @@ std::string Session::operationName(KeyAction action) const {
     }
 }
 
-// Those there are now, whose names what is typed may be the beginning of a word of (or what is
-// in the middle of one).
+// Those there are now; with something typed, those that have a word that begins with it.
 std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     using A = KeyAction;
     const bool converting = mode_ == Mode::Conversion && !candidates_.empty();
@@ -87,6 +100,9 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     }
     if (!converting && !recentTexts().empty()) {
         all.push_back(A::RecentCommits);
+    }
+    if (!converting && !host_.sensitive()) {
+        all.push_back(A::PasteAs);
     }
     if (config_.enableLearning) {
         all.push_back(A::PauseLearning);
@@ -109,8 +125,7 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     }
     std::erase_if(all, [&](KeyAction action) {
         const Operation &one = operationOf(action);
-        return !beginsWord(one.words, typed) &&
-               std::u32string_view(one.reading).find(kana) == std::u32string_view::npos;
+        return !beginsWord<char>(one.words, typed) && !beginsWord<char32_t>(one.reading, kana);
     });
     return all;
 }
@@ -167,6 +182,10 @@ void Session::runOperation(KeyAction action) {
         if (!openRecentCommits()) {
             updateUI();
         }
+        return;
+    }
+    if (action == A::PasteAs) {
+        openPaste();
         return;
     }
     updateUI(); // (before what is told, which it would take away)

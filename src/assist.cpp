@@ -106,6 +106,7 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
 // Nothing is waited for any more: the model need not go on.
 void Session::stopAssistant() {
     from_ = From::Selection;
+    clip_.clear();
     if (std::exchange(assistId_, 0) != 0) {
         ConversionRequest nothing;
         nothing.id = newRequestId();

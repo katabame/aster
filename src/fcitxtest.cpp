@@ -1777,6 +1777,25 @@ void setup(TestRunner &t) {
         aster->setConfig(config);
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
     }));
+    //     What is on the clipboard, without its line break.
+    t.steps.push_back(step([=, ic = t.ic] {
+        RawConfig config;
+        config.setValueByPath("Keys/PasteAs/0", "Alt+r");
+        aster->setConfig(config);
+        auto *clipboard = instance->addonManager().addon("clipboard", true);
+        FCITX_ASSERT(clipboard);
+        clipboard->call<IClipboard::setClipboard>("", "二行の\n文章\n");
+        altKey(f, u, "r");
+        const auto list = ic->inputPanel().candidateList();
+        FCITX_ASSERT(list && list->size() > 2 &&
+                     list->candidate(1).text().toString().find("改行を取る") == 0);
+        expect("二行の文章");
+        key(f, u, "2");
+        config = RawConfig();
+        config.setValueByPath("Keys/PasteAs", "");
+        aster->setConfig(config);
+        FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(u, Key("Alt+r"), false));
+    }));
     // 35. Return comes before Fcitx knows what the application told of the last
     //     letter: the commit waits for that, and the next keys wait for it.
     auto app = std::make_shared<std::unique_ptr<WaylandContext>>();
