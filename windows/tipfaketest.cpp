@@ -977,6 +977,81 @@ void passwordTests(App &app, Field &field) {
     field.composed->scopes.clear();
 }
 
+// A game that draws the candidates: it gets them, and there is no window.
+void drawingTests(App &app) {
+    Field field(Kind::Aware);
+    const auto windowThere = [] {
+        HWND window = FindWindowW(L"AsterCandidateWindow", nullptr);
+        return window && IsWindowVisible(window);
+    };
+    const auto listed = [&app] {
+        std::string all;
+        ComPtr<ITfCandidateListUIElementBehavior> list;
+        if (!app.manager->element ||
+            FAILED(app.manager->element->QueryInterface(__uuidof(ITfCandidateListUIElementBehavior), list.putVoid()))) {
+            return std::string("none");
+        }
+        UINT count = 0, selection = 9, pages = 0, page = 9, first[4] = {9, 9, 9, 9};
+        DWORD flags = 0;
+        list->GetCount(&count);
+        list->GetSelection(&selection);
+        list->GetPageIndex(first, 4, &pages);
+        list->GetCurrentPage(&page);
+        list->GetUpdatedFlags(&flags);
+        for (UINT i = 0; i < count; ++i) {
+            BSTR text = nullptr;
+            list->GetString(i, &text);
+            all += (i == selection ? "*" : "") + narrow(std::wstring(text, SysStringLen(text))) + " ";
+            SysFreeString(text);
+        }
+        return all + std::to_string(first[0]) + std::to_string(page) + (flags & TF_CLUIE_SELECTION ? "s" : "") +
+               (pages > 0 ? "" : " no pages");
+    };
+    for (const bool draws : {false, true}) {
+        app.manager->drawsCandidates = draws;
+        app.configure("", &field);
+        field.set(L"", 0, 0);
+        const int begun = app.manager->begun, ended = app.manager->ended;
+        app.type("ka");
+        app.press(VK_SPACE);
+        const std::string first = listed();
+        check("candidates are told of", first.starts_with("*") && first.ends_with("00s"));
+        check("their window", windowThere() != draws);
+        app.press(VK_SPACE);
+        const std::string second = listed();
+        check("the second one is selected", second != first && !second.starts_with("*") &&
+                                                second.find('*') != std::string::npos);
+        app.press(VK_RETURN);
+        check("they are gone", listed() == "none" && !windowThere() && app.manager->begun > begun &&
+                                   app.manager->ended - ended == app.manager->begun - begun);
+    }
+    // The application chooses one.
+    field.set(L"", 0, 0);
+    app.type("ka");
+    app.press(VK_SPACE);
+    const std::string all = listed();
+    ComPtr<ITfCandidateListUIElementBehavior> list;
+    if (app.manager->element) {
+        app.manager->element->QueryInterface(__uuidof(ITfCandidateListUIElementBehavior), list.putVoid());
+    }
+    if (list) {
+        BSTR text = nullptr;
+        list->GetString(1, &text);
+        const std::string wanted = narrow(std::wstring(text ? text : L""));
+        SysFreeString(text);
+        list->SetSelection(1);
+        list->Finalize();
+        settle();
+        expect("chosen by the application", field, wanted);
+    }
+    list.reset();
+    app.manager->drawsCandidates = false;
+    app.type("ka");
+    app.press(VK_SPACE);
+    app.press(VK_RETURN);
+    check("a window again", !windowThere());
+}
+
 // A field for a mail address starts off, and the one after it is on again.
 void fieldKindTests(App &app) {
     Field text(Kind::Aware), mail(Kind::Aware);
@@ -1171,6 +1246,7 @@ int main(int argc, char **argv) {
         }
         group = "refuses";
         fieldKindTests(app);
+    drawingTests(app);
     refusingTests(app);
         group = "old, slow";
         lateTests(app);

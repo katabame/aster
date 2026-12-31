@@ -19,6 +19,7 @@ const GUID *const kCategories[] = {
     &kCatDisplayAttributeProvider, // underlines the composition
     &kCatImmersiveSupport,     // usable in Store (UWP) apps
     &kCatSystraySupport,       // shows its mode in the taskbar
+    &kCatUiElementEnabled,     // tells games of the candidates, which draw them
     &kCatInputModeCompartment, // reports the input mode (あ / A)
 };
 

@@ -4,6 +4,7 @@
 #include "dll.h"
 
 #include <algorithm>
+#include <array>
 
 namespace aster::win {
 
@@ -186,9 +187,36 @@ void CandidateWindow::show(const SessionView &view, const RECT &anchor, bool squ
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, size.cx, size.cy,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(hwnd_, nullptr, TRUE);
+
+    if (square_ || rows_.empty()) { // (a notice)
+        access_.hide();
+        return;
+    }
+    std::vector<CandidateAccess::Item> items;
+    const std::wstring none;
+    RECT place{1, 1 + padding_ + auxHeight_, size.cx - 1, 0};
+    for (const Row &row : rows_) {
+        place.bottom = place.top + rowHeight_;
+        // (The meaning of the one that is chosen goes with it.)
+        std::wstring name = row.text;
+        for (const std::wstring *more : std::array<const std::wstring *, 2>{&row.comment, row.selected ? &description_ : &none}) {
+            name += more->empty() ? std::wstring() : L"、" + *more;
+        }
+        items.push_back({std::move(name), place, row.selected});
+        place.top = place.bottom;
+    }
+    access_.show(hwnd_, aux_, std::move(items));
 }
 
 void CandidateWindow::hide() {
+    conceal();
+    if (onHide_) {
+        onHide_();
+    }
+}
+
+void CandidateWindow::conceal() {
+    access_.hide();
     if (hwnd_ && IsWindowVisible(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
@@ -361,6 +389,11 @@ LRESULT CALLBACK CandidateWindow::windowProc(HWND hwnd, UINT message, WPARAM wPa
         return 0;
     case WM_ERASEBKGND:
         return 1;
+    case WM_GETOBJECT:
+        if (LRESULT result = 0; self && self->access_.answer(hwnd, wParam, lParam, result)) {
+            return result;
+        }
+        break;
     case WM_LBUTTONUP:
         if (self && self->onSelect_) {
             const POINT pt{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
@@ -371,6 +404,7 @@ LRESULT CALLBACK CandidateWindow::windowProc(HWND hwnd, UINT message, WPARAM wPa
         return 0;
     case WM_NCDESTROY:
         if (self) {
+            self->access_.destroy();
             self->hwnd_ = nullptr;
         }
         break;

@@ -294,6 +294,63 @@ bool windowShown(bool want, DWORD ms, SIZE *size = nullptr) {
     }
 }
 
+// An application that draws the candidates itself, as games do: it is told of them.
+class Drawer final : public ITfUIElementSink {
+public:
+    explicit Drawer(ITfThreadMgr *manager) {
+        manager->QueryInterface(__uuidof(ITfUIElementMgr), reinterpret_cast<void **>(&elements_));
+    }
+    ~Drawer() {
+        if (elements_) {
+            elements_->Release();
+        }
+    }
+    std::wstring seen; // the candidates that were there last
+    bool ended = false;
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **out) override {
+        const bool known = IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ITfUIElementSink));
+        *out = known ? static_cast<ITfUIElementSink *>(this) : nullptr;
+        return known ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 1; } // (it is on the stack)
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP BeginUIElement(DWORD id, BOOL *show) override {
+        *show = FALSE;
+        ended = false;
+        return UpdateUIElement(id);
+    }
+    STDMETHODIMP UpdateUIElement(DWORD id) override {
+        ITfUIElement *element = nullptr;
+        ITfCandidateListUIElement *list = nullptr;
+        if (elements_ && SUCCEEDED(elements_->GetUIElement(id, &element)) && element) {
+            element->QueryInterface(__uuidof(ITfCandidateListUIElement), reinterpret_cast<void **>(&list));
+            element->Release();
+        }
+        if (list) {
+            UINT count = 0;
+            list->GetCount(&count);
+            seen.clear();
+            for (UINT i = 0; i < count; ++i) {
+                BSTR text = nullptr;
+                if (SUCCEEDED(list->GetString(i, &text))) {
+                    seen += std::wstring(text, SysStringLen(text)) + L"|";
+                    SysFreeString(text);
+                }
+            }
+            list->Release();
+        }
+        return S_OK;
+    }
+    STDMETHODIMP EndUIElement(DWORD) override {
+        ended = true;
+        return S_OK;
+    }
+
+private:
+    ITfUIElementMgr *elements_ = nullptr;
+};
+
 // Has something done with what is in a context, at once.
 class Within final : public ITfEditSession {
 public:
@@ -1956,6 +2013,37 @@ int main() {
             ++failures;
         } else {
             std::cout << "ok   keyboard: typed ahead, Escape\n";
+        }
+
+        // An application that draws the candidates gets them, and there is no window.
+        refocus("[Aster]\r\n");
+        windowShown(false, 5000);
+        Drawer drawer(threadMgr);
+        ITfSource *source = nullptr;
+        DWORD cookie = 0;
+        threadMgr->QueryInterface(__uuidof(ITfSource), reinterpret_cast<void **>(&source));
+        const bool advised =
+            source && SUCCEEDED(source->AdviseSink(__uuidof(ITfUIElementSink), &drawer, &cookie));
+        typist.type("a");
+        typist.key(VK_SPACE);
+        for (const ULONGLONG end = GetTickCount64() + 5000;
+             drawer.seen.find(L"あ|") == std::wstring::npos && GetTickCount64() < end;) {
+            pump(50);
+        }
+        const bool window_ = windowShown(false, 300);
+        const std::wstring seen = drawer.seen;
+        typist.key(VK_RETURN);
+        pump(200);
+        if (source) {
+            source->UnadviseSink(cookie);
+            source->Release();
+        }
+        if (!advised || seen.find(L"あ|") == std::wstring::npos || window_ || !drawer.ended) {
+            std::cerr << "FAIL drawn by the application: advised " << advised << ", seen '" << narrow(seen)
+                      << "', a window " << window_ << ", ended " << drawer.ended << "\n";
+            ++failures;
+        } else {
+            std::cout << "ok   drawn by the application\n";
         }
     }
 

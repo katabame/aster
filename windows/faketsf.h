@@ -535,8 +535,41 @@ private:
 };
 
 class ThreadMgr final : public Com<ITfThreadMgr, ITfSource, ITfKeystrokeMgr, ITfCompartmentMgr,
-                                   ITfSourceSingle> {
+                                   ITfSourceSingle, ITfUIElementMgr> {
 public:
+    // Of an application that draws the candidates itself (or not), as it sees them.
+    bool drawsCandidates = false;
+    ComPtr<ITfUIElement> element;
+    int begun = 0, updated = 0, ended = 0;
+
+    // ITfUIElementMgr
+    STDMETHODIMP BeginUIElement(ITfUIElement *of, BOOL *show, DWORD *id) override {
+        if (element) {
+            breaks("a list of candidates while there is one");
+        }
+        element = ComPtr<ITfUIElement>(of);
+        *show = !drawsCandidates;
+        *id = static_cast<DWORD>(100 + ++begun);
+        return S_OK;
+    }
+    STDMETHODIMP UpdateUIElement(DWORD id) override {
+        if (!element || id != static_cast<DWORD>(100 + begun)) {
+            breaks("another list of candidates");
+        }
+        ++updated;
+        return S_OK;
+    }
+    STDMETHODIMP EndUIElement(DWORD id) override {
+        if (!element || id != static_cast<DWORD>(100 + begun)) {
+            breaks("the end of another list of candidates");
+        }
+        element.reset();
+        ++ended;
+        return S_OK;
+    }
+    STDMETHODIMP GetUIElement(DWORD, ITfUIElement **) override { return E_NOTIMPL; }
+    STDMETHODIMP EnumUIElements(IEnumTfUIElements **) override { return E_NOTIMPL; }
+
     ThreadMgr() {
         compartments.attach(new Compartments);
         global_.attach(new Compartments);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "candidateaccess.h"
 #include "colors.h"
 #include "session.h"
 #include "textrenderer.h"
@@ -33,6 +34,10 @@ public:
     // `square`: only a letter, in the middle of a small window.
     void show(const SessionView &view, const RECT &anchor, bool square = false);
     void hide();
+    // Only the window goes: the application draws what is there.
+    void conceal();
+    // Called by hide().
+    void setOnHide(std::function<void()> onHide) { onHide_ = std::move(onHide); }
     bool visible() const;
 
     static void unregisterClass();
@@ -65,6 +70,8 @@ private:
     void drawGdi(HDC dc, const TextItem &item) const;
 
     SelectCallback onSelect_;
+    std::function<void()> onHide_;
+    CandidateAccess access_; // for programs that read it out
     ColorSettings colorSettings_;
     CandidateColors colors_ = resolveColors({}, false);
     HWND hwnd_ = nullptr;

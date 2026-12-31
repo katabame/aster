@@ -7,7 +7,16 @@
 #include "tip/candidatewindow.h"
 #include "tip/dll.h"
 
+#include "common.h"
+#include "tip/comptr.h"
+
 #include <windows.h>
+
+#include <ole2.h>
+#include <uiautomation.h>
+
+#include <atomic>
+#include <thread>
 
 #include <cstdio>
 #include <string>
@@ -274,6 +283,85 @@ void checkTen(const std::string &directory) {
 
 } // namespace
 
+// What a program that reads the screen out gets of the window: as such a program, through UI
+// Automation, on a thread of its own.
+void checkAccess() {
+    aster::win::CandidateWindow window({});
+    aster::SessionView view;
+    view.preedit = {{"意思", true}};
+    view.conversion = true;
+    view.candidates = {{"意思", "思い"}, {"医師", "いしゃ"}, {"石", ""}};
+    view.selected = 0;
+    const RECT anchor{200, 200, 260, 220};
+    window.show(view, anchor);
+    view.selected = 1;
+    view.description = "病気を治す人";
+    window.show(view, anchor);
+    HWND hwnd = FindWindowW(L"AsterCandidateWindow", nullptr);
+    std::wstring found;
+    std::atomic<bool> done{false};
+    std::thread reader([&] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            using aster::win::ComPtr;
+            ComPtr<IUIAutomation> automation;
+            ComPtr<IUIAutomationElement> list;
+            if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                        __uuidof(IUIAutomation), automation.putVoid())) ||
+                FAILED(automation->ElementFromHandle(hwnd, list.put())) || !list) {
+                found = L"no automation";
+            } else {
+                BSTR id = nullptr;
+                list->get_CurrentAutomationId(&id);
+                found = std::wstring(id ? id : L"") + L":";
+                SysFreeString(id);
+                ComPtr<IUIAutomationTreeWalker> walker;
+                ComPtr<IUIAutomationElement> item;
+                automation->get_ControlViewWalker(walker.put());
+                if (walker) {
+                    walker->GetFirstChildElement(list.get(), item.put());
+                } else {
+                    found += L"no walker";
+                }
+                while (item) {
+                    BSTR name = nullptr;
+                    item->get_CurrentName(&name);
+                    ComPtr<IUIAutomationSelectionItemPattern> pattern;
+                    item->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern),
+                                              pattern.putVoid());
+                    BOOL selected = FALSE;
+                    if (pattern) {
+                        pattern->get_CurrentIsSelected(&selected);
+                    }
+                    found += (selected ? L"*" : L"") + std::wstring(name ? name : L"") + L"|";
+                    SysFreeString(name);
+                    ComPtr<IUIAutomationElement> next;
+                    walker->GetNextSiblingElement(item.get(), next.put());
+                    item = next;
+                }
+            }
+        }
+        CoUninitialize();
+        done = true;
+    });
+    for (int i = 0; i < 500 && !done; ++i) {
+        pumpMessages(20); // (the window answers)
+    }
+    if (!done) {
+        std::fprintf(stderr, "FAIL access: no answer\n");
+        std::_Exit(1);
+    }
+    reader.join();
+    const std::wstring want = L"IME_Candidate_Window:意思、思い|*医師、いしゃ、病気を治す人|石|";
+    const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (found != want) {
+        std::fprintf(stderr, "%s access: got '%s'\n", wine ? "(Wine)" : "FAIL", aster::win::narrow(found).c_str());
+        failures += wine ? 0 : 1;
+    } else {
+        std::printf("ok   access\n");
+    }
+}
+
 int main(int argc, char **argv) {
     const std::string directory = argc > 1 ? argv[1] : "";
     using aster::win::ColorScheme;
@@ -291,5 +379,6 @@ int main(int argc, char **argv) {
     check("own", settings, directory);
     checkPlace();
     checkTen(directory);
+    checkAccess();
     return failures == 0 ? 0 : 1;
 }

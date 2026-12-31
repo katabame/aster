@@ -593,6 +593,15 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
 
     createMessageWindow();
     candidateWindow_ = std::make_unique<CandidateWindow>([this](int i) { onCandidateClicked(i); });
+    candidateElement_ = std::make_unique<CandidateElement>(
+        threadMgr_.get(), CandidateElement::Actions{[this](int i) { onCandidateClicked(i); },
+                                                    [this] {
+                                                        if (session_ && session_->composing()) {
+                                                            session_->processKey(Key::special(Key::Sym::Escape));
+                                                            requestEdit();
+                                                        }
+                                                    }});
+    candidateWindow_->setOnHide([this] { candidateElement_->hide(); });
 
     loadConfig();
     const std::wstring installDir = installDirectory(reinterpret_cast<const void *>(&dllAddRef));
@@ -661,6 +670,10 @@ STDMETHODIMP TextService::Deactivate() {
         CloseHandle(std::exchange(resultEvent_, nullptr));
     }
     destroyMessageWindow();
+    if (candidateWindow_) {
+        candidateWindow_->setOnHide({});
+    }
+    candidateElement_.reset();
     candidateWindow_.reset();
 
     if (modeButton_) {
@@ -2116,7 +2129,13 @@ void TextService::updateCandidateWindow(TfEditCookie ec, ITfContext *context) {
         candidateWindow_->hide();
         return;
     }
-    candidateWindow_->show(shownView_, anchor_, modeShown_);
+    // (An application that draws the candidates has no room for a window at all.)
+    const bool ours = modeShown_ ? !candidateElement_->drawnElsewhere() : candidateElement_->show(shownView_);
+    if (ours) {
+        candidateWindow_->show(shownView_, anchor_, modeShown_);
+    } else {
+        candidateWindow_->conceal();
+    }
 }
 
 // Where the next text goes: the composition, or else the selection.

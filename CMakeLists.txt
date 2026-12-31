@@ -322,6 +322,8 @@ if(ASTER_BUILD_WINDOWS)
     windows/tip/register.cpp
     windows/tip/textservice.cpp
     windows/tip/candidatewindow.cpp
+    windows/tip/candidateaccess.cpp
+    windows/tip/candidateelement.cpp
     windows/tip/textrenderer.cpp
     windows/tip/displayattr.cpp
     windows/tip/langbar.cpp
@@ -390,7 +392,8 @@ if(ASTER_BUILD_WINDOWS)
     # Draws the candidate window in each color scheme, with an emoji, and
     # checks its colors (needs a desktop: run explicitly).
     add_executable(aster-candidate-test windows/candidatetest.cpp
-                   windows/tip/candidatewindow.cpp windows/tip/textrenderer.cpp)
+                   windows/tip/candidatewindow.cpp windows/tip/candidateaccess.cpp
+                   windows/tip/textrenderer.cpp)
     target_link_libraries(aster-candidate-test PRIVATE aster-win gdi32)
   endif()
 endif()

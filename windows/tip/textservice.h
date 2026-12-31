@@ -1,6 +1,7 @@
 #pragma once
 
 #include "apps.h"
+#include "candidateelement.h"
 #include "candidatewindow.h"
 #include "common.h"
 #include "comptr.h"
@@ -224,6 +225,7 @@ private:
     HWND messageWindow_ = nullptr;
     HANDLE resultEvent_ = nullptr; // set when a result was posted there
     std::unique_ptr<CandidateWindow> candidateWindow_;
+    std::unique_ptr<CandidateElement> candidateElement_; // for applications that draw them
     InputModeButton *modeButton_ = nullptr;
     RECT anchor_{};
 
