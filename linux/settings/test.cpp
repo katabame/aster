@@ -505,6 +505,50 @@ void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &pa
     std::filesystem::remove(paths.notation);
 }
 
+// The times of keys pressed together, found from what is typed in a window.
+void timingTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
+                 const std::string &pictures) {
+    auto *fit = child<QPushButton>(window, "chordFit");
+    auto type = [](QDialog *dialog, unsigned long time, int key, bool down) {
+        QKeyEvent event(down ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::NoModifier);
+        event.setTimestamp(time);
+        QCoreApplication::sendEvent(dialog, &event);
+    };
+    withDialog([&](QDialog *dialog) {
+        auto *use = child<QPushButton>(*dialog, "timingUse");
+        expect("timing-not-yet", use->isEnabled() ? "y" : "n", "n");
+        // Slow fingers: 70 ms between the two keys, which are let go of soon after.
+        unsigned long time = 1000;
+        const std::string first = child<QLabel>(*dialog, "timingSentence")->text().toStdString();
+        for (int line = 0; line < 8; ++line) {
+            for (int i = 0; i < 4; ++i, time += 300) {
+                type(dialog, time, Qt::Key_K, true);
+                type(dialog, time + 70, Qt::Key_A, true);
+                type(dialog, time + 110, Qt::Key_K, false);
+                type(dialog, time + 130, Qt::Key_A, false);
+            }
+            if (line == 0) {
+                expect("timing-typed", child<QLabel>(*dialog, "timingTyped")->text().toStdString(), "かかかか");
+                type(dialog, time, Qt::Key_Backspace, true);
+                expect("timing-again", child<QLabel>(*dialog, "timingTyped")->text().toStdString(), "");
+                type(dialog, time, Qt::Key_Return, true); // (nothing is typed: it stays)
+                expect("timing-stays", child<QLabel>(*dialog, "timingSentence")->text().toStdString(), first);
+                type(dialog, time + 10, Qt::Key_A, true);
+                type(dialog, time + 90, Qt::Key_A, false);
+            }
+            type(dialog, time + 95, Qt::Key_Return, true);
+            type(dialog, time + 99, Qt::Key_Return, false);
+        }
+        expect("timing-over", use->isEnabled() && !child<QLabel>(*dialog, "timingStatus")->text().isEmpty() ? "y" : "n", "y");
+        if (!pictures.empty()) {
+            dialog->grab().save(QString::fromStdString(pictures + "/timing.png"));
+        }
+        use->click();
+    });
+    fit->click();
+    expect("timing-kept", aster::confValue(read(paths.settings), "ChordTiming"), "");
+}
+
 // The table of chords: chosen, changed in its window, and as a text.
 void chordTests(aster::SettingsWindow &window, const aster::backup::Paths &paths,
                 const std::string &pictures) {
@@ -1412,6 +1456,7 @@ int main(int argc, char **argv) {
 
     romajiTests(window, paths, pictures);
     chordTests(window, paths, pictures);
+    timingTests(window, paths, pictures);
     notationTests(window, paths, pictures);
     layoutTests(window, paths);
     diagnosisTests(window, dir);

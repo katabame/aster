@@ -783,6 +783,7 @@ void TextService::loadConfig() {
     config_.correctEnglish = s.getBool("CorrectEnglish", true);
     config_.keepTyped = s.getBool("KeepTyped", true);
     config_.correctTypos = s.getBool("CorrectTypos", true);
+    config_.chordTiming = ChordTiming::parse(s.get("ChordTiming")).value_or(ChordTiming());
     config_.chordInput = s.getBool("ChordInput", false);
     config_.liveConversion = s.getBool("LiveConversion", false);
     config_.commitOnPeriod = s.getBool("CommitOnPeriod", false);

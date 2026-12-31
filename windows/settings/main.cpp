@@ -21,6 +21,7 @@
 #include "romajiedit.h"
 #include "passphrasewindow.h"
 #include "chordwindow.h"
+#include "timingwindow.h"
 #include "kanachords.h"
 #include "notationwindow.h"
 #include "diagnosis.h"
@@ -551,6 +552,8 @@ private:
                     226, 120, id);
                 add(page, L"BUTTON", L"編集...", WS_TABSTOP, kLeft + 366, top - 1,
                     100, 26, kIdEditChords);
+                add(page, L"BUTTON", L"指に合わせる...", WS_TABSTOP, kLeft + 472, top - 1,
+                    112, 26, kIdFitChords);
                 add(page, L"STATIC", L"", 0, kLeft + 130, top + 30, kInner - 130, 38,
                     kIdChordStatus);
                 top += 70;
@@ -941,6 +944,7 @@ private:
         for (const auto &[label, page, control] :
              {std::tuple<const wchar_t *, int, int>{L"ローマ字表を編集する（キーとかなの割り当て、インポート）", kInput, kIdEditRomaji},
               {L"同時に押して語を入れるキーの組を編集する（D+S → です）", kInput, kIdEditChords},
+              {L"同時押しの判定を自分の指に合わせる", kInput, kIdFitChords},
               {L"かな配列の定義ファイルを読み込む（新下駄、薙刀式、月、飛鳥、NICOLA、やまぶき、紅皿）", kInput, kIdImportLayout},
               {L"ユーザー辞書の語を追加・編集・削除する", kWords, kIdWordList},
               {L"ほかの IME の辞書をファイルから取り込む（インポート）", kWords, kIdWordImport},
@@ -1394,6 +1398,25 @@ private:
             MessageBoxW(hwnd_,
                         (L"ファイルを開けません。テキストエディターで開いてください。\n" + path).c_str(),
                         L"Aster の設定", MB_OK | MB_ICONWARNING);
+        }
+    }
+
+    // Finds the times of keys pressed together, of the layout or of romaji, as it is chosen now.
+    // They are saved with the others.
+    void fitChords() {
+        const auto chosen = [this](Kind kind) { return value(fieldOf(kind)); };
+        const std::string layoutName = chosen(Kind::KanaLayout), table = chosen(Kind::ChordTable);
+        const auto layout =
+            layoutName.empty() ? nullptr : KanaLayout::load(narrow(kanaLayoutPath(layoutName)));
+        HWND field = fieldNamed("ChordTiming");
+        const auto found = fitTiming(
+            hwnd_, font_, dpi_, layout,
+            table.empty() ? nullptr : ChordTable::load(narrow(chordTablePath(table))),
+            ChordTiming::parse(trimmed(windowText(field))).value_or(ChordTiming()),
+            parseKeyBinding(trimmed(windowText(fieldNamed("ThumbLeftKey")))),
+            parseKeyBinding(trimmed(windowText(fieldNamed("ThumbRightKey")))));
+        if (found) {
+            SetWindowTextW(field, widen(found->text()).c_str());
         }
     }
 
@@ -2494,6 +2517,7 @@ private:
             break;
         case kIdEditRomaji: editRomaji(); break;
         case kIdEditChords: editChords(); break;
+        case kIdFitChords: fitChords(); break;
         case kIdImportLayout: importLayout(); break;
         case kIdWordAdd: addWord(); break;
         case kIdWordEdit: editWord(); break;

@@ -167,6 +167,7 @@ add_library(aster-input STATIC
   src/emojiuse.cpp
   src/slips.cpp
   src/towns.cpp
+  src/chordfit.cpp
   src/fill.cpp
   src/grammar.cpp
   src/numberstyle.cpp
@@ -352,7 +353,7 @@ if(ASTER_BUILD_WINDOWS)
     # The settings window.
     add_executable(aster-settings WIN32 windows/settings/main.cpp
       windows/settings/modal.cpp windows/settings/romajiwindow.cpp
-      windows/settings/chordwindow.cpp windows/settings/notationwindow.cpp
+      windows/settings/chordwindow.cpp windows/settings/timingwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
@@ -435,7 +436,7 @@ if(ASTER_BUILD_SETTINGS)
   add_library(aster-settings-window STATIC linux/settings/conf.cpp
     linux/settings/common.cpp linux/settings/datapage.cpp linux/settings/fields.cpp
     linux/settings/keyspage.cpp linux/settings/passphrasedialog.cpp
-    linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp
+    linux/settings/romajidialog.cpp linux/settings/chorddialog.cpp linux/settings/timingdialog.cpp
     linux/settings/notationdialog.cpp
     linux/settings/diagnosispage.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp

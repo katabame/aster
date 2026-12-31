@@ -1969,6 +1969,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.correctEnglish = *config_.correctEnglish;
     sessionConfig_.keepTyped = *config_.keepTyped;
     sessionConfig_.chordInput = *config_.chordInput;
+    sessionConfig_.chordTiming = ChordTiming::parse(*config_.chordTiming).value_or(ChordTiming());
     sessionConfig_.liveConversion = *config_.liveConversion;
     sessionConfig_.commitOnPeriod = *config_.commitOnPeriod;
     sessionConfig_.kanaInput = *config_.kanaInput;

@@ -14,10 +14,6 @@ namespace aster {
 
 namespace {
 
-constexpr uint32_t kTogether = 25; // milliseconds: which of two keys was first tells nothing
-constexpr uint32_t kApart = 50;    // the second is of the next chord,
-constexpr uint32_t kFarApart = 90; // even if they make a syllable
-constexpr uint32_t kOverlap = 60;  // and the first is released so soon after it
 constexpr size_t kMaxLetters = 8;  // more of them are a hand on the keyboard
 constexpr size_t kMaxConsonants = 4; // (xtsu)
 
@@ -103,11 +99,13 @@ bool isUsual(std::string_view vowels) {
 struct Letters {
     std::string keys;
     std::vector<uint32_t> times; // none: not known
+    ChordTiming timing = {};
 
     Letters part(size_t begin, size_t end) const {
         const auto at = [this](size_t i) { return times.begin() + static_cast<std::ptrdiff_t>(i); };
         return {keys.substr(begin, end - begin),
-                times.empty() ? times : std::vector<uint32_t>(at(begin), at(end))};
+                times.empty() ? times : std::vector<uint32_t>(at(begin), at(end)),
+                timing};
     }
     // How long after the one before it a key was pressed.
     std::optional<uint32_t> gap(size_t i) const {
@@ -120,9 +118,9 @@ struct Letters {
         }
         return times.size() < 2 ? 0 : std::max(longest, 1u);
     }
-    bool atOnce() const { return times.size() > 1 && longestGap() <= kTogether; }
+    bool atOnce() const { return times.size() > 1 && longestGap() <= timing.together; }
     bool together(size_t i, size_t j) const {
-        return !times.empty() && times[std::max(i, j)] - times[std::min(i, j)] <= kTogether;
+        return !times.empty() && times[std::max(i, j)] - times[std::min(i, j)] <= timing.together;
     }
 };
 
@@ -170,7 +168,7 @@ std::optional<std::string> oneChord(const Letters &letters) {
 // A chord of the user's table: only of keys pressed together (ん and か, typed
 // fast one after the other, are not この).
 const ChordTable::Meaning *ofTable(const Letters &letters, const ChordTable *table) {
-    return table && letters.longestGap() < kApart ? table->find(letters.keys) : nullptr;
+    return table && letters.longestGap() < letters.timing.apart ? table->find(letters.keys) : nullptr;
 }
 
 std::optional<std::vector<ChordKeys>> chordsOf(const std::vector<Letters> &parts,
@@ -193,11 +191,11 @@ std::optional<std::vector<ChordKeys>> chordsOf(const std::vector<Letters> &parts
 } // namespace
 
 std::vector<ChordKeys> readChord(std::string_view letters, const std::vector<uint32_t> &times,
-                                 const ChordTable *table) {
+                                 const ChordTable *table, const ChordTiming &timing) {
     if (letters.empty()) {
         return {};
     }
-    Letters all{std::string(letters), {}};
+    Letters all{std::string(letters), {}, timing};
     const std::string &keys = all.keys;
     auto whole = [&all](const std::string &romaji) {
         return std::vector<ChordKeys>(1, ChordKeys{all.keys, romaji, all.longestGap(), {}});
@@ -229,7 +227,7 @@ std::vector<ChordKeys> readChord(std::string_view letters, const std::vector<uin
     // Keys that were pressed long after the one before them are of another chord.
     std::vector<Letters> parts;
     for (size_t i = 1, begin = 0; i <= keys.size(); ++i) {
-        if (i == keys.size() || all.gap(i).value_or(0) >= kApart) {
+        if (i == keys.size() || all.gap(i).value_or(0) >= timing.apart) {
             parts.push_back(all.part(begin, i));
             begin = i;
         }
@@ -277,7 +275,7 @@ std::vector<ChordKeys> readChord(std::string_view letters, const std::vector<uin
     }
     std::vector<ChordKeys> out;
     for (const auto &part : parts) {
-        for (auto &chord : readChord(part.keys, part.times, table)) {
+        for (auto &chord : readChord(part.keys, part.times, table, timing)) {
             out.push_back(std::move(chord));
         }
     }
@@ -423,13 +421,13 @@ std::vector<ChordKeys> Chord::release(char letter, uint32_t time, const ChordTab
     // The next chord, if it has only just begun to go down.
     size_t next = chord_.size();
     if (time != 0 && std::find(times_.begin(), times_.end(), 0u) == times_.end() &&
-        time - times_.back() <= kOverlap) {
+        time - times_.back() <= timing.overlap) {
         // (ぁ and the like are rare, and li and le in English are not.)
-        const auto chords = readChord(chord_, times_, table);
+        const auto chords = readChord(chord_, times_, table, timing);
         const bool syllable = chords.size() == 1 && makesKana(chords.front().romaji) &&
                               chord_.find_first_of("lx") == std::string::npos;
         for (size_t i = chord_.size() - 1; i > at; --i) {
-            if (times_[i] - times_[i - 1] >= (syllable ? kFarApart : kApart)) {
+            if (times_[i] - times_[i - 1] >= (syllable ? timing.farApart : timing.apart)) {
                 next = i;
                 break;
             }
@@ -448,7 +446,7 @@ std::vector<ChordKeys> Chord::release(char letter, uint32_t time, const ChordTab
 
 std::vector<ChordKeys> Chord::take(const ChordTable *table) {
     const auto times = std::exchange(times_, {});
-    return readChord(std::exchange(chord_, {}), times, table);
+    return readChord(std::exchange(chord_, {}), times, table, timing);
 }
 
 std::string Chord::takeKeys() {

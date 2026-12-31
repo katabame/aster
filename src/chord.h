@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chordtiming.h"
 #include "keymap.h"
 
 #include <cstdint>
@@ -90,13 +91,15 @@ bool isChordOfRomaji(std::string_view letters);
 //
 // `times`: when each went down, in milliseconds (none, or 0: not known).
 std::vector<ChordKeys> readChord(std::string_view letters, const std::vector<uint32_t> &times = {},
-                                 const ChordTable *table = nullptr);
+                                 const ChordTable *table = nullptr,
+                                 const ChordTiming &timing = {});
 // The romaji of the same.
 std::string chordRomaji(std::string_view letters, const ChordTable *table = nullptr);
 
 // The keys held down and the chord being collected, for one session.
 class Chord {
 public:
+    ChordTiming timing;
     // A letter key went down (a repeat of a held key is ignored).
     void press(char letter, uint32_t time = 0);
     // A key went up. Returns what to type: the chord, when the key was part of

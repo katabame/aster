@@ -3,6 +3,7 @@
 // a thumb key, the space bar or Shift held, or after another key.
 #pragma once
 
+#include "chordtiming.h"
 #include "key.h"
 
 #include <cstdint>
@@ -75,6 +76,7 @@ std::string describeLayout(const KanaLayout &layout);
 // The keys of a layout that are down, for one session, and what they turn out to type.
 class LayoutKeys {
 public:
+    ChordTiming timing;
     struct Typed {
         const KanaLayout::Output *output = nullptr; // (nullptr: the layout has nothing for them)
         unsigned alone = 0; // or this key was pressed for what it does otherwise (a thumb key)

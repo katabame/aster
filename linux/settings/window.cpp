@@ -13,6 +13,7 @@
 #include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
+#include "timingdialog.h"
 #include "romajidialog.h"
 #include "settingsearch.h"
 #include "synckey.h"
@@ -287,6 +288,9 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     addPage(P::Input, scrolled(fieldsOf(P::Input, {{"KanaLayout", layoutRow()},
                                                     {"RomajiTable", romajiRow()},
                                                     {"ChordTable", chordRow()}})));
+    chordFit_ = button("chordFit", QStringLiteral("指に合わせる(&F)..."));
+    connect(chordFit_, &QPushButton::clicked, this, [this] { fitChords(); });
+    fields_[P::Input]->addBelow("ChordTiming", chordFit_);
     addPage(P::Conversion, scrolled(fieldsOf(P::Conversion)));
     addPage(P::Candidates, scrolled(fieldsOf(P::Candidates)));
     addPage(P::Style, scrolled(fieldsOf(P::Style)));
@@ -451,6 +455,7 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"ローマ字表を編集する（キーとかなの割り当て、インポート）", P::Input, romajiEdit_},
              {"かな配列の定義ファイルを読み込む（新下駄、薙刀式、月、飛鳥、NICOLA、やまぶき、紅皿）", P::Input, layoutImport_},
              {"同時に押して語を入れるキーの組を編集する（D+S → です）", P::Input, chordEdit_},
+             {"同時押しの判定を自分の指に合わせる", P::Input, chordFit_},
              {"自分の表記を決める（サーバー / サーバ など）", P::Notation, ownNotation_},
              {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
              {"ほかの IME の辞書をファイルから取り込む（インポート）", P::Words, wordImport_},
@@ -1286,6 +1291,30 @@ void SettingsWindow::editChords() {
         }
     };
     dialog.exec();
+}
+
+// The times of keys pressed together, of the layout or of romaji.
+void SettingsWindow::fitChords() {
+    const std::string conf = readFile(paths_.settings).value_or("");
+    const std::string layoutName = confValue(conf, "KanaLayout"), table = confValue(conf, "ChordTable");
+    auto key = [&conf](const char *name, const char *usual) {
+        const auto lists = confSetting(conf, name);
+        return parseKeyBinding(lists ? *lists : usual);
+    };
+    TimingDialog dialog(
+        layoutName.empty() ? nullptr
+                           : KanaLayout::load(layoutName == kOwnKanaLayout ? paths_.layout
+                                                                           : namedPath(layoutName)),
+        table.empty() ? nullptr
+                      : ChordTable::load(table == kStandardChordTable ? chordsFile_.toStdString()
+                                         : table == kOwnChordTable    ? paths_.chords
+                                                                      : namedPath(table)),
+        ChordTiming::parse(confValue(conf, "ChordTiming")).value_or(ChordTiming()),
+        key("ThumbLeftKey", "Muhenkan"), key("ThumbRightKey", "Henkan"), this);
+    if (dialog.exec() == QDialog::Accepted) {
+        chooseTable("ChordTiming", dialog.found.text());
+        fields_[SettingsPage::Input]->load();
+    }
 }
 
 // Pages with something to tell ------------------------------------------------------

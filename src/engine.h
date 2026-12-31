@@ -247,6 +247,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> commitOnPeriod{
         this, "CommitOnPeriod", settingLabel("CommitOnPeriod"), false};
     fcitx::Option<bool> chordInput{this, "ChordInput", settingLabel("ChordInput"), false};
+    fcitx::Option<std::string> chordTiming{
+        this, "ChordTiming", settingLabel("ChordTiming"), ""};
     fcitx::Option<std::string> chordTable{
         this, "ChordTable",
         "同時押しで語を入れる表（空: 使わない、standard: 付属の表、ほかはファイル。「Aster の設定」で編集できます）",

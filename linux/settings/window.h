@@ -157,6 +157,7 @@ private:
     bool chooseChords(const std::string &name);
     void importLayout();
     void editChords();
+    void fitChords();
     void editNotation();
     // Has the input method use another table. False: the settings cannot be saved.
     bool chooseTable(const char *key, const std::string &name);
@@ -196,7 +197,7 @@ private:
     std::vector<BlockList::Entry> blocked_;
     Notation notation_;
     QComboBox *romajiTable_;
-    QPushButton *romajiEdit_, *chordEdit_, *backUp_, *restore_, *ownNotation_;
+    QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *backUp_, *restore_, *ownNotation_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;

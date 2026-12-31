@@ -2,6 +2,8 @@
 #include "chordedit.h"
 #include "tests.h"
 
+#include "chordfit.h"
+
 #include "kanachords.h"
 #include "segments.h"
 
@@ -3719,5 +3721,39 @@ void kanaLayoutTests() {
         c.down('a', 100);
         c.session->processKey(Key::special(S::Return));
         expect("layout-return", c.shown(), "の|");
+    }
+    {
+        // The times for one's own fingers.
+        using aster::ChordTiming;
+        ChordTiming slow;
+        slow.apart = 80;
+        expect("timing-text", ChordTiming().text() + "|" + slow.text(), "|25, 80, 90, 60, 50, 60");
+        std::string parsed;
+        for (const char *text : {"", "25,80,90,60,50,60", "25 80 90 60 50 60", "25,80", "25,80,90,60,50,x",
+                                 "90,80,90,60,50,60", "0,80,90,60,50,60", "25,80,90,60,50,60,70"}) {
+            const auto timing = ChordTiming::parse(text);
+            parsed += !timing ? "-" : *timing == slow ? "s" : *timing == ChordTiming() ? "d" : "?";
+        }
+        expect("timing-parse", parsed, "dss-----");
+        // D and S for です, 65 ms apart; and ん and か that are not together at 100.
+        aster::ChordFit fit(nullptr, aster::ChordTable::parse("ds です\n"));
+        const std::vector<aster::ChordFit::Event> keys = {
+            {'k', 1000, true}, {'a', 1010, true}, {'k', 1080, false}, {'a', 1090, false},
+            {'d', 1300, true}, {'s', 1365, true}, {'d', 1450, false}, {'s', 1460, false}};
+        expect("timing-typed", aster::toU8(fit.typed(keys, {})) + "|" + aster::toU8(fit.typed(keys, slow)),
+               "かds|かです");
+        fit.add(U"かです", keys);
+        const auto found = fit.fit({});
+        expect("timing-fit", std::to_string(found.before) + std::to_string(found.after) +
+                                 (found.timing.apart > 65 && found.timing.together == 25 ? "y" : "n"), "20y");
+        aster::FitRun run(nullptr, nullptr, {});
+        expect("timing-run", run.next() ? "y" : "n", "n");
+        run.key('a', 100, false);
+        run.key('a', 100, true);
+        run.key('a', 130, true);
+        run.key('a', 180, false);
+        expect("timing-run-typed", run.typed() + run.progress(), "あ1 / 8");
+        const bool went = run.next();
+        expect("timing-run-next", (went ? "y" : "n") + run.typed() + run.progress(), "y2 / 8");
     }
 }

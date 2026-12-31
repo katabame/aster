@@ -592,6 +592,7 @@ void Session::notePressed(const Key &key) {
 }
 
 bool Session::takeKey(const Key &key) {
+    chord_.timing = layoutKeys_.timing = config_.chordTiming;
     if ((proof_ || menu_ || assist_) && pendingId_ == 0 && !key.modifier) {
         // (What was pressed before such a list came goes first, and may end it.)
         typeChords(chord_.take(config_.chordTable.get()));

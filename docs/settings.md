@@ -124,6 +124,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `ThumbLeftKey` / `ThumbRightKey` | `Muhenkan` / `Henkan` | 左 / 右の親指キー |
 | `ThumbShiftTime` | 100 | 親指シフトで同時とみなす時間（ミリ秒） |
 | `ChordInput` | 無効 | ローマ字の[同時押し](input.md#同時押し入力)で入力する |
+| `ChordTiming` | 空 | 同時に押したとみなす時間（ミリ秒の数を 6 つ。[指に合わせる](input.md#判定を指に合わせる)で決まる）。空なら標準の `25, 50, 90, 60, 50, 60` |
 | `ChordTable` | 空 | 同時押しで[語を 1 回で入れる](input.md#語を-1-回で入れる)表。空なら使わず、`standard` なら付属の表（D+S → です）、`chords.txt` なら自分の表、ほかはファイルのパス |
 | `CorrectTypos` | 有効 | [打ち間違い](input.md#打ち間違いの補正)（arigatuo → ありがとう）と、[覚え間違い](conversion.md#候補に出るもの)（しゅみれーしょん → シミュレーション）を直した候補を出す |
 | `CorrectKeyShift` | 有効 | 手が 1 キー横にずれた入力を直す（lupijs → きょうは） |

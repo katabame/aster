@@ -1,5 +1,7 @@
 #include "settingfields.h"
 
+#include "chordtiming.h"
+
 #include "apps.h"
 #include "assistanttext.h"
 #include "keymap.h"
@@ -39,6 +41,7 @@ constexpr Row kRows[] = {
     {{P::Input, K::Check, "ChordInput",
       "ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"}},
     {{P::Input, K::ChordTable, "ChordTable", "同時押しの表", ""}},
+    {{P::Input, K::Text, "ChordTiming", "同時押しの判定（ミリ秒。空なら標準。「指に合わせる」で決まる）", ""}},
     {{P::Input, K::Check, "ThumbShift", "親指シフト（NICOLA）で入力する", "false"}},
     {{P::Input, K::Key, "ThumbLeftKey", "左親指キー", "Muhenkan"}},
     {{P::Input, K::Key, "ThumbRightKey", "右親指キー（US 配列では space など）", "Henkan"}},
@@ -295,6 +298,10 @@ std::string settingProblem(const SettingField &field, const std::string &value) 
     }
     if (field.kind == K::Key && !parseKeyBinding(value)) {
         return quoted(value) + "というキーはありません。";
+    }
+    if (key == "ChordTiming" && !ChordTiming::parse(value)) {
+        return "同時押しの判定は、5 から 500 までの 6 つの数を、カンマで区切って書いてください。\n"
+               "「指に合わせる」で決めるか、空にすると標準に戻ります。";
     }
     if (key == "AssistantUrl" && !assistantAddress(value)) {
         return quoted(value) + "は使えません。\nこのパソコンで動いているサーバーの URL を書いてください"

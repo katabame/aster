@@ -71,6 +71,7 @@ struct SessionConfig {
     bool correctEnglish = true;          // English typed with kana on: hello (へっぉ)
     bool keepTyped = true;               // addresses, file names and 3.14 as they are typed
     bool chordInput = false;             // romaji keys pressed together: K+O → こ
+    ChordTiming chordTiming;             // how quickly these are pressed
     std::shared_ptr<const ChordTable> chordTable; // and whole words: D+S → です
     // Another romaji table (null: the standard one).
     std::shared_ptr<const RomajiTable> romajiTable;

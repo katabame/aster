@@ -352,10 +352,6 @@ std::string describeLayout(const KanaLayout &layout) {
 
 namespace {
 
-// Two keys that go down within this time are meant together, whatever goes up first; else only
-// if the first one is held until the second is up, or for as long as this with it.
-constexpr uint32_t kTogether = 50, kHeld = 60; // milliseconds
-
 uint32_t between(uint32_t first, uint32_t second) { // (0: not known, as if at once)
     return first == 0 || second == 0 || second < first ? 0 : second - first;
 }
@@ -447,10 +443,10 @@ void LayoutKeys::settle(const KanaLayout &layout, uint32_t time, bool all, std::
         const bool pair = layout.find({pending_[0].key, pending_[1].key}) != nullptr;
         const bool other = pending_.size() > 2 && layout.find({pending_[1].key, pending_[2].key});
         if (whole && pending_.size() > 2 &&
-            between(pending_[0].time, pending_[2].time) <= 2 * kTogether) {
+            between(pending_[0].time, pending_[2].time) <= 2 * timing.pair) {
             typeTogether(layout, pending_, out);
             move(pending_.size(), true);
-        } else if (pair && (gap <= kTogether || next >= kHeld) && !(other && next < gap)) {
+        } else if (pair && (gap <= timing.pair || next >= timing.held) && !(other && next < gap)) {
             typeTogether(layout, {pending_[0], pending_[1]}, out);
             move(2, true);
         } else {
@@ -499,7 +495,7 @@ std::vector<LayoutKeys::Typed> LayoutKeys::release(const KanaLayout &layout, uns
         const Down shift = *held;
         down_.erase(held);
         if (shift.used && pending_.size() == 1 && layout.find({shift.key, pending_[0].key}) &&
-            between(pending_[0].time, time) >= kHeld) {
+            between(pending_[0].time, time) >= timing.held) {
             typeTogether(layout, {shift, pending_[0]}, out, 1);
             down_.push_back(pending_[0]);
             pending_.clear();
@@ -524,7 +520,7 @@ std::vector<LayoutKeys::Typed> LayoutKeys::release(const KanaLayout &layout, uns
     const bool last = at + 1 == pending_.end(); // the others are still held: they go with it
     const Down latest = pending_.back();
     const uint32_t gap = between(pending_.front().time, latest.time);
-    if ((last || gap <= kTogether * (pending_.size() - 1) || between(latest.time, time) >= kHeld) &&
+    if ((last || gap <= timing.pair * (pending_.size() - 1) || between(latest.time, time) >= timing.held) &&
         typeTogether(layout, pending_, out)) {
         for (Down &one : pending_) {
             one.used = true;
