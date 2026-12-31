@@ -1,5 +1,7 @@
 #include "session.h"
 
+#include "fill.h"
+
 #include "apps.h"
 #include "hepburn.h"
 #include "kana.h"
@@ -150,7 +152,12 @@ bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゟ') || (c >= U'゠' &&
 
 } // namespace
 
+bool Session::busy() const { return pendingId_ != 0 || (fill_ && fill_->busy()); }
+
 bool Session::wantsKey(const Key &key) const {
+    if (fill_) {
+        return true;
+    }
     if (pendingId_ != 0 || mode_ == Mode::Conversion || !isEmpty() || chord_.pending() ||
         layoutKeys_.pending() || host_.pressing()) {
         return true; // everything goes to the input method while composing
@@ -459,6 +466,9 @@ std::vector<Key> Session::keysOf(const Key &key) {
 }
 
 bool Session::wantsRelease(const Key &key) const {
+    if (fill_ && fill_->wantsRelease(key)) {
+        return true;
+    }
     if (config_.kanaLayout &&
         std::any_of(layoutDown_.begin(), layoutDown_.end(), [&](const auto &down) {
             return key.code != 0 ? down.first.code == key.code : down.first.sym == key.sym;
@@ -475,6 +485,10 @@ bool Session::wantsRelease(const Key &key) const {
 bool Session::releaseKey(const Key &key) {
     if (!wantsRelease(key)) {
         return false;
+    }
+    if (fill_ && fill_->wantsRelease(key)) {
+        endFill(static_cast<int>(fill_->releaseKey(key)));
+        return true;
     }
     waitForKey();
     if (config_.kanaLayout) {
@@ -532,6 +546,10 @@ void Session::pressInstead(const KeyBinding &binding) {
 }
 
 bool Session::processKey(const Key &key) {
+    if (fill_) {
+        fillKey(key);
+        return true;
+    }
     const bool nothing = idle();
     const Pace before = pace_;
     notePressed(key);
@@ -631,6 +649,10 @@ bool Session::takeKey(const Key &key) {
 }
 
 bool Session::feedKey(const Key &key) {
+    if (fill_) { // (typed ahead)
+        fillKey(key);
+        return true;
+    }
     if (pendingId_ != 0) {
         // A conversion is running in the background.
         const bool atOnce = pendingId_ == wordsId_ &&
@@ -1157,7 +1179,14 @@ void Session::reset() {
         then();
     }
     dismissOffer();
-    commitAll();
+    if (fill_) {
+        endFill(1);
+    } else {
+        commitAll();
+        if (fill_) { // (nobody is there to fill it in)
+            endFill(1);
+        }
+    }
     queuedKeys_.clear();
     closers_.clear();
     row_.clear(); // (an application that tells no text may have moved the caret)
@@ -1167,6 +1196,8 @@ void Session::abandon() {
     chord_.clear();
     thumbs_.clear();
     clearLayoutKeys();
+    fill_.reset();
+    filled_.reset();
     clear();
     queuedKeys_.clear();
     forgetRow();
@@ -1232,6 +1263,14 @@ std::unordered_set<std::string> learnedElsewhere(ConversionResult &result) {
 } // namespace
 
 bool Session::onResult(ConversionResult &result) {
+    if (fill_) {
+        bool taken = false;
+        const auto done = fill_->onResult(result, taken);
+        endFill(static_cast<int>(done));
+        if (taken) {
+            return true;
+        }
+    }
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
         return true;
@@ -4053,6 +4092,9 @@ void Session::commitSegments(bool learned) {
             undo->pieces = true; // (no candidates yet: converted again)
         }
     }
+    if (startFill(display, undo)) {
+        return;
+    }
     clear();
     commitText(display, true);
     keepUndo(std::move(undo));
@@ -4303,6 +4345,10 @@ void Session::selectAlpha(bool fullWidth) {
 }
 
 void Session::selectCandidate(int index) {
+    if (fill_) {
+        fill_->selectCandidate(index);
+        return;
+    }
     joined_.reset();
     thumbs_.forgetKey();
     added_.reset();
@@ -4341,6 +4387,9 @@ void Session::selectCandidate(int index) {
         auto undo = undoFor(text, display);
         if (undo) {
             undo->predicted = true;
+        }
+        if (startFill(display, undo)) {
+            return;
         }
         clear();
         commitText(display, true);
@@ -4388,6 +4437,9 @@ void Session::commitSelected(bool continueRest) {
         committed_.kana += composer_.kana().substr(0, length);
         committed_.learned.insert(committed_.learned.end(), learning_.begin(), learning_.end());
         learning_.clear();
+    }
+    if (undo && startFill(undo->shown, undo)) {
+        return;
     }
     keyShiftTyped_.clear();
     englishTyped_.clear();
@@ -4610,9 +4662,68 @@ void Session::commitAll() {
         undo->known = known;
         undo->live = std::move(words);
     }
+    if (startFill(display, undo)) {
+        return;
+    }
     clear();
     if (!text.empty()) {
         commitText(display, converted);
+        keepUndo(std::move(undo));
+    }
+    updateUI();
+}
+
+bool Session::startFill(const std::string &shown, std::optional<Undo> &undo) {
+    if (!undo || host_.sensitive()) {
+        return false;
+    }
+    // (Those that are in it, in the order they are in.)
+    std::vector<std::pair<size_t, std::string>> found;
+    for (const auto &[text, stored] : templates_) {
+        const size_t at = stored.find("{?") == std::string::npos ? std::string::npos
+                                                                 : shown.find(styled(text));
+        if (at != std::string::npos) {
+            found.emplace_back(at, stored);
+        }
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<std::string> phrases;
+    for (auto &[at, stored] : found) {
+        phrases.push_back(std::move(stored));
+    }
+    auto pieces = Fill::piecesOf(shown, phrases);
+    if (pieces.empty()) {
+        return false;
+    }
+    placing_ = 0;
+    clear();
+    filled_ = std::make_unique<Undo>(std::move(*undo));
+    fill_ = std::make_unique<Fill>(backend_, host_, config_, std::move(pieces), leftContext(),
+                                   [this](const SessionView &view) { host_.update(view); });
+    updateUI();
+    return true;
+}
+
+void Session::fillKey(const Key &key) { endFill(static_cast<int>(fill_->processKey(key))); }
+
+void Session::endFill(int done) {
+    if (done == static_cast<int>(Fill::Done::No)) {
+        return;
+    }
+    const auto before = std::exchange(filled_, nullptr);
+    const std::string text = done == static_cast<int>(Fill::Done::Commit) ? fill_->finish() : "";
+    fill_.reset();
+    if (done == static_cast<int>(Fill::Done::Cancel)) {
+        restoreUndone(std::move(*before));
+        return;
+    }
+    host_.update(SessionView());
+    pieces_.clear();
+    if (!text.empty()) {
+        host_.commit(text); // (what was typed in it is counted already)
+        noteAdded(toU32(text));
+        Undo undo; // (it is not composed again: it goes)
+        undo.text = undo.shown = text;
         keepUndo(std::move(undo));
     }
     updateUI();
@@ -5010,6 +5121,10 @@ void Session::addMeanings(SessionView &view) {
 }
 
 void Session::updateUI() {
+    if (fill_) {
+        fill_->show();
+        return;
+    }
     // Every change of the composition passes through here: keep the
     // predictions in step with it.
     updateCompletions();

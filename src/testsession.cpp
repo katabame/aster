@@ -1,6 +1,8 @@
 // Unit tests: the states of a Session, before and after the commit.
 #include "tests.h"
 
+#include "fill.h"
+
 void afterCommitTests() {
     using aster::Key;
     using aster::RequestKind;
@@ -219,6 +221,75 @@ void afterCommitTests() {
         typeKeys(session, "ishi");
         answer({"意思"}, {"意思"});
         expect("rival-learned", isRival(), "none");
+    }
+
+    {
+        // Phrases with blanks.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto answer = [&](std::vector<std::string> candidates) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates));
+            session.onResult(result);
+        };
+        auto type = [&](const std::string &keys, const std::string &text) {
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Space));
+            answer({text});
+        };
+        auto state = [&] { return host.committed + "|" + host.view.preeditText() + "|" + host.view.aux; };
+        const std::string phrase = "{?名前}様{br}{?日}の件、{?名前}様へ";
+        host.committed = "前";
+        type("rei", phrase);
+        expect("fill-candidate", host.view.preeditText(), "〔名前〕様⏎〔日〕の件、〔名前〕様へ");
+        session.processKey(enter);
+        expect("fill-starts", state(), "前|〔名前〕様⏎〔日〕の件、〔名前〕様へ|名前  [1/2]  Enter で次へ");
+        expect("fill-wants", std::string(session.wantsKey(Key::special(S::Right)) ? "y" : "n") +
+                                 (session.composing() ? "y" : "n"), "yy");
+        type("yamada", "山田");
+        expect("fill-converting", host.view.preeditText(), "山田様⏎〔日〕の件、〔名前〕様へ");
+        session.processKey(enter);
+        expect("fill-one", state(), "前|山田様⏎〔日〕の件、山田様へ|名前  [1/2]  Enter で次へ");
+        session.processKey(Key::special(S::BackSpace));
+        expect("fill-erase", host.view.preeditText(), "山様⏎〔日〕の件、山様へ");
+        type("ta", "田");
+        session.processKey(enter);
+        session.processKey(enter);
+        expect("fill-next", state(), "前|山田様⏎〔日〕の件、山田様へ|日  [2/2]  Enter で確定");
+        typeKeys(session, "ka");
+        session.processKey(Key::special(S::Space));
+        expect("fill-context", backend.submitted.back().condition.leftContext + "/" +
+                                   backend.submitted.back().condition.rightContext,
+               "山田様\n/の件、山田様へ");
+        // Typed ahead: the second Enter is for the phrase.
+        session.processKey(enter);
+        session.processKey(enter);
+        answer({"火"});
+        expect("fill-done", state(), "前山田様\n火の件、山田様へ||");
+        expect("fill-learned", backend.recorded.empty() ? "" : backend.recorded[0].second, phrase);
+        expect("fill-over", session.composing() ? "y" : "n", "n");
+
+        // Escape: as it was before.
+        host.committed.clear();
+        type("rei", phrase);
+        session.processKey(enter);
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Escape));
+        expect("fill-escape-typed", host.view.preeditText(), "〔名前〕様⏎〔日〕の件、〔名前〕様へ");
+        session.processKey(Key::special(S::Escape));
+        expect("fill-escape", state(),
+               "|〔名前〕様⏎〔日〕の件、〔名前〕様へ|れい  [1/6]");
+        // The field is left: what is seen goes in, without the blanks.
+        session.processKey(enter);
+        typeKeys(session, "a");
+        session.reset();
+        expect("fill-left", state(), "あ様\nの件、あ様へ||");
+        expect("fill-left-over", session.composing() ? "y" : "n", "n");
+        // One that is not to be filled in.
+        expect("fill-none", std::to_string(aster::Fill::piecesOf("〔x〕", {"{date}"}).size()), "0");
+        expect("fill-unnamed", std::to_string(aster::Fill::piecesOf("a〔〕b〔〕", {"a{?}b{?}"}).size()), "4");
     }
 
     auto wrong = [&](Case &c, int down = 0, std::vector<std::string> learned = {}) {

@@ -1488,6 +1488,14 @@ std::optional<std::string> expandTemplate(const std::string &text, const std::tm
             any = true;
             continue;
         }
+        // {?名前} is to be typed (see Fill).
+        if (const size_t close = text.compare(i, 2, "{?") == 0 ? text.find('}', i) : text.npos;
+            close != text.npos) {
+            out += "〔" + text.substr(i + 2, close - i - 2) + "〕";
+            i = close + 1;
+            any = true;
+            continue;
+        }
         if (text[i] == '{') {
             for (const auto &[name, value] : values) {
                 const std::string_view key = name;

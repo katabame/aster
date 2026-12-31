@@ -355,6 +355,8 @@ public:
     virtual bool isSymbol(const std::string & /*text*/) { return false; }
 };
 
+class Fill;
+
 // The input method's state machine for one input context: romaji composition,
 // conversion, predictions and learning. Platform independent; the Fcitx5
 // addon and the Windows text service translate keys and draw the view.
@@ -431,9 +433,10 @@ public:
 
     // Whether there is input not committed yet (or keys of a chord are down).
     bool composing() const {
-        return !isEmpty() || mode_ == Mode::Conversion || chord_.active() || layoutKeys_.pending();
+        return !isEmpty() || mode_ == Mode::Conversion || chord_.active() ||
+               layoutKeys_.pending() || fill_;
     }
-    bool busy() const { return pendingId_ != 0; }
+    bool busy() const;
 
 private:
     enum class Mode { Input, Conversion };
@@ -836,6 +839,13 @@ private:
     void commitEdited();
     void viewEdited(SessionView &view) const;
 
+    // Phrases with parts to be typed (fill.h): 〔名前〕様. True: it is being filled in now,
+    // and not committed. `undo`: what takes the commit back.
+    bool startFill(const std::string &shown, std::optional<Undo> &undo);
+    void fillKey(const Key &key);
+    // What a key or an answer made of it (as Fill::Done).
+    void endFill(int done);
+
     // Looking at a selected text (proofread.cpp).
     enum class ProofKey { Change, Keep, Other, Stop, Nothing };
     std::string selectedText();
@@ -1064,6 +1074,8 @@ private:
         std::string leadWritten;
     };
     std::unique_ptr<Edited> edited_;
+    std::unique_ptr<Fill> fill_;
+    std::unique_ptr<Undo> filled_; // what was composed before
     uint64_t wordsId_ = 0; // request for the words of what is typed,
     KeyAction wordsFor_ = KeyAction::WordLeft; // to do this
     uint64_t segmentsId_ = 0; // request for the segments
