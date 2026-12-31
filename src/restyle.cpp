@@ -543,6 +543,7 @@ std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &dat
         out.style = polite >= plain ? TextStyle::Polite : TextStyle::Plain; // as most are
     }
     out.text = text;
+    out.sentences = endings.size();
     for (auto e = endings.rbegin(); e != endings.rend(); ++e) {
         const auto &[begin, end, ending] = *e;
         if (ending.style == out.style) {
@@ -553,6 +554,7 @@ std::optional<Restyled> restyle(std::u32string_view text, const ReadingData &dat
             continue;
         }
         out.text.replace(begin, end - begin, *ending.other);
+        out.places.push_back({begin, end - begin, *ending.other});
         ++out.changed;
     }
     return out;

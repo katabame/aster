@@ -118,6 +118,14 @@ std::string respelled(const Notation::Group &group, std::string word, const std:
 
 } // namespace
 
+Notation Notation::preferring(Group group, size_t form) {
+    Notation out;
+    group.preferred = form;
+    out.groups_.push_back(std::move(group));
+    out.active_ = true;
+    return out;
+}
+
 bool Notation::load(const std::string &path) {
     const auto text = fileContents(pathFromUtf8(path));
     return text && assign(*text);

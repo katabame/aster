@@ -2,6 +2,7 @@
 #include "numberstyle.h"
 #include "tests.h"
 
+#include "grammar.h"
 #include "honorific.h"
 #include "pastetext.h"
 #include "translator.h"
@@ -100,7 +101,8 @@ void selectionTests() {
              {"ABC", "全角英数 ほかの操作…"},
              {"kyouha", "再変換 全角英数 ほかの操作…"},
              {"東京だ。", "再変換 ひらがな カタカナ 半角カナ ふりがな 文体をそろえる（です・ます / だ・である） 調べる 敬語にする ほかの操作…"},
-             {"", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"},
+             {"", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く "
+               "カーソルの左の文章を見直す"},
              {"二\n行", "クリップボードから整えて貼り付ける 学習を止める ライブ変換をオンにする 句読点を ，． にする Aster の設定を開く"}}) {
         Case c(config, text);
         c.session.processKey(edit);
@@ -1887,6 +1889,8 @@ void proofreadTests() {
         expect("proof-shown", c.host.view.aux + " " + candidateTexts(c.host.view),
                "見直し 1: 【以外】と簡単だ。　そう… 意外,以外,");
         c.answer({"確率"}, {"0 2"});
+        expect("proof-mixed", c.asked(), "|" + text + "\uEE01mixed");
+        c.answer({"以内"}, {"0 2"}); // (an old server, that takes it for a sentence)
         expect("proof-number", c.host.view.aux.substr(0, 13), "見直し 1/2");
         c.session.processKey(Key::special(S::Return));
         expect("proof-next", c.host.view.aux, "見直し 2/2: …単だ。　そうだ。【確立】は五分だ！");
@@ -1912,6 +1916,7 @@ void proofreadTests() {
         c.session.processKey(Key::character('2'));
         expect("proof-waits", c.host.view.aux, "見直しています… 2/2 文");
         c.answer({"確率"}, {"0 2"});
+        c.answer({}, {});
         c.session.selectCandidate(0);
         expect("proof-some", c.state(), "前の文。以外と簡単だ。　そうだ。確率は五分だ！||");
         expect("proof-some-told", c.host.telling.substr(0, 2), "1 ");
@@ -1923,7 +1928,7 @@ void proofreadTests() {
         const std::string how = end;
         if (how == "none") {
             c.answer({}, {});
-            expect("proof-none-told", c.host.notified, "誤変換らしい所は見つかりませんでした");
+            expect("proof-none-told", c.host.notified, "直した方がよさそうな所は見つかりませんでした");
         } else if (how == "old" || how == "no model") {
             auto result = resultFor(c.backend.submitted.back(), {"意外"}, {"0 2"});
             result.modelAvailable = how == "old";
@@ -1958,7 +1963,7 @@ void proofreadTests() {
         Case c(config, "以外と\n簡単");
         c.session.processKey(fix);
         expect("proof-lines", c.asked() + (c.host.notified.empty() ? "" : " told"), "no told");
-        for (const char *other : {"", "かな", "abc"}) {
+        for (const char *other : {"", "abc"}) {
             c.host.selected = other;
             expect("proof-not-wanted", c.session.wantsKey(fix) ? "y" : "n", "n");
         }
@@ -1972,6 +1977,115 @@ void proofreadTests() {
         c.session.processKey(fix);
         c.answer({"意", "外", "x", "y"}, {"9 1", "0 99", "", "a b"});
         expect("proof-bad-places", c.state(), "前の文。|以外と簡単だ|");
+    }
+    {
+        // With why, and what is not the same everywhere, which comes last.
+        Case c(config, "ここで食べれるのだ。確認して下さい。送ってください。");
+        c.session.processKey(fix);
+        c.answer({"られる"}, {"5 2 ら抜き"});
+        expect("proof-reason", c.host.view.aux, "見直し 1（ら抜き）: ここで食べ【れる】のだ。確認して下…");
+        c.answer({}, {});
+        c.answer({}, {});
+        c.answer({"下さい", "れれ"}, {"21 4 表記の混在", "6 1 文体の混在"}); // (one is there already)
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-reason-mixed", c.host.view.aux.substr(0, 40), std::string("見直し 2/2（表記の混在）: …。送って").substr(0, 40));
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-reason-done", c.host.committed, "前の文。ここで食べられるのだ。確認して下さい。送って下さい。");
+    }
+    {
+        // What is left of the caret, right after a commit.
+        Case c(config, "");
+        auto commit = [&](const std::string &keys, const std::string &written) {
+            typeKeys(c.session, keys);
+            c.session.processKey(Key::special(S::Space));
+            c.answer({written}, {});
+            c.session.processKey(Key::special(S::Return));
+        };
+        c.host.committed = "前の行\n以外と簡単だ。";
+        expect("proof-left-not-now", c.session.wantsKey(fix) ? "y" : "n", "n");
+        commit("soudesu", "そうです");
+        expect("proof-left-wants", c.session.wantsKey(fix) ? "y" : "n", "y");
+        c.session.processKey(fix);
+        expect("proof-left-asked", c.asked(), "|以外と簡単だ。");
+        c.answer({"意外"}, {"0 2"});
+        expect("proof-left-shown", c.host.view.aux, "見直し 1/1: 【以外】と簡単だ。そうで…");
+        c.session.processKey(Key::special(S::Return));
+        expect("proof-left-done", c.host.committed + "|" + c.host.telling.substr(0, 1),
+               "前の行\n意外と簡単だ。そうです|1");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        c.session.processKey(undo);
+        expect("proof-left-undo", c.host.committed, "前の行\n以外と簡単だ。そうです");
+        // The text changed meanwhile: it is left alone.
+        commit("ne", "ね");
+        c.session.processKey(fix);
+        c.host.committed += "x";
+        c.answer({"意外"}, {"0 2"});
+        expect("proof-left-changed", c.host.committed + (c.session.offering() ? " offering" : ""),
+               "前の行\n以外と簡単だ。そうですねx");
+        commit("a", "亜");
+        c.host.isTerminal = true;
+        expect("proof-left-terminal", c.session.wantsKey(fix) ? "y" : "n", "n");
+    }
+    {
+        // The rules, with a small dictionary.
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "aster-test-grammar";
+        fs::create_directories(dir);
+        const std::string path = aster::toU8Path(dir / "dictionary.tsv");
+        const char *pos[] = {"名詞,一般,*,*,*,*,*", "助詞,格助詞,一般,*,*,*,を",
+                             "動詞,自立,*,*,一段,未然形,*", "動詞,接尾,*,*,一段,基本形,れる",
+                             "動詞,自立,*,*,五段・ラ行,未然形,なる", "動詞,自立,*,*,五段・カ行イ音便,基本形,*",
+                             "動詞,自立,*,*,一段,基本形,*", "動詞,自立,*,*,一段,仮定形,*",
+                             "動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる", "助詞,接続助詞,*,*,*,*,て"};
+        std::string names, costs = std::to_string(std::size(pos) + 1) + "\n";
+        for (size_t i = 0; i < std::size(pos); ++i) {
+            names += std::to_string(i + 1) + " " + pos[i] + "\n";
+        }
+        for (size_t i = 0; i < (std::size(pos) + 1) * (std::size(pos) + 1); ++i) {
+            costs += "0\n";
+        }
+        std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+            << "いく\t行く\t100\t6\t6\nいけ\t行け\t100\t3\t3\nおかえり\tお帰り\t100\t1\t1\n"
+               "おっしゃら\tおっしゃら\t100\t5\t5\nかくにん\t確認\t100\t1\t1\nが\tが\t10\t2\t2\n"
+               "きて\t来て\t100\t10\t10\nください\tください\t100\t9\t9\nください\t下さい\t100\t9\t9\n"
+               "しゃちょう\t社長\t100\t1\t1\nたべ\t食べ\t100\t3\t3\nなら\tなら\t100\t5\t5\nに\tに\t10\t2\t2\n"
+               "ひとつ\t一つ\t100\t1\t1\nみれ\t見れ\t100\t8\t8\nみれる\t見れる\t100\t7\t7\n"
+               "れる\tれる\t100\t4\t4\nを\tを\t10\t2\t2\n";
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(path);
+            aster::Connection connection;
+            connection.assign(costs, names);
+            aster::Notation notation;
+            notation.load(ASTER_SOURCE_DIR "/data/notation.tsv");
+            const aster::ReadingData data{&dictionary, &connection, nullptr, nullptr};
+            auto told = [](const std::vector<aster::Homophone> &found) {
+                std::string all;
+                for (const auto &one : found) {
+                    all += std::to_string(one.begin) + "+" + std::to_string(one.length) +
+                           aster::toU8(one.instead) + "(" + one.reason + ")";
+                }
+                return all;
+            };
+            for (const auto &[text, want] :
+                 {std::pair{U"食べれる", "2+2られる(ら抜き)"}, {U"見れる", "0+3見られる(ら抜き)"},
+                  {U"見れが", ""}, {U"行けれる", ""}, {U"おっしゃられる", "0+7おっしゃる(二重敬語)"},
+                  {U"お帰りになられる", "4+4なる(二重敬語)"}, {U"社長になられる", ""},
+                  {U"確認をを", "2+2を(助詞の重なり)"}, {U"確認を確認を", "0+6確認を(語の繰り返し)"},
+                  {U"一つを一つを", ""}, {U"社長が確認を", ""}}) {
+                expect("grammar " + aster::toU8(text), told(aster::grammarOf(text, data)), want);
+            }
+            const std::u32string two = U"来て下さい来てください来てください";
+            expect("grammar-mixed", told(aster::mixedOf(two, &notation, data)), "2+3ください(表記の混在)");
+            notation.prefer("下さい");
+            expect("grammar-mixed-preferred", told(aster::mixedOf(two, &notation, data)),
+                   "7+4下さい(表記の混在)13+4下さい(表記の混在)");
+            expect("grammar-mixed-one", told(aster::mixedOf(U"来てください", &notation, data)), "");
+        }
+        fs::remove_all(dir);
+        expect("grammar-nothing", std::to_string(aster::grammarOf(U"食べれる", {}).size() +
+                                                 aster::mixedOf(U"食べる。", nullptr, {}).size()), "0");
     }
 }
 
@@ -2721,9 +2835,10 @@ void operationsTests() {
         Case c([](Case &made) { made.config.keymap.set(KeyAction::PauseLearning, {*aster::parseKeyBinding("Control+q")}); });
         c.open();
         expect("operations", c.list() + c.host.view.aux,
-               "クリップボードから整えて貼り付ける,学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,操作（文字を打つと絞り込み）");
+               "クリップボードから整えて貼り付ける,学習を止める=Ctrl+Q,ライブ変換をオンにする,句読点を ，． にする,Aster の設定を開く,"
+               "カーソルの左の文章を見直す=Ctrl+Shift+H,操作（文字を打つと絞り込み）");
         c.type("k");
-        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "5操作: k");
+        expect("operations-letter", std::to_string(c.host.view.candidates.size()) + c.host.view.aux, "6操作: k");
         c.type("uT");
         expect("operations-typed", c.list() + c.host.view.aux,
                "クリップボードから整えて貼り付ける,句読点を ，． にする,操作: kut");

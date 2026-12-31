@@ -397,6 +397,9 @@ bool Session::dismissAfterCommit() {
 
 // Whether the caret is still after what was committed, as far as one can tell.
 bool Session::stillAfterCommit() {
+    if (proof_ && proof_->left) {
+        return host_.textBeforeCaret(proof_->text.size()) == proof_->shown;
+    }
     if (proof_) { // (nothing else is offered then)
         return host_.selectedText() == proof_->shown;
     }

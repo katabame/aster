@@ -167,6 +167,7 @@ add_library(aster-input STATIC
   src/slips.cpp
   src/towns.cpp
   src/fill.cpp
+  src/grammar.cpp
   src/numberstyle.cpp
   src/ownnotation.cpp
   src/worldtime.cpp

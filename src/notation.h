@@ -30,6 +30,8 @@ public:
         std::optional<size_t> preferred;
     };
 
+    // Prefers this form of one group, and nothing else.
+    static Notation preferring(Group group, size_t form);
     bool load(const std::string &path);
     bool assign(std::string_view text);
 

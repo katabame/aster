@@ -5,6 +5,8 @@
 #include "session.h"
 
 #include "furigana.h"
+#include "letters.h"
+#include "segments.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -40,40 +42,71 @@ std::vector<std::pair<size_t, size_t>> sentencesOf(const std::u32string &text) {
         out.emplace_back(begin, text.size());
     }
     std::erase_if(out, [&](const auto &part) {
-        return !hasKanji(std::u32string_view(text).substr(part.first, part.second - part.first));
+        // (はい。 has nothing to look at.)
+        constexpr size_t kShort = 6;
+        const auto sentence = std::u32string_view(text).substr(part.first, part.second - part.first);
+        return !hasKanji(sentence) &&
+               std::count_if(sentence.begin(), sentence.end(), isJapaneseLetter) <=
+                   static_cast<std::ptrdiff_t>(kShort);
     });
     return out;
 }
 
 } // namespace
 
-// The selected text, if there are kanji to look at.
+// The selected text, if there is Japanese to look at.
 std::string Session::selectedText() {
     const std::string text = host_.selectedText();
-    return host_.sensitive() || !hasKanji(toU32(text)) ? std::string() : text;
+    const std::u32string chars = toU32(text);
+    return host_.sensitive() || std::none_of(chars.begin(), chars.end(), isJapaneseLetter)
+               ? std::string()
+               : text;
 }
 
-bool Session::startProofreading() {
-    const std::string selected = selectedText();
-    if (selected.empty() || composing()) {
+std::string Session::leftToProofread(bool now) {
+    // (The key is one of the application's otherwise: 履歴 in a browser.)
+    if (host_.sensitive() || host_.terminal() || (now && !undo_) || !host_.selectedText().empty()) {
+        return {};
+    }
+    std::u32string text = toU32(host_.textBeforeCaret(kMaxText).value_or(std::string()));
+    const bool cut = text.size() >= kMaxText;
+    if (const size_t line = text.find_last_of(U"\n\r\t⏎\uFFFC"); line != std::u32string::npos) {
+        text.erase(0, line + 1);
+    } else if (cut) { // (from the first sentence that is all there)
+        const size_t end = text.find_first_of(U"。．！？");
+        text.erase(0, end == std::u32string::npos ? 0 : end + 1);
+    }
+    return std::none_of(text.begin(), text.end(), isJapaneseLetter) ? std::string() : toU8(text);
+}
+
+bool Session::startProofreading(const std::string &left) {
+    if (composing()) {
         return false;
     }
+    if (const std::string selected = selectedText(); !selected.empty()) {
+        return proofread(selected, false);
+    }
+    return !left.empty() && proofread(left, true);
+}
+
+bool Session::proofread(const std::string &selected, bool left) {
     const std::u32string text = toU32(selected);
     if (text.size() > kMaxText || text.find_first_of(U"\n\r\t") != std::u32string::npos) {
         host_.notify("見直せるのは、1 つの段落の中の " + std::to_string(kMaxText) + " 文字までです");
         return true;
     }
     Proof proof;
+    proof.left = left;
     proof.shown = selected;
     proof.text = text;
     proof.sentences = sentencesOf(text);
     proof.before = condition();
     proof.before.rightContext.clear();
     // (The caret may be at either end of what is selected.)
-    if (std::string &left = proof.before.leftContext;
-        left.size() >= selected.size() &&
-        left.compare(left.size() - selected.size(), selected.size(), selected) == 0) {
-        left.resize(left.size() - selected.size());
+    if (std::string &context = proof.before.leftContext; context.ends_with(selected)) {
+        context.resize(context.size() - selected.size());
+    } else if (left) { // (the context is the end of it)
+        context.clear();
     }
     proof_ = std::move(proof);
     proofreadNext();
@@ -81,9 +114,20 @@ bool Session::startProofreading() {
     return true;
 }
 
-// Asks for the next sentence.
+// Asks for the next sentence and, after them all, for what is not the same everywhere.
 void Session::proofreadNext() {
     Proof &proof = *proof_;
+    if (proof.next == proof.sentences.size() && proof.sentences.size() > 1) {
+        ConversionRequest request;
+        request.id = newRequestId();
+        request.kind = RequestKind::Proofread;
+        request.kana = proof.text + kSegmentsSeparator + U"mixed";
+        request.length = request.kana.size();
+        request.useHistory = false;
+        proofId_ = request.id;
+        submit(std::move(request));
+        return;
+    }
     if (proof.next >= proof.sentences.size()) {
         return;
     }
@@ -129,13 +173,22 @@ void Session::onProofread(const ConversionResult &result) {
         return;
     }
     Proof &proof = *proof_;
-    const auto [begin, end] = proof.sentences[proof.next++];
+    const bool whole = proof.next >= proof.sentences.size();
+    const auto [begin, end] =
+        whole ? std::pair(size_t{0}, proof.text.size()) : proof.sentences[proof.next];
+    ++proof.next;
     for (size_t i = 0; i < std::min(result.candidates.size(), result.learned.size()); ++i) {
         char *rest = nullptr;
         const size_t at = std::strtoul(result.learned[i].c_str(), &rest, 10);
-        const size_t length = std::strtoul(rest, nullptr, 10);
-        if (length > 0 && at < end - begin && length <= end - begin - at) {
-            proof.words.push_back({begin + at, length, toU32(result.candidates[i])});
+        const size_t length = std::strtoul(rest, &rest, 10);
+        const std::string reason = *rest == ' ' ? rest + 1 : "";
+        // (A server before 0.30 looks for homophones once more.)
+        if (length > 0 && at < end - begin && length <= end - begin - at &&
+            !(whole && reason.empty()) &&
+            std::none_of(proof.words.begin(), proof.words.end(), [&](const auto &word) {
+                return begin + at < word.begin + word.length && word.begin < begin + at + length;
+            })) {
+            proof.words.push_back({begin + at, length, toU32(result.candidates[i]), reason});
         }
     }
     proofreadNext();
@@ -149,26 +202,54 @@ bool Session::finishProofreading() {
     if (proof_->at < proof_->words.size() || proofId_ != 0) {
         return false;
     }
-    const Proof proof = std::move(*proof_);
+    Proof proof = std::move(*proof_);
+    std::sort(proof.words.begin(), proof.words.end(),
+              [](const auto &a, const auto &b) { return a.begin < b.begin; });
     std::u32string text = proof.text;
-    size_t changed = 0;
+    size_t changed = 0, first = proof.text.size();
     for (auto word = proof.words.rbegin(); word != proof.words.rend(); ++word) {
         if (word->take) {
             text.replace(word->begin, word->length, word->instead);
             ++changed;
+            first = word->begin;
         }
     }
-    const bool same = host_.selectedText() == proof.shown;
+    const bool same = proof.left ? host_.textBeforeCaret(proof.text.size()) == proof.shown
+                                 : host_.selectedText() == proof.shown;
     clear();
     updateUI();
     if (proof.words.empty()) {
-        host_.notify("誤変換らしい所は見つかりませんでした");
+        host_.notify("直した方がよさそうな所は見つかりませんでした");
     } else if (text != proof.text && same) {
-        replaceSelection(proof.shown, toU8(text),
-                         std::to_string(changed) + " か所を直しました" +
-                             hint(KeyAction::UndoCommit, " で戻せます）", "（"));
+        const std::string told = std::to_string(changed) + " か所を直しました" +
+                                 hint(KeyAction::UndoCommit, " で戻せます）", "（");
+        if (proof.left) {
+            replaceLeft(toU8(proof.text.substr(first)), toU8(text.substr(first)), told);
+        } else {
+            replaceSelection(proof.shown, toU8(text), told);
+        }
     }
     return true;
+}
+
+// Puts a text in the place of one that is left of the caret.
+void Session::replaceLeft(const std::string &before, const std::string &after,
+                          const std::string &told) {
+    whenSettled({}, [this, before, after, told] {
+        if (host_.textBeforeCaret(toU32(before).size()) != before) {
+            return;
+        }
+        host_.deleteBeforeCaret(before);
+        noteDeleted(toU32(before));
+        host_.commit(after);
+        noteAdded(toU32(after));
+        Undo undo;
+        undo.text = undo.shown = after;
+        undo.replaced = before;
+        undo_ = std::move(undo);
+        updateUI();
+        host_.notify(told);
+    });
 }
 
 // `instead`: the word is to be changed.
@@ -238,7 +319,8 @@ void Session::viewProof(SessionView &view) const {
     view.candidates.push_back({toU8(word.instead), ""});
     view.candidates.push_back({toU8(now), "そのまま"});
     view.aux = "見直し " + std::to_string(proof.at + 1) +
-               (proofId_ == 0 ? "/" + std::to_string(proof.words.size()) : "") + ": " +
+               (proofId_ == 0 ? "/" + std::to_string(proof.words.size()) : "") +
+               (word.reason.empty() ? "" : "（" + word.reason + "）") + ": " +
                (begin > 0 ? "…" : "") + toU8(proof.text.substr(begin, word.begin - begin)) + "【" +
                toU8(now) + "】" + toU8(proof.text.substr(end, kAround)) +
                (end + kAround < proof.text.size() ? "…" : "");

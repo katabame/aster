@@ -179,7 +179,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::UndoCommit && self.toldOfCommit() != Told::Nothing) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
         (action == KeyAction::Reconvert && !self.reconvertible().empty()) ||
-        (action == KeyAction::FixCommit && !self.selectedText().empty()) ||
+        (action == KeyAction::FixCommit &&
+         (!self.selectedText().empty() || !self.leftToProofread(true).empty())) ||
         (action == KeyAction::Restyle && !self.restylable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Respell && !self.respellable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Rephrase && !self.rephrasings(self.host_.selectedText()).empty()) ||
@@ -841,13 +842,16 @@ bool Session::dispatchKey(const Key &key) {
     if (action == KeyAction::AddWord && (addSelected(chosen) || addWord())) {
         return true;
     }
+    const std::string written = action == KeyAction::FixCommit && state == KeyState::Idle
+                                    ? leftToProofread(true)
+                                    : std::string();
     auto after = undo_ ? TypedAfter::Commit : TypedAfter::Nothing;
     if (!silent) {
         keepFormer(); // (Control going down is not yet another key)
         added_.reset();
     }
     if ((action == KeyAction::Reconvert && reconvertSelected()) ||
-        (action == KeyAction::FixCommit && startProofreading()) ||
+        (action == KeyAction::FixCommit && startProofreading(written)) ||
         (action == KeyAction::Restyle && restyleSelection()) ||
         (action == KeyAction::Respell && respellSelection()) ||
         (action == KeyAction::Rephrase && openRephrasings()) ||

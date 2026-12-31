@@ -849,7 +849,11 @@ private:
     // Looking at a selected text (proofread.cpp).
     enum class ProofKey { Change, Keep, Other, Stop, Nothing };
     std::string selectedText();
-    bool startProofreading();
+    bool startProofreading(const std::string &left);
+    // The paragraph left of the caret, or what it ends with. `now`: only right after a commit.
+    std::string leftToProofread(bool now);
+    bool proofread(const std::string &text, bool left);
+    void replaceLeft(const std::string &before, const std::string &after, const std::string &told);
     void proofreadNext();
     void onProofread(const ConversionResult &result);
     bool finishProofreading();
@@ -1162,8 +1166,10 @@ private:
             size_t begin = 0; // in the text
             size_t length = 0;
             std::u32string instead;
+            std::string reason = {}; // (empty: a homophone)
             bool take = false;
         };
+        bool left = false;    // it is left of the caret, and not selected
         std::string shown;    // what is selected
         std::u32string text;  // the same
         std::vector<std::pair<size_t, size_t>> sentences;

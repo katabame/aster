@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aster {
 
@@ -20,6 +21,13 @@ struct Restyled {
     TextStyle style = TextStyle::Polite; // what it is written in now
     size_t changed = 0; // sentences rewritten
     size_t left = 0;    // those of the other style that could not be
+    size_t sentences = 0; // that are in one or the other
+    struct Place { // what was rewritten, in the text as it was, the last one first
+        size_t begin = 0;
+        size_t length = 0;
+        std::u32string instead;
+    };
+    std::vector<Place> places;
 };
 
 // When both styles are there, the sentences are written in the one most of

@@ -26,6 +26,7 @@ struct Homophone {
     size_t begin = 0;  // in the text
     size_t length = 0;
     std::u32string instead;
+    std::string reason = {}; // why, if it is no homophone (see grammar.h)
     bool operator==(const Homophone &) const = default;
 };
 

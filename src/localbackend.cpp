@@ -270,16 +270,15 @@ void LocalBackend::setNotation(const std::string &path, const std::string &setti
         }
         notation_ = now;
     }
-    if (setting.find_first_not_of(" \t") != std::string::npos || !own->empty() ||
-        numbers != NumberStyle::Keep) {
-        notation = std::make_shared<Notation>();
-        if (path.empty() || !notation->load(path)) {
-            onError_("cannot read the spellings (notation.tsv)");
-        }
-        notation->prefer(setting);
-        notation->setOwn(*own);
-        notation->setNumbers(numbers);
+    // (Which words can be written in two ways is of use without any preference: Proofread.)
+    notation = std::make_shared<Notation>();
+    if ((path.empty() || !notation->load(path)) &&
+        setting.find_first_not_of(" \t") != std::string::npos) {
+        onError_("cannot read the spellings (notation.tsv)");
     }
+    notation->prefer(setting);
+    notation->setOwn(*own);
+    notation->setNumbers(numbers);
     worker_.setNotation(std::move(notation));
 }
 
