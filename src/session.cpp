@@ -228,6 +228,10 @@ char32_t Session::kanaOf(const Key &key) const {
 
 // Types the character or the kana of a key. False: it has none.
 bool Session::typeKey(const Key &key) {
+    if (fill_) { // (a phrase with blanks was committed for it)
+        fillKey(key);
+        return true;
+    }
     if (config_.thumbShift) {
         beforeThumbTyped_ = composer_;
     }
@@ -746,6 +750,10 @@ bool Session::passesSegment(const Key &key) const {
 }
 
 bool Session::dispatchKey(const Key &key) {
+    if (fill_) { // (typed ahead)
+        fillKey(key);
+        return true;
+    }
     if (key.sym == Key::Sym::Sentence) {
         commitSentence(key);
         return true;

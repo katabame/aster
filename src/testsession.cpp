@@ -287,6 +287,21 @@ void afterCommitTests() {
         session.reset();
         expect("fill-left", state(), "あ様\nの件、あ様へ||");
         expect("fill-left-over", session.composing() ? "y" : "n", "n");
+        // Typing on commits the candidate: that letter is in the blank, too, also typed ahead.
+        for (const bool ahead : {false, true}) {
+            host.committed.clear();
+            typeKeys(session, "rei");
+            session.processKey(Key::special(S::Space));
+            if (ahead) {
+                typeKeys(session, "ka");
+            }
+            answer({phrase});
+            if (!ahead) {
+                typeKeys(session, "ka");
+            }
+            expect("fill-typed-on", host.view.preeditText(), "か様⏎〔日〕の件、〔名前〕様へ");
+            session.reset();
+        }
         // One that is not to be filled in.
         expect("fill-none", std::to_string(aster::Fill::piecesOf("〔x〕", {"{date}"}).size()), "0");
         expect("fill-unnamed", std::to_string(aster::Fill::piecesOf("a〔〕b〔〕", {"a{?}b{?}"}).size()), "4");
