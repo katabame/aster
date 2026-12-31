@@ -3678,6 +3678,16 @@ void kanaLayoutTests() {
         c.tap(" ");
         c.tap("a");
         expect("layout-after-english", c.shown(), "|Abcの");
+        // The same while a conversion is waited for: that a word has begun is known later.
+        c.session->processKey(Key::special(S::Escape));
+        c.tap("a ");
+        c.session->processKey(key);
+        c.tap("bc");
+        c.down('a', 100); // (still held when the answer comes)
+        c.answer({"野"});
+        c.up('a', 50);
+        c.tap("q");
+        expect("layout-english-ahead", c.shown(), "野|Abcaq");
     }
     {
         // 「」 with Enter and ←.

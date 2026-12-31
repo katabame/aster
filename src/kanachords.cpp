@@ -375,11 +375,10 @@ bool LayoutKeys::holds(unsigned key) const {
     return std::any_of(down_.begin(), down_.end(), is) || std::any_of(pending_.begin(), pending_.end(), is);
 }
 
-void LayoutKeys::done(const KanaLayout::Output *output, std::vector<Typed> &out) {
-    if (output) {
-        out.push_back({output, 0});
-        plane_ = output->plane;
-    }
+void LayoutKeys::done(const KanaLayout::Output *output, std::vector<unsigned> keys,
+                      std::vector<Typed> &out) {
+    out.push_back({output, 0, std::move(keys)});
+    plane_ = output ? output->plane : plane_;
 }
 
 void LayoutKeys::typeAlone(const KanaLayout &layout, const Down &key, std::vector<Typed> &out) {
@@ -389,17 +388,20 @@ void LayoutKeys::typeAlone(const KanaLayout &layout, const Down &key, std::vecto
         out.push_back({nullptr, key.key});
         return;
     }
-    done(output, out);
+    done(output, {key.key}, out);
 }
 
 bool LayoutKeys::typeTogether(const KanaLayout &layout, const std::vector<Down> &keys,
-                              std::vector<Typed> &out) {
+                              std::vector<Typed> &out, size_t held) {
     std::vector<unsigned> codes;
     for (const Down &key : keys) {
         codes.push_back(key.key);
     }
     const auto *output = layout.find(codes);
-    done(output, out);
+    if (output) {
+        codes.erase(codes.begin(), codes.begin() + static_cast<std::ptrdiff_t>(held));
+        done(output, std::move(codes), out);
+    }
     return output != nullptr;
 }
 
@@ -464,9 +466,8 @@ std::vector<LayoutKeys::Typed> LayoutKeys::press(const KanaLayout &layout, unsig
     const auto held = std::find_if(down_.begin(), down_.end(), [key](const Down &one) { return one.key == key; });
     if (held != down_.end()) { // (the keyboard repeats it: あああ, or BackSpace)
         if (!held->used) {
-            if (const auto *output = layout.find({key}); output && output->plane == 0) {
-                done(output, out);
-            }
+            const auto *output = layout.find({key});
+            done(output && output->plane == 0 ? output : nullptr, {key}, out);
         }
         return out;
     }
@@ -480,7 +481,7 @@ std::vector<LayoutKeys::Typed> LayoutKeys::press(const KanaLayout &layout, unsig
     }
     if (plane_ != 0 && pending_.empty()) {
         const auto *output = layout.after(std::exchange(plane_, 0), key);
-        done(output, out);
+        done(output, {key}, out);
         down_.push_back({key, time, false});
         return out;
     }
@@ -499,7 +500,7 @@ std::vector<LayoutKeys::Typed> LayoutKeys::release(const KanaLayout &layout, uns
         down_.erase(held);
         if (shift.used && pending_.size() == 1 && layout.find({shift.key, pending_[0].key}) &&
             between(pending_[0].time, time) >= kHeld) {
-            typeTogether(layout, {shift, pending_[0]}, out);
+            typeTogether(layout, {shift, pending_[0]}, out, 1);
             down_.push_back(pending_[0]);
             pending_.clear();
         }
@@ -514,7 +515,7 @@ std::vector<LayoutKeys::Typed> LayoutKeys::release(const KanaLayout &layout, uns
         const Down typed = pending_[0];
         pending_.clear();
         if (const Down *shift = shiftFor(layout, typed.key)) { // (that is still down)
-            typeTogether(layout, {*shift, typed}, out);
+            typeTogether(layout, {*shift, typed}, out, 1);
         } else {
             typeAlone(layout, typed, out);
         }

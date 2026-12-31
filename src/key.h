@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace aster {
+
+struct LayoutOutput; // (kanachords.h)
 
 // A key press, translated from the platform's key event.
 struct Key {
@@ -47,6 +50,9 @@ struct Key {
     std::string pressed;
     std::string romaji;
     unsigned gap = 0;
+    // Keys of the user's own layout that were typed ahead are one, too: what they make, and
+    // `pressed`, the letters that they are where it turns out that a word is typed.
+    std::shared_ptr<const LayoutOutput> output;
     bool shift = false;
     bool ctrl = false;
     bool alt = false;

@@ -205,8 +205,9 @@ bool Session::wantsKey(const Key &key) const {
 // The kana the key types in kana input (0: none).
 char32_t Session::kanaOf(const Key &key) const {
     if (key.kana != 0) { // thumb-shift input
-        // (Typed ahead, it may turn out to be a letter of a word.)
-        return typesLetters() && key.ch != 0 ? 0 : key.kana;
+        // (Typed ahead, it may turn out to be a letter of a word, or to be for a list.)
+        const bool plain = typesLetters() || proof_ || menu_ || assist_;
+        return plain && key.ch != 0 ? 0 : key.kana;
     }
     // (A key may type a kana where the layout has no character: Shift+0.)
     if (!config_.kanaInput || config_.kanaLayout || config_.thumbShift || hasModifier(key) ||
@@ -405,26 +406,56 @@ void Session::typeLayout(const std::vector<LayoutKeys::Typed> &typed) {
             }
             continue;
         }
-        const auto &steps = one.output->steps;
-        // 「」, Enter and ←: the last two are not needed where brackets close themselves.
-        const bool closes = config_.autoCloseBrackets && isEmpty() && mode_ == Mode::Input &&
-                            pendingId_ == 0 && steps.size() == 4 &&
-                            steps[2].sym == Key::Sym::Return && steps[3].sym == Key::Sym::Left;
-        for (size_t i = 0; i < (closes ? 1 : steps.size()); ++i) {
-            const KanaLayout::Step &step = steps[i];
-            if (step.sym != Key::Sym::Other) {
-                KeyBinding binding;
-                binding.sym = step.sym;
-                pressInstead(binding);
-                continue;
+        Key key;
+        if (one.output) { // (which stays as long as the layout does)
+            key.output = std::shared_ptr<const LayoutOutput>(config_.kanaLayout, one.output);
+        }
+        for (const unsigned code : one.keys) {
+            if (const auto letter = layoutLetters_.find(code); letter != layoutLetters_.end()) {
+                key.pressed += letter->second;
             }
-            Key key = step.ch != 0 ? Key::character(step.ch, isCapital(step.ch)) : Key::character(0);
-            key.kana = step.kana;
-            if (!feedKey(key) && step.ch != 0) {
-                giveBack(key);
+        }
+        const bool escapes = one.output && one.output->steps.size() == 1 &&
+                             one.output->steps[0].sym == Key::Sym::Escape;
+        if (pendingId_ != 0 && !escapes) {
+            feedKey(key); // (it waits: a word may have begun before it)
+            continue;
+        }
+        for (const Key &made : keysOf(key)) {
+            if (!feedKey(made) && (made.sym != Key::Sym::Char || made.ch != 0)) {
+                giveBack(made);
             }
         }
     }
+}
+
+std::vector<Key> Session::keysOf(const Key &key) {
+    std::vector<Key> keys;
+    if (typesLetters() || proof_ || menu_ || assist_) { // (nothing is typed in these, either)
+        if (key.output && key.output->plane != 0) {
+            layoutKeys_.leavePlane(); // (a letter leads to none)
+        }
+        for (const char letter : key.pressed) {
+            keys.push_back(letter == ' ' ? Key::special(Key::Sym::Space)
+                                         : Key::character(letter, isCapital(letter)));
+        }
+        return keys;
+    }
+    if (!key.output) {
+        return keys;
+    }
+    const auto &steps = key.output->steps;
+    // 「」, Enter and ←: the last two are not needed where brackets close themselves.
+    const bool closes = config_.autoCloseBrackets && isEmpty() && mode_ == Mode::Input &&
+                        steps.size() == 4 && steps[2].sym == Key::Sym::Return &&
+                        steps[3].sym == Key::Sym::Left;
+    for (size_t i = 0; i < (closes ? 1 : steps.size()); ++i) {
+        const LayoutStep &step = steps[i];
+        keys.push_back(step.sym != Key::Sym::Other ? Key::special(step.sym)
+                                                   : Key::character(step.ch, isCapital(step.ch)));
+        keys.back().kana = step.kana;
+    }
+    return keys;
 }
 
 bool Session::wantsRelease(const Key &key) const {
@@ -542,6 +573,13 @@ void Session::notePressed(const Key &key) {
 }
 
 bool Session::takeKey(const Key &key) {
+    if ((proof_ || menu_ || assist_) && pendingId_ == 0 && !key.modifier) {
+        // (What was pressed before such a list came goes first, and may end it.)
+        typeChords(chord_.take(config_.chordTable.get()));
+        if (config_.kanaLayout) {
+            typeLayout(layoutKeys_.take(*config_.kanaLayout));
+        }
+    }
     if ((proof_ || menu_ || assist_) && pendingId_ == 0) {
         // (Nothing is typed then: no chords, no thumb keys.)
         thumbs_.forgetKey();
@@ -552,13 +590,20 @@ bool Session::takeKey(const Key &key) {
         closing_.clear();
     }
     if (config_.kanaLayout) {
-        const unsigned code = layoutKeyOf(key);
-        if (code == 0 || key.shift) {
-            if (!key.modifier) { // (what is pressed so far is all there will be)
-                typeLayout(layoutKeys_.take(*config_.kanaLayout));
+        unsigned code = layoutKeyOf(key);
+        if (!key.modifier && layoutKeys_.pending() && (code == 0 || key.shift)) {
+            typeLayout(layoutKeys_.take(*config_.kanaLayout)); // (what is pressed is all there will be)
+            code = layoutKeyOf(key);
+        }
+        if (code != 0) {
+            layoutLetters_[code] = key.sym == Key::Sym::Space ? ' ' : key.ch;
+            if (key.sym != Key::Sym::Space && key.sym != Key::Sym::Char) {
+                layoutLetters_.erase(code);
             }
+        }
+        if (code == 0 || key.shift) {
             if (code != 0) {
-                typeLayout({{config_.kanaLayout->shifted(code), 0}});
+                typeLayout({{config_.kanaLayout->shifted(code), 0, {code}}});
                 return true;
             }
             if (!key.modifier && isEscape(key) && layoutKeys_.leavePlane()) {
@@ -1025,6 +1070,12 @@ void Session::replayQueuedKeys() {
         }
         const Key key = queuedKeys_.front();
         queuedKeys_.pop_front();
+        const bool chosen = proof_ || menu_ || assist_; // (a chord is its letters there)
+        if (key.output || (!key.pressed.empty() && (key.sym == Key::Sym::Other || chosen))) {
+            const std::vector<Key> made = keysOf(key);
+            queuedKeys_.insert(queuedKeys_.begin(), made.begin(), made.end());
+            continue;
+        }
         if (!dispatchKey(key)) {
             // Not for us (e.g. Return after everything was committed).
             giveBack(key);

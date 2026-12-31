@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <ctime>
 #include <optional>
@@ -449,6 +450,7 @@ private:
     void typeChords(const std::vector<ChordKeys> &chords);
     void pressInstead(const KeyBinding &binding);
     unsigned layoutKeyOf(const Key &key) const;
+    std::vector<Key> keysOf(const Key &key); // what the keys of a layout are now
     void typeLayout(const std::vector<LayoutKeys::Typed> &typed);
     void clearLayoutKeys() {
         layoutKeys_.clear();
@@ -1243,6 +1245,7 @@ private:
     Chord chord_;                // keys held down in chorded input
     LayoutKeys layoutKeys_;      // the same by the user's own layout,
     std::vector<std::pair<Key, unsigned>> layoutDown_; // and which they are there
+    std::map<unsigned, char> layoutLetters_; // what these keys are where a word is typed
 
     // Live conversion: the composition converted while typing.
     uint64_t liveId_ = 0; // running request for it (the English words come first)

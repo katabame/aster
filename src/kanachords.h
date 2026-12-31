@@ -15,21 +15,24 @@
 
 namespace aster {
 
+// One of these: a kana (or another character, as it is), a character as from the keyboard
+// (of romaji, a digit, a mark that is written as the settings have it), or another key.
+struct LayoutStep {
+    char32_t kana = 0;
+    char ch = 0;
+    Key::Sym sym = Key::Sym::Other;
+    bool operator==(const LayoutStep &) const = default;
+};
+struct LayoutOutput {
+    std::vector<LayoutStep> steps;
+    int plane = 0; // what the next key is on (0: nothing special)
+    bool operator==(const LayoutOutput &) const = default;
+};
+
 class KanaLayout {
 public:
-    // One of these: a kana (or another character, as it is), a character as from the keyboard
-    // (of romaji, a digit, a mark that is written as the settings have it), or another key.
-    struct Step {
-        char32_t kana = 0;
-        char ch = 0;
-        Key::Sym sym = Key::Sym::Other;
-        bool operator==(const Step &) const = default;
-    };
-    struct Output {
-        std::vector<Step> steps;
-        int plane = 0; // what the next key is on (0: nothing special)
-        bool operator==(const Output &) const = default;
-    };
+    using Step = LayoutStep;
+    using Output = LayoutOutput;
     // Keys by their codes (Key::code), but for the thumb keys, which the user chooses.
     static constexpr unsigned kLeftThumb = 1001, kRightThumb = 1002, kSpaceBar = 57;
 
@@ -73,8 +76,9 @@ std::string describeLayout(const KanaLayout &layout);
 class LayoutKeys {
 public:
     struct Typed {
-        const KanaLayout::Output *output = nullptr;
+        const KanaLayout::Output *output = nullptr; // (nullptr: the layout has nothing for them)
         unsigned alone = 0; // or this key was pressed for what it does otherwise (a thumb key)
+        std::vector<unsigned> keys{}; // that typed it, but for those that had typed something before
     };
     // Times are in milliseconds (0: not known).
     std::vector<Typed> press(const KanaLayout &layout, unsigned key, uint32_t time);
@@ -94,10 +98,12 @@ private:
         bool used = false; // with others: it may go on being held for more
     };
     void typeAlone(const KanaLayout &layout, const Down &key, std::vector<Typed> &out);
-    bool typeTogether(const KanaLayout &layout, const std::vector<Down> &keys, std::vector<Typed> &out);
+    // `held`: how many of them, the first ones, had typed something before.
+    bool typeTogether(const KanaLayout &layout, const std::vector<Down> &keys, std::vector<Typed> &out,
+                      size_t held = 0);
     void settle(const KanaLayout &layout, uint32_t time, bool all, std::vector<Typed> &out);
     const Down *shiftFor(const KanaLayout &layout, unsigned key) const;
-    void done(const KanaLayout::Output *output, std::vector<Typed> &out);
+    void done(const KanaLayout::Output *output, std::vector<unsigned> keys, std::vector<Typed> &out);
 
     std::vector<Down> down_;    // typed already, and still held
     std::vector<Down> pending_; // not typed yet, in the order they went down
