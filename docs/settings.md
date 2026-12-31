@@ -45,6 +45,7 @@ EnableEmoji=false
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
 | [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
 | [迷った同音語](conversion.md#迷った同音語): 打っている間に、もう一方の同音語を知らせる | `HintHomophones` |
+| [送る前の確認](conversion.md#送る前の確認): チャットの Enter の前に、誤変換を知らせる | `CheckBeforeSend` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
 | [固有名詞の辞書](dictionary.md#固有名詞の辞書): Wikipedia の見出しにある名前も使う | `EnableNames` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
@@ -190,6 +191,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `EnableLearning` | 有効 | 選んだ候補を[学習する](dictionary.md#学習のしくみ) |
 | `EnableNames` | 無効 | 人名・作品名・地名などの[固有名詞の辞書](dictionary.md#固有名詞の辞書)を使う（Linux では、先にデータを取得する） |
 | `SuggestWords` | 無効 | 何度も続けて確定した名詞の組を、[ユーザー辞書に登録するようすすめる](dictionary.md#登録の提案) |
+| `CheckBeforeSend` | 空 | Enter で送る前に、誤変換を[調べる](conversion.md#送る前の確認)アプリ（例: `discord, slack`） |
 | `NoLearningApps` | 空 | 学習しないアプリ（例: `keepassxc, foot`）。学習した候補も表示しない |
 | `AppDictionaries` | 空 | 特定のアプリだけで使う[辞書](dictionary.md#用途別の辞書)（例: `Code.exe = programming; WINWORD.EXE = 医療, 法律`） |
 | `SyncFolder` | 空 | 学習とユーザー辞書をほかの端末と[共有する](dictionary.md#ほかの端末との共有)フォルダー（空なら共有しない） |
@@ -266,7 +268,7 @@ Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単
 
 ## アプリごとの設定
 
-`OffApps`、`EscapeOffApps`、`CommandApps`、`NoLearningApps`（と、`AppProfiles`・`AppSettings` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
+`OffApps`、`EscapeOffApps`、`CommandApps`、`CheckBeforeSend`、`NoLearningApps`（と、`AppProfiles`・`AppSettings` の `=` の左）には、アプリの名前をカンマか空白で区切って書きます。名前に空白を含むアプリは、カンマで区切ります（`Adobe Premiere Pro.exe, Code.exe`）。大文字と小文字、`.exe` の有無は区別しません。
 
 - Linux: Fcitx5 が受け取るプログラム名です（`firefox`、`foot` など）。`org.mozilla.firefox` のような名前は、最後の部分だけでも指定できます。名前は、`fcitx5-diagnose` の出力の `program:` で確かめられます。名前を伝えないアプリには使えません。
 - Windows: 実行ファイルの名前です（`Code.exe`、`WindowsTerminal` など）。

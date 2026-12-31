@@ -303,6 +303,8 @@ FCITX_CONFIGURATION(
         this, "EscapeOffApps", settingLabel("EscapeOffApps"), ""};
     fcitx::Option<std::string> commandApps{
         this, "CommandApps", settingLabel("CommandApps"), "terminal"};
+    fcitx::Option<std::string> checkBeforeSend{
+        this, "CheckBeforeSend", settingLabel("CheckBeforeSend"), ""};
     fcitx::Option<std::string> noLearningApps{
         this, "NoLearningApps", settingLabel("NoLearningApps"), ""};
     fcitx::OptionWithAnnotation<std::string, fcitx::ToolTipAnnotation> appSettings{
@@ -347,6 +349,7 @@ public:
     void setLearningPaused(bool paused) override;
     void switchSettings(const Switched &what) override;
     bool learningDisabled() const override;
+    bool checksBeforeSend() const override;
     std::optional<std::string> profile() const override;
     std::string program() const override;
     bool turnsOn(const Key &key) const override;
@@ -608,6 +611,7 @@ public:
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
+    bool checksBeforeSend(const std::string &program) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
     void switchSettings(const Switched &what);
     std::optional<std::string> profileOf(const std::string &program) const;

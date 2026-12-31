@@ -149,6 +149,7 @@ add_library(aster-input STATIC
   src/englishrun.cpp
   src/autocommit.cpp
   src/proofread.cpp
+  src/sendcheck.cpp
   src/selection.cpp
   src/assist.cpp
   src/recentcommits.cpp

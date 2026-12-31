@@ -2028,6 +2028,56 @@ void proofreadTests() {
         expect("proof-left-terminal", c.session.wantsKey(fix) ? "y" : "n", "n");
     }
     {
+        // Before Return sends a message.
+        Case c(config, "");
+        c.host.committed.clear();
+        c.host.checks = true;
+        auto commit = [&](const std::string &keys, const std::string &written) {
+            typeKeys(c.session, keys);
+            c.session.processKey(Key::special(S::Space));
+            c.answer({written}, {});
+            c.session.processKey(Key::special(S::Return));
+        };
+        const Key enter = Key::special(S::Return);
+        commit("igaitokanntann", "以外と簡単");
+        expect("send-asked", c.asked(), "|以外と簡単");
+        expect("send-not-known", c.session.wantsKey(enter) ? "y" : "n", "n");
+        c.answer({"意外", "られる"}, {"0 2", "3 2 ら抜き"});
+        expect("send-quiet", c.host.view.aux, "");
+        Key shifted = enter;
+        shifted.shift = true;
+        expect("send-wants", std::string(c.session.wantsKey(enter) ? "y" : "n") +
+                                 (c.session.wantsKey(shifted) ? "y" : "n"), "yn");
+        expect("send-stops", c.session.processKey(enter) ? "y" : "n", "y");
+        expect("send-told", c.host.view.aux, "送る前に: 以外 → 意外（Ctrl+Shift+H で直す、Enter で送る）");
+        expect("send-goes", std::string(c.session.wantsKey(enter) ? "y" : "n") +
+                                (c.session.processKey(enter) ? "y" : "n"), "nn");
+        expect("send-gone", c.host.view.aux, "");
+        // Put right.
+        c.host.committed.clear();
+        commit("hai", "はい。");
+        commit("igaitokanntann", "以外に簡単");
+        c.answer({"意外"}, {"0 2"});
+        c.session.processKey(enter);
+        c.session.processKey(fix);
+        expect("send-fixed", c.host.committed + "|" + c.host.view.aux, "はい。意外に簡単|");
+        expect("send-fixed-goes", c.session.wantsKey(enter) ? "y" : "n", "n");
+        // Something else was typed: it goes, and is not told of again.
+        c.host.committed.clear();
+        commit("igai", "以外の簡単");
+        c.answer({"意外"}, {"0 2"});
+        c.session.processKey(enter);
+        typeKeys(c.session, "a");
+        expect("send-typing", c.host.view.aux, "");
+        c.session.processKey(Key::special(S::Escape));
+        expect("send-once", c.session.wantsKey(enter) ? "y" : "n", "n");
+        // Elsewhere nothing is asked.
+        c.host.checks = false;
+        c.host.committed.clear();
+        commit("igai", "以外な簡単");
+        expect("send-off", c.asked(), "no");
+    }
+    {
         // The rules, with a small dictionary.
         namespace fs = std::filesystem;
         const fs::path dir = fs::temp_directory_path() / "aster-test-grammar";

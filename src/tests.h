@@ -240,6 +240,8 @@ struct FakeHost : aster::SessionHost {
     void deleteBeforeCaret(const std::string &text) override {
         committed.resize(committed.size() - text.size());
     }
+    bool checks = false; // CheckBeforeSend
+    bool checksBeforeSend() const override { return checks; }
     bool isTerminal = false; // each BackSpace takes a character out of `committed`
     size_t backspaces = 0;
     bool terminal() const override { return isTerminal; }

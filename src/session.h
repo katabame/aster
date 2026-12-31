@@ -212,6 +212,8 @@ public:
     // Whether a / at the beginning of a message begins a command here, as it is typed (the
     // user's setting).
     virtual bool takesCommands() const { return false; }
+    // Whether what was written is looked at before Return sends it (the user's setting).
+    virtual bool checksBeforeSend() const { return false; }
     // Tells the user something while nothing is composed.
     virtual void notify(const std::string & /*text*/) {}
     // Opens a window to change a word of the user's dictionary that was just
@@ -417,7 +419,8 @@ public:
     // caret does.
     bool offering() const {
         return nextSelected_ < 0 && mode_ != Mode::Conversion &&
-               (!next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_);
+               (!next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_ ||
+                sendWarning_);
     }
     // The application asks to convert the text that is selected in it again (a menu
     // of it has that), as the key does. False: that is nothing to convert, or
@@ -1180,6 +1183,31 @@ private:
         bool keep = false;    // it is to stay (as far as chosen)
     };
     std::optional<Proof> proof_; // a selected text being looked at
+    static std::optional<Proof::Word> proofWordOf(const std::string &instead,
+                                                  const std::string &place);
+
+    // A look at a message before it is sent (sendcheck.cpp).
+    struct SendCheck {
+        std::u32string sentence;
+        std::vector<Proof::Word> words;
+        bool told = false;
+    };
+    struct SendWarning {
+        std::string text; // left of the caret
+        std::vector<Proof::Word> words;
+    };
+    std::vector<std::u32string> sentencesToSend();
+    const SendCheck *sendCheckOf(const std::u32string &sentence) const;
+    void requestSendCheck();
+    void onSendCheck(const ConversionResult &result);
+    bool stopsSending(const Key &key);
+    void tellBeforeSending();
+    bool fixBeforeSending();
+    void viewSendWarning(SessionView &view) const;
+    std::deque<SendCheck> sendChecks_; // the latest first
+    uint64_t sendId_ = 0;
+    std::u32string sendAsked_;
+    std::optional<SendWarning> sendWarning_;
     struct Menu {
         std::string text;                // selected
         std::vector<KeyAction> actions;  // what may be made of it

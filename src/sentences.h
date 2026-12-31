@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aster {
@@ -36,6 +37,9 @@ struct SentenceWord {
 // made of.
 std::vector<SentenceWord> lastWords(const std::vector<ReadWord> &found, size_t last, size_t more,
                                     std::u32string_view text, bool apart, const ReadingData &data);
+
+// Where the sentences of a text that have something to look at begin and end (proofread.cpp).
+std::vector<std::pair<size_t, size_t>> sentencesOf(const std::u32string &text);
 
 // Calls it with the end of each sentence that is out of brackets (what is quoted stays), and
 // the word that ends there.

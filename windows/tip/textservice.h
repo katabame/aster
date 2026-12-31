@@ -307,6 +307,7 @@ private:
     std::string selectedText_; // as read last
     std::wstring lineBreak_;   // of the document, once it has told one
     bool sensitive_ = false;
+    bool checksBeforeSend_ = false; // it is in CheckBeforeSend
     bool learningDisabled_ = false; // this application is in NoLearningApps
     std::string program_;           // the application this is in
     bool terminal_ = false;         // which is a terminal

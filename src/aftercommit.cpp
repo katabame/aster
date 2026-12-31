@@ -379,7 +379,8 @@ void Session::onReview(const ConversionResult &result) {
 
 // Takes away what is offered. False: there was nothing to be seen.
 bool Session::dismissAfterCommit() {
-    const bool seen = !next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_;
+    const bool seen = !next_.empty() || fix_ || suggested_ || proof_ || menu_ || assist_ ||
+                      sendWarning_;
     menu_.reset();
     stopAssistant();
     if (proofId_ != 0) {
@@ -387,11 +388,12 @@ bool Session::dismissAfterCommit() {
         backend_.cancel();
     }
     proof_.reset();
-    nextId_ = reviewId_ = suggestId_ = 0;
+    nextId_ = reviewId_ = suggestId_ = sendId_ = 0;
     suggested_.reset();
     next_.clear();
     nextSelected_ = -1;
     fix_.reset();
+    sendWarning_.reset();
     return seen;
 }
 
@@ -408,6 +410,9 @@ bool Session::stillAfterCommit() {
     }
     if (assist_) {
         return changing() == assist_->text;
+    }
+    if (sendWarning_) {
+        return host_.textBeforeCaret(toU32(sendWarning_->text).size()) == sendWarning_->text;
     }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());
@@ -438,6 +443,9 @@ bool Session::wantsAfterCommit(const Key &key) const {
         return const_cast<Session *>(this)->stillAfterCommit();
     }
     const auto action = config_.keymap.lookup(key, KeyState::Idle);
+    if (sendWarning_ && action == KeyAction::FixCommit) {
+        return true;
+    }
     if (suggested_ && action == KeyAction::AddWord) {
         return true;
     }
@@ -541,6 +549,9 @@ bool Session::handleNextSelectKey(const Key &key) {
 
 // Puts the other kanji in the place of what was committed.
 bool Session::fixCommit() {
+    if (fixBeforeSending()) {
+        return true;
+    }
     if (!fix_ || !canTakeBack(fix_->shown)) {
         return false;
     }
@@ -602,6 +613,10 @@ void Session::viewAfterCommit(SessionView &view) const {
     }
     if (assist_) {
         viewAssist(view);
+        return;
+    }
+    if (sendWarning_) {
+        viewSendWarning(view);
         return;
     }
     if (!next_.empty()) {

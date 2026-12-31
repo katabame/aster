@@ -229,6 +229,7 @@ public:
         return GetFileAttributesW(translatorPath().c_str()) != INVALID_FILE_ATTRIBUTES;
     }
     bool learningPaused() const override { return service_->learningPaused(); }
+    bool checksBeforeSend() const override { return service_->checksBeforeSend_; }
     bool learningDisabled() const override { return service_->learningDisabled_; }
     std::optional<std::string> textBeforeCaret(size_t length) override {
         std::optional<std::string> before;
@@ -844,6 +845,7 @@ void TextService::loadConfig() {
     escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
     takesCommands_ = takesCommands(s.get("CommandApps", "terminal"), program_, terminal_);
     showMode_ = s.getBool("ShowMode", true);
+    checksBeforeSend_ = listsApp(s.get("CheckBeforeSend"), program_);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);
     applyAppSettings(s.get("AppSettings"), program_, config_);

@@ -7,6 +7,7 @@
 #include "furigana.h"
 #include "letters.h"
 #include "segments.h"
+#include "sentences.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -17,11 +18,12 @@ namespace aster {
 namespace {
 
 constexpr size_t kMaxText = 400;    // characters selected
-constexpr size_t kLong = 60;        // a sentence longer than this is cut at 、
 constexpr size_t kAround = 8;       // characters shown around a word
 
-// Where the sentences of a text begin and end.
+} // namespace
+
 std::vector<std::pair<size_t, size_t>> sentencesOf(const std::u32string &text) {
+    constexpr size_t kLong = 60; // one longer than this is cut at 、
     constexpr std::u32string_view kEnds = U"。．！？!?", kClosing = U"」』）)】〉》”’";
     std::vector<std::pair<size_t, size_t>> out;
     size_t begin = 0;
@@ -51,8 +53,6 @@ std::vector<std::pair<size_t, size_t>> sentencesOf(const std::u32string &text) {
     });
     return out;
 }
-
-} // namespace
 
 // The selected text, if there is Japanese to look at.
 std::string Session::selectedText() {
@@ -154,6 +154,18 @@ void Session::proofreadNext() {
     submit(std::move(request));
 }
 
+// A word of an answer: what to put in, where, and why.
+std::optional<Session::Proof::Word> Session::proofWordOf(const std::string &instead,
+                                                         const std::string &place) {
+    char *rest = nullptr;
+    const size_t at = std::strtoul(place.c_str(), &rest, 10);
+    const size_t length = std::strtoul(rest, &rest, 10);
+    if (length == 0 || length > kMaxText || at > kMaxText) {
+        return std::nullopt;
+    }
+    return Proof::Word{at, length, toU32(instead), *rest == ' ' ? rest + 1 : ""};
+}
+
 void Session::onProofread(const ConversionResult &result) {
     proofId_ = 0;
     if (!proof_) {
@@ -178,10 +190,9 @@ void Session::onProofread(const ConversionResult &result) {
         whole ? std::pair(size_t{0}, proof.text.size()) : proof.sentences[proof.next];
     ++proof.next;
     for (size_t i = 0; i < std::min(result.candidates.size(), result.learned.size()); ++i) {
-        char *rest = nullptr;
-        const size_t at = std::strtoul(result.learned[i].c_str(), &rest, 10);
-        const size_t length = std::strtoul(rest, &rest, 10);
-        const std::string reason = *rest == ' ' ? rest + 1 : "";
+        const auto found = proofWordOf(result.candidates[i], result.learned[i]);
+        const size_t at = found ? found->begin : 0, length = found ? found->length : 0;
+        const std::string reason = found ? found->reason : std::string();
         // (A server before 0.30 looks for homophones once more.)
         if (length > 0 && at < end - begin && length <= end - begin - at &&
             !(whole && reason.empty()) &&

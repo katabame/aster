@@ -75,7 +75,7 @@ Session::Session(Backend &backend, SessionHost &host, const SessionConfig &confi
 
 Session::~Session() {
     if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0 ||
-        rivalId_ != 0 ||        proofId_ != 0) {
+        rivalId_ != 0 || sendId_ != 0 ||        proofId_ != 0) {
         backend_.cancel();
     }
     stopAssistant();
@@ -174,7 +174,7 @@ bool Session::wantsKey(const Key &key) const {
     // (Asking the application what is in it changes nothing in the session.)
     auto &self = const_cast<Session &>(*this);
     const auto action = idleAction(key);
-    if (wantsAfterCommit(key) || action == KeyAction::PauseLearning ||
+    if (wantsAfterCommit(key) || self.stopsSending(key) || action == KeyAction::PauseLearning ||
         action == KeyAction::ToggleLive || action == KeyAction::TogglePunctuation ||
         (action == KeyAction::UndoCommit && self.toldOfCommit() != Told::Nothing) ||
         (action == KeyAction::AddWord && (undo_ || added_ || !self.selectedWord().empty())) ||
@@ -769,6 +769,11 @@ bool Session::dispatchKey(const Key &key) {
         joined_.reset();
         afterChord_ = afterChord_ && !key.pressed.empty();
     }
+    if (state == KeyState::Idle && !menu_ && !proof_ && !assist_ && stopsSending(key)) {
+        dismissAfterCommit();
+        tellBeforeSending();
+        return true;
+    }
     if (nextSelected_ < 0 && !silent) {
         if (const auto doing = menuKey(key); doing && state != KeyState::Input) {
             handleMenuKey(doing->first, doing->second);
@@ -1325,6 +1330,7 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (nextId_ != 0 && result.id == nextId_) {
         onNext(result);
+        requestSendCheck();
         return true;
     }
     if (rivalId_ != 0 && result.id == rivalId_) {
@@ -1333,6 +1339,11 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (reviewId_ != 0 && result.id == reviewId_) {
         onReview(result);
+        requestSendCheck();
+        return true;
+    }
+    if (sendId_ != 0 && result.id == sendId_) {
+        onSendCheck(result);
         return true;
     }
     if (proofId_ != 0 && result.id == proofId_) {
@@ -2503,6 +2514,15 @@ void Session::keepForLive(const Key &key) {
 }
 
 void Session::submit(ConversionRequest request) {
+    // (The backend only answers the latest of these.)
+    if (request.kind != RequestKind::Suggest && request.kind != RequestKind::Phrase &&
+        request.kind != RequestKind::Pace && request.kind != RequestKind::Assist) {
+        if (rivalId_ != 0 && request.id != rivalId_) {
+            rivalId_ = 0;
+            rivalAsked_ = {};
+        }
+        sendId_ = request.id == sendId_ ? sendId_ : 0;
+    }
     request.program = host_.program();
     backend_.submit(std::move(request));
 }
@@ -5291,6 +5311,7 @@ void Session::updateUI() {
     notice_.clear();
     host_.update(view);
     startAfterCommit();
+    requestSendCheck();
 }
 
 } // namespace aster

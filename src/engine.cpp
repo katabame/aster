@@ -1241,6 +1241,8 @@ void FcitxHost::deleteSelection() {
     }
 }
 
+bool FcitxHost::checksBeforeSend() const { return engine_->checksBeforeSend(ic_->program()); }
+
 bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_->program()); }
 
 std::optional<std::string> FcitxHost::profile() const { return engine_->profileOf(ic_->program()); }
@@ -2182,6 +2184,10 @@ void AsterEngine::switchSettings(const Switched &what) {
     switched_.live = what.live ? what.live : switched_.live;
     switched_.western = what.western ? what.western : switched_.western;
     updateSessionConfigs();
+}
+
+bool AsterEngine::checksBeforeSend(const std::string &program) const {
+    return listsApp(*config_.checkBeforeSend, program);
 }
 
 bool AsterEngine::learningDisabled(const std::string &program) const {
