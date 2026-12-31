@@ -176,10 +176,13 @@ std::optional<std::string> fileContents(const std::filesystem::path &path) {
         size += static_cast<size_t>(in.gcount());
     }
     contents.resize(size);
-    // (Windows takes an error for the end.)
-    std::error_code ec;
-    const uintmax_t whole = std::filesystem::file_size(path, ec);
-    if (in.bad() || (!ec && size < whole)) {
+    // (Windows takes an error for the end. The size is asked of the file that was read: another
+    // may be in its place by now.)
+    const bool failed = in.bad();
+    in.clear();
+    in.seekg(0, std::ios::end);
+    const auto whole = in.tellg();
+    if (failed || (whole > 0 && size < static_cast<size_t>(whole))) {
         return std::nullopt;
     }
     return contents;
