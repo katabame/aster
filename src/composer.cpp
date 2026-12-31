@@ -265,6 +265,21 @@ void Composer::moveEnd() {
     cursor_ = kana_.size();
 }
 
+void Composer::moveTo(size_t at) {
+    flush();
+    forgetKeys();
+    cursor_ = std::min(at, kana_.size());
+}
+
+void Composer::eraseTo(size_t at) {
+    flush();
+    forgetKeys();
+    at = std::min(at, kana_.size());
+    const size_t begin = std::min(at, cursor_), end = std::max(at, cursor_);
+    kana_.erase(begin, end - begin);
+    cursor_ = begin;
+}
+
 void Composer::clear() {
     kana_.clear();
     pending_.clear();

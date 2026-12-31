@@ -1853,6 +1853,9 @@ void AsterEngine::applyKeys() {
         {KeyAction::RecentCommits, &keys.recentCommits},
         {KeyAction::ToggleLive, &keys.toggleLive},
         {KeyAction::TogglePunctuation, &keys.togglePunctuation},
+        {KeyAction::WordLeft, &keys.wordLeft},
+        {KeyAction::WordRight, &keys.wordRight},
+        {KeyAction::DeleteWord, &keys.deleteWord},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

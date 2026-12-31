@@ -48,6 +48,7 @@ int main() {
     misspelledTests();
     townTests();
     ownNotationTests();
+    retypingTests();
     undoTests();
     formerTests();
     punctuationTests();

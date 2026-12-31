@@ -59,6 +59,11 @@ struct TextSegment {
 std::vector<TextSegment> findSegments(std::u32string_view text, std::u32string_view reading,
                                       const SegmentData &data);
 
+// The same of a reading, that was converted to `text` or was not yet (empty): how each
+// reads. Empty: they cannot be told.
+std::vector<std::u32string> splitReading(std::u32string_view reading, std::u32string_view text,
+                                         const SegmentData &data);
+
 // Between the reading and the text in a request for them.
 constexpr char32_t kSegmentsSeparator = 0xEE01;
 

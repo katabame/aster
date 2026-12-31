@@ -2,6 +2,8 @@
 #include "chordedit.h"
 #include "tests.h"
 
+#include "segments.h"
+
 // Keys typed while something is waited for do what they would have done after it.
 void typedAheadTests() {
     using aster::Key;
@@ -3189,4 +3191,286 @@ void kanaInputTests() {
         }
     }
     expect("kana-layout", std::to_string(all.size()), "48");
+}
+
+// What is typed, changed word by word, and one segment of a conversion.
+void retypingTests() {
+    using aster::Key;
+    using aster::RequestKind;
+    using S = Key::Sym;
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.enableEmoji = false;
+    config.useContext = false;
+    config.correctTypos = false;
+    FakeBackend backend;
+    FakeHost host;
+    host.tells = true;
+    aster::Session session(backend, host, config);
+    auto press = [&](S sym, bool ctrl = false) {
+        Key key = Key::special(sym);
+        key.ctrl = ctrl;
+        session.processKey(key);
+    };
+    auto type = [&](const std::string &keys) {
+        for (const char ch : keys) session.processKey(Key::character(ch));
+    };
+    auto answer = [&](std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+        auto result = resultFor(backend.submitted.back(), std::move(candidates), std::move(learned));
+        session.onResult(result);
+    };
+    auto preedit = [&] { // with the caret where it is
+        std::string out;
+        size_t at = 0;
+        bool shown = false;
+        for (const auto &s : host.view.preedit) {
+            std::string text = s.text;
+            if (!shown && host.view.cursor <= at + text.size()) {
+                text.insert(host.view.cursor - at, "^");
+                shown = true;
+            }
+            at += s.text.size();
+            out += s.highlighted ? "[" + text + "]" : text + "|";
+        }
+        return out + " ";
+    };
+    auto last = [&] {
+        const auto &r = backend.submitted.back();
+        std::u32string kana = r.kana;
+        std::replace(kana.begin(), kana.end(), aster::kSegmentsSeparator, U'=');
+        return std::string(r.kind == RequestKind::Words ? "words " : "") + aster::toU8(kana) + "/" +
+               r.condition.leftContext + "/" + r.condition.rightContext + " ";
+    };
+    auto recorded = [&] {
+        std::string out;
+        for (const auto &[reading, text] : backend.recorded) out += reading + "=" + text + ";";
+        backend.recorded.clear();
+        return out;
+    };
+    const std::vector<std::string> weather = {"きょうは", "いい", "てんき"};
+
+    type("kyouhaiitenki");
+    press(S::Left, true);
+    expect("word-request", last(), "words きょうはいいてんき// ");
+    answer(weather);
+    std::string moved = preedit();
+    for (const S sym : {S::Left, S::Left, S::Right, S::Right, S::Right}) {
+        press(sym, true);
+        answer(weather);
+        moved += preedit();
+    }
+    expect("word-move", moved,
+           "きょうはいい^てんき| きょうは^いいてんき| ^きょうはいいてんき| きょうは^いいてんき| "
+           "きょうはいい^てんき| きょうはいいてんき^| ");
+    // (There is nothing to ask at either end.)
+    const size_t asked = backend.submitted.size();
+    press(S::Right, true);
+    press(S::Home);
+    press(S::Left, true);
+    press(S::BackSpace, true);
+    expect("word-ends", std::to_string(backend.submitted.size() - asked) + preedit(),
+           "0^きょうはいいてんき| ");
+    press(S::Right, true);
+    answer(weather);
+    press(S::BackSpace, true);
+    answer(weather);
+    expect("word-delete-within", preedit(), "^いいてんき| ");
+    press(S::Escape);
+
+    // What is typed while the words are asked for comes after that.
+    type("kyouhaiitenki");
+    press(S::BackSpace, true);
+    type("ame");
+    expect("word-waits", preedit(), "きょうはいいてんき^| ");
+    answer(weather);
+    expect("word-delete", preedit(), "きょうはいいあめ^| ");
+    type("k");
+    press(S::BackSpace, true);
+    expect("word-letter", last(), "words きょうはいいあめk// ");
+    answer({"きょうは", "いい", "あめ", "k"});
+    expect("word-letter-deleted", preedit(), "きょうはいいあめ^| ");
+    // The keys that are left go on as they were typed.
+    type("n");
+    press(S::BackSpace, true);
+    answer({"きょうは", "いい", "あめ", "ん"});
+    type("nitote");
+    expect("word-goes-on", preedit(), "きょうはいいあめにとて^| ");
+    // A server that does not know them: all of it is one.
+    press(S::BackSpace, true);
+    auto old = resultFor(backend.submitted.back(), {"今日はいい雨にとて"});
+    old.kind = RequestKind::Conversion;
+    session.onResult(old);
+    expect("word-old-server", preedit() + (session.composing() ? "y" : "n"), " n");
+    // Escape waits as any key does, once.
+    type("ame");
+    press(S::BackSpace, true);
+    press(S::Escape);
+    expect("word-escape-waits", preedit(), "あめ^| ");
+    answer({"あ", "め"});
+    expect("word-escape", preedit() + (session.composing() ? "y" : "n"), " n");
+    type("ame");
+    press(S::BackSpace, true);
+    press(S::Escape);
+    press(S::Escape);
+    expect("word-escape-twice", preedit() + (session.busy() ? "y" : "n"), "あめ^| n");
+    press(S::Escape);
+
+    // Those of what is shown, and a word that is shown as it was typed.
+    config.liveConversion = true;
+    type("kyouha");
+    answer({"今日は"});
+    type("n");
+    press(S::BackSpace, true);
+    expect("word-live", last(), "words きょうはん=今日はん// ");
+    answer({"きょうは", "ん"});
+    expect("word-live-deleted", preedit(), "今日は^| ");
+    press(S::Escape);
+    type("tesutogithub");
+    while (backend.submitted.back().kind == RequestKind::English) {
+        auto found = resultFor(backend.submitted.back(), {"github"}, {"GitHub"});
+        found.kana = U"てすとgithub";
+        found.length = std::string("tesutogithub").size(); // (keys)
+        session.onResult(found);
+    }
+    answer({"テストgithub"});
+    expect("word-english", preedit(), "テストgithub^| ");
+    press(S::BackSpace, true);
+    expect("word-english-deleted", preedit() + (last().starts_with("words") ? "asked" : ""), "てすと^| ");
+    press(S::Escape);
+    config.liveConversion = false;
+
+    // One segment of a conversion becomes kana again.
+    auto begin = [&](size_t at) { // はしをわたるひと
+        type("hashiwowataruhito");
+        press(S::Space);
+        answer({"箸を渡る人"});
+        press(S::Right);
+        answer({"箸を", "渡る", "人"}, {"はしを", "わたる", "ひと"});
+        const std::vector<std::vector<std::string>> each = {{"箸を", "橋を"}, {"渡る", "亘る"}, {"人"}};
+        answer(each[0]);
+        for (size_t i = 1; i <= at; ++i) {
+            press(S::Right);
+            answer(each[i]);
+        }
+    };
+    auto leave = [&] {
+        host.committed.clear();
+        backend.recorded.clear();
+        while (session.composing()) press(S::Escape);
+    };
+    begin(1);
+    press(S::BackSpace);
+    expect("retype-begin", preedit() + (host.view.aux.starts_with("文節 2/3") ? "y" : host.view.aux),
+           "箸を|わたる^|人| y");
+    press(S::BackSpace);
+    type("su");
+    expect("retype-typed", preedit() + std::to_string(host.view.candidates.size()), "箸を|わたす^|人| 0");
+    press(S::Space);
+    expect("retype-asked", last() + preedit(), "わたす/箸を/人 箸を|[わたす^]人| ");
+    answer({"渡す", "渡\xE3\x82\xB9"});
+    expect("retype-converted", preedit(), "箸を|[渡す^]人| ");
+    press(S::Return);
+    expect("retype-commit", host.committed + " " + recorded(),
+           "箸を渡す人 わたす=渡す;はしをわたすひと=箸を渡す人;");
+    leave();
+    // Back to what it was, with the candidates it had.
+    begin(1);
+    press(S::Down);
+    press(S::BackSpace);
+    type("ka");
+    press(S::Escape);
+    expect("retype-escape", preedit() + candidateTexts(host.view), "箸を|[亘る^]人| 渡る,亘る,わたる,ワタル,ﾜﾀﾙ,");
+    press(S::Escape);
+    expect("retype-whole", preedit(), "[箸を渡る人^] ");
+    leave();
+    // Once it is another, the whole is converted anew.
+    begin(1);
+    press(S::BackSpace);
+    type("no");
+    press(S::Return);
+    answer({"渡るの"});
+    press(S::Escape);
+    expect("retype-escape-after", last(), "はしをわたるのひと// ");
+    answer({"箸を渡るの人"});
+    leave();
+    // Nothing left of it: something else can be typed there,
+    begin(1);
+    for (int i = 0; i < 4; ++i) press(S::BackSpace);
+    expect("retype-empty", preedit() + (session.composing() ? "y" : "n"), "箸を^|人| y");
+    type("motsu");
+    expect("retype-other", preedit(), "箸を|もつ^|人| ");
+    press(S::Space);
+    answer({"持つ"});
+    press(S::Return);
+    expect("retype-other-commit", host.committed, "箸を持つ人");
+    leave();
+    // or it goes, and that before it is next.
+    begin(1);
+    for (int i = 0; i < 5; ++i) press(S::BackSpace);
+    expect("retype-before", preedit(), "はしを^|人| ");
+    for (int i = 0; i < 4; ++i) press(S::BackSpace);
+    expect("retype-first", preedit() + last(), "[人^] ひと// ");
+    answer({"人"});
+    leave();
+    begin(2);
+    for (int i = 0; i < 3; ++i) press(S::BackSpace);
+    press(S::Space);
+    expect("retype-gone", preedit() + last(), "箸を|[渡る^] わたる/箸を/ ");
+    answer({"渡る"});
+    press(S::Return);
+    expect("retype-gone-commit", host.committed, "箸を渡る");
+    leave();
+    // The field is left: what is seen goes in, and is not learned.
+    begin(1);
+    press(S::BackSpace);
+    press(S::BackSpace);
+    session.reset();
+    expect("retype-reset", host.committed + " " + recorded() + (session.composing() ? "y" : "n"),
+           "箸をわた人 n");
+    press(S::BackSpace, true);
+    expect("retype-undo", host.committed + last(), "はしをわたひと// ");
+    answer({"箸をわた人"});
+    leave();
+    // Keys pressed before the candidates of the segment are there, and before those of what it
+    // became.
+    type("hashiwowataruhito");
+    press(S::Space);
+    answer({"箸を渡る人"});
+    press(S::Right);
+    answer({"箸を", "渡る", "人"}, {"はしを", "わたる", "ひと"});
+    press(S::BackSpace);
+    expect("retype-at-once", preedit(), "はしを^|渡る|人| ");
+    press(S::Escape);
+    expect("retype-at-once-back", preedit() + last(), "[箸を^]渡る|人| はしを//渡る人 ");
+    answer({"箸を"});
+    press(S::BackSpace);
+    press(S::F7);
+    expect("retype-katakana-waits", preedit() + last(), "[はしを^]渡る|人| はしを//渡る人 ");
+    answer({"箸を"});
+    expect("retype-katakana", preedit(), "[ハシヲ^]渡る|人| ");
+    leave();
+    // What is typed there neither ends the sentence nor closes a bracket.
+    config.commitOnPeriod = config.liveConversion = config.autoCloseBrackets = true;
+    begin(1);
+    press(S::BackSpace);
+    for (int i = 0; i < 3; ++i) press(S::BackSpace);
+    type("[");
+    expect("retype-bracket", preedit() + host.committed, "箸を|「^|人| ");
+    type("iu.");
+    expect("retype-period", preedit() + host.committed, "箸を|「いう。^|人| ");
+    leave();
+    config = aster::SessionConfig();
+    config.enablePrediction = config.enableEmoji = config.useContext = config.correctTypos = false;
+    // A word of it at a time.
+    begin(1);
+    press(S::BackSpace);
+    type("hito");
+    press(S::BackSpace, true);
+    expect("retype-words", last(), "words わたるひと// ");
+    answer({"わたる", "ひと"});
+    expect("retype-words-deleted", preedit(), "箸を|わたる^|人| ");
+    press(S::Left, true);
+    answer({"わたる"});
+    expect("retype-words-left", preedit(), "箸を^|わたる|人| ");
+    leave();
 }

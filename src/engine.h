@@ -160,7 +160,13 @@ FCITX_CONFIGURATION(
         defaultKeys(KeyAction::TogglePunctuation), keyConstrain()};
     fcitx::KeyListOption recentCommits{this, "RecentCommits",
                                        keyActionDescription(KeyAction::RecentCommits),
-                                       defaultKeys(KeyAction::RecentCommits), keyConstrain()};);
+                                       defaultKeys(KeyAction::RecentCommits), keyConstrain()};
+    fcitx::KeyListOption wordLeft{this, "WordLeft", keyActionDescription(KeyAction::WordLeft),
+                                  defaultKeys(KeyAction::WordLeft), keyConstrain()};
+    fcitx::KeyListOption wordRight{this, "WordRight", keyActionDescription(KeyAction::WordRight),
+                                   defaultKeys(KeyAction::WordRight), keyConstrain()};
+    fcitx::KeyListOption deleteWord{this, "DeleteWord", keyActionDescription(KeyAction::DeleteWord),
+                                    defaultKeys(KeyAction::DeleteWord), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

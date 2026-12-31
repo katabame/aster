@@ -481,6 +481,7 @@ void momentTests();
 void misspelledTests();
 void townTests();
 void ownNotationTests();
+void retypingTests();
 void englishTests();
 void mixedTests();
 void englishRunTests();

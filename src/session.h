@@ -413,7 +413,7 @@ public:
 
     // Whether there is input not committed yet (or keys of a chord are down).
     bool composing() const {
-        return !composer_.empty() || mode_ == Mode::Conversion || chord_.active();
+        return !isEmpty() || mode_ == Mode::Conversion || chord_.active();
     }
     bool busy() const { return pendingId_ != 0; }
 
@@ -425,9 +425,11 @@ private:
     bool takeKey(const Key &key); // processKey, but for the end of a sentence
     bool feedKey(const Key &key);
     bool dispatchKey(const Key &key);
+    // Whether nothing is typed. (Of a segment being changed nothing may be left.)
+    bool isEmpty() const { return composer_.empty() && !edited_; }
     // (A key of a chord that was typed may still be down.)
     bool idle() const {
-        return composer_.empty() && mode_ != Mode::Conversion && !chord_.pending();
+        return isEmpty() && mode_ != Mode::Conversion && !chord_.pending();
     }
     bool isChordKey(const Key &key) const;
     void typeChords(const std::vector<ChordKeys> &chords);
@@ -621,7 +623,7 @@ private:
     bool passesSegment(const Key &key) const;
     void onFresh(ConversionResult &result);
     std::string firstOf(ConversionResult &result);
-    void commitSegments();
+    void commitSegments(bool learned = true);
     std::vector<std::string> typedFor(size_t begin, size_t length) const;
     void trimTyped();
     // Leaves out what the user blocked for `reading` (as text or as stored).
@@ -781,6 +783,20 @@ private:
     void notePassed(const Key &key);
     void noteLine(char key);
     bool commitLineMark();
+
+    // Changing what is composed word by word, or in one of its segments (retyping.cpp).
+    struct Edited;
+    void goByWord(const Key &key, KeyAction action);
+    void onWords(const ConversionResult &result);
+    void editSegment();
+    void editReading();
+    std::optional<bool> handleEditingKey(const Key &key);
+    void putBackEdited();
+    void showEdited(std::optional<Segment> segment);
+    void takeEdited(std::optional<Segment> segment);
+    void restoreEdited();
+    void commitEdited();
+    void viewEdited(SessionView &view) const;
 
     // Looking at a selected text (proofread.cpp).
     enum class ProofKey { Change, Keep, Other, Stop, Nothing };
@@ -958,6 +974,27 @@ private:
     std::vector<Segment> segments_; // (none: the whole is converted)
     size_t active_ = 0;             // the one whose candidates are shown
     std::shared_ptr<const Converting> whole_; // what they were cut from
+    // The conversion before one of its segments was changed, to go back to, and the
+    // segments as they are now: what is composed is the reading of the active one.
+    struct Edited {
+        std::vector<Segment> segments;
+        size_t active = 0;
+        Converting state;
+        Composer composer;
+        std::string typed; // and so on, as in Undo
+        std::vector<TypedChord> chords;
+        bool typedEdited = false;
+        std::string keyShift;
+        std::string word;
+        std::vector<std::pair<std::string, std::string>> english;
+        std::optional<std::string> spaceTyped;
+        Run run;
+        size_t lead = 0;
+        std::string leadWritten;
+    };
+    std::unique_ptr<Edited> edited_;
+    uint64_t wordsId_ = 0; // request for the words of what is typed,
+    KeyAction wordsFor_ = KeyAction::WordLeft; // to do this
     uint64_t segmentsId_ = 0; // request for the segments
     bool segmentsLast_ = false; // to start at the last of them
     uint64_t freshId_ = 0;    // request for a segment other than the active one

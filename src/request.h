@@ -83,6 +83,10 @@ enum class RequestKind {
     Pace,       // `kana` says how what was committed just now was typed (paceText).
                 // Nothing is answered (servers before 0.26.0 answer with a
                 // conversion; sent only when the numbers are kept or shown)
+    Words,      // `kana` has a reading that is still typed and, after U+EE01, what it
+                // was converted to, if it was: `candidates` are its segments as they
+                // are read (none: they cannot be told; servers before 0.29.0 answer
+                // with a conversion)
 };
 
 struct ConversionRequest {

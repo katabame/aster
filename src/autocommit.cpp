@@ -61,7 +61,7 @@ bool Session::endedSentence() const {
 // after a sentence that was committed (です！ and then ？).
 void Session::commitTyped(TypedAfter after) {
     if (!config_.commitOnPeriod || !config_.liveConversion || mode_ != Mode::Input ||
-        pendingId_ != 0 || typesLetters() || !composer_.pending().empty() ||
+        pendingId_ != 0 || edited_ || typesLetters() || !composer_.pending().empty() ||
         composer_.displayCursor() < composer_.displayText().size()) {
         return;
     }

@@ -473,6 +473,15 @@ void setup(TestRunner &t) {
         expect("あい");
         key(f, u, "Return");
     }));
+    // 5a. Control+BackSpace deletes a word: here all, as no words are known. What is typed
+    //     meanwhile comes after that.
+    t.steps.push_back(step([=] {
+        typeString(f, u, "aiu");
+        key(f, u, "Control+BackSpace");
+        typeString(f, u, "eo");
+        expect("えお");
+        key(f, u, "Return");
+    }));
     // 6. Number key selects a candidate (the 2nd one, whichever the model says).
     t.steps.push_back(step([=] {
         typeString(f, u, "aisu");

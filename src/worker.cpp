@@ -515,6 +515,14 @@ void ConversionWorker::run() {
                         result.learned.push_back(toU8(segment.reading));
                     }
                 }
+            } else if (request->kind == RequestKind::Words) {
+                const std::u32string_view asked = request->kana;
+                const size_t at = std::min(asked.find(kSegmentsSeparator), asked.size());
+                for (const auto &reading :
+                     splitReading(asked.substr(0, at), asked.substr(std::min(at + 1, asked.size())),
+                                  {data.dictionary, data.connection, data.lattice, data.user})) {
+                    result.candidates.push_back(toU8(reading));
+                }
             } else if (request->kind == RequestKind::Correction) {
                 const auto reading =
                     data.lattice && data.dictionary

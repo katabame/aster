@@ -57,6 +57,9 @@ enum class KeyAction {
     RecentCommits, // nothing composed: choose one of the last commits, to put it in again
     ToggleLive,        // any time: turn the live conversion on, or off
     TogglePunctuation, // any time: write ，．, or 、。
+    WordLeft,      // typing: caret to the word (文節) before,
+    WordRight,     // and after
+    DeleteWord,    // typing: delete the word left of the caret
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -71,7 +74,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 41;
+constexpr size_t kKeyActionCount = 44;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

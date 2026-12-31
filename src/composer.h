@@ -37,6 +37,9 @@ public:
     void moveRight();
     void moveHome();
     void moveEnd();
+    // To another place in the text, and the same with what is between deleted.
+    void moveTo(size_t at);
+    void eraseTo(size_t at);
     void clear();
 
     // English word mode: letters are inserted verbatim (no romaji).

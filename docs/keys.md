@@ -4,6 +4,7 @@
 
 - [すべてのキー](#すべてのキー)
 - [文節ごとの変換](#文節ごとの変換)
+  - [文節の読みを直す](#文節の読みを直す)
 - [キーの割り当て](#キーの割り当て)
 
 ## すべてのキー
@@ -18,6 +19,8 @@
 | Tab / ↓ | 予測候補を選ぶ（予測がまだ届いていなければ待つ） |
 | Enter | ひらがなのまま確定（ライブ変換では、表示どおりに確定） |
 | ← → Home End BS Del | 編集（Ctrl+A/E/B/F/H も可） |
+| Ctrl+← / Ctrl+→ | カーソルを前 / 次の文節へ |
+| Ctrl+BackSpace | 左の文節を消す（確定を取り消した直後は、その前の確定も戻す） |
 | Esc | 入力を破棄 |
 | F6 / F7 / F8 | ひらがな / カタカナ / 半角カナ |
 | F9 / F10 | 打ったキーを全角 / 半角の英数字で出す（きょう → ｋｙｏｕ / kyou） |
@@ -48,7 +51,7 @@ F6〜F10 は変換中も使えます。F9 と F10 は、続けて押すと 小�
 | → / ← | 最初 / 最後の文節を選ぶ（[文節ごとの変換](#文節ごとの変換)。文節が 1 つだけなら入力に戻る） |
 | Shift+← / Shift+→ | 変換範囲を縮める / 伸ばす |
 | Enter | 確定（残りの読みがあれば続けて変換） |
-| Esc / BS | 変換を取り消して入力に戻る |
+| Esc / BS | 変換を取り消して入力に戻る（文節を選んでいるときの BS は、[その文節だけ](#文節の読みを直す)を直す） |
 | 文字キー | 確定してから入力を続ける |
 | Ctrl+Delete | 選んでいる候補の学習を削除（学習した候補だけ） |
 | Ctrl+Shift+Delete | 選んでいる候補を、この読みでは今後出さない（[候補に出さない語](dictionary.md#候補に出さない語)） |
@@ -82,10 +85,23 @@ Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品�
 - Space、↑ / ↓: その文節の候補を選ぶ。数字で選ぶと次の文節へ移る
 - Shift+← / Shift+→: その文節の区切りを変える（変えた文節と隣だけを変換し直す）
 - F6〜F10: その文節だけに効く
+- BackSpace: [その文節の読みを直す](#文節の読みを直す)
 - Enter: 全体を確定する
 - Esc: 文全体の変換に戻る
 
 選び直した文節は、文全体とは別に学習します。← と → を今までのように「入力に戻る」にするには、`PrevSegment` と `NextSegment` を `none` にします（Ctrl+B と Ctrl+F は、いつも入力に戻ります）。
+
+### 文節の読みを直す
+
+長い文の途中の打ち間違いは、前後を変換したまま直せます。文節を選んで BackSpace を押すと、その文節だけがかなに戻ります。
+
+> 会議の~~しよう~~を送ります: → で「しようを」を選ぶ → BackSpace → 読みを「しりょうを」に直す → Space → 会議の資料を送ります
+
+- かなに戻っている間は、ふだんの入力と同じように打ち、← → や Ctrl+BackSpace で直せます。予測とライブ変換は出ません。
+- Space か Enter で、その文節だけを変換し直します。F6〜F10 も使えます。
+- Esc で、直す前に戻します。
+- 全部消すと、そこに別の語を打てます。もう一度 BackSpace を押すと、前の文節に移ります。
+- 入力欄を離れると、見えているとおりに確定します。
 
 ## キーの割り当て
 
@@ -120,10 +136,12 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `Predict` | Tab Down | 入力中: 予測候補・補完候補を選ぶ |
 | `Commit` | Return Control+m | 確定（入力中はひらがなのまま） |
 | `Cancel` | Escape | 入力中: 入力を破棄、変換中: 入力に戻る |
-| `Backspace` | BackSpace Control+h | 入力中: 1 文字削除、変換中: 入力に戻る |
+| `Backspace` | BackSpace Control+h | 入力中: 1 文字削除、変換中: 入力に戻る（文節を選んでいるときは、その文節の[読みを直す](#文節の読みを直す)） |
 | `Delete` | Delete | 入力中: カーソルの右を削除 |
 | `Left` / `Right` | Left Control+b / Right Control+f | 入力中: カーソル移動、変換中: 入力に戻る（← と → は、`PrevSegment` と `NextSegment` が先に働く） |
 | `Home` / `End` | Home Control+a / End Control+e | 入力中: 先頭 / 末尾へ |
+| `WordLeft` / `WordRight` | Control+Left / Control+Right | 入力中: 前 / 次の文節へ |
+| `DeleteWord` | Control+BackSpace | 入力中: 左の文節を削除（確定を取り消した直後は、`UndoCommit` が先に働く） |
 | `NextCandidate` | space Henkan Tab Down | 変換中: 次の候補 |
 | `PrevCandidate` | Shift+space Shift+Henkan Shift+Tab Up | 変換中: 前の候補 |
 | `NextPage` / `PrevPage` | Page_Down / Page_Up | 変換中: 次 / 前のページ |

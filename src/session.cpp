@@ -142,7 +142,7 @@ bool isKana(char32_t c) { return (c >= U'ぁ' && c <= U'ゟ') || (c >= U'゠' &&
 } // namespace
 
 bool Session::wantsKey(const Key &key) const {
-    if (pendingId_ != 0 || mode_ == Mode::Conversion || !composer_.empty() || chord_.pending() ||
+    if (pendingId_ != 0 || mode_ == Mode::Conversion || !isEmpty() || chord_.pending() ||
         host_.pressing()) {
         return true; // everything goes to the input method while composing
     }
@@ -472,9 +472,12 @@ bool Session::takeKey(const Key &key) {
 bool Session::feedKey(const Key &key) {
     if (pendingId_ != 0) {
         // A conversion is running in the background.
-        if (pendingId_ == arrivingId_ ||
+        const bool atOnce = pendingId_ == wordsId_ &&
+                            std::none_of(queuedKeys_.begin(), queuedKeys_.end(), isEscape);
+        if (pendingId_ == arrivingId_ || atOnce ||
             (isEscape(key) && host_.escapeTurnsOff() && commitQueued())) {
-            // (Nothing to cancel; or it leaves, once that is committed.)
+            // (Nothing to cancel, or nothing that takes any time; or it leaves, once that is
+            // committed.)
             queuedKeys_.push_back(key);
         } else if (key.sym == Key::Sym::Escape && (segmentsId_ != 0 || !segments_.empty())) {
             // Back to the conversion of the whole.
@@ -503,7 +506,9 @@ bool Session::feedKey(const Key &key) {
             cancelPending();
             host_.unsettle();
             queuedKeys_.clear();
-            restoreReconverted();
+            if (!edited_) {
+                restoreReconverted();
+            }
             updateUI();
         } else if (passesSegment(key)) {
             // The segment is converted already: only its other candidates are
@@ -537,7 +542,7 @@ bool Session::passesSegment(const Key &key) const {
         return false;
     }
     const auto action = config_.keymap.lookup(key, KeyState::Conversion);
-    return action == KeyAction::Commit ||
+    return action == KeyAction::Commit || action == KeyAction::Backspace ||
            (segments_.size() > 1 &&
             (action == KeyAction::PrevSegment || action == KeyAction::NextSegment));
 }
@@ -548,7 +553,7 @@ bool Session::dispatchKey(const Key &key) {
         return true;
     }
     const KeyState state = mode_ == Mode::Conversion ? KeyState::Conversion
-                           : composer_.empty()       ? KeyState::Idle
+                           : isEmpty()               ? KeyState::Idle
                                                      : KeyState::Input;
     if (state == KeyState::Idle && goesDirect(key)) { // (typed ahead)
         dismissAfterCommit();
@@ -811,7 +816,7 @@ void Session::closeBracket() {
         clear();
         updateUI();
     };
-    if (mode_ != Mode::Input || pendingId_ != 0 || !isBracket(text)) {
+    if (mode_ != Mode::Input || pendingId_ != 0 || edited_ || !isBracket(text)) {
         return;
     }
     const std::u32string after = rightOfCaret();
@@ -844,7 +849,8 @@ void Session::closeBracket() {
 // application with a ")", and is needed once "=" is typed.
 void Session::takeBackBrackets() {
     const size_t missing =
-        config_.autoCloseBrackets && mode_ == Mode::Input && pendingId_ == 0 && !host_.sensitive()
+        config_.autoCloseBrackets && mode_ == Mode::Input && pendingId_ == 0 && !edited_ &&
+                !host_.sensitive()
             ? missingBrackets(composer_.kana())
             : 0;
     if (missing == 0) {
@@ -935,7 +941,7 @@ void Session::waitForKey() {
 // Whether the next key does. One that looks at the text of the application (nothing is
 // composed) waits for what was committed as well.
 bool Session::mustWait(const Key &key) const {
-    return host_.pressing() || (mode_ == Mode::Input && composer_.empty() && idleAction(key) &&
+    return host_.pressing() || (mode_ == Mode::Input && isEmpty() && idleAction(key) &&
                                 host_.arriving());
 }
 
@@ -1004,6 +1010,7 @@ void Session::cancelPending() {
     reread_ = {};
     englishId_ = 0;
     wordId_ = 0;
+    wordsId_ = 0;
     selectionId_ = 0;
     selectionChange_.reset();
     rewriteId_ = 0;
@@ -1054,6 +1061,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (wordId_ != 0 && result.id == wordId_) {
         onWord(result);
+        return true;
+    }
+    if (wordsId_ != 0 && result.id == wordsId_) {
+        onWords(result);
         return true;
     }
     if (lookUpId_ != 0 && result.id == lookUpId_) {
@@ -2410,7 +2421,7 @@ void Session::updateCompletions() {
     if (shortcodeMode_ && shortcodeLength() == 0) {
         endShortcode(); // the ":" was deleted, or something else was typed
     }
-    if (mode_ != Mode::Input || pendingId_ != 0) {
+    if (mode_ != Mode::Input || pendingId_ != 0 || edited_) {
         return;
     }
     const size_t limit = static_cast<size_t>(std::max(config_.numPredictions, 1));
@@ -2589,7 +2600,7 @@ void Session::forgetEmoji() {
 }
 
 void Session::beginTyping() {
-    if (composer_.empty()) {
+    if (isEmpty()) {
         if (run_.words == 0 && config_.correctEnglish) {
             run_ = runBefore();
         }
@@ -2662,7 +2673,7 @@ void Session::dropLastKey(bool pressed) {
 }
 
 void Session::insertChar(char ch) {
-    if (composer_.empty()) {
+    if (isEmpty()) {
         noteLine(ch);
     }
     beginTyping();
@@ -2676,7 +2687,7 @@ void Session::insertChar(char ch) {
         const size_t cursor = std::min(composer_.displayCursor(), text.size());
         return cursor > 0 && (isKana(text[cursor - 1]) || isAsciiLetter(text[cursor - 1]));
     }();
-    if (ch == ':' && config_.enableEmojiShortcodes && !colonIsKana) {
+    if (ch == ':' && config_.enableEmojiShortcodes && !colonIsKana && !edited_) {
         if (shortcodeMode_) {
             // The closing ":": an exact code becomes its emoji.
             const size_t length = shortcodeLength();
@@ -3005,8 +3016,11 @@ bool Session::handleInputKey(const Key &key) {
     if (completionSelected_ >= 0) {
         return handleCompletionSelectKey(key);
     }
+    if (const auto done = edited_ ? handleEditingKey(key) : std::nullopt) {
+        return *done;
+    }
 
-    if (c.empty()) {
+    if (isEmpty()) {
         ownBracket_ = false;
         if (hasModifier(key)) {
             return false;
@@ -3040,7 +3054,7 @@ bool Session::handleInputKey(const Key &key) {
         if (english) {
             settleWords(true); // helloWorld
         }
-        if (!goOnAfterCapital(key)) {
+        if (edited_ || !goOnAfterCapital(key)) {
             typeKey(key);
         }
         return true; // swallow other keys while composing
@@ -3067,6 +3081,9 @@ bool Session::handleInputKey(const Key &key) {
         break;
     case A::Right: c.moveRight(); break;
     case A::End: c.moveEnd(); break;
+    case A::WordLeft:
+    case A::WordRight:
+    case A::DeleteWord: goByWord(key, *action); return true;
     case A::Cancel:
         if (!restoreReconverted()) {
             clear();
@@ -3121,7 +3138,7 @@ bool Session::handleInputKey(const Key &key) {
     case A::HalfAlpha: selectAlpha(false); return true;
     default: return true;
     }
-    if (c.empty()) {
+    if (isEmpty()) {
         clear();
     }
     updateUI();
@@ -3231,7 +3248,7 @@ bool Session::handleConversionKey(const Key &key) {
             return true;
         }
         if (!segments_.empty()) {
-            leaveSegments();
+            *action == A::Cancel ? leaveSegments() : editSegment();
             return true;
         }
         if (*action == A::Cancel && restoreReconverted()) {
@@ -3773,7 +3790,7 @@ void Session::onFresh(ConversionResult &result) {
 }
 
 // Commits all of them.
-void Session::commitSegments() {
+void Session::commitSegments(bool learned) {
     storeSegment();
     std::string text, display;
     bool computed = false, phrase = false;
@@ -3783,7 +3800,7 @@ void Session::commitSegments() {
         computed = computed || segment.computed;
         phrase = phrase || templates_.count(segment.text) > 0;
     }
-    if (canLearn() && pendingId_ == 0) {
+    if (learned && canLearn() && pendingId_ == 0) {
         auto record = [this](const std::string &reading, const std::string &stored, bool known) {
             backend_.record(reading, stored);
             if (!known) {
@@ -4312,6 +4329,10 @@ void Session::commitAll() {
         commitNext(nextSelected_);
         return;
     }
+    if (edited_) {
+        commitEdited();
+        return;
+    }
     if (!segments_.empty()) {
         commitSegments();
         return;
@@ -4702,6 +4723,7 @@ void Session::clear() {
     elsewhere_.clear();
     selected_ = 0;
     clearSegments();
+    edited_.reset();
     convLength_ = 0;
     mode_ = Mode::Input;
 }
@@ -4754,8 +4776,8 @@ void Session::updateUI() {
     // Every change of the composition passes through here: keep the
     // predictions in step with it.
     updateCompletions();
-    if (nextSelected_ >= 0) {
-        // (Chosen already: nothing to predict.)
+    if (nextSelected_ >= 0 || edited_) {
+        // (Chosen already: nothing to predict. Nor is there in the middle of a sentence.)
     } else if (completions_.empty() && !shortcodeMode_) {
         requestPrediction();
     } else if (mode_ == Mode::Input && pendingId_ == 0) {
@@ -4764,8 +4786,10 @@ void Session::updateUI() {
 
     SessionView view;
     view.pageSize = std::max(config_.pageSize, 1);
-    if (nextSelected_ >= 0 || (composer_.empty() && mode_ == Mode::Input)) {
+    if (nextSelected_ >= 0 || (isEmpty() && mode_ == Mode::Input)) {
         viewAfterCommit(view);
+    } else if (edited_) {
+        viewEdited(view);
     } else if (mode_ == Mode::Conversion && !candidates_.empty()) {
         const std::string &cand = candidates_[selected_];
         auto after = [&](const std::string &text) {

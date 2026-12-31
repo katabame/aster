@@ -273,4 +273,23 @@ std::vector<TextSegment> findSegments(std::u32string_view text, std::u32string_v
     return out;
 }
 
+std::vector<std::u32string> splitReading(std::u32string_view reading, std::u32string_view text,
+                                         const SegmentData &data) {
+    std::vector<TextSegment> segments;
+    if (!text.empty()) {
+        segments = findSegments(text, reading, data);
+    }
+    if (segments.empty() && data.lattice && data.lattice->available()) {
+        const auto paths = data.lattice->convert(reading, 1, 0, data.user);
+        if (!paths.empty()) {
+            segments = findSegments(toU32(paths.front().text()), reading, data);
+        }
+    }
+    std::vector<std::u32string> out;
+    for (auto &segment : segments) {
+        out.push_back(std::move(segment.reading));
+    }
+    return out;
+}
+
 } // namespace aster
