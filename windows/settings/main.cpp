@@ -15,6 +15,7 @@
 #include "gpustate.h"
 #include "history.h"
 #include "ids.h"
+#include "importwords.h"
 #include "inflection.h"
 #include "keymap.h"
 #include "lattice.h"
@@ -25,6 +26,7 @@
 #include "passphrasewindow.h"
 #include "chordwindow.h"
 #include "guidewindow.h"
+#include "keypresetwindow.h"
 #include "handwritingwindow.h"
 #include "trialfield.h"
 #include "timingwindow.h"
@@ -672,7 +674,9 @@ private:
             kIdKeyDefault);
         add(kKeys, L"STATIC",
             L"操作を選び、キーを空白で区切って書きます（例: space Control+j F7）。none でキーなしにします。",
-            0, kLeft, kTop + 476, kInner, 40, -1);
+            0, kLeft, kTop + 476, kInner, 36, -1);
+        add(kKeys, L"BUTTON", L"ほかの日本語入力に合わせる(&M)...", WS_TABSTOP, kLeft, kTop + 516, 260, 28,
+            kIdKeyPreset);
 
         // The user's words.
         HWND words = add(kWords, WC_LISTVIEWW, L"",
@@ -1133,6 +1137,9 @@ private:
             loaded_[i] = value(i);
         }
 
+        if (only) { // (those keys: setKeys)
+            return;
+        }
         keys_.clear();
         auto addKey = [&](const char *key, const char *fallback, const std::wstring &label, bool hotkey) {
             keys_.push_back({key, fallback, label, settings.get(key), hotkey});
@@ -1174,6 +1181,11 @@ private:
                 return value(i);
             }
         }
+        for (const auto &row : keys_) {
+            if (row.key == key) {
+                return row.value;
+            }
+        }
         return Settings::load().get(key);
     }
 
@@ -1191,12 +1203,9 @@ private:
         if (const std::string name = of("ChordTable"); !name.empty()) {
             config.chordTable = ChordTable::load(narrow(chordTablePath(name)));
         }
-        for (const auto &row : keys_) {
-            for (const auto &action : keyActions()) {
-                if (row.key == std::string("Key") + action.name) {
-                    config.keymap.set(action.action,
-                                      parseKeyBindings(row.value.empty() ? row.fallback : row.value));
-                }
+        for (const auto &action : keyActions()) {
+            if (const std::string keys = of(std::string("Key") + action.name); !keys.empty()) {
+                config.keymap.set(action.action, parseKeyBindings(keys));
             }
         }
     }
@@ -1215,6 +1224,12 @@ private:
             return;
         }
         load(&changes); // (what else was changed in the window stays there)
+        setKeys(changes);
+        for (const auto &[key, value] : changes) {
+            if (loadedKeys_.count(key) > 0) {
+                loadedKeys_[key] = value;
+            }
+        }
         tellServer(protocol::Type::Preload); // (which reads them)
         trial_->reload();
     }
@@ -2028,6 +2043,25 @@ private:
         return true;
     }
 
+    // Those of another input method. (Saved with the rest of the window.)
+    void chooseKeys() {
+        if (const KeyPreset *preset = chooseKeyPreset(hwnd_, font_, dpi_, [this](const std::string &key) { return valueNow(key); })) {
+            setKeys(settingsOf(*preset));
+        }
+    }
+
+    template <typename Settings> void setKeys(const Settings &settings) {
+        for (const auto &[key, value] : settings) {
+            for (size_t i = 0; i < keys_.size(); ++i) {
+                if (keys_[i].key == key) {
+                    keys_[i].value = value;
+                    setCell(item(kIdKeyList), static_cast<int>(i), 1, shownKeys(keys_[i]));
+                }
+            }
+        }
+        showKey();
+    }
+
     // The user's words ------------------------------------------------------------
 
     void loadWords() {
@@ -2205,15 +2239,48 @@ private:
         status(std::to_wstring(words.size()) + L" 語を、用途別の辞書 contacts.tsv に入れました。次の変換から使われます。");
     }
 
+    // The words of Google Japanese Input or Mozc, if there are some that are not here yet: nobody
+    // needs to look for that file. False: another is to be chosen.
+    bool importMozc() {
+        std::vector<UserWord> more;
+        std::wstring from;
+        for (const auto &[name, file] : mozcDictionaries()) {
+            for (auto &word : wordsFrom(file).value_or(std::vector<UserWord>())) {
+                if (std::none_of(words_.begin(), words_.end(), [&](const UserWord &one) {
+                        return one.reading == word.reading && one.text == word.text;
+                    })) {
+                    more.push_back(std::move(word));
+                }
+            }
+            from = more.empty() ? from : widen(name);
+        }
+        if (more.empty()) {
+            return false;
+        }
+        const int answer = MessageBoxW(
+            hwnd_,
+            (from + L" のユーザー辞書に、まだ入っていない語が " + std::to_wstring(more.size()) +
+             L" 個あります。取り込みますか？（" + from + L" の辞書は、そのまま残ります）\n\n"
+             L"「いいえ」を押すと、ほかのファイルを選べます。").c_str(),
+            L"Aster の設定", MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer == IDYES) {
+            addImported(more);
+        }
+        return answer != IDNO;
+    }
+
     void importWords() {
         // (Tests name it in $ASTER_WORDS.)
         wchar_t given[MAX_PATH] = {};
         const DWORD named = GetEnvironmentVariableW(L"ASTER_WORDS", given, MAX_PATH);
+        if (named == 0 && importMozc()) {
+            return;
+        }
         const std::wstring path =
             named > 0 && named < MAX_PATH
                 ? std::wstring(given)
                 : chooseFile(L"取り込むファイル（ほかの日本語入力の書き出しか、連絡先の .vcf）",
-                             L"単語と連絡先 (*.txt;*.tsv;*.vcf)\0*.txt;*.tsv;*.vcf\0すべてのファイル\0*.*\0");
+                             L"単語と連絡先 (*.txt;*.tsv;*.db;*.vcf)\0*.txt;*.tsv;*.db;*.vcf\0すべてのファイル\0*.*\0");
         if (path.empty()) {
             return;
         }
@@ -2221,15 +2288,19 @@ private:
             importContacts(path);
             return;
         }
-        UserDictionary dictionary;
-        if (!dictionary.load(narrow(path)) || dictionary.empty()) {
+        const auto words = wordsFrom(path, fromShiftJis);
+        if (!words) {
             MessageBoxW(hwnd_,
-                        L"単語が見つかりません。読み、語、品詞をタブで区切った UTF-8 か UTF-16 の"
-                        L"ファイルを選んでください。",
+                        L"単語が見つかりません。読み、語、品詞をタブで区切ったテキストか、Mozc の user_dictionary.db、"
+                        L"連絡先の .vcf を選んでください。",
                         L"Aster の設定", MB_OK | MB_ICONWARNING);
             return;
         }
-        const int added = addUserWords(narrow(userDictionaryPath()), dictionary.words());
+        addImported(*words);
+    }
+
+    void addImported(const std::vector<UserWord> &words) {
+        const int added = addUserWords(narrow(userDictionaryPath()), words);
         if (added < 0) {
             cannotSave();
         }
@@ -2801,6 +2872,7 @@ private:
             break;
         case kIdApply: apply(); break;
         case kIdKeySet: setKey(trimmed(windowText(item(kIdKeyEdit)))); break;
+        case kIdKeyPreset: chooseKeys(); break;
         case kIdKeyDefault: setKey(""); break;
         case kIdBrowseRomaji:
             if (const std::wstring path = chooseFile(L"ローマ字表"); !path.empty()) {

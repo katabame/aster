@@ -108,6 +108,8 @@ constexpr Row kRows[] = {
       "この形で書く記号（全角か半角のどちらかを並べる。例: （）：!?）", ""}},
     {{P::Style, K::Check, "WaveDash", "全角のチルダ（～）を波ダッシュ（〜）にする", "false"}},
     {{P::Style, K::Check, "FullWidthSpace", "Space で全角の空白を入れる", "true"}},
+    {{P::Style, K::Check, "KeypadDirect", "何も入力していないとき、テンキーの数字は変換せずにそのまま入れる", "false"},
+     On::Windows},
     {{P::Style, K::Choice, "AlnumWidth", "数字と英字の幅", "keep"}},
     {{P::Style, K::Choice, "NumberStyle", "数の書き方（三人、二十分前）", "keep"}},
     {{P::Style, K::Choice, "LatinNames", "略語と製品名（えーぴーあい）", "all"}},

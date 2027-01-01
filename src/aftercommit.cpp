@@ -270,7 +270,7 @@ void Session::requestReview() {
 
 // Once nothing else is asked for, and so while the user pauses.
 void Session::requestRival() {
-    if (!config_.hintHomophones || !config_.liveConversion || mode_ != Mode::Input ||
+    if (!config_.hintHomophones || !isLive() || mode_ != Mode::Input ||
         liveId_ != 0 || predictionId_ != 0 || pendingId_ != 0 || rivalId_ != 0 || meantId_ != 0 ||
         host_.sensitive()) {
         return;

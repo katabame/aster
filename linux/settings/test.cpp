@@ -659,6 +659,11 @@ void trialTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
         next->click();
         expect("guide-kept", child<QAbstractButton>(*guide, "guideOption1")->isChecked() ? "y" : "n", "y");
         next->click();
+        // (None of them: there are keys of the user's own.)
+        expect("guide-keys", child<QAbstractButton>(*guide, "guideOption0")->isChecked() ? "y" : "n", "n");
+        child<QAbstractButton>(*guide, "guideOption2")->click(); // the keys of ATOK
+        if (!pictures.empty()) guide->grab().save(QString::fromStdString(pictures + "/guide-keys.png"));
+        next->click();
         expect("guide-not-saved", read(paths.settings) == before ? "y" : "n", "y");
         next->click();
     });
@@ -667,6 +672,30 @@ void trialTests(aster::SettingsWindow &window, const aster::backup::Paths &paths
     expect("guide-saved", aster::confValue(conf, "LiveConversion") + aster::confValue(conf, "NumberStyle") +
                               "|" + aster::confValue(conf, "ChordInput") + aster::confValue(conf, "Profile"),
            "Truearabic|me");
+    auto keysOf = [&](const char *name) {
+        const auto keys = aster::confList(read(paths.settings), "Keys", name);
+        std::string out = keys ? "" : "default";
+        for (const auto &one : keys.value_or(std::vector<std::string>())) out += one + " ";
+        return out;
+    };
+    expect("guide-keys-saved", keysOf("Shrink") + "|" + keysOf("PrevSegment") + "|" + keysOf("Commit"),
+           "Left Control+k Control+Shift+Left |Shift+Left |default");
+    // The same from the page of the keys, where what would change is shown first.
+    for (const int which : {1, 0}) {
+        withDialog([&, which](QDialog *dialog) {
+            auto *changes = child<QTableWidget>(*dialog, "keyPresetChanges");
+            auto *use = child<QPushButton>(*dialog, "keyPresetUse");
+            expect("preset-used", std::string(child<QAbstractButton>(*dialog, which == 1 ? "keyPreset2" : "keyPreset1")->isChecked() ? "y" : "n") +
+                                      std::to_string(changes->rowCount()) + (use->isEnabled() ? "y" : "n"), "y0n");
+            child<QAbstractButton>(*dialog, which == 1 ? "keyPreset1" : "keyPreset0")->click();
+            expect("preset-changes", changes->rowCount() > 15 && use->isEnabled() ? "y" : std::to_string(changes->rowCount()), "y");
+            if (!pictures.empty() && which == 1) dialog->grab().save(QString::fromStdString(pictures + "/keypreset.png"));
+            use->click();
+        });
+        child<QPushButton>(window, "keyPreset")->click();
+        expect("preset-saved", keysOf("Hiragana") + "|" + keysOf("Shrink") + "|" + keysOf("Commit"),
+               which == 1 ? "F6 Control+u |Shift+Left Control+k |Return Control+m Control+Return " : "default|default|default");
+    }
     std::ofstream(paths.settings) << before;
     withDialog([](QDialog *guide) { guide->reject(); });
     open->click();
@@ -1667,6 +1696,7 @@ void importTests(const std::string &pictures) {
     aster::SettingsWindow window(paths, {});
     window.show();
     std::string file;
+    window.findMozc = [] { return std::vector<aster::MozcDictionary>(); }; // (not that of who runs this)
     window.chooseWords = [&] { return QString::fromStdString(file); };
     auto *start = child<QPushButton>(window, "wordImport");
     auto status = [&] { return child<QLabel>(window, "wordStatus")->text().toStdString(); };
@@ -1675,6 +1705,26 @@ void importTests(const std::string &pictures) {
     std::ofstream(file) << "!Microsoft IME\nかわふね\t川舩\t姓\n";
     start->click();
     expect("import-words", status() + "|" + read(paths.userDictionary), "1 語を取り込みました（登録済みの語を除く）。|かわふね\t川舩\t姓\n");
+    // Of ATOK, by the names of parts of speech there.
+    file = dir + "/atok.txt";
+    std::ofstream(file) << "!!ATOK_TANGO_TEXT_HEADER_1\nかわふね\t川舩\t固有人姓*\nえがく\t描く\tカ行五段*\n";
+    start->click();
+    expect("import-atok", read(paths.userDictionary), "かわふね\t川舩\t姓\nえがく\t描く\t動詞カ行五段\n");
+    // That of Mozc is found, and offered as long as it has more.
+    const std::string mozc = dir + "/user_dictionary.db";
+    std::ofstream(mozc, std::ios::binary) << std::string("\x12\x1b\x22\x19\x0a\x0f", 6) + "うつくしい\x12\x06麗";
+    window.findMozc = [mozc] { return std::vector<aster::MozcDictionary>{{"Mozc", mozc}}; };
+    file.clear();
+    start->click(); // (that one is broken)
+    std::ofstream(mozc, std::ios::binary) << std::string("\x12\x1e\x22\x1c\x0a\x0f", 6) + "うつくしい" + std::string("\x12\x09", 2) + "麗しい";
+    for (const char *press : {"mozcOther", "mozcTake"}) {
+        withDialog([press](QDialog *dialog) { child<QPushButton>(*dialog, press)->click(); });
+        start->click();
+    }
+    expect("import-mozc", read(paths.userDictionary), "かわふね\t川舩\t姓\nえがく\t描く\t動詞カ行五段\nうつくしい\t麗しい\t名詞\n");
+    start->click(); // (there is no more: nothing is asked)
+    std::ofstream(paths.userDictionary) << "かわふね\t川舩\t姓\n";
+    window.findMozc = [] { return std::vector<aster::MozcDictionary>(); };
     file = dir + "/people.VCF";
     std::ofstream(file) << "BEGIN:VCARD\nN:山田;太郎;;;\nEND:VCARD\n";
     withDialog(answerOk); // (told that there is none)

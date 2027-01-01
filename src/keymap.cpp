@@ -148,6 +148,9 @@ constexpr std::array<KeyActionInfo, kKeyActionCount> kActions = {{
     info(A::Reply, "Reply", "", "コピーした文章への返信を LLM に書かせる", false, false, true),
     info(A::OneCharacter, "OneCharacter", "", "選んでいる候補の漢字を 1 字だけ入れる", false, true),
     info(A::TranslateTo, "TranslateTo", "", "変換中の文か、選択した文章を、選んだ言語にする", false, true, true),
+    info(A::HiraganaMode, "HiraganaMode", "", "入力モードをひらがなにする", true, false, true),
+    info(A::KatakanaMode, "KatakanaMode", "", "入力モードをカタカナにする（もう一度でひらがな）", true, false, true),
+    info(A::HalfKatakanaMode, "HalfKatakanaMode", "", "入力モードを半角カナにする（もう一度でひらがな）", true, false, true),
 }};
 
 bool usedIn(const KeyActionInfo &info, KeyState state) {
@@ -162,7 +165,7 @@ bool usedIn(const KeyActionInfo &info, KeyState state) {
 } // namespace
 
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions() {
-    static_assert(static_cast<size_t>(KeyAction::TranslateTo) + 1 == kKeyActionCount);
+    static_assert(static_cast<size_t>(KeyAction::HalfKatakanaMode) + 1 == kKeyActionCount);
     return kActions;
 }
 
@@ -342,10 +345,14 @@ std::optional<KeyAction> Keymap::lookup(const Key &key, KeyState state) const {
                 continue;
             }
             // The arrow keys choose segments unless the user has given them to
-            // something else (such as the candidates) than Left and Right do.
+            // something else (such as the candidates) than Left and Right do. And
+            // the keys of these are for typing first: with the same as Shrink, that
+            // is done while converting.
             const bool segments = action.action == KeyAction::PrevSegment ||
                                   action.action == KeyAction::NextSegment;
-            if (segments && (wanted == KeyBinding{S::Left} || wanted == KeyBinding{S::Right})) {
+            const bool moves = state == KeyState::Conversion && (action.action == KeyAction::Left ||
+                                                                 action.action == KeyAction::Right);
+            if (moves || (segments && (wanted == KeyBinding{S::Left} || wanted == KeyBinding{S::Right}))) {
                 for (const auto &other : kActions) {
                     const auto &keys = keys_[static_cast<size_t>(other.action)];
                     if (usedIn(other, state) && other.action != KeyAction::PrevSegment &&

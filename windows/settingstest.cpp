@@ -784,14 +784,34 @@ int wmain(int argc, wchar_t **argv) {
         }
         click(kIdGuideOption + 1); // numbers
         click(kIdGuideNext);
+        click(kIdGuideOption + 2); // the keys of ATOK
+        click(kIdGuideNext);
         expect("guide-not-saved", contents(config).find("KanaInput") == std::string::npos ? "y" : "n", "y");
         PostMessageW(GetDlgItem(guide, kIdGuideNext), BM_CLICK, 0, 0);
         expect("guide-saved", waitFor([&] {
                    const std::string now = contents(config);
                    return now.find("KanaInput=true") != std::string::npos &&
-                          now.find("NumberStyle=arabic") != std::string::npos && now.find("Profile=me") != std::string::npos ? run.window : nullptr;
+                          now.find("NumberStyle=arabic") != std::string::npos && now.find("Profile=me") != std::string::npos &&
+                                  now.find("KeyShrink=Left Control+k Control+Shift+Left\r\n") != std::string::npos ? run.window : nullptr;
                }) ? "y" : contents(config), "y");
         expect("guide-others", textOf(commands), "none");
+        // The same from the page of the keys, where what would change is shown first.
+        showPage(run.window, L"キー");
+        for (const int which : {1, 0}) {
+            PostMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdKeyPreset, BN_CLICKED), 0);
+            HWND window = run.dialog(kKeyPresetClass);
+            expect("preset-window", window ? "y" : "n", "y");
+            HWND list = GetDlgItem(window, kIdKeyPresetList);
+            expect("preset-used", std::to_string(SendMessageW(GetDlgItem(window, kIdKeyPresetOption + (which == 1 ? 2 : 1)), BM_GETCHECK, 0, 0)) +
+                                      std::to_string(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)) + (IsWindowEnabled(GetDlgItem(window, IDOK)) ? "y" : "n"), "10n");
+            SendMessageW(GetDlgItem(window, kIdKeyPresetOption + which), BM_CLICK, 0, 0);
+            expect("preset-changes", SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) > 15 && IsWindowEnabled(GetDlgItem(window, IDOK)) ? "y" : "n", "y");
+            if (argc >= 2 && which == 1) {
+                capture(window, std::filesystem::path(argv[1]) / "settings-keypreset.bmp");
+            }
+            press(window, IDOK);
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        }
         PostMessageW(run.window, WM_CLOSE, 0, 0);
         run.ended();
         // (The field started the server, which would take in what the windows below leave for it.)
@@ -1679,6 +1699,25 @@ int wmain(int argc, wchar_t **argv) {
         });
         SetEnvironmentVariableW(L"ASTER_SERVER", nullptr);
         SetEnvironmentVariableW(L"ASTER_TEXTS", nullptr);
+    }
+    {
+        // The words of another input method: of ATOK, in Shift_JIS, and of Mozc as it keeps them.
+        const std::string before = contents(words);
+        const auto atok = dir / L"atok.txt", mozc = dir / L"user_dictionary.db";
+        write(atok, "!!ATOK\r\n\x82\xA9\x82\xED\x82\xD3\x82\xCB\t\x90\xEC\x8F\x4D\t\x8C\xC5\x97\x4C\x90\x6C\x90\xA9*\r\n"); // かわふね 川舟 固有人姓*
+        write(mozc, std::string("\x12\x1e\x22\x1c\x0a\x0f", 6) + "うつくしい" + std::string("\x12\x09", 2) + "麗しい");
+        write(words, "");
+        for (const auto &file : {atok, mozc}) {
+            SetEnvironmentVariableW(L"ASTER_WORDS", file.wstring().c_str());
+            Run run(program);
+            showPage(run.window, L"ユーザー辞書");
+            press(run.window, kIdWordImport);
+            press(run.window, IDCANCEL);
+            expect("import-closes", run.ended() ? "y" : "n", "y");
+        }
+        expect("import-words", contents(words), "かわふね\t川舟\t姓\nうつくしい\t麗しい\t名詞\n");
+        SetEnvironmentVariableW(L"ASTER_WORDS", nullptr);
+        write(words, before);
     }
     {
         // The names of an address book.

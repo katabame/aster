@@ -60,6 +60,7 @@ private:
     // (The keys typed after one that was given back wait until the blank is done with it.)
     bool pressing() const override { return !given_.empty(); }
     void switchSettings(const Switched &what) override;
+    void kanaModeChanged(KanaMode mode) override { host_.kanaModeChanged(mode); }
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;

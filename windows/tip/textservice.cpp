@@ -48,6 +48,13 @@ constexpr ULONGLONG kReadingMs = 700; // an application waits for the reading of
 // (hiragana, full width, romaji input) and off.
 constexpr LONG kModeNative = 0x0001 | 0x0008 | 0x0010;
 constexpr LONG kModeAlphanumeric = 0x0000;
+constexpr LONG kModeKatakana = 0x0002, kModeFullShape = 0x0008;
+
+LONG conversionOf(KanaMode mode) {
+    return mode == KanaMode::Hiragana   ? kModeNative
+           : mode == KanaMode::Katakana ? kModeNative | kModeKatakana
+                                        : (kModeNative | kModeKatakana) & ~kModeFullShape;
+}
 
 class EditSession final : public ITfEditSession {
 public:
@@ -320,6 +327,7 @@ public:
     // (deleteSelection: the composition takes the place of the selection.)
     void setLearningPaused(bool paused) override { service_->setLearningPaused(paused); }
     void switchSettings(const Switched &what) override { service_->switchSettings(what); }
+    void kanaModeChanged(KanaMode mode) override { service_->kanaModeChanged(mode); }
     std::vector<Extra> lookupExtras(const std::string &key) override {
         return extras().lookup(key);
     }
@@ -586,6 +594,13 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
                                           &compartmentCookie_);
         }
     }
+    if (auto conversion = compartment(kCompartmentConversion)) {
+        ComPtr<ITfSource> conversionSource;
+        if (SUCCEEDED(conversion.as(conversionSource))) {
+            conversionSource->AdviseSink(__uuidof(ITfCompartmentEventSink),
+                                         static_cast<ITfCompartmentEventSink *>(this), &conversionCookie_);
+        }
+    }
     ComPtr<ITfCategoryMgr> categories;
     if (SUCCEEDED(CoCreateInstance(kClsidCategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                    __uuidof(ITfCategoryMgr), categories.putVoid()))) {
@@ -695,6 +710,15 @@ STDMETHODIMP TextService::Deactivate() {
             }
         }
         compartmentCookie_ = TF_INVALID_COOKIE;
+    }
+    if (conversionCookie_ != TF_INVALID_COOKIE) {
+        if (auto conversion = compartment(kCompartmentConversion)) {
+            ComPtr<ITfSource> source;
+            if (SUCCEEDED(conversion.as(source))) {
+                source->UnadviseSink(conversionCookie_);
+            }
+        }
+        conversionCookie_ = TF_INVALID_COOKIE;
     }
     unpreserveKeys();
     if (keySinkAdvised_) {
@@ -811,6 +835,7 @@ void TextService::loadConfig() {
     escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
     takesCommands_ = listsAppOrTerminal(s.get("CommandApps", "terminal"), program_, terminal_);
     showMode_ = s.getBool("ShowMode", true);
+    keypadDirect_ = s.getBool("KeypadDirect", false);
     asciiFields_ = s.get("AsciiFields", "email, tel, number");
     checksBeforeSend_ = listsAppOrTerminal(s.get("CheckBeforeSend"), program_, terminal_);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
@@ -1060,7 +1085,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext *context, WPARAM wParam, LPAR
         if (auto key = keyOf(wParam, lParam)) {
             const bool returning = returns(*key);
             returned_ = returned_ || returning;
-            *eaten = !returning && session_->wantsKey(*key);
+            // (The keypad for numbers, if they are to go in as they are.)
+            const bool direct = keypadDirect_ && wParam >= VK_NUMPAD0 && wParam <= VK_DIVIDE && session_->isIdle();
+            *eaten = !returning && !direct && session_->wantsKey(*key);
             if (!*eaten) { // it never gets to processKey
                 keyPassed(*key, returning);
             }
@@ -1352,7 +1379,7 @@ void TextService::setOpen(bool open) {
     VariantInit(&value);
     value.vt = VT_I4;
     if (auto conversion = compartment(kCompartmentConversion)) {
-        value.lVal = open ? kModeNative : kModeAlphanumeric;
+        value.lVal = open ? kModeNative : kModeAlphanumeric; // (it begins with hiragana)
         conversion->SetValue(clientId_, &value);
     }
     if (auto openClose = compartment(kCompartmentOpenClose)) {
@@ -1419,13 +1446,62 @@ void TextService::switchSettings(const Switched &what) {
     setGlobalNumber(kCompartmentSwitched, switched_);
 }
 
+// Typed kana are others from now on: by a key or the menu, or as the application had it.
+void TextService::kanaModeChanged(KanaMode mode) {
+    if (!tellsMode_ && open_) {
+        if (auto conversion = compartment(kCompartmentConversion)) {
+            tellsMode_ = true;
+            VARIANT value;
+            VariantInit(&value);
+            value.vt = VT_I4;
+            value.lVal = conversionOf(mode);
+            conversion->SetValue(clientId_, &value);
+            tellsMode_ = false;
+        }
+    }
+    if (modeButton_) {
+        modeButton_->setMode(open_, modeSign());
+    }
+    showMode();
+}
+
+// The mode that an application wants (a cell of Excel for katakana). What is for letters is left: it
+// turns the input method off for that, if it means it.
+void TextService::readKanaMode() {
+    const auto conversion = compartment(kCompartmentConversion);
+    if (!conversion || !session_ || tellsMode_) {
+        return;
+    }
+    VARIANT value;
+    VariantInit(&value);
+    const LONG mode = SUCCEEDED(conversion->GetValue(&value)) && value.vt == VT_I4 ? value.lVal : 0;
+    VariantClear(&value);
+    if ((mode & 1) != 0) {
+        tellsMode_ = true;
+        session_->setKanaMode((mode & kModeKatakana) == 0    ? KanaMode::Hiragana
+                              : (mode & kModeFullShape) != 0 ? KanaMode::Katakana
+                                                             : KanaMode::HalfKatakana);
+        tellsMode_ = false;
+        requestEdit();
+    }
+}
+
+const wchar_t *TextService::modeSign() const {
+    const KanaMode mode = session_ ? session_->kanaMode() : KanaMode::Hiragana;
+    return !open_ ? L"A" : mode == KanaMode::Katakana ? L"カ" : mode == KanaMode::HalfKatakana ? L"ｶ" : L"あ";
+}
+
 void TextService::showMenu(POINT pt) {
-    enum : UINT { kOpen = 1, kPauseLearning, kSettings };
+    enum : UINT { kOpen = 1, kPauseLearning, kSettings, kKatakana, kHalfKatakana };
     HMENU menu = CreatePopupMenu();
     if (!menu) {
         return;
     }
-    AppendMenuW(menu, MF_STRING | (open_ ? MF_CHECKED : 0), kOpen, L"ひらがな入力");
+    const KanaMode mode = session_ ? session_->kanaMode() : KanaMode::Hiragana;
+    const auto checked = [&](KanaMode one) { return MF_STRING | (open_ && mode == one ? MF_CHECKED : 0u); };
+    AppendMenuW(menu, checked(KanaMode::Hiragana), kOpen, L"ひらがな入力");
+    AppendMenuW(menu, checked(KanaMode::Katakana), kKatakana, L"カタカナ入力");
+    AppendMenuW(menu, checked(KanaMode::HalfKatakana), kHalfKatakana, L"半角カナ入力");
     if (config_.enableLearning) {
         AppendMenuW(menu, MF_STRING | (learningPaused() ? MF_CHECKED : 0), kPauseLearning,
                     L"学習を止める");
@@ -1447,8 +1523,19 @@ void TextService::showMenu(POINT pt) {
     if (!session_) {
         return;
     }
-    if (chosen == kOpen) {
-        setOpen(!open_);
+    if (chosen == kOpen || chosen == kKatakana || chosen == kHalfKatakana) {
+        const KanaMode wanted = chosen == kOpen       ? KanaMode::Hiragana
+                                : chosen == kKatakana ? KanaMode::Katakana
+                                                      : KanaMode::HalfKatakana;
+        if (open_ && mode == wanted) { // (the one there is: off)
+            setOpen(false);
+        } else {
+            if (!open_) {
+                setOpen(true);
+            }
+            session_->setKanaMode(wanted);
+            requestEdit();
+        }
     } else if (chosen == kPauseLearning) {
         setLearningPaused(!learningPaused());
     } else if (chosen == kSettings) {
@@ -1472,8 +1559,11 @@ void TextService::openChanged(bool open) {
         session_->reset(); // commit what was being typed
         requestEdit();
     }
+    if (open) {
+        readKanaMode();
+    }
     if (modeButton_) {
-        modeButton_->setOpen(open);
+        modeButton_->setMode(open, modeSign());
     }
     preserveKeys();
     showMode();
@@ -1488,7 +1578,7 @@ void TextService::showMode() {
     }
     Op op;
     op.notice = op.mode = true;
-    op.view.candidates.push_back({open_ ? "あ" : "A", ""});
+    op.view.candidates.push_back({narrow(modeSign()), ""});
     ops_.push_back(std::move(op));
     SetTimer(messageWindow_, kNoticeTimer, kModeMs, nullptr);
     requestEdit();
@@ -1502,6 +1592,8 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
         } else {
             lastOpenChange_ = GetTickCount64();
         }
+    } else if (IsEqualGUID(guid, kCompartmentConversion) && open_) {
+        readKanaMode();
     }
     return S_OK;
 }

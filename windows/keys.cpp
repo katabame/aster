@@ -251,6 +251,9 @@ std::optional<Key> keyOf(WPARAM vk, LPARAM lParam) {
     if (n == 1 && buf[0] >= 0x21 && buf[0] <= 0x7e) {
         key.sym = S::Char;
         key.ch = static_cast<char>(buf[0]);
+    } else if (n == 0 && vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) { // (some layouts leave out the keypad)
+        key.sym = S::Char;
+        key.ch = "0123456789*+,-./"[vk - VK_NUMPAD0];
     }
     return key;
 }

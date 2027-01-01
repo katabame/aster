@@ -2,10 +2,15 @@
 
 #include "common.h"
 #include "conf.h"
+#include "keypresets.h"
 
+#include <QButtonGroup>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QProcess>
+#include <QRadioButton>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
@@ -38,7 +43,85 @@ std::string keysOf(const std::optional<std::vector<std::string>> &set, const Key
     return joined(names);
 }
 
+// Shows what the keys of another input method would change, for one that is chosen.
+class PresetDialog : public QDialog {
+public:
+    PresetDialog(SettingValue now, QWidget *parent)
+        : QDialog(parent), now_(std::move(now)), about_(note({})), table_(new QTableWidget(0, 3)),
+          buttons_(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel)) {
+        setWindowTitle(QStringLiteral("キーをほかの日本語入力に合わせる"));
+        auto *layout = new QVBoxLayout(this);
+        for (size_t i = 0; i < keyPresets().size(); ++i) {
+            auto *one = new QRadioButton(QString::fromUtf8(keyPresets()[i].name));
+            one->setObjectName(QStringLiteral("keyPreset%1").arg(i));
+            group_.addButton(one, static_cast<int>(i));
+            layout->addWidget(one);
+        }
+        about_->setObjectName(QStringLiteral("keyPresetAbout"));
+        layout->addWidget(about_);
+        table_->setObjectName(QStringLiteral("keyPresetChanges"));
+        table_->setHorizontalHeaderLabels({QStringLiteral("操作"), QStringLiteral("今のキー"), QStringLiteral("変わった後")});
+        table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table_->setSelectionMode(QAbstractItemView::NoSelection);
+        table_->verticalHeader()->hide();
+        table_->horizontalHeader()->setStretchLastSection(true);
+        layout->addWidget(table_, 1);
+        buttons_->button(QDialogButtonBox::Ok)->setText(QStringLiteral("このキーにする"));
+        buttons_->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("keyPresetUse"));
+        buttons_->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("やめる"));
+        layout->addWidget(buttons_);
+        resize(640, 560);
+        connect(&group_, &QButtonGroup::idToggled, this, [this](int, bool on) {
+            if (on) {
+                showChanges();
+            }
+        });
+        connect(buttons_, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        // (The one in use, if it is one of them.)
+        int used = 0;
+        for (size_t i = 0; i < keyPresets().size(); ++i) {
+            used = keyChanges(now_, keyPresets()[i]).empty() ? static_cast<int>(i) : used;
+        }
+        group_.button(used)->setChecked(true);
+        showChanges();
+    }
+    const KeyPreset &chosen() const { return keyPresets()[static_cast<size_t>(std::max(group_.checkedId(), 0))]; }
+
+private:
+    void showChanges() {
+        const auto changes = keyChanges(now_, chosen());
+        about_->setText(QString::fromUtf8(chosen().about) +
+                        (changes.empty() ? QStringLiteral("\n今のキーは、これと同じです。") : QString()));
+        table_->setRowCount(static_cast<int>(changes.size()));
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            const KeyChange &change = changes[static_cast<size_t>(row)];
+            table_->setItem(row, 0, new QTableWidgetItem(qs(change.action)));
+            table_->setItem(row, 1, new QTableWidgetItem(qs(change.before)));
+            table_->setItem(row, 2, new QTableWidgetItem(qs(change.after)));
+        }
+        table_->resizeColumnsToContents();
+        buttons_->button(QDialogButtonBox::Ok)->setEnabled(!changes.empty());
+    }
+
+    const SettingValue now_;
+    QButtonGroup group_;
+    QLabel *about_;
+    QTableWidget *table_;
+    QDialogButtonBox *buttons_;
+};
+
 } // namespace
+
+std::string joinedKeys(const std::vector<std::string> &keys) { return keys.empty() ? "none" : joined(keys); }
+
+std::string withKeys(std::string_view conf, std::string_view action, const std::string &keys) {
+    std::vector<std::string> names;
+    for (const auto &key : parseKeyBindings(keys)) {
+        names.push_back(settingOf(key));
+    }
+    return withConfList(conf, kSection, action, keys.empty() ? std::nullopt : std::optional(names));
+}
 
 std::optional<KeyBinding> bindingOf(const QKeyEvent &event) {
     using S = Key::Sym;
@@ -149,6 +232,13 @@ KeysPage::KeysPage(std::string file)
     layout->addWidget(note(QStringLiteral(
         "操作を選び、「キーを押して足す」を押してからキーを押すか、キーを空白で区切って書きます"
         "（例: space Control+j F7）。none でキーなしにします。")));
+    auto *preset = button("keyPreset", QStringLiteral("ほかの日本語入力に合わせる(&M)..."));
+    preset->setToolTip(QStringLiteral("MS-IME 風か ATOK 風のキーにします。変わるキーを見てから決められます。"));
+    connect(preset, &QPushButton::clicked, this, [this] { choosePreset(); });
+    auto *styles = new QHBoxLayout;
+    styles->addWidget(preset);
+    styles->addStretch(1);
+    layout->addLayout(styles);
     auto *tool = button("openConfigtool", QStringLiteral("Fcitx5 の設定を開く(&F)..."));
     connect(tool, &QPushButton::clicked, this, [this] {
         const QString program = QStandardPaths::findExecutable(QStringLiteral("fcitx5-configtool"));
@@ -268,6 +358,32 @@ void KeysPage::assign() {
         names.push_back(settingOf(key));
     }
     save(names);
+}
+
+void KeysPage::choosePreset() {
+    PresetDialog dialog(
+        [this](const std::string &key) {
+            for (size_t i = 0; i < keyActions().size(); ++i) {
+                if (key == std::string("Key") + keyActions()[i].name) {
+                    return keys_[i] ? joinedKeys(*keys_[i]) : std::string();
+                }
+            }
+            return std::string();
+        },
+        this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    auto conf = readFile(file_);
+    for (const auto &[setting, keys] : settingsOf(dialog.chosen())) {
+        conf = conf ? std::optional(withKeys(*conf, setting.substr(3), keys)) : conf;
+    }
+    if (!conf || !writeFile(file_, *conf)) {
+        status_->setText(QStringLiteral("保存できません: ") + qs(file_));
+        return;
+    }
+    reloadFcitx();
+    load();
 }
 
 void KeysPage::save(const Keys &keys) {

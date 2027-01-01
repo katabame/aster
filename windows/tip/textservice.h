@@ -149,6 +149,7 @@ private:
     bool learningPaused() const;
     void setLearningPaused(bool paused);
     void switchSettings(const Switched &what);
+    void kanaModeChanged(KanaMode mode);
     void showMenu(POINT pt);
 
     void onResult(ConversionResult &result);
@@ -209,6 +210,10 @@ private:
     TfClientId clientId_ = TF_CLIENTID_NULL;
     DWORD threadMgrCookie_ = TF_INVALID_COOKIE;
     DWORD compartmentCookie_ = TF_INVALID_COOKIE;
+    DWORD conversionCookie_ = TF_INVALID_COOKIE;
+    bool tellsMode_ = false; // this writes the input mode (and does not take it from others)
+    void readKanaMode();
+    const wchar_t *modeSign() const;
     ComPtr<ITfContext> watchedContext_;
     bool watchedElsewhere_ = false;
     DWORD editCookie_ = TF_INVALID_COOKIE;
@@ -323,6 +328,7 @@ private:
     bool escapeOff_ = false;        // in EscapeOffApps
     bool takesCommands_ = false;    // in CommandApps
     bool showMode_ = true;          // tell when it is turned on or off
+    bool keypadDirect_ = false;     // its digits are the application's, with nothing composed
     bool started_ = false;          // (not when it starts)
     std::optional<std::string> appProfile_; // in AppProfiles
     bool open_ = false;

@@ -11,6 +11,7 @@
 #include "documents.h"
 #include "evaluation.h"
 #include "http.h"
+#include "importwords.h"
 #include "learntext.h"
 #include "lsp.h"
 #include "worker.h"
@@ -659,7 +660,7 @@ void usage() {
                  "  --latin abbreviations|all  write API for えーぴーあい (and Discord; see\n"
                  "      data/latin-names.tsv)\n"
                  "  --add-word           add a word to the user dictionary\n"
-                 "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
+                 "  --import-dictionary  add the words of Mozc (user_dictionary.db), or exported from it, ATOK\n"
                  "                       or MS-IME to the user dictionary\n"
                  "  --check-update  show the latest release on GitHub\n"
                  "  readings are read from stdin when none are given\n";
@@ -893,12 +894,12 @@ int main(int argc, char **argv) {
         }
         else if (a == "--import-dictionary") {
             const std::string file = next();
-            aster::UserDictionary imported;
-            if (!imported.load(file)) {
-                std::cerr << "cannot read " << file << " (it must be UTF-8 or UTF-16)\n";
+            const auto imported = aster::wordsFrom(aster::pathFromUtf8(file));
+            if (!imported) {
+                std::cerr << "no words in " << file << " (a list in UTF-8 or UTF-16, or Mozc's user_dictionary.db)\n";
                 return 1;
             }
-            return addWords(userPath, imported.words());
+            return addWords(userPath, *imported);
         }
         else if (a == "--rank") {
             if (!setRanking(next(), ranking)) {

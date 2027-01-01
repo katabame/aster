@@ -19,9 +19,12 @@ int main(int argc, char **argv) {
     rephraseTests();
     rephraseVerbTests();
     proofreadTests();
+    kanaModeTests();
     fileTests();
     documentTests();
     contactTests();
+    presetTests();
+    importTests();
     assistantTests();
     assistTests();
     recentTests();

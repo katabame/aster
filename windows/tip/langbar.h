@@ -12,7 +12,7 @@ class InputModeButton final : public ITfLangBarItemButton, public ITfSource {
 public:
     InputModeButton(std::function<void()> onClick, std::function<void(POINT)> onMenu);
 
-    void setOpen(bool open);
+    void setMode(bool open, const wchar_t *sign); // (あ, カ, ｶ, A)
     void detach() {
         onClick_ = nullptr;
         onMenu_ = nullptr;
@@ -42,6 +42,7 @@ private:
 
     ULONG refs_ = 1;
     bool open_ = true;
+    const wchar_t *sign_ = L"あ";
     std::function<void()> onClick_;
     std::function<void(POINT)> onMenu_;
     ITfLangBarItemSink *sink_ = nullptr;

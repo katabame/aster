@@ -22,6 +22,7 @@
 #include <fcitx/inputcontextproperty.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/instance.h>
+#include <fcitx/menu.h>
 
 #include <array>
 #include <atomic>
@@ -200,7 +201,14 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption oneCharacter{this, "OneCharacter", keyActionDescription(KeyAction::OneCharacter),
                                       defaultKeys(KeyAction::OneCharacter), keyConstrain()};
     fcitx::KeyListOption translateTo{this, "TranslateTo", keyActionDescription(KeyAction::TranslateTo),
-                                     defaultKeys(KeyAction::TranslateTo), keyConstrain()};);
+                                     defaultKeys(KeyAction::TranslateTo), keyConstrain()};
+    fcitx::KeyListOption hiraganaMode{this, "HiraganaMode", keyActionDescription(KeyAction::HiraganaMode),
+                                      defaultKeys(KeyAction::HiraganaMode), keyConstrain()};
+    fcitx::KeyListOption katakanaMode{this, "KatakanaMode", keyActionDescription(KeyAction::KatakanaMode),
+                                      defaultKeys(KeyAction::KatakanaMode), keyConstrain()};
+    fcitx::KeyListOption halfKatakanaMode{this, "HalfKatakanaMode",
+                                          keyActionDescription(KeyAction::HalfKatakanaMode),
+                                          defaultKeys(KeyAction::HalfKatakanaMode), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -373,6 +381,7 @@ public:
     bool learningPaused() const override;
     void setLearningPaused(bool paused) override;
     void switchSettings(const Switched &what) override;
+    void kanaModeChanged(KanaMode mode) override;
     bool learningDisabled() const override;
     bool checksBeforeSend() const override;
     std::optional<std::string> profile() const override;
@@ -612,6 +621,8 @@ public:
                     fcitx::InputContextEvent &event) override;
     void reset(const fcitx::InputMethodEntry &entry, fcitx::InputContextEvent &event) override;
 
+    std::string subModeLabelImpl(const fcitx::InputMethodEntry &entry, fcitx::InputContext &ic) override;
+
     const fcitx::Configuration *getConfig() const override { return &config_; }
     void setConfig(const fcitx::RawConfig &config) override;
     void reloadConfig() override;
@@ -649,6 +660,8 @@ public:
     bool checksBeforeSend(const std::string &program, bool terminal) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
     void switchSettings(const Switched &what);
+    // In the status area.
+    void showKanaMode(KanaMode mode, fcitx::InputContext *ic);
     std::optional<std::string> profileOf(const std::string &program) const;
     fcitx::Instance *instance() const { return instance_; }
     void showNotice(const std::string &text, fcitx::InputContext *ic);
@@ -735,6 +748,9 @@ private:
     bool learningPaused_ = false;
     Switched switched_; // with a key, over the settings
     fcitx::SimpleAction learningAction_; // in the status area
+    fcitx::SimpleAction kanaAction_;     // the same, with a menu of these
+    fcitx::Menu kanaMenu_;
+    std::array<fcitx::SimpleAction, 3> kanaActions_;
 
     // Checking for new releases, on its own thread.
     std::thread updateThread_;

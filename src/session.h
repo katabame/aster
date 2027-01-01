@@ -133,6 +133,16 @@ void setSymbols(std::string_view listed, bool halfWidth, bool waveDash, SessionC
 // "keep", "half" or "full"; anything else is "keep".
 SessionConfig::AlnumWidth parseAlnumWidth(std::string_view value);
 
+// What typed kana are, and become if they are not converted: the input modes of other input methods.
+enum class KanaMode { Hiragana, Katakana, HalfKatakana };
+
+// The one that a key is for.
+inline KanaMode modeOf(KeyAction action) {
+    return action == KeyAction::KatakanaMode       ? KanaMode::Katakana
+           : action == KeyAction::HalfKatakanaMode ? KanaMode::HalfKatakana
+                                                   : KanaMode::Hiragana;
+}
+
 // What the input method shows: the composition and the candidate list.
 struct SessionView {
     struct Segment {
@@ -296,6 +306,8 @@ public:
     virtual void setLearningPaused(bool /*paused*/) {}
     // Switches what is set in it: the session's config has it when this returns.
     virtual void switchSettings(const Switched & /*what*/) {}
+    // The input mode is another one now (to show a sign of it).
+    virtual void kanaModeChanged(KanaMode /*mode*/) {}
     // Emoji for the given words (candidates of the reading).
     virtual std::vector<std::string> lookupEmoji(const std::vector<std::string> &) { return {}; }
     // Corrections, symbols, emoticons and single kanji for a reading, or the
@@ -399,6 +411,9 @@ public:
     // Drops what is being composed without committing it (the application
     // already took the composition text).
     void abandon();
+    // Until it is another one: with the input method turned on, or as an application wants it.
+    KanaMode kanaMode() const { return kanaMode_; }
+    void setKanaMode(KanaMode mode);
     // The caret went elsewhere (focus moved): the last commit cannot be taken
     // back any more, and the thumb keys held may go up unseen.
     void forgetCommit() {
@@ -461,6 +476,10 @@ public:
                layoutKeys_.pending() || fill_;
     }
     bool busy() const;
+    // Whether there is nothing that a key could be for: nothing is typed, chosen or waited for.
+    bool isIdle() const {
+        return !composing() && !menu_ && !proof_ && !assist_ && queuedKeys_.empty() && !busy();
+    }
 
 private:
     enum class Mode { Input, Conversion };
@@ -719,6 +738,12 @@ private:
     std::string joined(const std::string &left, const std::string &right) const;
     // `text` as it goes into the application, after what is there.
     std::string afterCaret(const std::string &text);
+    bool isLive() const { return config_.liveConversion && kanaMode_ == KanaMode::Hiragana; }
+    void switchKana(KanaMode mode);
+    std::u32string inMode(const std::u32string &kana) const;
+    std::u32string typedShown(const std::u32string &text) const;
+    size_t caretShown(const std::u32string &text) const;
+    KanaMode kanaMode_ = KanaMode::Hiragana;
     // Keeps two candidates from looking the same (！ as !, and !).
     void distinguishCandidates();
     std::string unstyled(const std::string &text) const;

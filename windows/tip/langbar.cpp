@@ -12,7 +12,7 @@ namespace {
 constexpr DWORD kSinkCookie = 1;
 
 // A small square icon with the mode's letter, in Aster's purple.
-HICON makeIcon(bool open) {
+HICON makeIcon(const wchar_t *sign, bool open) {
     const int size = GetSystemMetrics(SM_CXSMICON);
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -42,7 +42,7 @@ HICON makeIcon(bool open) {
     HGDIOBJ oldFont = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(0xff, 0xff, 0xff));
-    DrawTextW(dc, open ? L"あ" : L"A", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(dc, sign, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, oldFont);
     DeleteObject(font);
     SelectObject(dc, oldBitmap);
@@ -75,11 +75,12 @@ InputModeButton::~InputModeButton() {
     dllRelease();
 }
 
-void InputModeButton::setOpen(bool open) {
-    if (open == open_) {
+void InputModeButton::setMode(bool open, const wchar_t *sign) {
+    if (open == open_ && lstrcmpW(sign, sign_) == 0) {
         return;
     }
     open_ = open;
+    sign_ = sign;
     if (sink_) {
         sink_->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
@@ -139,7 +140,10 @@ STDMETHODIMP InputModeButton::GetTooltipString(BSTR *tooltip) {
     if (!tooltip) {
         return E_INVALIDARG;
     }
-    *tooltip = SysAllocString(open_ ? L"Aster: ひらがな" : L"Aster: 直接入力");
+    *tooltip = SysAllocString(!open_                          ? L"Aster: 直接入力"
+                              : lstrcmpW(sign_, L"カ") == 0 ? L"Aster: カタカナ"
+                              : lstrcmpW(sign_, L"ｶ") == 0  ? L"Aster: 半角カナ"
+                                                            : L"Aster: ひらがな");
     return *tooltip ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -162,7 +166,7 @@ STDMETHODIMP InputModeButton::GetIcon(HICON *icon) {
     if (!icon) {
         return E_INVALIDARG;
     }
-    *icon = makeIcon(open_); // the caller destroys it
+    *icon = makeIcon(sign_, open_); // the caller destroys it
     return *icon ? S_OK : E_FAIL;
 }
 
@@ -170,7 +174,7 @@ STDMETHODIMP InputModeButton::GetText(BSTR *text) {
     if (!text) {
         return E_INVALIDARG;
     }
-    *text = SysAllocString(open_ ? L"あ" : L"A");
+    *text = SysAllocString(sign_);
     return *text ? S_OK : E_OUTOFMEMORY;
 }
 

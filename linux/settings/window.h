@@ -4,6 +4,7 @@
 #include "backup.h"
 #include "blocklist.h"
 #include "history.h"
+#include "importwords.h"
 #include "notation.h"
 #include "romajiedit.h"
 #include "settingfields.h"
@@ -96,6 +97,7 @@ public:
     // Opens a file in the text editor, and asks for the texts to learn from.
     // (Replaced in tests.)
     std::function<bool(const std::string &path)> openText;
+    std::function<std::vector<MozcDictionary>()> findMozc = mozcDictionaries;
     std::function<QString()> chooseWords; // a file with words of another program
     std::function<QStringList()> chooseTexts;
     std::function<QString(const QString &last)> chooseFolder; // with such texts
@@ -150,6 +152,7 @@ private:
     void editWord();
     void removeWords();
     void importWords();
+    void addImported(const std::vector<UserWord> &words);
     void importContacts(const QString &path);
     void openDictionaries();
     void forget();

@@ -192,6 +192,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Translate && (!self.translatable(self.host_.selectedText()).empty() ||
                                             !self.translatable(self.leftText()).empty())) ||
+        (action == KeyAction::HiraganaMode && kanaMode_ != KanaMode::Hiragana) ||
+        action == KeyAction::KatakanaMode || action == KeyAction::HalfKatakanaMode ||
         (action == KeyAction::TranslateTo && !self.speakable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
@@ -213,7 +215,7 @@ bool Session::wantsKey(const Key &key) const {
         return true;
     }
     if (key.sym == Key::Sym::Space) {
-        return !key.shift && config_.fullWidthSpace;
+        return !key.shift && config_.fullWidthSpace && kanaMode_ != KanaMode::HalfKatakana;
     }
     return key.sym == Key::Sym::Char || kanaOf(key) != 0;
 }
@@ -831,6 +833,10 @@ bool Session::dispatchKey(const Key &key) {
     }
     if (action == KeyAction::ToggleLive || action == KeyAction::TogglePunctuation) {
         toggle(*action);
+        return true;
+    }
+    if (action == KeyAction::HiraganaMode || action == KeyAction::KatakanaMode || action == KeyAction::HalfKatakanaMode) {
+        switchKana(modeOf(*action));
         return true;
     }
     if (action == KeyAction::PauseLearning) {
@@ -2151,7 +2157,7 @@ void Session::clearLive() {
 // Whether what is typed is looked at key by key: to show it converted or, without
 // live conversion, with its tokens (main.cpp, and not まいん。cっp).
 bool Session::looksWhileTyping() const {
-    return config_.liveConversion || (config_.keepTyped && mayHaveToken(pressedKeys())) || goesOn();
+    return isLive() || (config_.keepTyped && mayHaveToken(pressedKeys())) || goesOn();
 }
 
 bool Session::requestLive() {
@@ -2183,7 +2189,7 @@ bool Session::requestLive() {
     const bool english =
         mayHaveWords(std::u32string_view(kana).substr(0, kana.size() - (doubled ? 1 : 0))) &&
         mayTypeWords() && typed_.ends_with(pending);
-    if (!english && !config_.liveConversion) {
+    if (!english && !isLive()) {
         clearLive();
         return false;
     }
@@ -2328,7 +2334,7 @@ void Session::onLive(ConversionResult &result) {
         const bool english = goesOn() && !liveNext_.words.empty();
         const bool ascii = goesOn() && isAsciiText(liveNext_.reading);
         liveNext_.plain = ascii; // (there is nothing to convert)
-        if (!config_.liveConversion) {
+        if (!isLive()) {
             liveNext_.plain = true;
             if (!english && std::none_of(liveNext_.words.begin(), liveNext_.words.end(),
                                          [](const auto &word) { return isToken(word.first); })) {
@@ -2397,7 +2403,7 @@ void Session::onLive(ConversionResult &result) {
 // What the live conversion shows for the composition: a conversion, and what
 // was typed since (none: show the kana).
 const Session::Live *Session::liveShown() const {
-    if ((!config_.liveConversion && !live_.plain) || mode_ != Mode::Input || shortcodeMode_ ||
+    if ((!isLive() && !live_.plain) || mode_ != Mode::Input || shortcodeMode_ ||
         !completions_.empty()) {
         return nullptr;
     }
@@ -2554,7 +2560,7 @@ bool Session::waitForLive(const Key &key) {
     if (!looksWhileTyping()) {
         return false;
     }
-    if (config_.liveConversion || goesOn()) { // (else what is shown is committed)
+    if (isLive() || goesOn()) { // (else what is shown is committed)
         // The letters at the end begin no kana now: they may end a word (push).
         liveEnds_ = !composer_.pending().empty();
         if (liveEnds_) {
@@ -2603,7 +2609,7 @@ void Session::requestPrediction() {
         return;
     }
     const std::u32string &kana = composer_.fixedKana();
-    if (!config_.enablePrediction || mode_ != Mode::Input || pendingId_ != 0 ||
+    if (!config_.enablePrediction || kanaMode_ != KanaMode::Hiragana || mode_ != Mode::Input || pendingId_ != 0 ||
         kana.size() < 2 || !composer_.token().empty() || !englishWords_.empty() || isOnlyToken()) {
         if (mode_ == Mode::Input && pendingId_ == 0) {
             clearPrediction();
@@ -3360,7 +3366,7 @@ bool Session::handleInputKey(const Key &key) {
         if (hasModifier(key)) {
             return false;
         }
-        if (key.sym == S::Space && !key.shift && config_.fullWidthSpace) {
+        if (key.sym == S::Space && !key.shift && config_.fullWidthSpace && kanaMode_ != KanaMode::HalfKatakana) {
             commitText(followsEnglish() ? " " : "　", false);
             updateUI();
             return true;
@@ -4777,8 +4783,8 @@ void Session::commitAll() {
             kana = asWritten(kana, lead_ > 0 ? std::vector<std::string>{typed_.substr(0, lead_)}
                                              : std::vector<std::string>());
         }
-        text = toU8(kana);
-        display = toU8(styledInput(kana));
+        text = toU8(inMode(kana));
+        display = toU8(typedShown(kana));
         converted = false;
     }
     display = afterCaret(display);
@@ -5124,6 +5130,51 @@ std::u32string Session::styledInput(const std::u32string &text) const {
     return out;
 }
 
+// Typed kana in the input mode there is.
+std::u32string Session::inMode(const std::u32string &kana) const {
+    return kanaMode_ == KanaMode::Hiragana       ? kana
+           : kanaMode_ == KanaMode::HalfKatakana ? toHalfWidth(kana)
+                                                 : hiraganaToKatakana(kana);
+}
+
+// The same styled. (Kana of half width have marks of their own.)
+std::u32string Session::typedShown(const std::u32string &text) const {
+    return kanaMode_ == KanaMode::Hiragana       ? styledInput(text)
+           : kanaMode_ == KanaMode::HalfKatakana ? inMode(text)
+                                                 : toU32(styled(toU8(inMode(text))));
+}
+
+// Where the caret is in `text`, which is what is typed as it is shown.
+size_t Session::caretShown(const std::u32string &text) const {
+    const size_t cursor = std::min(composer_.displayCursor(), composer_.displayText().size());
+    return std::min(kanaMode_ == KanaMode::HalfKatakana ? inMode(composer_.displayText().substr(0, cursor)).size() : cursor,
+                    text.size());
+}
+
+void Session::setKanaMode(KanaMode mode) {
+    if (mode == kanaMode_) {
+        return;
+    }
+    kanaMode_ = mode;
+    host_.kanaModeChanged(mode);
+    if (mode_ == Mode::Input && pendingId_ == 0 && !composer_.empty()) {
+        clearPrediction();
+        clearLive();
+        requestPrediction(); // (or what it is converted to)
+        updateUI();
+    }
+}
+
+// With a key, or from the list of operations.
+void Session::switchKana(KanaMode mode) {
+    setKanaMode(mode == kanaMode_ ? KanaMode::Hiragana : mode);
+    if (!composing()) {
+        host_.notify(kanaMode_ == KanaMode::Hiragana   ? "ひらがな入力"
+                     : kanaMode_ == KanaMode::Katakana ? "カタカナ入力"
+                                                       : "半角カナ入力");
+    }
+}
+
 std::string Session::shown(const std::string &candidate) const {
     return shown(candidate, mode_ == Mode::Conversion ? converted() : composer_.kana());
 }
@@ -5386,8 +5437,8 @@ void Session::updateUI() {
             }
         }
     } else if (!composer_.empty() && !completions_.empty()) {
-        const auto text = styledInput(composer_.displayText());
-        const size_t cursor = std::min(composer_.displayCursor(), text.size());
+        const auto text = typedShown(composer_.displayText());
+        const size_t cursor = caretShown(text);
         const size_t begin = cursor - completionLength_;
         if (completionSelected_ >= 0) {
             // The chosen completion in place of the word.
@@ -5446,10 +5497,9 @@ void Session::updateUI() {
             view.preedit.push_back({shownLive(*live, rest), false});
             view.cursor = view.preedit.back().text.size();
         } else {
-            const auto text = styledInput(composer_.displayText());
+            const auto text = typedShown(composer_.displayText());
             view.preedit.push_back({toU8(text), false});
-            view.cursor =
-                toU8(text.substr(0, std::min(composer_.displayCursor(), text.size()))).size();
+            view.cursor = toU8(text.substr(0, caretShown(text))).size();
         }
     }
     addMeanings(view);

@@ -14,6 +14,7 @@ constexpr wchar_t kNotationClass[] = L"AsterSettingsNotation";
 constexpr wchar_t kRuleClass[] = L"AsterSettingsRule";
 constexpr wchar_t kTextWordsClass[] = L"AsterSettingsTextWords";
 constexpr wchar_t kContactsClass[] = L"AsterSettingsContacts";
+constexpr wchar_t kKeyPresetClass[] = L"AsterSettingsKeyPreset";
 constexpr wchar_t kHandwritingClass[] = L"AsterSettingsHandwriting";
 constexpr wchar_t kGuideClass[] = L"AsterSettingsGuide";
 constexpr wchar_t kUsageGraphClass[] = L"AsterSettingsUsage";
@@ -32,6 +33,7 @@ enum SettingsControl : int {
     kIdKeyEdit,
     kIdKeySet,
     kIdKeyDefault,
+    kIdKeyPreset,
     kIdBrowseRomaji,
     kIdImportLayout,
     kIdWordList,
@@ -152,6 +154,10 @@ enum SettingsControl : int {
     kIdTextList,
     kIdContactsText,
     kIdContactsList,
+    // The window with the keys of other input methods.
+    kIdKeyPresetText = 450,
+    kIdKeyPresetList,
+    kIdKeyPresetOption, // (and those after it)
     // The window of a passphrase.
     kIdPassphrase = 500,
     kIdPassphraseMake,

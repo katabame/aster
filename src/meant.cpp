@@ -38,7 +38,7 @@ std::string differing(const std::u32string &now, const std::u32string &other) {
 
 // Once nothing else is asked for, and so while the user pauses.
 void Session::requestMeant() {
-    if (!config_.correctTypos || !config_.liveConversion || config_.kanaInput || mode_ != Mode::Input || liveId_ != 0 || predictionId_ != 0 ||
+    if (!config_.correctTypos || !isLive() || config_.kanaInput || mode_ != Mode::Input || liveId_ != 0 || predictionId_ != 0 ||
         pendingId_ != 0 || meantId_ != 0 || rivalId_ != 0 || host_.sensitive() || goesOn()) {
         return;
     }

@@ -1004,6 +1004,60 @@ void passwordTests(App &app, Field &field) {
     field.composed->scopes.clear();
 }
 
+// The input mode, as an application wants it (a cell of Excel that is for katakana), and with a key,
+// which the application is told of.
+void kanaModeTests(App &app) {
+    Field field(Kind::Aware);
+    app.configure("KeyKatakanaMode=Control+k\r\n", &field);
+    const auto type = [&] {
+        field.set(L"", 0, 0);
+        app.type("ga");
+        app.press(VK_RETURN);
+        return field.shown();
+    };
+    for (const auto &[mode, wanted] : {std::pair{0x1b, "ガ"}, {0x13, "ｶﾞ"}, {0x19, "が"}, {0x10, "が"}}) {
+        app.manager->compartments->set(kCompartmentConversion, mode);
+        const std::string shown = type();
+        check("mode " + std::to_string(mode), shown == wanted, shown);
+    }
+    app.press('K', Ctrl);
+    std::string shown = type();
+    check("mode by a key", shown == "ガ" && app.manager->compartments->number(kCompartmentConversion) == 0x1b, shown);
+    // Turned off and on, it begins with hiragana; but not if the application has it otherwise.
+    pump(200); // (one right after the other is the same key, told by the system)
+    app.press(VK_KANJI);
+    pump(200);
+    app.press(VK_KANJI);
+    shown = type();
+    check("mode from off", app.on() && shown == "が" && app.manager->compartments->number(kCompartmentConversion) == 0x19, shown);
+    pump(200);
+    app.press(VK_KANJI);
+    app.manager->compartments->set(kCompartmentConversion, 0x1b);
+    app.manager->compartments->set(kCompartmentOpenClose, 1);
+    shown = type();
+    check("mode turned on with it", app.on() && shown == "ガ", shown);
+    app.manager->compartments->set(kCompartmentConversion, 0x19);
+    app.configure("", nullptr);
+}
+
+// The digits of the keypad.
+void keypadTests(App &app) {
+    Field field(Kind::Aware);
+    for (const bool direct : {false, true}) {
+        const std::string name = direct ? "direct: " : "composed: ";
+        app.configure(direct ? "KeypadDirect=true\r\n" : "", &field);
+        field.set(L"", 0, 0);
+        const bool taken = app.press(VK_NUMPAD1);
+        check(name + "taken", taken != direct);
+        app.press(VK_ESCAPE);
+        field.set(L"", 0, 0);
+        app.type("ka");
+        check(name + "with kana", app.press(VK_NUMPAD1) && field.composing() == "か1", field.composing());
+        app.press(VK_ESCAPE);
+    }
+    app.configure("", nullptr);
+}
+
 // What is learned: nothing in a window that keeps no history.
 void learningTests(App &app) {
     Field field(Kind::Aware);
@@ -1305,6 +1359,10 @@ int main(int argc, char **argv) {
         fieldKindTests(app);
         group = "learning";
         learningTests(app);
+        group = "keypad";
+        keypadTests(app);
+        group = "input mode";
+        kanaModeTests(app);
     drawingTests(app);
     refusingTests(app);
         group = "old, slow";

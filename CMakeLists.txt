@@ -243,6 +243,8 @@ add_library(aster-input STATIC
   src/textwords.cpp
   src/documents.cpp
   src/contacts.cpp
+  src/keypresets.cpp
+  src/importwords.cpp
   src/writingstyles.cpp
   src/wordsuggest.cpp
   src/sync.cpp
@@ -406,6 +408,7 @@ if(ASTER_BUILD_WINDOWS)
       windows/settings/handwritingwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
       windows/settings/textwordswindow.cpp windows/settings/contactswindow.cpp
+      windows/settings/keypresetwindow.cpp
       windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
       windows/settings/usagegraph.cpp windows/settings/trialfield.cpp

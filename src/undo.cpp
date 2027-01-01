@@ -289,7 +289,7 @@ void Session::restoreUndone(Undo undo) {
         templates_ = std::move(undo.templates);
         carets_ = std::move(undo.carets);
         restoreConverting(std::move(undo.state));
-    } else if (!config_.liveConversion) {
+    } else if (!isLive()) {
         // As it was committed: more words are looked for once more is typed.
         live_ = std::move(undo.live);
         live_.typed = composer_.displayText(); // (n at its end is ん now)

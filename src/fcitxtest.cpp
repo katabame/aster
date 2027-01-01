@@ -21,6 +21,7 @@
 #include <fcitx-utils/event.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/statusarea.h>
+#include <fcitx/userinterfacemanager.h>
 #include <fcitx/action.h>
 
 #include <cstdlib>
@@ -887,6 +888,34 @@ void setup(TestRunner &t) {
             }
         }
         FCITX_ASSERT(found) << "no action to stop learning";
+    }));
+    //     The input mode, from the status area: what is typed is katakana until it is turned back.
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto choose = [=](const char *name) {
+            auto *action = instance->userInterfaceManager().lookupAction(name);
+            FCITX_ASSERT(action) << name;
+            action->activate(ic);
+            return action;
+        };
+        auto *katakana = choose("aster-kana-1");
+        FCITX_ASSERT(katakana->isChecked(ic));
+        expect("テレビ");
+        typeString(f, u, "terebi");
+        key(f, u, "Return");
+        choose("aster-kana-2");
+        expect("ｶﾞ");
+        typeString(f, u, "ga");
+        key(f, u, "Return");
+        FCITX_ASSERT(!katakana->isChecked(ic));
+        choose("aster-kana-0");
+        expect("が");
+        typeString(f, u, "ga");
+        key(f, u, "Return");
+        bool shown = false;
+        for (auto *action : ic->statusArea().allActions()) {
+            shown = shown || (action->name() == "aster-kana" && action->shortText(ic) == "入力モード: ひらがな");
+        }
+        FCITX_ASSERT(shown);
     }));
     // 23. The address of a postal code, right after the number.
     t.steps.push_back(step([=] {

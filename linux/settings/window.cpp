@@ -277,7 +277,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
       chooseWords([this] {
           return QFileDialog::getOpenFileName(
               this, QStringLiteral("取り込むファイル（ほかの日本語入力の書き出しか、連絡先の .vcf）"), QDir::homePath(),
-              QStringLiteral("単語と連絡先 (*.txt *.tsv *.vcf);;すべてのファイル (*)"));
+              QStringLiteral("単語と連絡先 (*.txt *.tsv *.db *.vcf);;すべてのファイル (*)"));
       }),
       chooseTexts([this] {
           return QFileDialog::getOpenFileNames(
@@ -721,6 +721,39 @@ std::optional<std::string> fromShiftJis(const std::string &bytes) {
 } // namespace
 
 void SettingsWindow::importWords() {
+    // Those of Mozc, if there are some that are not here yet: nobody needs to look for that file.
+    std::vector<UserWord> more;
+    QString from;
+    for (const auto &[name, file] : findMozc()) {
+        for (auto &word : wordsFrom(file).value_or(std::vector<UserWord>())) {
+            if (std::none_of(words_.begin(), words_.end(), [&](const UserWord &one) {
+                    return one.reading == word.reading && one.text == word.text;
+                })) {
+                more.push_back(std::move(word));
+            }
+        }
+        from = more.empty() ? from : qs(name);
+    }
+    if (!more.empty()) {
+        QMessageBox box(QMessageBox::Question, kTitle,
+                        QStringLiteral("%1 のユーザー辞書に、まだ入っていない語が %2 個あります。取り込みますか？\n"
+                                       "（%1 の辞書は、そのまま残ります）")
+                            .arg(from)
+                            .arg(more.size()),
+                        QMessageBox::Cancel, this);
+        auto *take = box.addButton(QStringLiteral("取り込む"), QMessageBox::AcceptRole);
+        auto *other = box.addButton(QStringLiteral("ほかのファイルを選ぶ..."), QMessageBox::ActionRole);
+        take->setObjectName(QStringLiteral("mozcTake"));
+        other->setObjectName(QStringLiteral("mozcOther"));
+        box.exec();
+        if (box.clickedButton() == take) {
+            addImported(more);
+            return;
+        }
+        if (box.clickedButton() != other) {
+            return;
+        }
+    }
     const QString path = chooseWords();
     if (path.isEmpty()) {
         return;
@@ -729,15 +762,19 @@ void SettingsWindow::importWords() {
         importContacts(path);
         return;
     }
-    UserDictionary dictionary;
-    if (!dictionary.load(path.toStdString()) || dictionary.empty()) {
+    const auto words = wordsFrom(pathFromUtf8(path.toStdString()), fromShiftJis);
+    if (!words) {
         QMessageBox::warning(
             this, kTitle,
-            QStringLiteral("単語が見つかりません。読み、語、品詞をタブで区切った UTF-8 か UTF-16 の"
-                           "ファイルを選んでください。"));
+            QStringLiteral("単語が見つかりません。読み、語、品詞をタブで区切ったテキストか、Mozc の user_dictionary.db、"
+                           "連絡先の .vcf を選んでください。"));
         return;
     }
-    const int added = addUserWords(paths_.userDictionary, dictionary.words());
+    addImported(*words);
+}
+
+void SettingsWindow::addImported(const std::vector<UserWord> &words) {
+    const int added = addUserWords(paths_.userDictionary, words);
     if (added < 0) {
         cannotSave(paths_.userDictionary);
     }
@@ -1527,6 +1564,10 @@ void SettingsWindow::fitChords() {
 std::string SettingsWindow::settingNow(const std::string &key) const {
     const auto *field = settingField(key);
     const std::string conf = readFile(paths_.settings).value_or("");
+    if (!field && key.starts_with("Key")) { // (those of an action, in one line)
+        const auto keys = confList(conf, "Keys", key.substr(3));
+        return keys ? joinedKeys(*keys) : std::string();
+    }
     return field ? settingIn(conf, *field) : confValue(conf, key);
 }
 
@@ -1546,16 +1587,9 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
                                                  : name == kOwnChordTable    ? paths_.chords
                                                                              : namedPath(name));
         }
-        const std::string conf = readFile(paths_.settings).value_or("");
         for (const auto &action : keyActions()) {
-            if (const auto keys = confList(conf, "Keys", action.name)) {
-                std::vector<KeyBinding> bindings;
-                for (const auto &key : *keys) {
-                    if (const auto binding = parseKeyBinding(key)) {
-                        bindings.push_back(*binding);
-                    }
-                }
-                config.keymap.set(action.action, std::move(bindings));
+            if (const std::string keys = value(std::string("Key") + action.name); !keys.empty()) {
+                config.keymap.set(action.action, parseKeyBindings(keys));
             }
         }
     };
@@ -1595,6 +1629,10 @@ void SettingsWindow::openGuide() {
         for (const auto &[key, value] : changes) {
             // (Fcitx5 writes a choice as it is, and true as True.)
             const auto *field = settingField(key);
+            if (!field && key.starts_with("Key")) {
+                conf = conf ? std::optional(withKeys(*conf, key.substr(3), value)) : conf;
+                continue;
+            }
             const std::string written = value.empty() && field ? field->fallback : value;
             conf = conf ? std::optional(withConfValue(*conf, key, written == "true"    ? "True"
                                                                   : written == "false" ? "False"
@@ -1609,6 +1647,7 @@ void SettingsWindow::openGuide() {
         for (const auto &[page, fields] : fields_) {
             fields->load();
         }
+        keys_->load();
         trial_->reload();
         return true;
     };

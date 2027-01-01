@@ -45,6 +45,14 @@ namespace {
 
 constexpr const char *kConfigFile = "conf/aster.conf";
 constexpr size_t kContextLength = 40;
+// The input modes, as they are called in the status area.
+struct KanaModeName {
+    KanaMode mode;
+    const char *name;
+};
+constexpr KanaModeName kKanaModes[] = {
+    {KanaMode::Hiragana, "ひらがな"}, {KanaMode::Katakana, "カタカナ"}, {KanaMode::HalfKatakana, "半角カナ"}};
+
 // Key::code for the keys of the keypad, which type no kana.
 constexpr unsigned kKeypadCode = 0x100;
 
@@ -1341,6 +1349,8 @@ void FcitxHost::setLearningPaused(bool paused) { engine_->setLearningPaused(paus
 
 void FcitxHost::switchSettings(const Switched &what) { engine_->switchSettings(what); }
 
+void FcitxHost::kanaModeChanged(KanaMode mode) { engine_->showKanaMode(mode, ic_); }
+
 std::vector<std::string> FcitxHost::lookupEmoji(const std::vector<std::string> &keys) {
     return engine_->lookupEmoji(keys);
 }
@@ -1583,6 +1593,20 @@ AsterEngine::AsterEngine(fcitx::Instance *instance)
             showNotice(learningPaused_ ? "学習停止中" : "学習を再開しました", ic);
         });
     learningAction_.registerAction("aster-pause-learning", &instance_->userInterfaceManager());
+    for (size_t i = 0; i < kanaActions_.size(); ++i) {
+        fcitx::SimpleAction &action = kanaActions_[i];
+        action.setShortText(kKanaModes[i].name);
+        action.setCheckable(true);
+        action.connect<fcitx::SimpleAction::Activated>([this, mode = kKanaModes[i].mode](fcitx::InputContext *ic) {
+            state(ic)->session.setKanaMode(mode);
+            showKanaMode(mode, ic); // (also if it is that already: the tick stays)
+        });
+        action.registerAction(std::string("aster-kana-") + std::to_string(i), &instance_->userInterfaceManager());
+        kanaMenu_.addAction(&action);
+    }
+    kanaAction_.setLongText("変換せずに確定したときの、かなの種類");
+    kanaAction_.setMenu(&kanaMenu_);
+    kanaAction_.registerAction("aster-kana", &instance_->userInterfaceManager());
     instance_->inputContextManager().registerProperty("asterState", &factory_);
     surroundingWatch_ = instance_->watchEvent(
         fcitx::EventType::InputContextSurroundingTextUpdated,
@@ -1975,6 +1999,9 @@ void AsterEngine::applyKeys() {
         {KeyAction::Reply, &keys.reply},
         {KeyAction::OneCharacter, &keys.oneCharacter},
         {KeyAction::TranslateTo, &keys.translateTo},
+        {KeyAction::HiraganaMode, &keys.hiraganaMode},
+        {KeyAction::KatakanaMode, &keys.katakanaMode},
+        {KeyAction::HalfKatakanaMode, &keys.halfKatakanaMode},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -2242,6 +2269,22 @@ void AsterEngine::applyConfig() {
     backend_->setSyncFolder(expandHome(*config_.syncFolder));
 }
 
+void AsterEngine::showKanaMode(KanaMode mode, fcitx::InputContext *ic) {
+    for (size_t i = 0; i < kanaActions_.size(); ++i) {
+        kanaActions_[i].setChecked(kKanaModes[i].mode == mode);
+        if (kKanaModes[i].mode == mode) {
+            kanaAction_.setShortText(std::string("入力モード: ") + kKanaModes[i].name);
+        }
+        kanaActions_[i].update(ic);
+    }
+    kanaAction_.update(ic);
+}
+
+std::string AsterEngine::subModeLabelImpl(const fcitx::InputMethodEntry &, fcitx::InputContext &ic) {
+    const KanaMode mode = state(&ic)->session.kanaMode();
+    return mode == KanaMode::Katakana ? "カ" : mode == KanaMode::HalfKatakana ? "ｶ" : "";
+}
+
 void AsterEngine::setLearningPaused(bool paused, fcitx::InputContext *ic) {
     learningPaused_ = paused;
     learningAction_.setChecked(paused);
@@ -2349,6 +2392,8 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
         event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod,
                                                      &learningAction_);
     }
+    ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &kanaAction_);
+    showKanaMode(state(ic)->session.kanaMode(), ic);
     if (modelMissing_ || namesMissing_) {
         notifyMissing();
     }
@@ -2366,6 +2411,9 @@ void AsterEngine::deactivate(const fcitx::InputMethodEntry &,
     host.goOn();
     session.reset();
     session.forgetCommit();
+    if (event.type() != fcitx::EventType::InputContextFocusOut) { // (turned off: it begins anew)
+        session.setKanaMode(KanaMode::Hiragana);
+    }
     host.forgetExpected();
     host.forgetKeys();
     host.enter();

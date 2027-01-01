@@ -45,6 +45,9 @@ constexpr Operation kOperations[] = {
     {KeyAction::GoOn, U"つづきを かかせる", "llm continue go on write"},
     {KeyAction::Reply, U"へんしんを かかせる こぴーした ぶんしょうへの へんじを", "llm reply answer"},
     {KeyAction::OneCharacter, U"いちじだけ いれる この こうほの かんじを", "one character single kanji"},
+    {KeyAction::HiraganaMode, U"ひらがなで にゅうりょくする もーど", "hiragana input mode"},
+    {KeyAction::KatakanaMode, U"かたかなで にゅうりょくする もーど", "katakana input mode"},
+    {KeyAction::HalfKatakanaMode, U"はんかく かなで かたかなで にゅうりょくする もーど", "half width katakana input mode"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -103,6 +106,9 @@ std::string Session::operationName(KeyAction action) const {
                    ? "コピーした文章への返信を LLM に書かせる（これを要点に）"
                    : "コピーした文章への返信を LLM に書かせる";
     case KeyAction::OneCharacter: return "この候補の漢字を 1 字だけ入れる…";
+    case KeyAction::HiraganaMode: return "ひらがなで入力する";
+    case KeyAction::KatakanaMode: return "カタカナで入力する";
+    case KeyAction::HalfKatakanaMode: return "半角カナで入力する";
     default: return {};
     }
 }
@@ -172,6 +178,13 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     }
     if (mayWrite()) {
         all.push_back(A::Reply);
+    }
+    if (!converting) {
+        for (const KeyAction action : {A::HiraganaMode, A::KatakanaMode, A::HalfKatakanaMode}) {
+            if (modeOf(action) != kanaMode_) {
+                all.push_back(action);
+            }
+        }
     }
     if (converting && !charactersOf(candidates_[static_cast<size_t>(selected_)]).empty()) {
         all.push_back(A::OneCharacter);
@@ -280,6 +293,9 @@ void Session::runOperation(KeyAction action) {
     case A::PauseLearning: pauseLearning(); break;
     case A::ToggleLive:
     case A::TogglePunctuation: toggle(action); break;
+    case A::HiraganaMode:
+    case A::KatakanaMode:
+    case A::HalfKatakanaMode: switchKana(modeOf(action)); break;
     case A::OpenSettings: openSettings(); break;
     case A::Handwriting: openHandwriting(); break;
     case A::FixCommit:

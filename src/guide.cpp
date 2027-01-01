@@ -1,5 +1,6 @@
 #include "guide.h"
 
+#include "keypresets.h"
 #include "settingfields.h"
 
 #include <algorithm>
@@ -46,6 +47,13 @@ const std::vector<GuideTopic> &guideTopics() {
           {"Space で半角の空白を入れる", {{"FullWidthSpace", "false"}}}},
          false,
          "さんにんで、にじゅっぷんまえにつきました。"},
+        {"キー",
+         "ほかの日本語入力に慣れているなら、変換中のキーを合わせられます。後から「キー」のページで、1 つずつ変えられます。",
+         {{"Aster の標準（Space で変換、← → で文節、Shift+← → で長さ）", settingsOf(keyPresets()[0])},
+          {"MS-IME 風（Ctrl+U・I・O・P・T でかな・カナ・英数。無変換でカタカナ）", settingsOf(keyPresets()[1])},
+          {"ATOK 風（変換中の ← → で文節の長さ、Shift+← → で文節の移動）", settingsOf(keyPresets()[2])}},
+         true,
+         "きょうはいしゃにいく"},
         {"名前とほかのパソコン",
          "名前がよく出てくる文章を書くなら、固有名詞の辞書を使ってください。\n"
          "ほかのパソコンと学習やユーザー辞書を共有するには、「学習」のページの「共有フォルダー」で、"
@@ -72,6 +80,13 @@ std::string Guide::value(const std::string &key) const {
 
 // ("" is the default, and so is that itself.)
 bool Guide::has(const std::string &key, const std::string &wanted) const {
+    for (const KeyActionInfo &action : keyActions()) {
+        if (key == std::string("Key") + action.name) {
+            const std::string now = value(key);
+            return parseKeyBindings(now.empty() ? action.defaults : now) ==
+                   parseKeyBindings(wanted.empty() ? action.defaults : wanted);
+        }
+    }
     std::string usual;
     for (const auto &field : settingFields()) {
         if (field.key == key) {

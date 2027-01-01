@@ -2,6 +2,8 @@
 
 #include "tests.h"
 #include "contacts.h"
+#include "importwords.h"
+#include "keypresets.h"
 #include "documents.h"
 
 #include "filecheck.h"
@@ -432,4 +434,112 @@ void contactTests() {
     aster::UserDictionary dictionary;
     expect("contacts-dictionary", one + (dictionary.assign(one) && dictionary.contains("かわふね", "川舩") ? "y" : "n"),
            "# 連絡先\nかわふね\t川舩\t姓\t連絡先\ny");
+}
+
+// The keys of other input methods.
+void presetTests() {
+    using aster::KeyAction;
+    using aster::KeyState;
+    using A = KeyAction;
+    expect("presets", std::to_string(aster::keyPresets().size()) + aster::keyPresets()[1].name + aster::keyPresets()[2].name, "3MS-IME 風ATOK 風");
+    auto settings = [](const aster::KeyPreset &preset) {
+        std::map<std::string, std::string> out;
+        for (const auto &[key, value] : aster::settingsOf(preset)) out[key] = value;
+        return out;
+    };
+    const std::vector<std::vector<std::tuple<const char *, KeyState, A>>> wanted = {
+        {{"Left", KeyState::Conversion, A::PrevSegment}, {"Shift+Left", KeyState::Conversion, A::Shrink}, {"Left", KeyState::Input, A::Left}},
+        {{"Control+u", KeyState::Input, A::Hiragana}, {"Control+t", KeyState::Conversion, A::HalfAlpha}, {"Muhenkan", KeyState::Input, A::Katakana},
+         {"Control+k", KeyState::Conversion, A::Shrink}, {"Control+k", KeyState::Input, A::Left}, {"Control+s", KeyState::Conversion, A::PrevSegment},
+         {"Control+x", KeyState::Conversion, A::NextCandidate}, {"Control+x", KeyState::Input, A::End}, {"Control+e", KeyState::Conversion, A::PrevCandidate},
+         {"Control+z", KeyState::Conversion, A::Cancel}, {"Left", KeyState::Conversion, A::PrevSegment}, {"Shift+Right", KeyState::Conversion, A::Expand},
+         {"Control+Return", KeyState::Input, A::Commit}, {"Shift+Down", KeyState::Conversion, A::NextPage}, {"space", KeyState::Input, A::Convert}},
+        {{"Left", KeyState::Conversion, A::Shrink}, {"Right", KeyState::Conversion, A::Expand}, {"Left", KeyState::Input, A::Left},
+         {"Shift+Left", KeyState::Conversion, A::PrevSegment}, {"Shift+Right", KeyState::Conversion, A::NextSegment},
+         {"Shift+space", KeyState::Input, A::Convert}, {"Shift+space", KeyState::Conversion, A::NextCandidate},
+         {"Control+at", KeyState::Input, A::HalfAlpha}, {"Control+bracketleft", KeyState::Input, A::Cancel}, {"Up", KeyState::Conversion, A::PrevCandidate},
+         {"Control+l", KeyState::Conversion, A::Expand}, {"Shift+Henkan_Mode", KeyState::Idle, A::Reconvert}}};
+    for (size_t i = 0; i < aster::keyPresets().size(); ++i) {
+        const auto &preset = aster::keyPresets()[i];
+        const auto made = settings(preset);
+        expect("preset-settings", std::to_string(made.size() == settings(aster::keyPresets()[0]).size()), "1");
+        aster::Keymap keymap;
+        for (const auto &info : aster::keyActions()) {
+            const auto it = made.find(std::string("Key") + info.name);
+            std::vector<std::string> unknown;
+            if (it != made.end() && !it->second.empty()) keymap.set(info.action, aster::parseKeyBindings(it->second, &unknown));
+            expect("preset-known", unknown.empty() ? "" : unknown[0], "");
+        }
+        for (const auto &[name, state, action] : wanted[i]) {
+            const auto binding = *aster::parseKeyBinding(name);
+            aster::Key key = binding.sym == aster::Key::Sym::Char ? aster::Key::character(static_cast<char32_t>(binding.ch))
+                                                                 : aster::Key::special(binding.sym);
+            key.shift = binding.shift, key.ctrl = binding.ctrl, key.alt = binding.alt;
+            const auto found = keymap.lookup(key, state);
+            expect("preset-key " + std::string(preset.name) + " " + name, found ? std::to_string(static_cast<int>(*found)) : "none",
+                   std::to_string(static_cast<int>(action)));
+        }
+        // What is there already is no change, however it is written.
+        expect("preset-same", std::to_string(aster::keyChanges([&](const std::string &key) { return made.count(key) ? made.at(key) : ""; }, preset).size()), "0");
+    }
+    const auto changes = aster::keyChanges([](const std::string &key) { return std::string(key == "KeyCancel" ? "Esc  Ctrl+[" : key == "KeyDelete" ? "none" : ""); },
+                                           aster::keyPresets()[2]);
+    std::string told;
+    for (const auto &change : changes) {
+        if (change.setting == "KeyCancel" || change.setting == "KeyDelete" || change.setting == "KeyShrink") {
+            told += change.action + ": " + change.before + " → " + change.after + ";";
+        }
+    }
+    expect("preset-changes", told, "右の文字を削除: （なし） → Delete  Ctrl+G;変換範囲を縮める: Shift+← → ←  Ctrl+K  Ctrl+Shift+←;");
+}
+
+// The words of other input methods.
+void importTests() {
+    auto shown = [](const std::optional<std::vector<aster::UserWord>> &words) {
+        if (!words) return std::string("none");
+        std::string out;
+        for (const auto &word : *words) out += word.reading + " " + word.text + " " + word.pos + (word.comment.empty() ? "" : " " + word.comment) + ",";
+        return out;
+    };
+    // As the library of Google writes it, by the definition that Mozc has.
+    const std::string_view hex =
+        "080112f50108d295fcd8ceb1aaaa2b1a14e383a6e383bce382b6e383bce8be9ee69bb8203122190a09e38182e38199e3819f120541737465"
+        "722203494d452804221a0a0ce382abe383afe38395e3838d1206e5b79de888a92200280622140a06e3818be3818f1206e68f8fe3818f2200"
+        "281a221e0a09e38281e38182e381a9120d61406578616d706c652e636f6d2200280222140a06e3818de3828b1206e58887e3828b2200282c"
+        "22200a0fe38186e381a4e3818fe38197e381841209e9ba97e38197e381842200282822130a09e381b2e38293e381971206e59381e8a99e22"
+        "190a06e38188e382931209e88bb1e58d98e8aa9e280162026a6112111a0132220c0a03e381ab1203e5bc90280c";
+    std::string bytes;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        bytes += static_cast<char>(std::strtol(std::string(hex.substr(i, 2)).c_str(), nullptr, 16));
+    }
+    expect("mozc-words", shown(aster::mozcWords(bytes)),
+           "あすた Aster 固有名詞 IME,かわふね 川舩 姓,かく 描く 動詞カ行五段,めあど a@example.com 短縮よみ,うつくしい 麗しい 形容詞,"
+           "ひんし 品詞 名詞,えん 英単語 名詞,に 弐 数,");
+    for (size_t i = 0; i < bytes.size(); ++i) { // (broken ones)
+        std::string wrong = bytes;
+        wrong[i] = static_cast<char>(wrong[i] ^ 0xFF);
+        aster::mozcWords(wrong);
+        aster::mozcWords(bytes.substr(0, i));
+    }
+    expect("mozc-not", shown(aster::mozcWords("")) + shown(aster::mozcWords("text")) + shown(aster::mozcWords(bytes.substr(0, 100))), "nonenonenone");
+    std::string names;
+    for (const char *name : {"名詞", "さ行五段", "サ行五段*", "一段動詞", "サ変動詞$", "固有人姓*", "あわ行五段", "さ変名詞", "形容詞", "短縮よみ", "知らない品詞", "ワ行五段音便", "", "動詞ラ変"}) {
+        names += aster::mozcPosOf(name) + ",";
+    }
+    expect("mozc-pos", names, "名詞,動詞サ行五段,動詞サ行五段,動詞一段,動詞サ変,姓,動詞ワ行五段,名詞サ変,形容詞,短縮よみ,知らない品詞,動詞ワ行五段,,動詞ラ変,");
+
+    const auto dir = std::filesystem::temp_directory_path() / "aster-test-import";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    auto read = [&](const char *name, const std::string &content) {
+        std::ofstream(dir / name, std::ios::binary) << content;
+        return shown(aster::wordsFrom(dir / name, [](const std::string &old) {
+            return old == "\x82\xA9\t\x89\xC4\n" ? std::optional<std::string>("か\t夏\n") : std::nullopt;
+        }));
+    };
+    expect("import-db", read("user_dictionary.db", bytes).substr(0, 25), "あすた Aster 固有名");
+    expect("import-text", read("a.txt", "!Microsoft IME\nえがく\t描く\tか行五段\tコメント\nx"), "えがく 描く 動詞カ行五段 コメント,");
+    expect("import-shift-jis", read("b.txt", "\x82\xA9\t\x89\xC4\n") + read("c.txt", "\x82\xA9 no"), "か 夏 ,none");
+    expect("import-none", read("d.txt", "") + read("d.db", "x") + shown(aster::wordsFrom(dir / "none")), "nonenonenone");
+    std::filesystem::remove_all(dir);
 }

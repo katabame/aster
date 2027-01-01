@@ -447,7 +447,7 @@ void afterCommitTests() {
         session.processKey(enter);
         session.processKey(alt);
         expect("fill-operations", std::to_string(host.view.candidates.size()) + host.view.candidates[0].text,
-               "4クリップボードから整えて貼り付ける"); // (no windows: the phrase would go in)
+               "6クリップボードから整えて貼り付ける"); // (no windows: the phrase would go in)
         for (const S sym : {S::Escape, S::BackSpace}) {
             session.processKey(Key::special(sym));
             expect("fill-list-closed", state(), "|〔名前〕様⏎〔日〕の件、〔名前〕様へ|名前  [1/2]  Enter で次へ");
@@ -3518,7 +3518,7 @@ void trialTests() {
     trial.press(list);
     std::string offered;
     for (const auto &one : trial.view().candidates) offered += one.text + ",";
-    expect("trial-operations", offered, "ライブ変換をオンにする,句読点を ，． にする,");
+    expect("trial-operations", offered, "ライブ変換をオンにする,句読点を ，． にする,カタカナで入力する,半角カナで入力する,");
     trial.press(Key::special(S::Return));
     expect("trial-switched", trial.told(), "ライブ変換: オン");
     type("kiku");

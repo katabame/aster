@@ -4021,3 +4021,82 @@ void kanaLayoutTests() {
         expect("timing-run-next", (went ? "y" : "n") + run.typed() + run.progress(), "y2 / 8");
     }
 }
+
+// The input modes: what is typed is katakana, in full or in half width, until it is converted.
+void kanaModeTests() {
+    using aster::KanaMode;
+    using aster::Key;
+    using aster::KeyAction;
+    using S = Key::Sym;
+    aster::SessionConfig config;
+    config.liveConversion = config.useContext = true;
+    config.keymap.set(KeyAction::KatakanaMode, aster::parseKeyBindings("Alt+k"));
+    config.keymap.set(KeyAction::HalfKatakanaMode, aster::parseKeyBindings("Alt+h"));
+    config.keymap.set(KeyAction::HiraganaMode, aster::parseKeyBindings("Alt+i"));
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    const auto alt = [](char c) {
+        Key key = Key::character(static_cast<char32_t>(c));
+        key.alt = true;
+        return key;
+    };
+    struct Host : FakeHost {
+        std::string modes;
+        void kanaModeChanged(KanaMode mode) override { modes += std::to_string(static_cast<int>(mode)); }
+    };
+    FakeBackend backend;
+    Host host;
+    host.tells = true;
+    aster::Session session(backend, host, config);
+    expect("mode-hiragana", session.wantsKey(alt('i')) ? "y" : "n", "n");
+    expect("mode-wanted", session.wantsKey(alt('k')) ? "y" : "n", "y");
+    session.processKey(alt('k'));
+    expect("mode-told", host.notified + host.modes, "カタカナ入力1");
+    const size_t before = backend.submitted.size();
+    typeKeys(session, "terebi,");
+    expect("mode-shown", host.view.preeditText() + std::to_string(host.view.cursor) + std::to_string(backend.submitted.size() - before), "テレビ、120");
+    session.processKey(Key::special(S::BackSpace));
+    typeKeys(session, "nn");
+    session.processKey(Key::special(S::Left));
+    expect("mode-caret", host.view.preeditText() + std::to_string(host.view.cursor), "テレビン9");
+    session.processKey(Key::special(S::Return));
+    expect("mode-committed", host.committed + "|" + std::to_string(backend.recorded.size()), "テレビン|0");
+    // It is taken back, and can be converted as ever.
+    session.processKey(undo);
+    expect("mode-undone", host.committed + "|" + host.view.preeditText(), "|テレビン");
+    session.processKey(Key::special(S::Escape));
+    typeKeys(session, "kanji");
+    session.processKey(Key::special(S::Space));
+    expect("mode-asked", aster::toU8(backend.submitted.back().kana), "かんじ");
+    auto result = resultFor(backend.submitted.back(), {"漢字"});
+    session.onResult(result);
+    expect("mode-converted", host.view.preeditText(), "漢字");
+    session.processKey(Key::special(S::Return));
+    // In half width the caret counts the marks.
+    session.processKey(alt('h'));
+    typeKeys(session, "gado.");
+    session.processKey(Key::special(S::Left));
+    expect("mode-half", host.view.preeditText() + "|" + host.view.preeditText().substr(0, host.view.cursor), "ｶﾞﾄﾞ｡|ｶﾞﾄﾞ");
+    session.processKey(Key::special(S::Return));
+    expect("mode-half-committed", host.committed, "漢字ｶﾞﾄﾞ｡");
+    // (Space is that of the application, and of half width.)
+    expect("mode-half-space", session.wantsKey(Key::special(S::Space)) ? "y" : "n", "n");
+    // While it is typed, the same key turns it back.
+    typeKeys(session, "kasa");
+    session.processKey(alt('h'));
+    expect("mode-back", host.view.preeditText() + host.modes, "かさ120");
+    session.processKey(Key::special(S::Return));
+    if (session.busy()) { // (live again: it waits for that)
+        auto live = resultFor(backend.submitted.back(), {"傘"});
+        session.onResult(live);
+    }
+    expect("mode-live-again", host.committed, "漢字ｶﾞﾄﾞ｡傘");
+    // As an application wants it: nothing is told.
+    host.notified.clear();
+    session.setKanaMode(KanaMode::Katakana);
+    typeKeys(session, "ka");
+    expect("mode-set", host.view.preeditText() + host.notified, "カ");
+    session.processKey(Key::special(S::Return));
+    session.setKanaMode(KanaMode::Hiragana);
+    expect("mode-set-back", session.kanaMode() == KanaMode::Hiragana ? "y" : "n", "y");
+}

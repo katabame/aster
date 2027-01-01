@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aster {
@@ -33,6 +34,11 @@ private:
     const QString text_;
 };
 
+// The keys of an action in one line, as the settings on Windows have them ("none": none are).
+std::string joinedKeys(const std::vector<std::string> &keys);
+// The settings with these ("": the default ones) for an action.
+std::string withKeys(std::string_view conf, std::string_view action, const std::string &keys);
+
 // Which key does what (the group Keys of conf/aster.conf).
 class KeysPage : public QWidget {
 public:
@@ -45,6 +51,7 @@ private:
     void showRow(int row);
     void save(const Keys &keys);
     void assign();
+    void choosePreset();
     QString others(int row, const std::vector<KeyBinding> &keys) const;
 
     const std::string file_;
