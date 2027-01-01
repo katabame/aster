@@ -347,6 +347,11 @@ std::optional<std::string> packedText(const std::string &bytes, bool (*wanted)(s
     return all;
 }
 
+// Whether a sentence of Japanese goes on from the end of a line, `a`, to the next, `b`.
+bool goesOn(char32_t a, char32_t b) {
+    return (isJapaneseLetter(a) || a == U'、' || a == U'，') && isJapaneseLetter(b);
+}
+
 // A PDF has lines where the pages do: those within a sentence of Japanese go on, if they are about
 // as long as most (a heading is not).
 std::string withoutPageLines(const std::string &text) {
@@ -369,9 +374,8 @@ std::string withoutPageLines(const std::string &text) {
     std::u32string out;
     for (size_t i = 0; i < lines.size(); ++i) {
         out += lines[i];
-        const auto goesOn = [](char32_t c) { return isJapaneseLetter(c) || c == U'、' || c == U'，'; };
         if (i + 1 < lines.size() && !(4 * lines[i].size() >= 3 * usual && !lines[i].empty() && !lines[i + 1].empty() &&
-                                      goesOn(lines[i].back()) && isJapaneseLetter(lines[i + 1].front()))) {
+                                      goesOn(lines[i].back(), lines[i + 1].front()))) {
             out += U'\n';
         }
     }
@@ -438,6 +442,17 @@ bool isPackedDocument(std::string_view path) {
     return std::any_of(std::begin(kPacked), std::end(kPacked), [&](std::string_view end) { return lower.ends_with(end); });
 }
 
+std::string withoutLineSpaces(std::string_view text) {
+    const std::u32string all = toU32(text);
+    std::u32string out;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!(all[i] == U' ' && i > 0 && i + 1 < all.size() && goesOn(all[i - 1], all[i + 1]))) {
+            out += all[i];
+        }
+    }
+    return toU8(out);
+}
+
 std::optional<std::string> documentText(const std::filesystem::path &path) {
     const std::string extension = lowerCase(toU8Path(path.extension()));
     std::error_code ec;
@@ -445,7 +460,12 @@ std::optional<std::string> documentText(const std::filesystem::path &path) {
         return std::nullopt;
     }
     if (extension == ".pdf") {
+#ifdef _WIN32
+        auto text = pdfText(path);
+        text = text ? std::optional(withoutLineSpaces(*text)) : std::nullopt;
+#else
         const auto text = pdfText(path);
+#endif
         const auto good = text ? decodeText(*text) : std::nullopt;
         return good && good->find_first_not_of(" \r\n\f") != std::string::npos // (pages that are pictures)
                    ? std::optional(withoutPageLines(*good))

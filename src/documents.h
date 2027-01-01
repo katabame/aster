@@ -26,6 +26,10 @@ bool isPackedDocument(std::string_view path);
 enum class Markup { Word, OpenDocument, Html };
 std::string textOfMarkup(std::string_view markup, Markup kind);
 
+// The text of a PDF as the filter of Windows gives it, with a space at the end of each line: without
+// those that a sentence of Japanese goes on over.
+std::string withoutLineSpaces(std::string_view text);
+
 // What is in an archive (zip), by name, for those that `wanted` says yes to. nullopt: it is none,
 // or broken. (At most 64 MB of each.)
 struct Packed {

@@ -955,9 +955,9 @@ bool printPdf(const std::filesystem::path &path, const std::vector<std::wstring>
     return false;
 }
 
-// What the filter of Windows makes of a PDF. (It is another program's, and not on every Windows:
-// this only tells.)
-void tellPdf() {
+// What the filter of Windows makes of a PDF. (It is another program's, and not on every Windows, as
+// Wine has none: then this only tells.)
+void pdfTests() {
     auto value = [](const std::wstring &key) {
         wchar_t found[300] = L"-";
         DWORD size = sizeof(found);
@@ -970,6 +970,7 @@ void tellPdf() {
         value(L"CLSID\\" + handler + L"\\PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}");
     std::cout << "note pdf filter: " << narrow(handler) << " " << narrow(filter) << " "
               << narrow(value(L"CLSID\\" + filter + L"\\InprocServer32")) << "\n";
+    const bool there = filter != L"-";
     const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     auto tell = [](const char *which, const std::filesystem::path &path) {
         std::string text = aster::documentText(path).value_or("(cannot be read)");
@@ -977,13 +978,17 @@ void tellPdf() {
         std::cout << "note pdf, " << which << ": " << text << "\n" << std::flush;
         std::error_code ec;
         std::filesystem::remove(path, ec);
+        return text;
     };
     const auto directory = std::filesystem::temp_directory_path();
     std::ofstream(directory / L"aster-test.pdf", std::ios::binary) << pdfWith("Hello from Aster");
-    tell("made here", directory / L"aster-test.pdf");
+    const std::string made = tell("made here", directory / L"aster-test.pdf");
+    expect("pdf", !there || made.rfind("Hello from Aster", 0) == 0, made);
     const auto printed = directory / L"aster-test-printed.pdf";
     if (!underWine() && printPdf(printed, {L"今日はいい天気ですね。資料を送りましたので、", L"確認をお願いします。"})) {
-        tell("printed by Windows", printed);
+        const std::string text = tell("printed by Windows", printed);
+        expect("pdf-japanese",
+               !there || text.rfind("今日はいい天気ですね。資料を送りましたので、確認をお願いします。", 0) == 0, text);
     } else {
         std::cout << "note pdf, printed by Windows: (no printer)\n";
     }
@@ -1005,7 +1010,7 @@ int main() {
     discordTests();
     keptTests();
     helloTests();
-    tellPdf();
+    pdfTests();
     if (!server.empty()) {
         serverTests(server);
     }

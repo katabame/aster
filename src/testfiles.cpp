@@ -371,6 +371,9 @@ void documentTests() {
     expect("document-epub", text("a.epub", packed({{"OEBPS/1.xhtml", "<p>一</p>"}, {"toc.ncx", "<p>x</p>"}, {"OEBPS/2.HTML", "<p>二</p>"}})), "一/二/");
     expect("document-plain", text("a.txt", "\xEF\xBB\xBF<p>文</p>") + text("a.html", "<p>文</p>") + text("b.html", "\x93\xFA\x96\x7B") +
                                  text("a.pdf", "%PDF-0.0 no"), "<p>文</p>文/nonenone");
+    expect("document-line-spaces",
+           aster::withoutLineSpaces("今日は、 いい天気です。 明日も 晴れ Aster を 使う 「あ」 x y "),
+           "今日は、いい天気です。 明日も晴れ Aster を使う 「あ」 x y ");
     expect("document-missing", aster::documentText(dir / "none.docx") || aster::documentText(dir) ? "?" : "none", "none");
     expect("document-packed", std::string(aster::isPackedDocument("/x/a.DocX") ? "y" : "n") + (aster::isPackedDocument("a.md") ? "y" : "n"), "yn");
 
