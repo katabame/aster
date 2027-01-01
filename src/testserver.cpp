@@ -103,6 +103,12 @@ void TestServer::run() {
         if (client == static_cast<Socket>(-1)) {
             continue;
         }
+#ifdef _WIN32
+        if (underWine()) { // (which may leave the connection of a download open that was stopped, and read no more)
+            const DWORD limit = 4000;
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&limit), sizeof(limit));
+        }
+#endif
         std::string text;
         size_t end = std::string::npos, length = 0;
         char buffer[4096];

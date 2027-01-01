@@ -2335,7 +2335,7 @@ std::vector<Computed> sumWritings(std::string_view text) {
         }
         values.push_back(*value);
     }
-    if (values.size() < (tight ? 3 : 2)) { // (12,34 may be one that is written wrong)
+    if (values.size() < (tight ? 3u : 2u)) { // (12,34 may be one that is written wrong)
         return {};
     }
     double sum = 0.0;
