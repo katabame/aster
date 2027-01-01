@@ -39,7 +39,7 @@ constexpr Row kRows[] = {
     {{P::Input, K::Check, "KeepRepeatedLetters",
       "同じ子音を 3 つ以上重ねたら「っ」にしない（wwww はそのまま、gakkou は がっこう）", "false"}},
     {{P::Input, K::Check, "ChordInput",
-      "ローマ字のキーを同時に押して入力する（K+O → こ。標準のローマ字表だけ）", "false"}},
+      "ローマ字のキーを同時に押して入力する（K+O → こ。AZIK では使えません）", "false"}},
     {{P::Input, K::ChordTable, "ChordTable", "同時押しの表", ""}},
     {{P::Input, K::Text, "ChordTiming", "同時押しの判定（ミリ秒。空なら標準。「指に合わせる」で決まる）", ""}},
     {{P::Input, K::Check, "ThumbShift", "親指シフト（NICOLA）で入力する", "false"}},

@@ -6,6 +6,7 @@
 
 #include "furigana.h"
 #include "letters.h"
+#include "misuses.h"
 #include "pastetext.h"
 #include "segments.h"
 #include "sentences.h"
@@ -46,12 +47,13 @@ std::vector<std::pair<size_t, size_t>> sentencesOf(const std::u32string &text) {
         out.emplace_back(begin, text.size());
     }
     std::erase_if(out, [&](const auto &part) {
-        // (はい。 has nothing to look at.)
+        // (はい。 has nothing to look at; but there is こんにちわ。)
         constexpr size_t kShort = 6;
-        const auto sentence = std::u32string_view(text).substr(part.first, part.second - part.first);
+        const std::u32string sentence = text.substr(part.first, part.second - part.first);
         return !hasKanji(sentence) &&
                std::count_if(sentence.begin(), sentence.end(), isJapaneseLetter) <=
-                   static_cast<std::ptrdiff_t>(kShort);
+                   static_cast<std::ptrdiff_t>(kShort) &&
+               misusesOf(sentence).empty();
     });
     return out;
 }

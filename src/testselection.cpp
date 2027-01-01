@@ -5,6 +5,7 @@
 #include "grammar.h"
 #include "honorific.h"
 #include "pastetext.h"
+#include "sentences.h"
 #include "translator.h"
 
 void selectionTests() {
@@ -2414,6 +2415,13 @@ void proofreadTests() {
             }
             expect("misuse " + aster::toU8(text), all, want);
         }
+        // (What is too short to be looked at, and what is not.)
+        std::string sentences;
+        const std::u32string text = U"はい。こんにちわ。ええと。こんばんわ！行く。";
+        for (const auto &[begin, end] : aster::sentencesOf(text)) {
+            sentences += aster::toU8(text.substr(begin, end - begin)) + "|";
+        }
+        expect("sentences-short", sentences, "こんにちわ。|こんばんわ！|行く。|");
         expect("grammar-nothing", std::to_string(aster::grammarOf(U"食べれる", {}).size() +
                                                  aster::mixedOf(U"食べる。", nullptr, {}).size()), "0");
     }

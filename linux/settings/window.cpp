@@ -1284,7 +1284,7 @@ QWidget *SettingsWindow::romajiRow() {
     romajiStatus_->setObjectName(QStringLiteral("romajiStatus"));
     return tableRow(qs(settingLabel("RomajiTable")), romajiTable_, romajiEdit_, romajiStatus_,
                     QStringLiteral("標準や AZIK を編集して保存すると、元の表は変えずに「自分の表」を作って"
-                                   "切り替えます。同時押しと、手がずれた入力の補正は、標準の表のときだけ働きます。"));
+                                   "切り替えます。同時押しと、手がずれた入力の補正は、標準の表と、それに足した表で働きます。"));
 }
 
 QWidget *SettingsWindow::chordRow() {
@@ -1663,9 +1663,9 @@ QWidget *SettingsWindow::assistantPage() {
     layout->setSpacing(16);
     layout->addWidget(note(QStringLiteral(
         "ollama や llama-server などで、このパソコンで動かしている LLM を使います。文章を選択して Alt+; を押し、"
-        "「LLM で書き換える」を選ぶと、誤字を直す・丁寧にする・短くする・英語にする・自分の指示から選べます。"
-        "書き換えた文を見て、Enter で置き換えます。\n\n"
-        "送るのは、選択した文章と指示だけです。ほかのパソコンには送りません。")));
+        "「LLM で書き換える」を選ぶと、誤字を直す・丁寧にする・短くする・自分の指示などから選べます。"
+        "「操作の一覧」からは、続きや、コピーした文章への返信も書かせられます。\n\n"
+        "送るのは、そのために使う文章と指示だけです。ほかのパソコンには送りません。")));
     layout->addWidget(fieldsOf(SettingsPage::Assistant));
     return scrolled(widget);
 }

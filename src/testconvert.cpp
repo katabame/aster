@@ -1527,7 +1527,6 @@ void writingStyleTests() {
 
 void ownNotationTests() {
     using Own = aster::OwnNotation;
-    using P = Own::Problem;
     Own own;
     own.assign("\xEF\xBB\xBF# mine\r\nサーバー\tサーバ\r\nお問い合わせ\tお問合せ\tお問い合せ\r\nだけ\nx\tx\n"
                "行う\t行なう\n子ども達\t子供たち\n");

@@ -23,6 +23,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1603,6 +1604,25 @@ int main() {
         typist.type("3");
         typist.key(VK_RETURN);
         check("settings: kana input", edit, L"があ", 5000);
+        // The input mode as an application sets it (the cells of Excel), and with a key.
+        refocus("[Aster]\r\nKeyKatakanaMode=Control+k\r\n");
+        const auto conversion = compartmentOf(ComPtr<ITfThreadMgr>(threadMgr), kCompartmentConversion);
+        for (const auto &[mode, name, wanted] : {std::tuple{0x1B, "katakana", L"ガ"}, std::tuple{0x13, "half width", L"ｶﾞ"},
+                                                 std::tuple{0x19, "hiragana", L"が"}, std::tuple{0, "by a key", L"ガ"}}) {
+            clear(edit);
+            if (mode == 0) {
+                typist.control('K');
+            } else if (VARIANT value{}; conversion) {
+                value.vt = VT_I4;
+                value.lVal = mode;
+                conversion->SetValue(clientId, &value);
+            }
+            pump(100);
+            typist.type("ga");
+            typist.key(VK_RETURN);
+            check(("input mode: " + std::string(name)).c_str(), edit, wanted, 5000);
+        }
+        typist.control('K');
         refocus("[Aster]\r\nRomajiTable=azik\r\n");
         typist.type("kzji");
         typist.key(VK_RETURN);

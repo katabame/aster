@@ -67,8 +67,8 @@ void secretTests() {
     expect("secret-changed", std::to_string(accepted) + yes(secret::decrypt(*file + "x", *key).has_value()), "0n");
     std::string bad;
     const std::string salt(32, 'a'), nonce(48, 'b');
-    for (const std::string line :
-         {"1\t64\t1\t" + salt + "\t" + nonce, "2\t64\t1\t" + salt + "\t" + nonce, "1\t7\t1\t" + salt + "\t" + nonce,
+    for (const std::string &line : std::vector<std::string>{
+          "1\t64\t1\t" + salt + "\t" + nonce, "2\t64\t1\t" + salt + "\t" + nonce, "1\t7\t1\t" + salt + "\t" + nonce,
           "1\t99999999\t1\t" + salt + "\t" + nonce, "1\t64\t0\t" + salt + "\t" + nonce,
           "1\t64\t21\t" + salt + "\t" + nonce, "1\t64\t1\t" + salt, "1\t64\t1\t" + salt + "a\t" + nonce,
           "1\t64\t1\t" + salt + "\t" + nonce + "\tx", "1\t-64\t1\t" + salt + "\t" + nonce,

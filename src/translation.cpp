@@ -10,6 +10,7 @@
 #else
 #include <cerrno>
 #include <csignal>
+#include <utility>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/socket.h>

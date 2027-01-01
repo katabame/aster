@@ -10,6 +10,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
