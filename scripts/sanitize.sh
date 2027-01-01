@@ -23,15 +23,19 @@ for kind in $kinds; do
     done
 done | xargs -P "$(nproc)" -L 1 sh -c '
     out=$1 llama=$2 kind=$3 source=$4
+    case $source in # (g++ makes C++ of C)
+    *.c) compiler=${CC:-gcc} ;;
+    *) compiler="${CXX:-g++} -std=c++20" ;;
+    esac
     # shellcheck disable=SC2086
-    exec ${CXX:-g++} -std=c++20 -g -O1 -fsanitize="$kind" -fno-sanitize-recover=undefined \
+    exec $compiler -g -O1 -fsanitize="$kind" -fno-sanitize-recover=undefined \
         -Isrc -Ithird_party/monocypher -Ithird_party/puff -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
-        -c "$source" -o "$out/${kind%%,*}/$(basename "$source" .cpp).o"' sh "$out" "$llama"
+        -c "$source" -o "$out/${kind%%,*}/$(basename "${source%.*}").o"' sh "$out" "$llama"
 
 failed=0
 for kind in $kinds; do
     program=$out/aster-test-${kind%%,*}
-    objects=$(for source in $sources; do echo "$out/${kind%%,*}/$(basename "$source" .cpp).o"; done)
+    objects=$(for source in $sources; do echo "$out/${kind%%,*}/$(basename "${source%.*}").o"; done)
     # shellcheck disable=SC2046,SC2086
     ${CXX:-g++} $(flags "$kind") -o "$program" $objects \
         -Wl,--unresolved-symbols=ignore-all -pthread

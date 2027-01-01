@@ -347,7 +347,12 @@ void documentTests() {
     for (size_t i = 0; i + 1 < hex.size(); i += 2) {
         word += static_cast<char>(std::strtol(std::string(hex.substr(i, 2)).c_str(), nullptr, 16));
     }
-    for (size_t i = 0; i < word.size(); ++i) {
+#ifdef __SANITIZE_THREAD__ // (it fails at the longjmp by which puff tells that the end is missing)
+    constexpr bool kBroken = false;
+#else
+    constexpr bool kBroken = true;
+#endif
+    for (size_t i = 0; kBroken && i < word.size(); ++i) {
         std::string wrong = word;
         wrong[i] = static_cast<char>(wrong[i] ^ 0x55);
         names(wrong);
