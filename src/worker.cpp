@@ -6,11 +6,13 @@
 #include "cpushare.h"
 #include "honorific.h"
 #include "kana.h"
+#include "misuses.h"
 #include "reading.h"
 #include "respell.h"
 #include "restyle.h"
 #include "romaji.h"
 #include "segments.h"
+#include "textslips.h"
 #include "typo.h"
 #include "utf8.h"
 #include "wordsuggest.h"
@@ -1275,19 +1277,26 @@ std::optional<std::u32string> ConversionWorker::read(Zenz *zenz, const Conversio
                                                      const std::u32string &text,
                                                      const ZenzCondition &condition, bool names,
                                                      const std::function<bool()> &cancelled) {
+    const auto words = readWords(zenz, data, text, condition, names, cancelled);
+    return words ? readingOfWords(*words) : std::nullopt;
+}
+
+std::optional<std::vector<ReadWord>>
+ConversionWorker::readWords(Zenz *zenz, const ConversionData &data, const std::u32string &text,
+                            const ZenzCondition &condition, bool names,
+                            const std::function<bool()> &cancelled) {
     const ReadingData from{data.dictionary, data.connection, data.readings, data.user,
                            names ? data.names : nullptr};
     if (!zenz) {
-        return findReading(text, from);
+        return findWords(text, from);
     }
-    const auto words = chooseWords(text, from, [&](const std::vector<std::u32string> &readings) {
+    return chooseWords(text, from, [&](const std::vector<std::u32string> &readings) {
         std::vector<std::string> kana;
         for (const auto &reading : readings) {
             kana.push_back(toU8(reading));
         }
         return zenz->scoreReadings(toU8(text), condition, kana, cancelled);
     });
-    return words ? readingOfWords(*words) : std::nullopt;
 }
 
 std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionRequest &request,
@@ -1300,11 +1309,40 @@ std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionR
     if (const size_t end = request.kana.find(kSegmentsSeparator); end != std::u32string::npos) {
         return mixedOf(std::u32string_view(request.kana).substr(0, end), data.notation, parts);
     }
-    std::vector<Homophone> found = grammarOf(request.kana, parts);
-    const auto reading =
-        hasKanji(request.kana)
-            ? read(&zenz, data, request.kana, request.condition, false, cancelled)
-            : std::nullopt;
+    std::vector<Homophone> found = misusesOf(request.kana);
+    auto add = [&found](std::vector<Homophone> more) {
+        for (auto &word : more) {
+            if (std::none_of(found.begin(), found.end(), [&](const Homophone &other) {
+                    return word.begin < other.begin + other.length &&
+                           other.begin < word.begin + word.length;
+                })) {
+                found.push_back(std::move(word));
+            }
+        }
+        std::sort(found.begin(), found.end(),
+                  [](const Homophone &a, const Homophone &b) { return a.begin < b.begin; });
+    };
+    const auto words = readWords(&zenz, data, request.kana, request.condition, false, cancelled);
+    if (!words || (cancelled && cancelled())) {
+        return found;
+    }
+    add(grammarOf(request.kana, *words, parts));
+    {
+        std::vector<Homophone> slips;
+        for (auto &slip : textSlips(
+                 request.kana, *words, parts,
+                 [&](const std::string &kana) {
+                     constexpr size_t kOthers = 6;
+                     return zenz.typedPlaces(request.condition, kana, kOthers, cancelled);
+                 },
+                 [&](const std::vector<std::string> &readings, bool whole) {
+                     return zenz.scoreTyped(request.condition, readings, whole, cancelled);
+                 })) {
+            slips.push_back(std::move(slip.word));
+        }
+        add(std::move(slips));
+    }
+    const auto reading = hasKanji(request.kana) ? readingOfWords(*words) : std::nullopt;
     if (!reading || (cancelled && cancelled())) {
         return found;
     }
@@ -1316,31 +1354,26 @@ std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionR
     if (candidates.empty() || candidates[0] == toU8(request.kana) || (cancelled && cancelled())) {
         return found;
     }
-    const auto words = homophonesOf(request.kana, toU32(candidates[0]), *reading,
-                                    {data.dictionary, data.connection, data.lattice, data.user});
-    if (words.empty()) {
+    const auto others = homophonesOf(request.kana, toU32(candidates[0]), *reading,
+                                     {data.dictionary, data.connection, data.lattice, data.user});
+    if (others.empty()) {
         return found;
     }
     std::vector<std::string> texts = {toU8(request.kana)};
-    for (const auto &word : words) {
+    for (const auto &word : others) {
         std::u32string text = request.kana;
         texts.push_back(toU8(text.replace(word.begin, word.length, word.instead)));
     }
     // Measured on sentences of Wikipedia and Mozc's tests.
     constexpr float kLikelier = 2.0f;
     const auto scores = zenz.score(toU8(*reading), request.condition, texts, cancelled);
-    for (size_t i = 0; scores.size() == texts.size() && i < words.size(); ++i) {
-        const Homophone &word = words[i];
-        if (scores[i + 1] >= scores[0] + kLikelier &&
-            std::none_of(found.begin(), found.end(), [&](const Homophone &other) {
-                return word.begin < other.begin + other.length &&
-                       other.begin < word.begin + word.length;
-            })) {
-            found.push_back(word);
+    std::vector<Homophone> likelier;
+    for (size_t i = 0; scores.size() == texts.size() && i < others.size(); ++i) {
+        if (scores[i + 1] >= scores[0] + kLikelier) {
+            likelier.push_back(others[i]);
         }
     }
-    std::sort(found.begin(), found.end(),
-              [](const Homophone &a, const Homophone &b) { return a.begin < b.begin; });
+    add(std::move(likelier));
     return found;
 }
 

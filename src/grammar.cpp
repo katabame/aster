@@ -52,20 +52,31 @@ std::optional<std::u32string> without(const Respect &verb, std::u32string_view a
     }
 }
 
+// Forms that are potential already (行ける), and nothing else: 続ける is a verb of its own. With
+// another れ (行けれる) they are so twice.
+constexpr std::u32string_view kPotential[] = {
+    U"行け", U"書け", U"読め", U"飲め", U"会え", U"歩け", U"泳げ", U"話せ", U"使え", U"歌え",
+    U"買え", U"言え", U"乗れ", U"帰れ", U"作れ", U"走れ", U"座れ", U"眠れ", U"登れ", U"弾け",
+    U"聞け", U"働け", U"描け", U"遊べ", U"学べ", U"選べ", U"呼べ", U"運べ", U"休め", U"楽しめ",
+    U"頼め", U"打て", U"勝て", U"待て", U"持て", U"もらえ", U"貰え", U"払え", U"笑え", U"戦え",
+    U"送れ", U"撮れ", U"取れ", U"売れ", U"押せ", U"出せ", U"直せ", U"探せ", U"返せ", U"渡せ",
+    U"消せ", U"貸せ", U"残せ", U"過ごせ", U"動かせ", U"回せ", U"思い出せ", U"でき", U"出来"};
+
 bool isLetterOfWord(char32_t c) { return hasKanji({&c, 1}) || (c >= U'ァ' && c <= U'ヶ') || c == U'ー'; }
 
 } // namespace
 
 std::vector<Homophone> grammarOf(std::u32string_view sentence, const ReadingData &data) {
+    const auto words = data.dictionary ? findWords(sentence, data) : std::nullopt;
+    return words ? grammarOf(sentence, *words, data) : std::vector<Homophone>();
+}
+
+std::vector<Homophone> grammarOf(std::u32string_view sentence, const std::vector<ReadWord> &words,
+                                 const ReadingData &data) {
     std::vector<Homophone> out;
     if (!data.dictionary || !data.connection || !data.connection->loaded()) {
         return out;
     }
-    const auto found = findWords(sentence, data);
-    if (!found) {
-        return out;
-    }
-    const auto &words = *found;
     std::vector<Pos> pos;
     for (const auto &word : words) {
         pos.push_back(word.lid >= 0 ? posOf(*data.connection, word.lid) : Pos());
@@ -99,10 +110,50 @@ std::vector<Homophone> grammarOf(std::u32string_view sentence, const ReadingData
             if (row != kE.npos && reading.ends_with(verb.back())) {
                 verb.back() = reading.back() = kU[row];
             }
-            if (row == kE.npos || !isVerb(reading, verb, "五段")) {
+            const bool twice = std::find(std::begin(kPotential), std::end(kPotential), text(i - 1)) !=
+                               std::end(kPotential);
+            if (!twice && (row == kE.npos || !isVerb(reading, verb, "五段"))) {
                 out.push_back({words[i].begin, words[i].end - words[i].begin,
                                U"ら" + std::u32string(here), "ら抜き"});
                 continue;
+            }
+            // 行け|れる. (行けれ|ば is 行ける.)
+            if (twice && !(i + 1 < words.size() && here == U"れ" && text(i + 1) == U"ば")) {
+                out.push_back({words[i - 1].begin, words[i].end - words[i - 1].begin,
+                               std::u32string(text(i - 1)) + std::u32string(here.substr(1)),
+                               "れ足す言葉"});
+                continue;
+            }
+        }
+        // 読ま|させ|て, 聞かさ|せ|て: 読ませて. (動かさ|せて is 動かす.)
+        if (i > 0 && pos[i].kind == "動詞" && pos[i].sub == "接尾" && pos[i - 1].kind == "動詞" &&
+            pos[i - 1].type.starts_with("五段") && pos[i - 1].form == "未然形") {
+            static constexpr std::u32string_view kA = U"かがただなばまらわ", kU = U"くぐつづぬぶむるう";
+            std::u32string verb(text(i - 1)), reading = words[i - 1].reading;
+            const bool apart = here.starts_with(U"させ");
+            const bool joined = here.starts_with(U"せ") && verb.ends_with(U"さ") && reading.ends_with(U"さ");
+            if (joined) {
+                // (A verb of its own, if it is a common one.)
+                constexpr int kCommon = 5400;
+                verb.back() = reading.back() = U'す';
+                const auto known = data.dictionary->lookup(toU8(reading), 1000);
+                if (std::any_of(known.begin(), known.end(), [&](const auto &entry) {
+                        return entry.word == toU8(verb) && entry.cost < kCommon;
+                    })) {
+                    continue;
+                }
+                verb.pop_back();
+                reading.pop_back();
+            }
+            const size_t row = verb.empty() ? kA.npos : kA.find(verb.back());
+            if ((apart || joined) && row != kA.npos && reading.ends_with(verb.back())) {
+                std::u32string base = verb, read = reading;
+                base.back() = read.back() = kU[row];
+                if (isVerb(read, base, "五段")) {
+                    out.push_back({words[i - 1].begin, words[i].end - words[i - 1].begin,
+                                   verb + std::u32string(here.substr(apart ? 1 : 0)), "さ入れ言葉"});
+                    continue;
+                }
             }
         }
         // 来れる, 見れる: the dictionary has them as verbs. (見れば is of 見る.)

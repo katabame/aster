@@ -182,6 +182,7 @@ add_library(aster-input STATIC
   src/fill.cpp
   src/guide.cpp
   src/grammar.cpp
+  src/misuses.cpp
   src/numberstyle.cpp
   src/latinnames.cpp
   src/longreading.cpp
@@ -234,6 +235,7 @@ add_library(aster-input STATIC
   src/homophones.cpp
   src/learnedwords.cpp
   src/names.cpp
+  src/textslips.cpp
   src/textwords.cpp
   src/wordsuggest.cpp
   src/sync.cpp

@@ -3,17 +3,23 @@
 
 #include "session.h"
 
+#include "misuses.h"
 #include "segments.h"
 #include "sentences.h"
 #include "utf8.h"
 
 #include <algorithm>
+#include <iterator>
+#include <string_view>
 
 namespace aster {
 
 namespace {
 
 constexpr size_t kMostKept = 16; // sentences
+// Nobody is stopped for what many say: 食べれる, 一番最初.
+constexpr std::string_view kUsualInTalk[] = {"ら抜き",   "さ入れ言葉", "れ足す言葉",
+                                             "二重敬語", kSaidTwice,   kTalk};
 
 bool isPlainReturn(const Key &key) {
     return key.sym == Key::Sym::Return && !key.ctrl && !key.alt && !key.super && !key.shift;
@@ -73,10 +79,9 @@ void Session::onSendCheck(const ConversionResult &result) {
                        i < std::min(result.candidates.size(), result.learned.size());
          ++i) {
         const auto word = proofWordOf(result.candidates[i], result.learned[i]);
-        // (食べれる is how many talk.)
         if (word && word->begin + word->length <= sendAsked_.size() &&
-            (word->reason.empty() || word->reason == "助詞の重なり" ||
-             word->reason == "語の繰り返し")) {
+            std::find(std::begin(kUsualInTalk), std::end(kUsualInTalk), word->reason) ==
+                std::end(kUsualInTalk)) {
             check.words.push_back(*word);
         }
     }

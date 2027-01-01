@@ -137,8 +137,12 @@ public:
                                               const std::u32string &text,
                                               const ZenzCondition &condition, bool names,
                                               const std::function<bool()> &cancelled = {});
-    // The words of a sentence that are likely in the wrong kanji (see
-    // RequestKind::Proofread).
+    static std::optional<std::vector<ReadWord>>
+    readWords(Zenz *zenz, const ConversionData &data, const std::u32string &text,
+              const ZenzCondition &condition, bool names,
+              const std::function<bool()> &cancelled = {});
+    // What is likely wrong in a sentence: words in other kanji, and what grammar.h, misuses.h and
+    // textslips.h find (see RequestKind::Proofread).
     static std::vector<Homophone> proofread(Zenz &zenz, const ConversionRequest &request,
                                             const std::function<bool()> &cancelled,
                                             const ConversionData &data);

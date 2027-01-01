@@ -2088,6 +2088,17 @@ void proofreadTests() {
         expect("send-typing", c.host.view.aux, "");
         c.session.processKey(Key::special(S::Escape));
         expect("send-once", c.session.wantsKey(enter) ? "y" : "n", "n");
+        // What many say when they talk stops nothing, but a kana that was left out does.
+        c.host.committed.clear();
+        commit("itiban", "一番最初です");
+        c.answer({"最初"}, {"0 4 意味の重なり"});
+        expect("send-talk", c.session.wantsKey(enter) ? "y" : "n", "n");
+        c.host.committed.clear();
+        commit("gozamasu", "ありがとうござます");
+        c.answer({"うございます"}, {"4 5 脱字"});
+        expect("send-slip", c.session.wantsKey(enter) ? "y" : "n", "y");
+        c.session.processKey(enter);
+        c.session.processKey(Key::special(S::Escape));
         // Elsewhere nothing is asked.
         c.host.checks = false;
         c.host.committed.clear();
@@ -2104,7 +2115,9 @@ void proofreadTests() {
                              "動詞,自立,*,*,一段,未然形,*", "動詞,接尾,*,*,一段,基本形,れる",
                              "動詞,自立,*,*,五段・ラ行,未然形,なる", "動詞,自立,*,*,五段・カ行イ音便,基本形,*",
                              "動詞,自立,*,*,一段,基本形,*", "動詞,自立,*,*,一段,仮定形,*",
-                             "動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる", "助詞,接続助詞,*,*,*,*,て"};
+                             "動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる", "助詞,接続助詞,*,*,*,*,て",
+                             "動詞,自立,*,*,五段動詞,未然形,*", "動詞,接尾,*,*,一段,連用形,させる",
+                             "動詞,接尾,*,*,一段,連用形,せる", "動詞,自立,*,*,五段・サ行,基本形,*"};
         std::string names, costs = std::to_string(std::size(pos) + 1) + "\n";
         for (size_t i = 0; i < std::size(pos); ++i) {
             names += std::to_string(i + 1) + " " + pos[i] + "\n";
@@ -2112,13 +2125,31 @@ void proofreadTests() {
         for (size_t i = 0; i < (std::size(pos) + 1) * (std::size(pos) + 1); ++i) {
             costs += "0\n";
         }
-        std::ofstream(dir / "dictionary.tsv", std::ios::binary)
-            << "いく\t行く\t100\t6\t6\nいけ\t行け\t100\t3\t3\nおかえり\tお帰り\t100\t1\t1\n"
+        std::istringstream words(
+            "いく\t行く\t100\t6\t6\nいけ\t行け\t100\t3\t3\nおかえり\tお帰り\t100\t1\t1\n"
                "おっしゃら\tおっしゃら\t100\t5\t5\nかくにん\t確認\t100\t1\t1\nが\tが\t10\t2\t2\n"
                "きて\t来て\t100\t10\t10\nください\tください\t100\t9\t9\nください\t下さい\t100\t9\t9\n"
                "しゃちょう\t社長\t100\t1\t1\nたべ\t食べ\t100\t3\t3\nなら\tなら\t100\t5\t5\nに\tに\t10\t2\t2\n"
                "ひとつ\t一つ\t100\t1\t1\nみれ\t見れ\t100\t8\t8\nみれる\t見れる\t100\t7\t7\n"
-               "れる\tれる\t100\t4\t4\nを\tを\t10\t2\t2\n";
+               "れる\tれる\t100\t4\t4\nを\tを\t10\t2\t2\n"
+               "うごか\t動か\t100\t11\t11\nうごかさ\t動かさ\t50\t11\t11\nうごかす\t動かす\t100\t14\t14\n"
+               "うごく\t動く\t100\t6\t6\nきか\t聞か\t100\t11\t11\nきかさ\t聞かさ\t50\t11\t11\n"
+               "きく\t聞く\t100\t6\t6\nさせ\tさせ\t100\t12\t12\nせ\tせ\t100\t13\t13\n"
+               "て\tて\t10\t10\t10\nよま\t読ま\t100\t11\t11\nよむ\t読む\t100\t6\t6\n"
+               "ございます\tございます\t100\t1\t1\nました\tました\t100\t1\t1\nは\tは\t10\t2\t2\n");
+        std::vector<std::string> lines; // (by reading, as they have to be)
+        for (std::string line; std::getline(words, line);) {
+            lines.push_back(line);
+        }
+        std::stable_sort(lines.begin(), lines.end(), [](const auto &x, const auto &y) {
+            return x.substr(0, x.find('\t')) < y.substr(0, y.find('\t'));
+        });
+        {
+            std::ofstream file(dir / "dictionary.tsv", std::ios::binary);
+            for (const auto &line : lines) {
+                file << line << "\n";
+            }
+        }
         {
             aster::Dictionary dictionary;
             dictionary.load(path);
@@ -2137,12 +2168,48 @@ void proofreadTests() {
             };
             for (const auto &[text, want] :
                  {std::pair{U"食べれる", "2+2られる(ら抜き)"}, {U"見れる", "0+3見られる(ら抜き)"},
-                  {U"見れが", ""}, {U"行けれる", ""}, {U"おっしゃられる", "0+7おっしゃる(二重敬語)"},
+                  {U"見れが", ""}, {U"行けれる", "0+4行ける(れ足す言葉)"},
+                  {U"読まさせて", "0+4読ませ(さ入れ言葉)"}, {U"聞かさせて", "0+4聞かせ(さ入れ言葉)"},
+                  {U"動かさせて", ""}, {U"おっしゃられる", "0+7おっしゃる(二重敬語)"},
                   {U"お帰りになられる", "4+4なる(二重敬語)"}, {U"社長になられる", ""},
                   {U"確認をを", "2+2を(助詞の重なり)"}, {U"確認を確認を", "0+6確認を(語の繰り返し)"},
                   {U"一つを一つを", ""}, {U"社長が確認を", ""}}) {
                 expect("grammar " + aster::toU8(text), told(aster::grammarOf(text, data)), want);
             }
+            // Slips of the fingers in kana, with a model that knows one sentence.
+            auto slipsOf = [&](const std::u32string &text, const std::u32string &meant) {
+                const auto words = aster::findWords(text, data);
+                const auto places = [&](const std::string &reading) {
+                    const std::u32string typed = aster::toU32(reading);
+                    const size_t same = static_cast<size_t>(
+                        std::mismatch(typed.begin(), typed.end(), meant.begin(), meant.end()).first -
+                        typed.begin());
+                    std::vector<aster::TypedPlace> out(typed.size() + 1, {-0.5f, {{U'あ', -4.0f}}});
+                    if (same < typed.size()) {
+                        out[same] = {-9.0f,
+                                     {{same < meant.size() ? meant[same] : U'ん', -0.5f}, {U'ぬ', -5.0f}}};
+                    }
+                    return out;
+                };
+                const auto scores = [&](const std::vector<std::string> &readings, bool) {
+                    std::vector<float> out;
+                    for (const auto &reading : readings) {
+                        out.push_back(meant.starts_with(aster::toU32(reading)) ? -10.0f : -25.0f);
+                    }
+                    return out;
+                };
+                std::vector<aster::Homophone> found;
+                for (const auto &slip : aster::textSlips(text, *words, data, places, scores)) {
+                    found.push_back(slip.word);
+                }
+                return told(found);
+            };
+            expect("slips-missing", slipsOf(U"ござます", U"ございます"), "0+4ございます(脱字)");
+            expect("slips-extra", slipsOf(U"確認ましたた", U"かくにんました"), "2+4ました(余分な字)");
+            expect("slips-letter", slipsOf(U"確認まsた", U"かくにんました"), "2+3ました(打ち残し)");
+            expect("slips-sound", slipsOf(U"社長わ確認", U"しゃちょうはかくにん"), "2+1は(かなの誤り)");
+            expect("slips-none", slipsOf(U"確認ました", U"かくにんました"), "");
+
             const std::u32string two = U"来て下さい来てください来てください";
             expect("grammar-mixed", told(aster::mixedOf(two, &notation, data)), "2+3ください(表記の混在)");
             notation.prefer("下さい");
@@ -2151,6 +2218,31 @@ void proofreadTests() {
             expect("grammar-mixed-one", told(aster::mixedOf(U"来てください", &notation, data)), "");
         }
         fs::remove_all(dir);
+        // Phrases that are often written wrongly.
+        for (const auto &[text, want] : std::initializer_list<std::pair<std::u32string, std::string>>{
+                 {U"後で後悔する", "0+4後悔(意味の重なり)"}, {U"最後で後悔する", ""},
+                 {U"的を得た", "0+3的を射(慣用句の誤り)"}, {U"目的を得た", ""}, {U"的を得意とする", ""},
+                 {U"約10分ほど待つ", "0+6約10分(意味の重なり)"}, {U"約10分待つ", ""},
+                 {U"約３割程度", "0+5約３割(意味の重なり)"},
+                 {U"第2回目の会", "0+4第2回(意味の重なり)"}, {U"第三番目の会", "0+4三番目(意味の重なり)"},
+                 {U"各部屋ごとに", "0+3部屋(意味の重なり)"}, {U"各自ごとに", ""},
+                 {U"永遠と続く", "0+3延々と(慣用句の誤り)"}, {U"永遠とは", ""},
+                 {U"少しづつ", "2+2ずつ(かなの誤り)"}, {U"小づつみ", ""},
+                 {U"使いずらい", "2+2づら(かなの誤り)"}, {U"下にずらし", ""},
+                 {U"義務ずける", "1+3務づけ(かなの誤り)"}, {U"必ずけんかをする", ""},
+                 {U"そのとうり。", "2+3とおり(かなの誤り)"}, {U"そのとうりょう", ""},
+                 {U"予定どうりに", "2+3どおり(かなの誤り)"},
+                 {U"とゆうこと", "0+3という(かなの誤り)"}, {U"もっとゆうこと", ""},
+                 {U"いちを確認", "0+3一応(かなの誤り)"}, {U"アボガドロ定数", ""},
+                 {U"絶対絶命だ", "0+4絶体絶命(漢字の誤り)"}, {U"世界感染", ""},
+                 {U"それは違くて", "3+3違って(話し言葉)"}}) {
+            std::string all;
+            for (const auto &one : aster::misusesOf(text)) {
+                all += std::to_string(one.begin) + "+" + std::to_string(one.length) +
+                       aster::toU8(one.instead) + "(" + one.reason + ")";
+            }
+            expect("misuse " + aster::toU8(text), all, want);
+        }
         expect("grammar-nothing", std::to_string(aster::grammarOf(U"食べれる", {}).size() +
                                                  aster::mixedOf(U"食べる。", nullptr, {}).size()), "0");
     }

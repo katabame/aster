@@ -1,12 +1,14 @@
 #pragma once
 
 #include "request.h"
+#include "textslips.h"
 
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct llama_model;
@@ -101,6 +103,12 @@ public:
                                   const std::vector<std::string> &readings, bool whole,
                                   const std::function<bool()> &cancelled = {});
 
+    // How likely each character of a typed reading is after the ones before it (natural
+    // logarithms), and its end (the last one); with the kana that are likeliest there, `most` of
+    // them (hiragana). Empty: it is too long. Thread-safe.
+    std::vector<TypedPlace> typedPlaces(const ZenzCondition &condition, const std::string &reading,
+                                        size_t most, const std::function<bool()> &cancelled = {});
+
     // Log probability of each character of `text` (UTF-32) as the conversion of
     // `reading`, after the ones before it. Empty: it is too long. Thread-safe.
     std::vector<float> scoreCharacters(const std::string &reading, const ZenzCondition &condition,
@@ -165,6 +173,7 @@ private:
     const llama_vocab *vocab_ = nullptr;
     // What each token stands for, in bytes: a part of a character, some of them.
     std::vector<std::string> pieces_;
+    std::vector<std::pair<int, char32_t>> kana_; // the tokens that are one kana (hiragana here)
     int nSeq_ = 0;
     bool onGpu_ = false;
     bool lost_ = false;

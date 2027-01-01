@@ -111,6 +111,22 @@ void modelTests() {
     expect("model-convert", found.empty() ? "" : found.front().text, "宿題を忘れた");
     const auto scores = zenz.score("しゅくだいをわすれた", {}, {"宿題を忘れた", "宿代を忘れた"});
     {
+        // Where a kana was left out, the next one is odd, and the model knows the one meant.
+        const std::string typed = "ありがとうござます";
+        const auto places = zenz.typedPlaces({}, typed, 4);
+        expect("model-places", std::to_string(places.size()), "10");
+        size_t oddest = 0;
+        for (size_t i = 1; i + 1 < places.size(); ++i) {
+            oddest = places[i].logProb < places[oddest].logProb || oddest == 0 ? i : oddest;
+        }
+        expect("model-places-odd", std::to_string(oddest), "7");
+        expect("model-places-meant",
+               places.size() > 7 && places[7].others.size() == 4
+                   ? aster::toU8(std::u32string(1, places[7].others[0].first))
+                   : "",
+               "い");
+    }
+    {
         // What is kept of the questions before (the prompt as far as it is the same, and the
         // answers) changes no answer, not by a bit; nor does a question that was given up.
         aster::Zenz kept;

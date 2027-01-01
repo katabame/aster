@@ -453,6 +453,14 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
                                               static_cast<int32_t>(sizeof(piece)), 0, false);
         pieces_[t].assign(piece, static_cast<size_t>(std::max(size, 0)));
     }
+    kana_.clear();
+    for (size_t t = 0; t < pieces_.size(); ++t) {
+        const std::u32string kana =
+            pieces_[t].size() == 3 ? katakanaToHiragana(toU32(pieces_[t])) : std::u32string();
+        if (kana.size() == 1 && ((kana[0] >= U'ぁ' && kana[0] <= U'ゔ') || kana[0] == U'ー')) {
+            kana_.emplace_back(static_cast<int>(t), kana[0]);
+        }
+    }
     return true;
 }
 
@@ -1179,6 +1187,67 @@ std::vector<float> Zenz::scoreAfter(const std::string &reading, bool openReading
         known.resize(std::min(known.size(), kLatest));
     }
     return scores;
+}
+
+std::vector<TypedPlace> Zenz::typedPlaces(const ZenzCondition &condition,
+                                          const std::string &reading, size_t most,
+                                          const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    if (!ctx_ || lost_ || (cancelled && cancelled())) {
+        return {};
+    }
+    const Rest after(pool_);
+    const std::vector<int> prompt = tokenize(promptFor("", condition, false), true);
+    const std::vector<int> tokens =
+        tokenize(toU8(normalizeForZenz(toU32(reading)) + kOutputTag), false);
+    if (static_cast<int>(prompt.size() + tokens.size()) >= options_.nCtx || !readPrompt(prompt)) {
+        return {};
+    }
+    auto *mem = llama_get_memory(ctx_);
+    std::vector<int> places;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        places.push_back(static_cast<int>(prompt.size() + i));
+    }
+    llama_memory_seq_rm(mem, 1, -1, -1);
+    llama_memory_seq_cp(mem, 0, 1, -1, -1);
+    std::vector<TypedPlace> out;
+    if (decodeBatch(tokens, places, std::vector<int>(tokens.size(), 1),
+                    std::vector<bool>(tokens.size(), true))) {
+        const int nVocab = llama_vocab_n_tokens(vocab_);
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            const float *logits = i == 0 ? promptLogits_.data()
+                                         : llama_get_logits_ith(ctx_, static_cast<int>(i) - 1);
+            const float here = logSoftmax(logits, nVocab, tokens[i]);
+            std::vector<float> characters;
+            if (!out.empty()) {
+                characters.push_back(0.0f); // (for a token that is a part of the last one)
+            }
+            const size_t before = characters.size();
+            addToken(characters, pieces_[static_cast<size_t>(tokens[i])], here);
+            if (characters.size() == before) {
+                out.back().logProb += here;
+                continue;
+            }
+            TypedPlace place;
+            place.logProb = here;
+            const float all = here - logits[tokens[i]];
+            for (const auto &[token, kana] : kana_) {
+                place.others.emplace_back(kana, logits[token] + all);
+            }
+            const size_t kept = std::min(most, place.others.size());
+            std::partial_sort(place.others.begin(),
+                              place.others.begin() + static_cast<std::ptrdiff_t>(kept),
+                              place.others.end(),
+                              [](const auto &a, const auto &b) { return a.second > b.second; });
+            place.others.resize(kept);
+            out.push_back(std::move(place));
+            for (size_t c = before + 1; c < characters.size(); ++c) {
+                out.push_back({}); // (several characters in one token)
+            }
+        }
+    }
+    llama_memory_seq_rm(mem, 1, -1, -1);
+    return out;
 }
 
 std::vector<float> Zenz::scoreCharacters(const std::string &reading, const ZenzCondition &condition,
