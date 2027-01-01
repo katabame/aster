@@ -155,4 +155,73 @@ void NotationDialog::reject() {
     }
 }
 
+StyleDialog::StyleDialog(const QString &title, const QString &about,
+                         const std::vector<WritingStyle> &styles, Find find, QWidget *parent)
+    : QDialog(parent), styles_(styles), find_(std::move(find)) {
+    setWindowTitle(title);
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(note(about));
+    if (!styles_.empty()) {
+        auto *choice = new QComboBox;
+        choice->setObjectName(QStringLiteral("writingStyle"));
+        for (const auto &style : styles_) {
+            choice->addItem(QString::fromUtf8(style.name));
+        }
+        connect(choice, &QComboBox::currentIndexChanged, this,
+                [this](int index) { show(static_cast<size_t>(std::max(index, 0))); });
+        auto *form = new QFormLayout;
+        form->addRow(QStringLiteral("ひな形(&T)"), choice);
+        layout->addLayout(form);
+        about_ = note({});
+        layout->addWidget(about_);
+    }
+    list_ = new QTreeWidget;
+    list_->setObjectName(QStringLiteral("styleChanges"));
+    list_->setRootIsDecorated(false);
+    list_->setHeaderLabels({QStringLiteral("変えるもの"), QStringLiteral("今"), QStringLiteral("変えた後"),
+                            styles_.empty() ? QStringLiteral("使った回数") : QString()});
+    list_->setColumnCount(styles_.empty() ? 4 : 3);
+    layout->addWidget(list_, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    take_ = buttons->button(QDialogButtonBox::Ok);
+    take_->setObjectName(QStringLiteral("styleTake"));
+    take_->setText(QStringLiteral("印の付いたものを変える(&O)"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("キャンセル"));
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+    connect(list_, &QTreeWidget::itemChanged, this, [this] { take_->setEnabled(!chosen().empty()); });
+    resize(620, 460);
+    show(0);
+}
+
+void StyleDialog::show(size_t style) {
+    changes_ = find_(style);
+    if (about_) {
+        about_->setText(QString::fromUtf8(styles_[style].about) +
+                        (changes_.empty() ? QStringLiteral(" 今の設定で、もうこのとおりです。") : QString()));
+    }
+    list_->clear();
+    for (const auto &change : changes_) {
+        auto *item = new QTreeWidgetItem(list_, {qs(change.name), qs(change.now), qs(change.then), qs(change.why)});
+        item->setCheckState(0, Qt::Checked);
+        item->setToolTip(0, qs(change.name));
+    }
+    for (int column = 0; column < list_->columnCount(); ++column) {
+        list_->resizeColumnToContents(column);
+    }
+    list_->setColumnWidth(0, std::min(list_->columnWidth(0), 260));
+    take_->setEnabled(!changes_.empty());
+}
+
+std::vector<StyleChange> StyleDialog::chosen() const {
+    std::vector<StyleChange> out;
+    for (int row = 0; row < list_->topLevelItemCount(); ++row) {
+        if (list_->topLevelItem(row)->checkState(0) == Qt::Checked) {
+            out.push_back(changes_[static_cast<size_t>(row)]);
+        }
+    }
+    return out;
+}
+
 } // namespace aster

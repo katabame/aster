@@ -5,11 +5,13 @@
 #include "conf.h"
 #include "datapage.h"
 #include "diagnosispage.h"
+#include "dictionary.h"
 #include "discord.h"
 #include "fields.h"
 #include "gpustate.h"
 #include "kanachords.h"
 #include "keyspage.h"
+#include "lattice.h"
 #include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
@@ -486,6 +488,8 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"同時に押して語を入れるキーの組を編集する（D+S → です）", P::Input, chordEdit_},
              {"同時押しの判定を自分の指に合わせる", P::Input, chordFit_},
              {"自分の表記を決める（サーバー / サーバ など）", P::Notation, ownNotation_},
+             {"表記のひな形から選ぶ（公用文、技術文書、小説）", P::Notation, notationStyles_},
+             {"学習した候補から、いつもの表記を探す", P::Notation, notationLearned_},
              {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
              {"ほかの IME の辞書をファイルから取り込む（インポート）", P::Words, wordImport_},
              {"候補に出さない語をまた出すようにする", P::Blocked, blockedTable_->view},
@@ -907,7 +911,15 @@ QWidget *SettingsWindow::notationPage() {
     auto *ownRow = new QHBoxLayout;
     ownRow->addWidget(ownNotation_);
     ownRow->addWidget(note(QStringLiteral("一覧にない語の表記（サーバー / サーバ など）を決めます。")), 1);
+    notationLearned_ = button("notationLearned", QStringLiteral("学習した候補から探す(&L)..."));
+    connect(notationLearned_, &QPushButton::clicked, this, [this] { findStyle(); });
+    notationStyles_ = button("notationStyles", QStringLiteral("ひな形から選ぶ(&T)..."));
+    connect(notationStyles_, &QPushButton::clicked, this, [this] { chooseStyle(); });
     if (notationFile_.isEmpty() || !notation_.load(notationFile_.toStdString())) {
+        notationLearned_->setParent(page);
+        notationStyles_->setParent(page);
+        notationLearned_->hide();
+        notationStyles_->hide();
         layout->addWidget(note(QStringLiteral("表記の一覧（notation.tsv）が見つかりません。")));
         layout->addLayout(ownRow);
         layout->addStretch(1);
@@ -938,8 +950,97 @@ QWidget *SettingsWindow::notationPage() {
     scroll->setWidgetResizable(true);
     scroll->setWidget(list);
     layout->addWidget(scroll, 1);
+    auto *findRow = new QHBoxLayout;
+    findRow->addWidget(notationLearned_);
+    findRow->addWidget(notationStyles_);
+    findRow->addWidget(note(QStringLiteral("まとめて決めます。変わるものを見てから選べます。")), 1);
+    layout->addLayout(findRow);
     layout->addLayout(ownRow);
     return page;
+}
+
+// Several ways to write at once: as one writes by what was learned, or as one of some styles has
+// it.
+void SettingsWindow::findStyle() {
+    Dictionary dictionary;
+    Connection connection;
+    const std::string conf = readFile(paths_.settings).value_or(""), set = confValue(conf, "DictionaryPath");
+    const fs::path path = pathFromUtf8(set.empty() ? namedPath("dictionary.tsv") : set);
+    if (path.empty() || !dictionary.load(toU8Path(path)) ||
+        !connection.load(toU8Path(path.parent_path() / "mozc-connection.txt"),
+                         toU8Path(path.parent_path() / "mozc-pos.txt"))) {
+        QMessageBox::information(this, kTitle,
+                                 QStringLiteral("辞書のデータがありません。「データ」のページで取得してください。"));
+        return;
+    }
+    const LatticeConverter lattice(dictionary, connection);
+    UserHistory history;
+    history.load(paths_.history);
+    std::vector<WrittenText> written;
+    for (const auto &entry : history.entries()) {
+        written.push_back({entry.reading, entry.text, static_cast<size_t>(std::max(entry.count, 1))});
+    }
+    const auto own = OwnNotation::load(paths_.notation);
+    loadNotation(); // (changed elsewhere meanwhile)
+    const auto changes = changesByTexts(
+        written, [&conf](const std::string &key) { return confValue(conf, key); }, notation_,
+        own.value_or(OwnNotation()), {&dictionary, &connection, &lattice, nullptr});
+    if (changes.empty()) {
+        QMessageBox::information(
+            this, kTitle,
+            QStringLiteral("すすめる表記は見つかりませんでした。同じ語を 3 回以上、ほとんど同じ形で選ぶと、出せるようになります。"));
+        return;
+    }
+    StyleDialog dialog(QStringLiteral("学習した候補から探す"),
+                       QStringLiteral("これまでに選んだ候補で、ほとんど同じ形で書いていたものです（8 割以上）。"), {},
+                       [&changes](size_t) { return changes; }, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        changeStyle(dialog.chosen());
+    }
+}
+
+void SettingsWindow::chooseStyle() {
+    const std::string conf = readFile(paths_.settings).value_or("");
+    const auto own = OwnNotation::load(paths_.notation);
+    loadNotation();
+    StyleDialog dialog(
+        QStringLiteral("ひな形から選ぶ"),
+        QStringLiteral("文書の種類に合わせて、表記の設定をまとめて変えます。変えたくないものは、印を外してください。"),
+        writingStyles(),
+        [&](size_t style) {
+            return changesForStyle(
+                style, [&conf](const std::string &key) { return confValue(conf, key); }, notation_,
+                own.value_or(OwnNotation()));
+        },
+        this);
+    if (dialog.exec() == QDialog::Accepted) {
+        changeStyle(dialog.chosen());
+    }
+}
+
+void SettingsWindow::changeStyle(const std::vector<StyleChange> &changes) {
+    auto text = readFile(paths_.settings);
+    const auto own = OwnNotation::load(paths_.notation);
+    if (!text || !own) {
+        cannotSave(text ? paths_.notation : paths_.settings);
+        return;
+    }
+    notation_.prefer(confValue(*text, "Notation"));
+    const StyleResult result = withStyleChanges(changes, notation_, *own);
+    for (const auto &[key, value] : result.settings) {
+        *text = withConfValue(*text, key, value);
+    }
+    if (result.own && !writeFile(paths_.notation, result.own->text())) {
+        cannotSave(paths_.notation);
+    } else if (!result.settings.empty() && !writeFile(paths_.settings, *text)) {
+        cannotSave(paths_.settings);
+    } else {
+        reloadFcitx();
+    }
+    loadNotation();
+    for (const auto &[page, fields] : fields_) {
+        fields->load();
+    }
 }
 
 // The user's own ways to write words.

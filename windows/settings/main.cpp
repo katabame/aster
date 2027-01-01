@@ -10,11 +10,13 @@
 #include "chord.h"
 #include "colors.h"
 #include "common.h"
+#include "dictionary.h"
 #include "gpustate.h"
 #include "history.h"
 #include "ids.h"
 #include "inflection.h"
 #include "keymap.h"
+#include "lattice.h"
 #include "notation.h"
 #include "pipe.h"
 #include "romaji.h"
@@ -42,6 +44,7 @@
 #include "usagegraph.h"
 #include "userdictionary.h"
 #include "utf8.h"
+#include "writingstyles.h"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -606,6 +609,10 @@ private:
             kIdOwnNotation);
         add(kNotation, L"STATIC", L"一覧にない語の表記（サーバー / サーバ など）を決めます。", SS_CENTERIMAGE,
             kLeft + 162, y[kNotation] + 386, kInner - 162, 28, -1);
+        add(kNotation, L"BUTTON", L"学習した候補から探す(&L)...", WS_TABSTOP, kLeft, y[kNotation] + 420, 210,
+            28, kIdNotationLearned);
+        add(kNotation, L"BUTTON", L"ひな形から選ぶ(&T)...", WS_TABSTOP, kLeft + 218, y[kNotation] + 420, 170,
+            28, kIdNotationStyles);
         notation_.load(narrow(notationPath()));
         for (size_t i = 0; i < notation_.groups().size(); ++i) {
             std::wstring forms;
@@ -961,6 +968,8 @@ private:
               {L"用途別の辞書のフォルダーを開く", kWords, kIdOpenDictionaries},
               {L"候補に出さない語をまた出すようにする", kBlocked, kIdBlockedList},
               {L"自分の表記を決める（サーバー / サーバ など）", kNotation, kIdOwnNotation},
+              {L"表記のひな形から選ぶ（公用文、技術文書、小説）", kNotation, kIdNotationStyles},
+              {L"学習した候補から、いつもの表記を探す", kNotation, kIdNotationLearned},
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
               {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
@@ -1586,6 +1595,94 @@ private:
             tellServer(protocol::Type::Preload); // (reads it)
             return true;
         });
+    }
+
+    // Several ways to write at once: as one writes by what was learned, or as one of some styles
+    // has it. The fields are changed, to be saved with the others.
+    void findStyle() {
+        Dictionary dictionary;
+        Connection connection;
+        const auto data = std::filesystem::path(notationPath()).parent_path();
+        if (!dictionary.load(toU8Path(data / L"dictionary.tsv")) ||
+            !connection.load(toU8Path(data / L"mozc-connection.txt"), toU8Path(data / L"mozc-pos.txt"))) {
+            MessageBoxW(hwnd_, L"辞書のデータがありません。", L"Aster の設定", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        const LatticeConverter lattice(dictionary, connection);
+        UserHistory history;
+        history.load(narrow(historyPath()));
+        std::vector<WrittenText> written;
+        for (const auto &entry : history.entries()) {
+            written.push_back({entry.reading, entry.text, static_cast<size_t>(std::max(entry.count, 1))});
+        }
+        const auto own = OwnNotation::load(narrow(ownNotationPath()));
+        const auto changes = changesByTexts(written, styleSettings(), notation_, own.value_or(OwnNotation()),
+                                            {&dictionary, &connection, &lattice, nullptr});
+        if (changes.empty()) {
+            MessageBoxW(hwnd_,
+                        L"すすめる表記は見つかりませんでした。同じ語を 3 回以上、ほとんど同じ形で選ぶと、出せるようになります。",
+                        L"Aster の設定", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        changeStyle(chooseStyleChanges(
+            hwnd_, font_, dpi_, L"学習した候補から探す",
+            L"これまでに選んだ候補で、ほとんど同じ形で書いていたものです（8 割以上）。", {},
+            [&changes](size_t) { return changes; }));
+    }
+
+    void chooseStyle() {
+        const auto own = OwnNotation::load(narrow(ownNotationPath()));
+        changeStyle(chooseStyleChanges(
+            hwnd_, font_, dpi_, L"ひな形から選ぶ",
+            L"文書の種類に合わせて、表記の設定をまとめて変えます。変えたくないものは、印を外してください。",
+            writingStyles(), [&](size_t style) {
+                return changesForStyle(style, styleSettings(), notation_, own.value_or(OwnNotation()));
+            }));
+    }
+
+    // As they are in the window.
+    SettingValue styleSettings() const {
+        return [this](const std::string &key) {
+            for (int i = 0; i < kFieldCount; ++i) {
+                if (key == kFields[i].key) {
+                    return value(i);
+                }
+            }
+            return std::string();
+        };
+    }
+
+    void changeStyle(const std::vector<StyleChange> &changes) {
+        const std::wstring path = ownNotationPath();
+        const auto own = OwnNotation::load(narrow(path));
+        if (changes.empty() || !own) {
+            return;
+        }
+        const StyleResult result = withStyleChanges(changes, notation_, *own);
+        for (int i = 0; i < kFieldCount; ++i) {
+            const auto found = result.settings.find(kFields[i].key);
+            if (found == result.settings.end()) {
+                continue;
+            }
+            HWND control = item(kIdFirstField + i);
+            if (kFields[i].kind == Kind::Check) {
+                SendMessageW(control, BM_SETCHECK, found->second == "true" ? BST_CHECKED : BST_UNCHECKED, 0);
+            } else if (kFields[i].kind == Kind::Choice) {
+                const auto choices = choicesOf(kFields[i]);
+                for (size_t c = 0; c < choices.size(); ++c) {
+                    if (found->second == choices[c].value) {
+                        SendMessageW(control, CB_SETCURSEL, c, 0);
+                    }
+                }
+            } else {
+                SetWindowTextW(control, widen(found->second).c_str()); // (and showNotation)
+            }
+        }
+        if (result.own && !writeTable(path, result.own->text())) {
+            MessageBoxW(hwnd_, (L"保存できません。\n" + path).c_str(), L"Aster の設定", MB_OK | MB_ICONERROR);
+        } else if (result.own) {
+            tellServer(protocol::Type::Preload); // (reads it)
+        }
     }
 
     // Opens a file as Windows does, or with the program in $ASTER_EDITOR (tests).
@@ -2635,6 +2732,8 @@ private:
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdOwnNotation: editOwnNotation(); break;
+        case kIdNotationLearned: findStyle(); break;
+        case kIdNotationStyles: chooseStyle(); break;
         case kIdNotationForm:
             if (code == CBN_SELCHANGE) {
                 chooseNotation();

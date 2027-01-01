@@ -1454,6 +1454,77 @@ void nameTests() {
 }
 
 // The user's own ways to write words.
+void writingStyleTests() {
+    using aster::NumberStyle;
+    using LongVowel = aster::OwnNotation::LongVowel;
+    aster::Notation notation;
+    expect("styles-notation", notation.load(ASTER_SOURCE_DIR "/data/notation.tsv") ? "y" : "n", "y");
+    std::map<std::string, std::string> settings{{"AlnumWidth", "Half"}};
+    const aster::SettingValue setting = [&](const std::string &key) { return settings[key]; };
+    auto show = [](const std::vector<aster::StyleChange> &changes) {
+        std::string out;
+        for (const auto &one : changes) {
+            out += (out.empty() ? "" : ",") + one.now + ">" + one.then + (one.why.empty() ? "" : "(" + one.why + ")");
+        }
+        return out;
+    };
+    // Each name that a style has is in the list of words.
+    for (size_t style = 0; style < aster::writingStyles().size(); ++style) {
+        const auto changes = aster::changesForStyle(style, setting, notation, {});
+        const auto result = aster::withStyleChanges(changes, notation, {});
+        aster::Notation after = notation;
+        after.prefer(result.settings.count("Notation") ? result.settings.at("Notation") : "");
+        for (const auto &[key, value] : result.settings) {
+            settings[key] = value;
+        }
+        expect(std::string("styles-once ") + aster::writingStyles()[style].name,
+               show(aster::changesForStyle(style, setting, after, result.own.value_or(aster::OwnNotation()))), "");
+        settings = {{"AlnumWidth", "Half"}};
+    }
+    const auto official = aster::changesForStyle(0, setting, notation, {});
+    const auto made = aster::withStyleChanges(official, notation, {});
+    expect("styles-official",
+           made.settings.at("NumberStyle") + (made.settings.count("AlnumWidth") ? " width" : "") +
+               (made.own && made.own->longVowel() == LongVowel::Written ? " ー " : " ") +
+               std::to_string(std::count(made.settings.at("Notation").begin(), made.settings.at("Notation").end(), ',') + 1),
+           "arabic ー 29");
+    {
+        // By what was learned.
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "aster-test-styles";
+        fs::create_directories(dir);
+        std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+            << "きて\t来て\t100\t2\t2\nください\tください\t100\t1\t1\nください\t下さい\t100\t1\t1\n"
+               "こと\tこと\t100\t3\t3\nこと\t事\t100\t3\t3\nみて\t見て\t100\t2\t2\n";
+        {
+            aster::Dictionary dictionary;
+            dictionary.load(aster::toU8Path(dir / "dictionary.tsv"));
+            aster::Connection connection;
+            std::string costs = "6\n";
+            for (int i = 0; i < 36; ++i) costs += "0\n";
+            connection.assign(costs, "1 動詞,非自立,*,*,五段・ラ行特殊,命令ｉ,くださる\n2 動詞,自立,*,*,一段,連用形,*\n"
+                                     "3 名詞,非自立,一般,*,*,*,*\n4 名詞,一般,*,*,*,*,*\n5 記号,一般,*,*,*,*,*\n");
+            const aster::LatticeConverter lattice(dictionary, connection);
+            const aster::SegmentData data{&dictionary, &connection, &lattice, nullptr};
+            auto found = [&](std::vector<aster::WrittenText> written) {
+                return show(aster::changesByTexts(written, setting, notation, {}, data));
+            };
+            expect("styles-learned",
+                   found({{"きてください", "来て下さい", 2}, {"みてください", "見て下さい", 1}, {"みてください", "見てください", 1},
+                          {"きてください", "来てください", 0}, {"ください", "下さい", 9}}),
+                   "（決めない）>下さい(10 回のうち 8 回)");
+            expect("styles-learned-few", found({{"きてください", "来て下さい", 2}}), "");
+            expect("styles-learned-both", found({{"きてください", "来て下さい", 3}, {"みてください", "見てください", 2}}), "");
+            expect("styles-learned-numbers",
+                   found({{"さんにん", "3人", 2}, {"にじゅっぷん", "20分", 1}, {"ひとり", "一人", 5}}),
+                   "変えない>算用数字にそろえる（3人）(3 回のうち 3 回)");
+            expect("styles-learned-long", found({{"さーば", "サーバ", 3}, {"ゆーざ", "ユーザ", 1}, {"どらま", "ドラマ", 5}}),
+                   "（決めない）>付けない（サーバ）(4 回のうち 4 回)");
+        }
+        fs::remove_all(dir);
+    }
+}
+
 void ownNotationTests() {
     using Own = aster::OwnNotation;
     using P = Own::Problem;

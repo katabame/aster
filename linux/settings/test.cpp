@@ -37,6 +37,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 
 #include <unistd.h>
 
@@ -522,6 +523,34 @@ void notationTests(aster::SettingsWindow &window, const aster::backup::Paths &pa
     edit->click();
     expect("own-notation-emptied", read(paths.notation), "");
     std::filesystem::remove(paths.notation);
+
+    // Many of them at once, as a kind of document has them. What has no tick stays.
+    const std::string before = read(paths.settings);
+    withDialog([&](QDialog *dialog) {
+        auto *list = dialog->findChild<QTreeWidget *>("styleChanges");
+        const int official = list->topLevelItemCount();
+        expect("styles-official", official > 20 ? "y" : "n", "y");
+        if (!pictures.empty()) {
+            QApplication::processEvents();
+            dialog->grab().save(QString::fromStdString(pictures + "/styles.png"));
+        }
+        child<QComboBox>(*dialog, "writingStyle")->setCurrentIndex(2);
+        expect("styles-novel", list->topLevelItemCount() > 2 && list->topLevelItemCount() < official ? "y" : "n", "y");
+        for (int row = 0; row < list->topLevelItemCount(); ++row) {
+            const auto name = list->topLevelItem(row)->text(0);
+            list->topLevelItem(row)->setCheckState(
+                0, name.startsWith(QStringLiteral("数の書き方")) || name.startsWith(QStringLiteral("また"))
+                       ? Qt::Checked : Qt::Unchecked);
+        }
+        dialog->accept();
+    });
+    child<QPushButton>(window, "notationStyles")->click();
+    expect("styles-saved",
+           std::string(read(paths.settings).find("NumberStyle=kanji") != std::string::npos ? "y" : "n") +
+               (read(paths.settings).find("Notation=また\n") != std::string::npos ? "y" : "n") +
+               (read(paths.settings).find("AlnumWidth") != std::string::npos ? "y" : "n"),
+           "yyn");
+    std::ofstream(paths.settings) << before;
 }
 
 // The field to try the settings in, and the guide.

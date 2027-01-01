@@ -53,6 +53,7 @@ int main(int argc, char **argv) {
     misspelledTests();
     townTests();
     ownNotationTests();
+    writingStyleTests();
     retypingTests();
     candidateChangesTests();
     operationsTests();

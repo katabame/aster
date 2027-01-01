@@ -63,6 +63,7 @@
 #include "localbackend.h"
 #include "longreading.h"
 #include "misuses.h"
+#include "writingstyles.h"
 #include "userdictionary.h"
 #include "utf8.h"
 #include "zenz.h"
@@ -545,6 +546,7 @@ void momentTests();
 void misspelledTests();
 void townTests();
 void ownNotationTests();
+void writingStyleTests();
 void retypingTests();
 void candidateChangesTests();
 void operationsTests();

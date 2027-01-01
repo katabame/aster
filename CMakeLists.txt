@@ -239,6 +239,7 @@ add_library(aster-input STATIC
   src/names.cpp
   src/textslips.cpp
   src/textwords.cpp
+  src/writingstyles.cpp
   src/wordsuggest.cpp
   src/sync.cpp
   src/gpustate.cpp

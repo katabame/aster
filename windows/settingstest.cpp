@@ -1381,6 +1381,56 @@ int wmain(int argc, wchar_t **argv) {
         expect("own-notation-saved", contents(ownNotation), "＊\t＊ー\nお問い合わせ\tお問合せ\tお問い合せ\n");
         std::filesystem::remove(ownNotation, gone);
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        // All of them at once, as a kind of document has them. What has no tick stays.
+        press(run.window, kIdNotationStyles);
+        HWND styles = run.dialog(kNotationClass);
+        expect("styles-window", styles ? "y" : "n", "y");
+        HWND list = GetDlgItem(styles, kIdRuleList);
+        const LRESULT official = SendMessageW(list, LVM_GETITEMCOUNT, 0, 0);
+        expect("styles-official", official > 20 ? "y" : "n", "y");
+        if (argc > 1) {
+            capture(styles, std::filesystem::path(argv[1]) / "settings-styles.bmp");
+        }
+        SendMessageW(GetDlgItem(styles, kIdWritingStyle), CB_SETCURSEL, 2, 0);
+        SendMessageW(styles, WM_COMMAND, MAKEWPARAM(kIdWritingStyle, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(GetDlgItem(styles, kIdWritingStyle)));
+        const LRESULT novel = SendMessageW(list, LVM_GETITEMCOUNT, 0, 0);
+        expect("styles-novel", novel > 2 && novel < official ? "y" : "n", "y");
+        press(styles, IDOK);
+        waitFor([&] { return IsWindow(styles) ? nullptr : run.window; });
+        // (The fields are changed once the window is gone.)
+        HWND numbers = field(run.window, L"数の書き方");
+        const auto shows = [&](LRESULT choice) {
+            waitFor([&] {
+                return SendMessageW(numbers, CB_GETCURSEL, 0, 0) == choice ? run.window : nullptr;
+            });
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+        };
+        const auto saves = [&](bool kanji) {
+            press(run.window, kIdApply);
+            waitFor([&] {
+                return (contents(config).find("NumberStyle=kanji") != std::string::npos) == kanji ? run.window
+                                                                                                  : nullptr;
+            });
+        };
+        shows(2);
+        saves(true);
+        expect("styles-saved",
+               std::string(contents(config).find("NumberStyle=kanji") != std::string::npos ? "y" : "n") +
+                   (contents(config).find("Notation=") != std::string::npos ? "y" : "n"),
+               "yy");
+        // And back to none.
+        press(run.window, kIdNotationStyles);
+        styles = run.dialog(kNotationClass);
+        SendMessageW(GetDlgItem(styles, kIdWritingStyle), CB_SETCURSEL, 3, 0);
+        SendMessageW(styles, WM_COMMAND, MAKEWPARAM(kIdWritingStyle, CBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(GetDlgItem(styles, kIdWritingStyle)));
+        press(styles, IDOK);
+        waitFor([&] { return IsWindow(styles) ? nullptr : run.window; });
+        shows(0);
+        saves(false);
+        expect("styles-none",
+               std::string(contents(config).find("NumberStyle=kanji") != std::string::npos ? "y" : "n"), "n");
         press(run.window, IDCANCEL);
         expect("own-notation-closes", run.ended() ? "y" : "n", "y");
     }

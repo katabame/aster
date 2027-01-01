@@ -202,7 +202,121 @@ private:
     const std::function<bool(HWND)> &save_;
 };
 
+// Changes of how things are written, with a tick each.
+class StyleWindow : public Modal {
+public:
+    StyleWindow(HFONT font, int dpi, const wchar_t *about, const std::vector<WritingStyle> &styles,
+                const std::function<std::vector<StyleChange>(size_t style)> &find)
+        : Modal(font, dpi), about_(about), styles_(styles), find_(find) {}
+
+    std::vector<StyleChange> choose(HWND owner, const wchar_t *title) {
+        run(owner, kNotationClass, title, kWidth, kHeight);
+        return std::move(chosen_);
+    }
+
+private:
+    static constexpr int kWidth = 640, kHeight = 500, kInner = kWidth - 32;
+
+    HWND create() override {
+        control(L"STATIC", about_, 0, 16, 12, kInner, 40, -1);
+        int top = 56;
+        if (!styles_.empty()) {
+            control(L"STATIC", L"ひな形(&T)", SS_CENTERIMAGE, 16, top, 90, 24, -1);
+            HWND choice = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 110, top, 300, 160,
+                                  kIdWritingStyle);
+            for (const auto &style : styles_) {
+                SendMessageW(choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(widen(style.name).c_str()));
+            }
+            SendMessageW(choice, CB_SETCURSEL, 0, 0);
+            control(L"STATIC", L"", 0, 16, top + 32, kInner, 36, kIdWritingStyleAbout);
+            top += 74;
+        }
+        HWND list = control(WC_LISTVIEWW, L"",
+                            WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 16, top, kInner,
+                            kHeight - 52 - top, kIdRuleList);
+        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES);
+        int column = 0;
+        const bool learned = styles_.empty();
+        for (const auto &[name, width] : {std::pair{L"変えるもの", learned ? 230 : 270},
+                                          {L"今", learned ? 120 : 155},
+                                          {L"変えた後", learned ? 120 : 155},
+                                          {L"使った回数", 115}}) {
+            if (column == 3 && !learned) {
+                break;
+            }
+            LVCOLUMNW made{};
+            made.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+            made.pszText = const_cast<wchar_t *>(name);
+            made.cx = px(width);
+            made.iSubItem = column;
+            SendMessageW(list, LVM_INSERTCOLUMNW, static_cast<WPARAM>(column++),
+                         reinterpret_cast<LPARAM>(&made));
+        }
+        control(L"BUTTON", L"印の付いたものを変える(&O)", WS_TABSTOP | BS_DEFPUSHBUTTON, kWidth - 324,
+                kHeight - 40, 210, 28, IDOK);
+        control(L"BUTTON", L"キャンセル", WS_TABSTOP, kWidth - 108, kHeight - 40, 92, 28, IDCANCEL);
+        load();
+        return styles_.empty() ? list : item(kIdWritingStyle);
+    }
+
+    void load() {
+        const LRESULT style = styles_.empty() ? 0 : SendMessageW(item(kIdWritingStyle), CB_GETCURSEL, 0, 0);
+        changes_ = find_(static_cast<size_t>(std::max<LRESULT>(style, 0)));
+        if (!styles_.empty()) {
+            SetWindowTextW(item(kIdWritingStyleAbout),
+                           (widen(styles_[static_cast<size_t>(std::max<LRESULT>(style, 0))].about) +
+                            (changes_.empty() ? L" 今の設定で、もうこのとおりです。" : L"")).c_str());
+        }
+        HWND list = item(kIdRuleList);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        for (size_t row = 0; row < changes_.size(); ++row) {
+            const auto &change = changes_[row];
+            const std::wstring cells[] = {widen(change.name), widen(change.now), widen(change.then),
+                                          widen(change.why)};
+            for (int i = 0; i < (styles_.empty() ? 4 : 3); ++i) {
+                LVITEMW cell{};
+                cell.mask = LVIF_TEXT;
+                cell.iItem = static_cast<int>(row);
+                cell.iSubItem = i;
+                cell.pszText = const_cast<wchar_t *>(cells[i].c_str());
+                SendMessageW(list, i == 0 ? LVM_INSERTITEMW : LVM_SETITEMW, 0,
+                             reinterpret_cast<LPARAM>(&cell));
+            }
+            LVITEMW tick{};
+            tick.stateMask = LVIS_STATEIMAGEMASK;
+            tick.state = INDEXTOSTATEIMAGEMASK(2);
+            SendMessageW(list, LVM_SETITEMSTATE, row, reinterpret_cast<LPARAM>(&tick));
+        }
+        EnableWindow(item(IDOK), !changes_.empty());
+    }
+
+    void command(int id, int code) override {
+        if (id == kIdWritingStyle && code == CBN_SELCHANGE) {
+            load();
+        }
+        for (size_t row = 0; id == IDOK && row < changes_.size(); ++row) {
+            if (SendMessageW(item(kIdRuleList), LVM_GETITEMSTATE, row, LVIS_STATEIMAGEMASK) ==
+                INDEXTOSTATEIMAGEMASK(2)) {
+                chosen_.push_back(changes_[row]);
+            }
+        }
+        done_ = done_ || id == IDOK || id == IDCANCEL;
+    }
+
+    const wchar_t *about_;
+    const std::vector<WritingStyle> &styles_;
+    const std::function<std::vector<StyleChange>(size_t style)> &find_;
+    std::vector<StyleChange> changes_, chosen_;
+};
+
 } // namespace
+
+std::vector<StyleChange>
+chooseStyleChanges(HWND owner, HFONT font, int dpi, const wchar_t *title, const wchar_t *about,
+                   const std::vector<WritingStyle> &styles,
+                   const std::function<std::vector<StyleChange>(size_t style)> &find) {
+    return StyleWindow(font, dpi, about, styles, find).choose(owner, title);
+}
 
 void editNotation(HWND owner, HFONT font, int dpi, OwnNotation &own,
                   const std::function<bool(HWND)> &save) {

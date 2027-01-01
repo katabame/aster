@@ -96,6 +96,8 @@ enum SettingsControl : int {
     kIdTranslator,
     kIdTranslatorStatus,
     kIdTranslatorProgress,
+    kIdNotationLearned,
+    kIdNotationStyles,
     // The window of one word.
     kIdReading = 200,
     kIdText,
@@ -136,6 +138,8 @@ enum SettingsControl : int {
     kIdRuleKana,
     kIdRuleNext,
     kIdLongVowel,
+    kIdWritingStyle,
+    kIdWritingStyleAbout,
     // The window of the words found in texts.
     kIdTextStatus = 400,
     kIdTextProgress,

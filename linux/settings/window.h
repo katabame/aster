@@ -9,6 +9,7 @@
 #include "settingfields.h"
 #include "update.h"
 #include "userdictionary.h"
+#include "writingstyles.h"
 
 #include <QAbstractTableModel>
 #include <QComboBox>
@@ -165,6 +166,9 @@ private:
     std::string settingNow(const std::string &key) const;
     void openGuide();
     void editNotation();
+    void findStyle();
+    void chooseStyle();
+    void changeStyle(const std::vector<StyleChange> &changes);
     // Has the input method use another table. False: the settings cannot be saved.
     bool chooseTable(const char *key, const std::string &name);
     void backUp();
@@ -204,7 +208,7 @@ private:
     Notation notation_;
     QComboBox *romajiTable_;
     TrialWidget *trial_;
-    QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *guide_, *backUp_, *restore_, *ownNotation_;
+    QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *guide_, *backUp_, *restore_, *ownNotation_ = nullptr, *notationLearned_ = nullptr, *notationStyles_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;
