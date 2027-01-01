@@ -30,6 +30,8 @@
 #include "kanachords.h"
 #include "notationwindow.h"
 #include "diagnosis.h"
+#include "contactswindow.h"
+#include "documents.h"
 #include "romajiwindow.h"
 #include "resource.h"
 #include "settingfields.h"
@@ -50,6 +52,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -708,7 +711,9 @@ private:
         add(kLearning, L"BUTTON", L"学習をすべて消去...", WS_TABSTOP, kLeft, y[kLearning] + 40, 180,
             28, kIdClearHistory);
         add(kLearning, L"BUTTON", L"文章から学ぶ(&T)...", WS_TABSTOP, kLeft + 190,
-            y[kLearning] + 40, 200, 28, kIdLearnFrom);
+            y[kLearning] + 40, 170, 28, kIdLearnFrom);
+        add(kLearning, L"BUTTON", L"フォルダーから学ぶ(&D)...", WS_TABSTOP, kLeft + 370,
+            y[kLearning] + 40, 200, 28, kIdLearnFolder);
         add(kLearning, L"STATIC", L"", 0, kLeft, y[kLearning] + 84, kInner, 40, kIdStatsSummary);
         add(kLearning, L"STATIC", L"探す(&S)", SS_CENTERIMAGE, kLeft, y[kLearning] + 130, 60, 24,
             -1);
@@ -974,7 +979,7 @@ private:
               {L"表記のひな形から選ぶ（公用文、技術文書、小説）", kNotation, kIdNotationStyles},
               {L"学習した候補から、いつもの表記を探す", kNotation, kIdNotationLearned},
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
-              {L"文章から学ぶ（自分で書いたテキストファイル）", kLearning, kIdLearnFrom},
+              {L"文章から学ぶ（自分で書いたテキスト、Word、PDF、フォルダー）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
               {L"入力の記録を消す", kUsage, kIdUsageClear},
               {L"Aster を新しい版に更新する（アップデート、バージョン）", kUpdates, kIdUpdate},
@@ -1547,15 +1552,7 @@ private:
         const auto bytes = fileContents(path);
         auto text = bytes ? decodeText(*bytes) : std::nullopt;
         if (bytes && !text) { // of Windows from before UTF-8, as most of these files are
-            constexpr UINT kShiftJis = 932;
-            const int size = MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes->data(),
-                                                 static_cast<int>(bytes->size()), nullptr, 0);
-            std::wstring wide(static_cast<size_t>(std::max(size, 0)), L'\0');
-            if (size > 0 &&
-                MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes->data(),
-                                    static_cast<int>(bytes->size()), wide.data(), size) == size) {
-                text = narrow(wide);
-            }
+            text = fromShiftJis(*bytes);
         }
         const auto layout = text ? KanaLayout::parse(*text) : nullptr;
         if (!layout) {
@@ -1716,7 +1713,8 @@ private:
         OPENFILENAMEW open{};
         open.lStructSize = sizeof(open);
         open.hwndOwner = hwnd_;
-        open.lpstrFilter = L"テキスト (*.txt;*.md;*.csv;*.html)\0*.txt;*.md;*.csv;*.html\0"
+        open.lpstrFilter = L"文書 (*.txt;*.md;*.docx;*.odt;*.epub;*.pdf;*.html;*.csv)\0"
+                           L"*.txt;*.md;*.docx;*.odt;*.epub;*.pdf;*.html;*.htm;*.csv\0"
                            L"すべてのファイル\0*.*\0";
         open.lpstrFile = names.data();
         open.nMaxFile = static_cast<DWORD>(names.size());
@@ -1736,6 +1734,44 @@ private:
             files.push_back(first);
         }
         return files;
+    }
+
+    // (The same in the tests, where it is the only one.)
+    std::wstring chooseFolder(const std::wstring &last) {
+        wchar_t named[1024] = {};
+        if (const DWORD n = GetEnvironmentVariableW(L"ASTER_TEXTS", named, 1024); n > 0 && n < 1024) {
+            return named;
+        }
+        std::wstring chosen;
+        const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        IFileOpenDialog *dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&dialog)))) {
+            DWORD options = 0;
+            dialog->GetOptions(&options);
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+            dialog->SetTitle(L"自分で書いた文書のあるフォルダーを選ぶ");
+            IShellItem *item = nullptr;
+            if (!last.empty() &&
+                SUCCEEDED(SHCreateItemFromParsingName(last.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
+                dialog->SetFolder(item);
+                item->Release();
+            }
+            item = nullptr;
+            if (SUCCEEDED(dialog->Show(hwnd_)) && SUCCEEDED(dialog->GetResult(&item))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    chosen = path;
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+            dialog->Release();
+        }
+        if (initialized) {
+            CoUninitialize();
+        }
+        return chosen;
     }
 
     std::wstring chooseFile(
@@ -2124,10 +2160,57 @@ private:
         loadWords();
     }
 
+    static std::optional<std::string> fromShiftJis(const std::string &bytes) {
+        constexpr UINT kShiftJis = 932;
+        const int size = MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes.data(),
+                                             static_cast<int>(bytes.size()), nullptr, 0);
+        std::wstring wide(static_cast<size_t>(std::max(size, 0)), L'\0');
+        return size > 0 && MultiByteToWideChar(kShiftJis, MB_ERR_INVALID_CHARS, bytes.data(),
+                                               static_cast<int>(bytes.size()), wide.data(), size) == size
+                   ? std::optional(narrow(wide))
+                   : std::nullopt;
+    }
+
+    // The names of an address book become a dictionary of their own.
+    void importContacts(const std::wstring &path) {
+        const auto bytes = fileContents(path);
+        const auto contacts = bytes ? readContacts(*bytes, fromShiftJis) : std::nullopt;
+        if (!contacts || contacts->words.empty()) {
+            MessageBoxW(hwnd_,
+                        L"読みの付いた名前が見つかりません。連絡先に「よみがな」を入れて、.vcf（vCard）の形で"
+                        L"書き出したファイルを選んでください。",
+                        L"Aster の設定", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        const auto file = std::filesystem::path(userDictionaryPath()).parent_path() / L"dictionaries" /
+                          widen(kContactsDictionary);
+        UserDictionary before;
+        before.load(toU8Path(file));
+        const auto words = chooseContacts(hwnd_, font_, dpi_, *contacts, before.size());
+        if (words.empty()) {
+            return;
+        }
+        if (!writeTable(file.wstring(), dictionaryText(words, "連絡先から取り込んだ名前"))) {
+            cannotSave();
+            return;
+        }
+        status(std::to_wstring(words.size()) + L" 語を、用途別の辞書 contacts.tsv に入れました。次の変換から使われます。");
+    }
+
     void importWords() {
+        // (Tests name it in $ASTER_WORDS.)
+        wchar_t given[MAX_PATH] = {};
+        const DWORD named = GetEnvironmentVariableW(L"ASTER_WORDS", given, MAX_PATH);
         const std::wstring path =
-            chooseFile(L"取り込むファイル（Mozc、Google 日本語入力、MS-IME の書き出し）");
+            named > 0 && named < MAX_PATH
+                ? std::wstring(given)
+                : chooseFile(L"取り込むファイル（ほかの日本語入力の書き出しか、連絡先の .vcf）",
+                             L"単語と連絡先 (*.txt;*.tsv;*.vcf)\0*.txt;*.tsv;*.vcf\0すべてのファイル\0*.*\0");
         if (path.empty()) {
+            return;
+        }
+        if (path.size() > 4 && lstrcmpiW(path.c_str() + path.size() - 4, L".vcf") == 0) {
+            importContacts(path);
             return;
         }
         UserDictionary dictionary;
@@ -2380,20 +2463,35 @@ private:
 
     // Looks for words to learn in texts that the user wrote. (This window has no
     // model: the program of the server does it, or the one in $ASTER_SERVER.)
-    void learnFromTexts() {
-        const auto files = chooseTexts();
+    void learnFromTexts(bool folder) {
+        const std::string seenPath = seenDocumentsPath(narrow(historyPath()));
+        std::vector<std::wstring> files;
+        if (folder) {
+            SeenDocuments seen;
+            seen.load(seenPath);
+            if (std::wstring chosen = chooseFolder(widen(seen.folder)); !chosen.empty()) {
+                files.push_back(std::move(chosen));
+            }
+        } else {
+            files = chooseTexts();
+        }
         if (files.empty()) {
             return;
         }
         wchar_t server[MAX_PATH] = {};
         const DWORD length = GetEnvironmentVariableW(L"ASTER_SERVER", server, MAX_PATH);
+        TextWordsReport report;
         const auto words = chooseTextWords(
             hwnd_, font_, dpi_,
             length > 0 && length < MAX_PATH
                 ? std::wstring(server)
                 : installDirectory(reinterpret_cast<const void *>(&chooseTextWords)) +
                       L"\\aster-server.exe",
-            files);
+            files, report);
+        // (Words that were not taken are there the next time, too.)
+        if (report.clauses && (!words.empty() || report.words.empty())) {
+            report.remember(seenPath, folder ? narrow(files.front()) : std::string());
+        }
         if (words.empty()) {
             return;
         }
@@ -2723,7 +2821,8 @@ private:
                 listLearned();
             }
             break;
-        case kIdLearnFrom: learnFromTexts(); break;
+        case kIdLearnFrom: learnFromTexts(false); break;
+        case kIdLearnFolder: learnFromTexts(true); break;
         case kIdUsageClear: clearUsage(); break;
         case kIdEncrypt: encrypt(); break;
         case kIdStopEncrypting: stopEncrypting(); break;

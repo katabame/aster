@@ -19,6 +19,7 @@
 
 #include "common.h"
 #include "discord.h"
+#include "documents.h"
 #include "gpustate.h"
 #include "history.h"
 #include "learntext.h"
@@ -154,9 +155,12 @@ int learnFromTexts(const std::vector<std::string> &files) {
     data.names = !options.namesPath.empty() && names.load(options.namesPath) ? &names : nullptr;
     Towns towns;
     data.towns = !options.townsPath.empty() && towns.load(options.townsPath) ? &towns : nullptr;
+    SeenDocuments seen;
+    seen.load(seenDocumentsPath(narrow(historyPath())));
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED); // (for PDF: pdftext.cpp)
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     const bool finished = reportTextWords(
-        files, zenz.loaded() ? &zenz : nullptr, data, chosen, [out](const std::string &line) {
+        files, seen, zenz.loaded() ? &zenz : nullptr, data, chosen, [out](const std::string &line) {
             DWORD written = 0;
             return WriteFile(out, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) &&
                    written == line.size();

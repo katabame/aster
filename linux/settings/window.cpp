@@ -15,6 +15,8 @@
 #include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
+#include "contactsdialog.h"
+#include "documents.h"
 #include "guidedialog.h"
 #include "trialwidget.h"
 #include "timingdialog.h"
@@ -271,11 +273,20 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     : openText([](const std::string &path) {
           return QDesktopServices::openUrl(QUrl::fromLocalFile(qs(path)));
       }),
+      chooseWords([this] {
+          return QFileDialog::getOpenFileName(
+              this, QStringLiteral("取り込むファイル（ほかの日本語入力の書き出しか、連絡先の .vcf）"), QDir::homePath(),
+              QStringLiteral("単語と連絡先 (*.txt *.tsv *.vcf);;すべてのファイル (*)"));
+      }),
       chooseTexts([this] {
           return QFileDialog::getOpenFileNames(
               this, QStringLiteral("自分で書いた文章を選ぶ"), QDir::homePath(),
-              QStringLiteral("テキスト (*.txt *.md *.org *.tex *.csv *.tsv *.html);;"
+              QStringLiteral("文書 (*.txt *.md *.org *.tex *.docx *.odt *.epub *.pdf *.html *.csv *.tsv);;"
                              "すべてのファイル (*)"));
+      }),
+      chooseFolder([this](const QString &last) {
+          return QFileDialog::getExistingDirectory(this, QStringLiteral("自分で書いた文書のあるフォルダーを選ぶ"),
+                                                   last.isEmpty() ? QDir::homePath() : last);
       }),
       chooseLayoutFile([this] {
           return QFileDialog::getOpenFileName(
@@ -493,7 +504,7 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"ユーザー辞書の語を追加・編集・削除する", P::Words, wordTable_->view},
              {"ほかの IME の辞書をファイルから取り込む（インポート）", P::Words, wordImport_},
              {"候補に出さない語をまた出すようにする", P::Blocked, blockedTable_->view},
-             {"文章から学ぶ（自分で書いたテキストファイル）", P::Learning, learnFrom_},
+             {"文章から学ぶ（自分で書いたテキスト、Word、PDF、フォルダー）", P::Learning, learnFrom_},
              {"学習した候補を探して削除する、よく選ぶ候補を見る", P::Learning, learnedTable_->search},
              {"入力した文字数と変換の回数を見る、記録を消す", P::Usage, usage_},
              {"モデルと辞書を取得する、新しくする（ダウンロード）", P::Data, data_},
@@ -683,11 +694,37 @@ void SettingsWindow::removeWords() {
     loadWords();
 }
 
+namespace {
+
+// A text of Windows from before UTF-8 (CP932), as most of these files are.
+std::optional<std::string> fromShiftJis(const std::string &bytes) {
+    QStringDecoder decoder("Shift_JIS");
+    if (decoder.isValid()) {
+        const QString text = decoder(QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())));
+        return decoder.hasError() ? std::nullopt : std::optional(text.toStdString());
+    }
+    const iconv_t to = iconv_open("UTF-8", "CP932"); // (Qt may have been built without ICU)
+    if (to == reinterpret_cast<iconv_t>(-1)) {
+        return std::nullopt;
+    }
+    std::string in = bytes, out(bytes.size() * 3 + 1, '\0');
+    char *from = in.data(), *into = out.data();
+    size_t left = in.size(), room = out.size();
+    const bool all = iconv(to, &from, &left, &into, &room) != static_cast<size_t>(-1);
+    iconv_close(to);
+    out.resize(out.size() - room);
+    return all ? std::optional(out) : std::nullopt;
+}
+
+} // namespace
+
 void SettingsWindow::importWords() {
-    const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("取り込むファイル（Mozc、Google 日本語入力、MS-IME の書き出し）"),
-        QDir::homePath());
+    const QString path = chooseWords();
     if (path.isEmpty()) {
+        return;
+    }
+    if (path.endsWith(QStringLiteral(".vcf"), Qt::CaseInsensitive)) {
+        importContacts(path);
         return;
     }
     UserDictionary dictionary;
@@ -707,6 +744,35 @@ void SettingsWindow::importWords() {
         wordStatus_->setText(QString::number(added) +
                              QStringLiteral(" 語を取り込みました（登録済みの語を除く）。"));
     }
+}
+
+// The names of an address book become a dictionary of their own.
+void SettingsWindow::importContacts(const QString &path) {
+    const auto bytes = fileContents(pathFromUtf8(path.toStdString()));
+    const auto contacts = bytes ? readContacts(*bytes, fromShiftJis) : std::nullopt;
+    if (!contacts || contacts->words.empty()) {
+        QMessageBox::warning(
+            this, kTitle,
+            QStringLiteral("読みの付いた名前が見つかりません。連絡先に「よみがな」を入れて、.vcf（vCard）の形で"
+                           "書き出したファイルを選んでください。"));
+        return;
+    }
+    const fs::path file = pathFromUtf8(paths_.userDictionary).parent_path() / "dictionaries" / kContactsDictionary;
+    UserDictionary before;
+    before.load(toU8Path(file));
+    ContactsDialog dialog(*contacts, before.size(), this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto words = dialog.chosen();
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (!writeFile(toU8Path(file), dictionaryText(words, "連絡先から取り込んだ名前"))) {
+        cannotSave(toU8Path(file));
+        return;
+    }
+    wordStatus_->setText(QStringLiteral("%1 語を、用途別の辞書 contacts.tsv に入れました。次の変換から使われます。")
+                             .arg(words.size()));
 }
 
 void SettingsWindow::openDictionaries() {
@@ -744,10 +810,14 @@ QWidget *SettingsWindow::learnedPage() {
     onSelection(learnedTable_, [this] { forget_->setEnabled(!learnedTable_->selected().empty()); });
     learnFrom_ = button("learnFrom", QStringLiteral("文章から学ぶ(&T)…"));
     learnFrom_->setToolTip(QStringLiteral(
-        "自分で書いた文章（テキストファイル）から、今は違う語に変換される語を探して、"
+        "自分で書いた文章（テキスト、Word、PDF など）から、今は違う語に変換される語を探して、"
         "選んだものを覚えます。文章は、このパソコンの外には送りません。"));
-    connect(learnFrom_, &QPushButton::clicked, this, [this] { learnFromTexts(); });
-    auto *page = tablePage(learnedTable_, learnedStatus_, {all, forget_, learnFrom_});
+    connect(learnFrom_, &QPushButton::clicked, this, [this] { learnFromTexts(false); });
+    auto *learnFolder = button("learnFolder", QStringLiteral("フォルダーから学ぶ(&D)…"));
+    learnFolder->setToolTip(QStringLiteral(
+        "フォルダーの中の文書を、新しいものから調べます。次からは、変わったものだけを調べます。"));
+    connect(learnFolder, &QPushButton::clicked, this, [this] { learnFromTexts(true); });
+    auto *page = tablePage(learnedTable_, learnedStatus_, {all, forget_, learnFrom_, learnFolder});
     auto *row = new QHBoxLayout;
     auto *label = new QLabel(QStringLiteral("絞り込み(&K)"));
     label->setBuddy(learnedKind_);
@@ -810,7 +880,7 @@ void SettingsWindow::forget() {
     loadLearned();
 }
 
-void SettingsWindow::learnFromTexts() {
+void SettingsWindow::learnFromTexts(bool folder) {
     const QString program = QStandardPaths::findExecutable(QStringLiteral("aster-cli"));
     if (program.isEmpty()) {
         QMessageBox::warning(this, kTitle,
@@ -818,7 +888,17 @@ void SettingsWindow::learnFromTexts() {
                                             "パッケージを確かめてください。"));
         return;
     }
-    const QStringList files = chooseTexts();
+    const std::string seenPath = seenDocumentsPath(paths_.history);
+    QStringList files;
+    if (folder) {
+        SeenDocuments seen;
+        seen.load(seenPath);
+        if (const QString chosen = chooseFolder(qs(seen.folder)); !chosen.isEmpty()) {
+            files << chosen;
+        }
+    } else {
+        files = chooseTexts();
+    }
     if (files.isEmpty()) {
         return;
     }
@@ -841,7 +921,12 @@ void SettingsWindow::learnFromTexts() {
         arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
     }
     TextWordsDialog dialog(program, arguments << QStringLiteral("--text-words") << files, this);
-    if (dialog.exec() != QDialog::Accepted) {
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    // (Words that were not taken are there the next time, too.)
+    if (const auto &report = dialog.report(); report.clauses && (accepted || report.words.empty())) {
+        report.remember(seenPath, folder ? files.front().toStdString() : std::string());
+    }
+    if (!accepted) {
         return;
     }
     HistoryChanges changes;
@@ -1223,30 +1308,6 @@ void SettingsWindow::loadLayout() {
     layoutStatus_->setText(status);
     layoutStatus_->setVisible(!status.isEmpty());
 }
-
-namespace {
-
-// A text of Windows from before UTF-8 (CP932), as most of these files are.
-std::optional<std::string> fromShiftJis(const std::string &bytes) {
-    QStringDecoder decoder("Shift_JIS");
-    if (decoder.isValid()) {
-        const QString text = decoder(QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())));
-        return decoder.hasError() ? std::nullopt : std::optional(text.toStdString());
-    }
-    const iconv_t to = iconv_open("UTF-8", "CP932"); // (Qt may have been built without ICU)
-    if (to == reinterpret_cast<iconv_t>(-1)) {
-        return std::nullopt;
-    }
-    std::string in = bytes, out(bytes.size() * 3 + 1, '\0');
-    char *from = in.data(), *into = out.data();
-    size_t left = in.size(), room = out.size();
-    const bool all = iconv(to, &from, &left, &into, &room) != static_cast<size_t>(-1);
-    iconv_close(to);
-    out.resize(out.size() - room);
-    return all ? std::optional(out) : std::nullopt;
-}
-
-} // namespace
 
 // A copy of the file is kept, in UTF-8, and used from now on.
 void SettingsWindow::importLayout() {

@@ -23,6 +23,7 @@ public:
     ~TextWordsDialog() override;
     // Those to learn, once it was accepted.
     std::vector<TextWord> chosen() const;
+    const TextWordsReport &report() const { return report_; }
 
 private:
     void finished(bool ok);

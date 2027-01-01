@@ -96,7 +96,9 @@ public:
     // Opens a file in the text editor, and asks for the texts to learn from.
     // (Replaced in tests.)
     std::function<bool(const std::string &path)> openText;
+    std::function<QString()> chooseWords; // a file with words of another program
     std::function<QStringList()> chooseTexts;
+    std::function<QString(const QString &last)> chooseFolder; // with such texts
     // Asks for a file with a kana layout.
     std::function<QString()> chooseLayoutFile;
     // Asks where to write a backup of this name, or for one to read ("").
@@ -148,9 +150,10 @@ private:
     void editWord();
     void removeWords();
     void importWords();
+    void importContacts(const QString &path);
     void openDictionaries();
     void forget();
-    void learnFromTexts();
+    void learnFromTexts(bool folder);
     void unblock();
     void chooseNotation(size_t group, int form);
     std::string romajiPath(const std::string &name) const;

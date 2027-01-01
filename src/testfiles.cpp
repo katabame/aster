@@ -1,6 +1,8 @@
 // Files: what is a text in them, looking them over, and the server for editors.
 
 #include "tests.h"
+#include "contacts.h"
+#include "documents.h"
 
 #include "filecheck.h"
 #include "json.h"
@@ -256,4 +258,178 @@ void fileTests() {
                                  (out.starts_with("Content-Length: ") ? "y" : "n"), "0yy");
     }
     std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+// An archive with these files, as they are.
+std::string packed(const std::vector<std::pair<std::string, std::string>> &files, unsigned flags = 0) {
+    auto number = [](size_t value, size_t size) {
+        std::string out;
+        for (size_t i = 0; i < size; ++i) out += static_cast<char>((value >> (8 * i)) & 0xFF);
+        return out;
+    };
+    std::string out, list;
+    for (const auto &[name, content] : files) {
+        const std::string sizes = number(0, 4) + number(content.size(), 4) + number(content.size(), 4) + number(name.size(), 2);
+        list += "PK\x01\x02" + number(20, 2) + number(20, 2) + number(flags, 2) + number(0, 2) + number(0, 4) + sizes +
+                number(0, 2) + number(0, 2) + number(0, 2) + number(0, 2) + number(0, 4) + number(out.size(), 4) + name;
+        out += "PK\x03\x04" + number(20, 2) + number(flags, 2) + number(0, 2) + number(0, 4) + sizes + number(0, 2) + name + content;
+    }
+    const size_t at = out.size();
+    return out + list + "PK\x05\x06" + number(0, 4) + number(files.size(), 2) + number(files.size(), 2) +
+           number(list.size(), 4) + number(at, 4) + number(0, 2);
+}
+
+} // namespace
+
+// The text of Word files and the like.
+void documentTests() {
+    using aster::Markup;
+    auto oneLine = [](std::string text) {
+        std::replace(text.begin(), text.end(), '\n', '/');
+        return text;
+    };
+    expect("document-word",
+           oneLine(aster::textOfMarkup(
+               "<?xml version=\"1.0\"?><w:body><w:p w:x=\"a>b\"><w:r><w:t>一つ</w:t></w:r><w:r><w:tab/><w:t xml:space=\"preserve\">"
+               "&amp; 二つ</w:t></w:r></w:p>\n<w:p/><w:p><w:del><w:r><w:delText>消した</w:delText><w:t>x</w:t></w:r></w:del>"
+               "<w:ruby><w:rt><w:r><w:t>いさはや</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>諫早</w:t></w:r></w:rubyBase></w:ruby>"
+               "<w:r><w:t>市</w:t><w:br/><w:t>三つ&#x3042;&#12356;</w:t></w:r></w:p><w:instrText>PAGE</w:instrText></w:body>", Markup::Word)),
+           "一つ & 二つ//諫早市/三つあい/");
+    expect("document-open",
+           oneLine(aster::textOfMarkup(
+               "<office:body><text:h>題</text:h><text:p>一つ<text:s/><text:span>目</text:span><office:annotation><text:p>注"
+               "</text:p></office:annotation>の<text:line-break/>行</text:p><text:tracked-changes><text:p>前</text:p>"
+               "</text:tracked-changes><text:p><text:ruby><text:ruby-base>漢</text:ruby-base><text:ruby-text>かん</text:ruby-text>"
+               "</text:ruby>字</text:p></office:body>", Markup::OpenDocument)),
+           "題/一つ目の/行/漢字/");
+    expect("document-html",
+           oneLine(aster::textOfMarkup(
+               "<!DOCTYPE html><html><head><title>題</title><body><!-- <p>x</p> --><h1>見出し</h1><p>長い文が\n  続く。Word と\n"
+               "Excel。<ruby>漢<rt>かん<rb>字<rp>(</rp><rt>じ</ruby>だ</p><script>if (a < b) x = '<p>';</script><style>p>q{}</style>"
+               "<nav><a>戻る</a></nav><ul><li>一&nbsp;&hellip;<li>二 &unknown; &", Markup::Html)),
+           "見出し//長い文が続く。Word と Excel。漢字だ//一 …/二 &unknown; &/");
+    for (const Markup kind : {Markup::Word, Markup::OpenDocument, Markup::Html}) { // (nothing is read behind it)
+        const std::string cut = "<w:t><text:p>a<![CDATA[b]]><!-- c --><rt>d</rt>&#x3042;<p x=\"<\">";
+        for (size_t i = 0; i <= cut.size(); ++i) aster::textOfMarkup(cut.substr(0, i), kind);
+    }
+
+    const auto all = [](std::string_view) { return true; };
+    const std::string archive = packed({{"a", "one"}, {"b/c", ""}, {"d", std::string(300, 'x')}});
+    auto names = [&](const std::string &bytes) {
+        const auto found = aster::unpack(bytes, all);
+        std::string out = found ? "" : "none";
+        for (const auto &part : found.value_or(std::vector<aster::Packed>())) {
+            out += part.name + ":" + std::to_string(part.content.size()) + ",";
+        }
+        return out;
+    };
+    expect("archive", names(archive) + names(archive + std::string("")), "a:3,b/c:0,d:300,a:3,b/c:0,d:300,");
+    expect("archive-not", names("") + names("PK") + names(std::string(100, 'x')) + names(packed({{"a", "secret"}}, 1)), "nonenonenonenone");
+    for (size_t i = 0; i < archive.size(); ++i) { // (broken ones)
+        names(archive.substr(0, i));
+        std::string wrong = archive;
+        wrong[i] = static_cast<char>(wrong[i] ^ 0xFF);
+        names(wrong);
+    }
+    // One that is packed, by another program.
+    const std::string_view hex =
+        "504b03041400000008000000905d38c5fd99860000003302000011000000776f72642f646f63756d656e742e786d6cb3b1afc8cd"
+        "51284b2d2acecccfb35532d43350b2b7b329b74ac94f2ecd4dcd2b51a8c8cdc92bb62ab7552a57028927e5a75482e80210510422"
+        "4aec9eaf5963f86cddd61713f63e6e5cf76c5afbf3d50b1e372e7fdc38f37143938d3e4805882c02930558341b51a2d99812cd26"
+        "946836a544b319259acd29d16c4182667d5884eb2352841d00504b010214031400000008000000905d38c5fd9986000000330200"
+        "00110000000000000000000000800100000000776f72642f646f63756d656e742e786d6c504b050600000000010001003f000000"
+        "b50000000000";
+    std::string word;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        word += static_cast<char>(std::strtol(std::string(hex.substr(i, 2)).c_str(), nullptr, 16));
+    }
+    for (size_t i = 0; i < word.size(); ++i) {
+        std::string wrong = word;
+        wrong[i] = static_cast<char>(wrong[i] ^ 0x55);
+        names(wrong);
+        names(word.substr(0, i));
+    }
+    const auto dir = std::filesystem::temp_directory_path() / "aster-test-documents";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / ".hidden");
+    auto text = [&](const char *name, const std::string &bytes) {
+        std::ofstream(dir / name, std::ios::binary) << bytes;
+        return oneLine(aster::documentText(dir / name).value_or("none"));
+    };
+    expect("document-docx", text("a.DOCX", word).substr(0, 57), "第1段落の文章です。/第2段落の文章です。");
+    expect("document-docx-none", text("b.docx", "no archive") + text("c.docx", packed({{"word/other.xml", "x"}})), "nonenone");
+    expect("document-odt", text("a.odt", packed({{"mimetype", "x"}, {"content.xml", "<text:p>文</text:p>"}, {"meta.xml", "<text:p>x</text:p>"}})), "文/");
+    expect("document-epub", text("a.epub", packed({{"OEBPS/1.xhtml", "<p>一</p>"}, {"toc.ncx", "<p>x</p>"}, {"OEBPS/2.HTML", "<p>二</p>"}})), "一/二/");
+    expect("document-plain", text("a.txt", "\xEF\xBB\xBF<p>文</p>") + text("a.html", "<p>文</p>") + text("b.html", "\x93\xFA\x96\x7B") +
+                                 text("a.pdf", "%PDF-0.0 no"), "<p>文</p>文/nonenone");
+    expect("document-missing", aster::documentText(dir / "none.docx") || aster::documentText(dir) ? "?" : "none", "none");
+    expect("document-packed", std::string(aster::isPackedDocument("/x/a.DocX") ? "y" : "n") + (aster::isPackedDocument("a.md") ? "y" : "n"), "yn");
+
+    // Those of a folder, and which were seen.
+    std::ofstream(dir / ".hidden" / "x.txt") << "x";
+    std::ofstream(dir / "~$a.docx") << "x";
+    std::ofstream(dir / "a.cpp") << "x";
+    std::filesystem::last_write_time(dir / "a.html", std::filesystem::file_time_type::clock::now() + std::chrono::hours(1));
+    const auto found = aster::documentsIn(dir);
+    expect("documents", std::to_string(found.size()) + aster::toU8Path(aster::pathFromUtf8(found.at(0).path).filename()), "9a.html");
+    const std::string list = aster::toU8Path(dir / "new" / "seen.tsv");
+    aster::SeenDocuments seen;
+    seen.load(list);
+    seen.folder = "/文書";
+    seen.add(found[0]);
+    seen.add({"with\ttab", 1, 2});
+    expect("documents-save", seen.save() ? "y" : "n", "y");
+    aster::SeenDocuments again;
+    again.load(list);
+    auto changed = found[0];
+    changed.time += 1;
+    expect("documents-seen", std::string(again.has(found[0]) ? "y" : "n") + (again.has(found[1]) ? "y" : "n") + (again.has(changed) ? "y" : "n") + again.folder,
+           "ynn/文書");
+    expect("documents-none", std::to_string(aster::documentsIn(dir / "no such").size()), "0");
+    std::filesystem::remove_all(dir);
+}
+
+// The names of an address book.
+void contactTests() {
+    auto read = [](const std::string &cards, bool old = false) {
+        const auto found = aster::readContacts(cards, [&](const std::string &bytes) {
+            return old ? std::optional((bytes.starts_with("\x93\xFA") ? "日" : "ﾆﾁ") + bytes.substr(2)) : std::nullopt;
+        });
+        if (!found) return std::string("none");
+        std::string out;
+        for (const auto &word : found->words) out += word.reading + " " + word.text + " " + word.pos + ",";
+        return out + std::to_string(found->people) + "/" + std::to_string(found->unread);
+    };
+    // As Google Contacts and iPhones have them, with a line that is folded.
+    expect("contacts",
+           read("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:齋藤 翔太\r\nN:齋藤;翔太;;;\r\nX-PHONETIC-FIRST-NAME:しょうた\r\n"
+                "X-PHONETIC-LAST-NAME:サイ\r\n トウ\r\nitem1.ORG:株式会社 試作\\; 所;営業部\r\nX-PHONETIC-ORG:シサクショ\r\n"
+                "TEL:090-0000-0000\r\nEMAIL;TYPE=INTERNET:a@example.com\r\nEND:VCARD\r\n"
+                "BEGIN:VCARD\nN:齋藤;花;;;\nX-PHONETIC-LAST-NAME:さいとう\nEND:VCARD\n"
+                "BEGIN:VCARD\nN:川舩;みさき;;;\nEND:VCARD\nBEGIN:VCARD\nN:Smith;John;;;\nEND:VCARD\n"),
+           "さいとう 齋藤 姓,しょうた 翔太 名,しさくしょ 株式会社 試作; 所 組織,4/1");
+    // Of other programs: how it is sorted, in one (vCard 3) or in the parameter (vCard 4).
+    expect("contacts-sorted",
+           read("BEGIN:VCARD\nN:川舩;渚;;;\nSORT-STRING:かわふね　なぎさ\nEND:VCARD\n"
+                "BEGIN:VCARD\nVERSION:4.0\nN;SORT-AS=\"わたなべ,けん: a\":渡邉;賢;;;\nORG;SORT-AS=\"ためし\":試し;x\nEND:VCARD\n"),
+           "かわふね 川舩 姓,なぎさ 渚 名,わたなべ 渡邉 姓,ためし 試し 組織,2/0");
+    // Of old phones: in hexadecimal digits, and in Shift_JIS.
+    expect("contacts-quoted",
+           read("BEGIN:VCARD\nVERSION:2.1\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E5=B7=9D=\n=E8=88=A9;;;;\n"
+                "SOUND;X-IRMC-N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=EF=BD=B6=EF=BE=9C;;;;\nEND:VCARD\n"),
+           "かわ 川舩 姓,1/0");
+    expect("contacts-shift-jis",
+           read("BEGIN:VCARD\nN;CHARSET=SHIFT_JIS;ENCODING=QUOTED-PRINTABLE:=93=FA;;;;\n"
+                "SOUND;X-IRMC-N;CHARSET=SHIFT_JIS;ENCODING=QUOTED-PRINTABLE:=C6=C1;;;;\nEND:VCARD\n", true),
+           "にち 日 姓,1/0");
+    expect("contacts-not", read("reading\tword") + read("") + read("BEGIN:VCARD\n") + read("\x93\xFA"), "nonenone0/0none");
+    // (What is no reading is none; and a name in kana needs no word.)
+    expect("contacts-unread",
+           read("BEGIN:VCARD\nN:山田;さくら;;;\nX-PHONETIC-LAST-NAME:Yamada\nX-PHONETIC-FIRST-NAME:さくら\nEND:VCARD\n"), "1/1");
+    const auto one = aster::dictionaryText({{"かわふね", "川舩", "姓", "連絡先"}}, "連絡先");
+    aster::UserDictionary dictionary;
+    expect("contacts-dictionary", one + (dictionary.assign(one) && dictionary.contains("かわふね", "川舩") ? "y" : "n"),
+           "# 連絡先\nかわふね\t川舩\t姓\t連絡先\ny");
 }

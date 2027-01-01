@@ -8,6 +8,7 @@
 #include "cpushare.h"
 #include "history.h"
 #include "dictionary.h"
+#include "documents.h"
 #include "evaluation.h"
 #include "http.h"
 #include "learntext.h"
@@ -233,8 +234,11 @@ int learnFromTexts(const std::vector<std::string> &files, aster::Zenz *zenz,
         chosen.push_back({entry.reading, entry.text});
     }
     aster::TextWordsReport report;
+    aster::SeenDocuments seen;
+    const std::string seenPath = aster::seenDocumentsPath(path);
+    seen.load(seenPath);
     const bool finished =
-        aster::reportTextWords(files, zenz, data, chosen, [&](const std::string &line) {
+        aster::reportTextWords(files, seen, zenz, data, chosen, [&](const std::string &line) {
             if (!ask) {
                 std::cout << line << std::flush;
                 return std::cout.good();
@@ -251,9 +255,14 @@ int learnFromTexts(const std::vector<std::string> &files, aster::Zenz *zenz,
     }
     std::cerr << "\r    \r";
     for (const auto &file : report.unreadable) {
-        std::cerr << "cannot read " << file << " (it must be text in UTF-8 or UTF-16)\n";
+        std::cerr << "cannot read " << file << " (text in UTF-8 or UTF-16, .docx, .odt, .epub, .html, or .pdf "
+                                               "with pdftotext)\n";
+    }
+    if (report.left > 0) {
+        std::cout << report.left << " more files are left for another time\n";
     }
     if (report.words.empty()) {
+        report.remember(seenPath, {});
         std::cout << "no words to learn\n";
         return report.unreadable.empty() ? 0 : 1;
     }
@@ -281,6 +290,7 @@ int learnFromTexts(const std::vector<std::string> &files, aster::Zenz *zenz,
         std::cerr << "cannot write to " << dir << "\n";
         return 1;
     }
+    report.remember(seenPath, {});
     std::cout << "learned: " << changes.learned.size() << "\n";
     return 0;
 }
@@ -465,9 +475,12 @@ int proofreadFiles(const std::vector<std::string> &files, const aster::TextLooke
         } else {
             bytes = aster::fileContents(aster::pathFromUtf8(file));
         }
-        const auto decoded = bytes ? aster::decodeText(*bytes) : std::nullopt;
+        // (Of a Word file and the like, the lines are its paragraphs.)
+        const auto decoded = file != "-" && aster::isPackedDocument(file) ? aster::documentText(aster::pathFromUtf8(file))
+                             : bytes ? aster::decodeText(*bytes)
+                                     : std::nullopt;
         if (!decoded) {
-            std::cerr << file << ": cannot be read (it must be UTF-8 or UTF-16)\n";
+            std::cerr << file << ": cannot be read (it must be UTF-8 or UTF-16, or .docx, .odt, .epub or .pdf)\n";
             unreadable = true;
             continue;
         }
@@ -625,7 +638,8 @@ void usage() {
                  "      standard input), as file:line:column: what: now → then\n"
                  "  --ignore TEXT  never tell of TEXT in files and editors again\n"
                  "  --lsp  serve an editor that speaks the Language Server Protocol\n"
-                 "  --learn-from FILE...  find words to learn in texts you wrote (UTF-8): those\n"
+                 "  --learn-from FILE...  find words to learn in what you wrote (text in UTF-8,\n"
+                 "      .docx, .odt, .epub, .html, .pdf, or folders with these): those\n"
                  "      that are converted to something else now; asks which to learn\n"
                  "  --text-words FILE...  the same for the settings window: only finds them\n"
                  "  -C  right context: the text right of the caret (zenz-v3.2)\n"

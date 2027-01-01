@@ -240,6 +240,8 @@ add_library(aster-input STATIC
   src/names.cpp
   src/textslips.cpp
   src/textwords.cpp
+  src/documents.cpp
+  src/contacts.cpp
   src/writingstyles.cpp
   src/wordsuggest.cpp
   src/sync.cpp
@@ -247,11 +249,13 @@ add_library(aster-input STATIC
   src/secret.cpp
   src/synckey.cpp
   third_party/monocypher/monocypher.c
+  third_party/puff/puff.c
 )
-target_include_directories(aster-input PUBLIC src PRIVATE third_party/monocypher)
+target_include_directories(aster-input PUBLIC src PRIVATE third_party/monocypher third_party/puff)
 set_source_files_properties(src/update.cpp PROPERTIES
   COMPILE_DEFINITIONS "ASTER_VERSION_STRING=\"${ASTER_VERSION}\"")
 if(WIN32)
+  target_sources(aster-input PRIVATE windows/pdftext.cpp)
   target_link_libraries(aster-input PUBLIC winhttp bcrypt)
 endif()
 
@@ -400,7 +404,8 @@ if(ASTER_BUILD_WINDOWS)
       windows/settings/chordwindow.cpp windows/settings/timingwindow.cpp
       windows/settings/handwritingwindow.cpp windows/settings/notationwindow.cpp
       windows/settings/passphrasewindow.cpp windows/settings/releasenotesview.cpp
-      windows/settings/textwordswindow.cpp windows/settings/updater.cpp
+      windows/settings/textwordswindow.cpp windows/settings/contactswindow.cpp
+      windows/settings/updater.cpp
       windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
       windows/settings/usagegraph.cpp windows/settings/trialfield.cpp
       windows/settings/guidewindow.cpp)
@@ -488,6 +493,7 @@ if(ASTER_BUILD_SETTINGS)
     linux/settings/guidedialog.cpp
     linux/settings/notationdialog.cpp
     linux/settings/diagnosispage.cpp
+    linux/settings/contactsdialog.cpp
     linux/settings/textwordsdialog.cpp linux/settings/updatespage.cpp
     linux/settings/usagepage.cpp linux/settings/window.cpp)
   target_include_directories(aster-settings-window PUBLIC linux/settings)
@@ -534,6 +540,8 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   endif()
   install(FILES third_party/monocypher/LICENCE.md DESTINATION ${CMAKE_INSTALL_DATADIR}/aster
     RENAME monocypher-LICENSE.txt)
+  install(FILES third_party/puff/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/aster
+    RENAME zlib-LICENSE.txt)
   install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt

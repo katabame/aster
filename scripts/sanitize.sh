@@ -25,7 +25,7 @@ done | xargs -P "$(nproc)" -L 1 sh -c '
     out=$1 llama=$2 kind=$3 source=$4
     # shellcheck disable=SC2086
     exec ${CXX:-g++} -std=c++20 -g -O1 -fsanitize="$kind" -fno-sanitize-recover=undefined \
-        -Isrc -Ithird_party/monocypher -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
+        -Isrc -Ithird_party/monocypher -Ithird_party/puff -I"$llama/include" -I"$llama/ggml/include" -DASTER_SOURCE_DIR="\"$PWD\"" \
         -c "$source" -o "$out/${kind%%,*}/$(basename "$source" .cpp).o"' sh "$out" "$llama"
 
 failed=0

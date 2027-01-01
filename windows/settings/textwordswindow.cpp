@@ -44,6 +44,8 @@ public:
         return std::move(chosen_);
     }
 
+    const TextWordsReport &report() const { return report_; }
+
 private:
     static constexpr int kWidth = 720, kHeight = 520, kInner = kWidth - 32;
 
@@ -123,7 +125,8 @@ private:
         if (!report_.clauses) {
             message = L"調べられませんでした。";
         } else if (report_.words.empty()) {
-            message = *report_.clauses == 0
+            message = report_.nothingNew() ? L""
+                      : *report_.clauses == 0
                           ? L"日本語の文章がありません。"
                           : L"覚える語はありませんでした。どの語も、今の変換で書いてあるとおりに出ます。";
         } else {
@@ -131,11 +134,18 @@ private:
                       L" 個ありました。読みが違うものと、覚えないものを外してください。";
             fill();
         }
+        if (const std::string told = report_.clauses ? report_.told() : std::string(); !told.empty()) {
+            message += (message.empty() ? L"" : L"\n") + widen(told);
+        }
         SetWindowTextW(item(kIdTextStatus), message.c_str());
         if (!report_.unreadable.empty()) {
-            message = L"読めないファイルがありました。UTF-8 か UTF-16 のテキストだけを読めます。\n";
-            for (const auto &file : report_.unreadable) {
-                message += L"\n" + widen(file);
+            constexpr size_t kShown = 12;
+            message = L"読めないファイルがありました。テキストは UTF-8 か UTF-16、PDF は文字を含むものだけを読めます。\n";
+            for (size_t i = 0; i < std::min(kShown, report_.unreadable.size()); ++i) {
+                message += L"\n" + widen(report_.unreadable[i]);
+            }
+            if (report_.unreadable.size() > kShown) {
+                message += L"\nほか " + std::to_wstring(report_.unreadable.size() - kShown) + L" 個";
             }
             MessageBoxW(hwnd_, message.c_str(), kTitle, MB_OK | MB_ICONWARNING);
         }
@@ -220,8 +230,11 @@ private:
 } // namespace
 
 std::vector<TextWord> chooseTextWords(HWND owner, HFONT font, int dpi, const std::wstring &program,
-                                      const std::vector<std::wstring> &files) {
-    return TextWordsWindow(font, dpi).choose(owner, program, files);
+                                      const std::vector<std::wstring> &files, TextWordsReport &report) {
+    TextWordsWindow window(font, dpi);
+    auto chosen = window.choose(owner, program, files);
+    report = window.report();
+    return chosen;
 }
 
 } // namespace aster::win

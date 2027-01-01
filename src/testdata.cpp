@@ -2443,7 +2443,7 @@ void textWordTests() {
         int lines = 0;
         std::set<std::string> different;
         const bool finished =
-            aster::reportTextWords(files, nullptr, data, {}, [&](const std::string &line) {
+            aster::reportTextWords(files, {}, nullptr, data, {}, [&](const std::string &line) {
                 report.read(line);
                 different.insert(line);
                 return ++lines > 0;
@@ -2453,12 +2453,44 @@ void textWordTests() {
                                   std::to_string(report.unreadable.size()) +
                                   std::to_string(report.clauses.value_or(0)),
                "1122");
+        expect("texts-files-read", std::to_string(report.files.size()) + (report.files[0].path == files[0] ? "y" : report.files[0].path) +
+                                       std::to_string(report.files[0].size), "1y24");
+        expect("texts-files-told", report.told(), "");
+        // A folder: those that were looked at are not looked at again until they change.
+        std::filesystem::create_directories(dir / "in" / "node_modules");
+        std::ofstream(dir / "in" / "c.md", std::ios::binary) << "講演は、講演に";
+        std::ofstream(dir / "in" / "node_modules" / "d.md", std::ios::binary) << "講演は、講演に";
+        std::ofstream(dir / "in" / "e.cpp", std::ios::binary) << "講演は、講演に";
+        const std::string folder = aster::toU8Path(dir / "in"), seenPath = aster::seenDocumentsPath(aster::toU8Path(dir / "history.tsv"));
+        auto look = [&] {
+            aster::SeenDocuments seen;
+            seen.load(seenPath);
+            aster::TextWordsReport made;
+            aster::reportTextWords({folder}, seen, nullptr, data, {}, [&](const std::string &line) {
+                made.read(line);
+                return true;
+            });
+            made.remember(seenPath, folder);
+            return std::to_string(made.files.size()) + std::to_string(made.words.size()) + made.told();
+        };
+        expect("texts-folder", look(), "11");
+        expect("texts-folder-again", look(), "00前に調べてから変わった文書はありません。");
+        std::ofstream(dir / "in" / "c.md", std::ios::binary) << "講演は、講演に、講演を";
+        expect("texts-folder-changed", look(), "11");
+        aster::SeenDocuments seen;
+        seen.load(seenPath);
+        expect("texts-folder-kept", seen.folder == folder ? "y" : seen.folder, "y");
+        aster::TextWordsReport many;
+        many.read(aster::TextWordsReport::fileLine({"/x/a b", -5, 7}) + aster::TextWordsReport::fileLine({"/y", 1, 2}) +
+                  aster::TextWordsReport::leftLine(12) + aster::TextWordsReport::endLine(3));
+        expect("texts-folder-left", many.told() + (many.files[0] == aster::SeenDocument{"/x/a b", -5, 7} ? "" : " ?"),
+               "2 個のファイルを調べました。まだ 12 個あります（もう一度フォルダーを選ぶと、続きを調べます）。");
         expect("texts-files-named", report.unreadable == std::vector(files.begin() + 1, files.end()) ? "y" : "n",
                "y");
         std::string stopped;
         for (int most = 0; most < lines; ++most) { // (nobody reads them any more)
             int written = 0;
-            stopped += aster::reportTextWords(files, nullptr, data, {},
+            stopped += aster::reportTextWords(files, {}, nullptr, data, {},
                                               [&](const std::string &) { return written++ < most; })
                            ? "?"
                            : written == most + 1 ? "" : "!";

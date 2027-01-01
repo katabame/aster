@@ -197,6 +197,9 @@ int findWordsIn(const std::wstring &file) {
                   &written, nullptr);
     };
     tell(TextWordsReport::progressLine(300));
+    if (!file.ends_with(L"bad.txt")) {
+        tell(TextWordsReport::fileLine({narrow(file), 5, 6}));
+    }
     if (file.ends_with(L"slow.txt")) {
         Sleep(60000);
     } else if (file.ends_with(L"no data.txt")) {
@@ -1574,11 +1577,12 @@ int wmain(int argc, wchar_t **argv) {
     {
         // Words to learn in the user's texts, which this program finds here.
         SetEnvironmentVariableW(L"ASTER_SERVER", self);
-        auto learnFrom = [&](const wchar_t *file, const std::function<void(Run &, HWND)> &work) {
+        auto learnFrom = [&](const wchar_t *file, const std::function<void(Run &, HWND)> &work,
+                             int button = kIdLearnFrom) {
             SetEnvironmentVariableW(L"ASTER_TEXTS", file);
             Run run(program);
             showPage(run.window, L"学習");
-            press(run.window, kIdLearnFrom);
+            press(run.window, button);
             HWND found = run.dialog(kTextWordsClass);
             expect("texts-window", found ? "y" : "n", "y");
             work(run, found);
@@ -1638,6 +1642,15 @@ int wmain(int argc, wchar_t **argv) {
             learned += entry.reading + entry.text + (entry.time > 0 ? " " : "? ");
         }
         expect("texts-learned", learned, "さいとう齋藤 かわふね川舩 ");
+        // A folder: which documents were looked at is kept.
+        const auto seen = history.parent_path() / L"texts-seen.tsv";
+        expect("texts-seen", contents(seen), "C:\\my texts\\words.txt\t5\t6\n");
+        learnFrom(L"C:\\my folder nothing.txt", [&](Run &, HWND window) {
+            expect("texts-folder", until(window, [&] { return status(window).starts_with("覚える語はありませんでした。"); }), "y");
+            press(window, IDCANCEL);
+        }, kIdLearnFolder);
+        expect("texts-folder-seen", contents(seen),
+               "# folder\tC:\\my folder nothing.txt\nC:\\my folder nothing.txt\t5\t6\nC:\\my texts\\words.txt\t5\t6\n");
         expect("texts-history", contents(history) == before ? "y" : "n", "y"); // (the server writes it)
         for (const auto &[file, want] :
              {std::pair(L"nothing.txt", "覚える語はありませんでした。どの語も、今の変換で"
@@ -1665,6 +1678,29 @@ int wmain(int argc, wchar_t **argv) {
         });
         SetEnvironmentVariableW(L"ASTER_SERVER", nullptr);
         SetEnvironmentVariableW(L"ASTER_TEXTS", nullptr);
+    }
+    {
+        // The names of an address book.
+        const auto people = dir / L"people.vcf", made = words.parent_path() / L"dictionaries" / L"contacts.tsv";
+        write(people, "BEGIN:VCARD\nN:齋藤;翔太;;;\nX-PHONETIC-LAST-NAME:さいとう\nX-PHONETIC-FIRST-NAME:しょうた\nEND:VCARD\n");
+        SetEnvironmentVariableW(L"ASTER_WORDS", people.wstring().c_str());
+        Run run(program);
+        showPage(run.window, L"ユーザー辞書");
+        for (const int button : {IDCANCEL, IDOK}) {
+            press(run.window, kIdWordImport);
+            HWND window = run.dialog(kContactsClass);
+            expect("contacts-window", window ? "y" : "n", "y");
+            if (argc > 1 && button == IDOK) {
+                capture(window, std::filesystem::path(argv[1]) / "settings-contacts.bmp");
+            }
+            press(window, button);
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+            expect("contacts-put", contents(made),
+                   button == IDOK ? "# 連絡先から取り込んだ名前\nさいとう\t齋藤\t姓\t連絡先\nしょうた\t翔太\t名\t連絡先\n" : "");
+        }
+        press(run.window, IDCANCEL);
+        expect("contacts-closes", run.ended() ? "y" : "n", "y");
+        SetEnvironmentVariableW(L"ASTER_WORDS", nullptr);
     }
     updateTests(program, self, config, argc > 1 ? argv[1] : L"");
     {

@@ -539,7 +539,8 @@ void LocalBackend::clearCounts() {
     phrases_.clear();
     if (!historyPath_.empty()) {
         // (The last two also if they could not be read.)
-        for (const char *name : {"forms.tsv", "emoji-used.tsv", "word-counts.tsv", "phrase-counts.tsv"}) {
+        for (const char *name : {"forms.tsv", "emoji-used.tsv", "word-counts.tsv", "phrase-counts.tsv",
+                                 "texts-seen.tsv"}) {
             removeFile(pathFromUtf8(historyPath_).parent_path() / name);
         }
     }

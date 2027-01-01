@@ -20,6 +20,8 @@ int main(int argc, char **argv) {
     rephraseVerbTests();
     proofreadTests();
     fileTests();
+    documentTests();
+    contactTests();
     assistantTests();
     assistTests();
     recentTests();

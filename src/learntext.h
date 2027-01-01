@@ -30,11 +30,12 @@ TextWords findTextWords(const std::vector<std::u32string> &texts, Zenz *zenz,
                         const ConversionData &data, const LearnedWords::Choices &chosen,
                         const std::function<bool(double)> &progress = {});
 
-// The same for the settings window, as a TextWordsReport of the texts in these
-// files. `write` is given one line after the other; false: nobody reads them
+// The same for the settings window, as a TextWordsReport of the texts in these documents, and in
+// those of these folders that were not looked at yet (`seen`), the newest first and as many as
+// are done in some minutes. `write` is given one line after the other; false: nobody reads them
 // any more, so it stops. Returns whether it came to the end.
-bool reportTextWords(const std::vector<std::string> &files, Zenz *zenz, const ConversionData &data,
-                     const LearnedWords::Choices &chosen,
+bool reportTextWords(const std::vector<std::string> &files, const SeenDocuments &seen, Zenz *zenz,
+                     const ConversionData &data, const LearnedWords::Choices &chosen,
                      const std::function<bool(const std::string &line)> &write);
 
 } // namespace aster

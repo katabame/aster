@@ -100,7 +100,8 @@ void TextWordsDialog::finished(bool ok) {
             QString::fromUtf8(process_.readAllStandardError()).trimmed().split(QLatin1Char('\n'));
         message = QStringLiteral("調べられませんでした。\n") + lines.last();
     } else if (report_.words.empty()) {
-        message = *report_.clauses == 0
+        message = report_.nothingNew() ? QString()
+                  : *report_.clauses == 0
                       ? QStringLiteral("日本語の文章がありません。")
                       : QStringLiteral("覚える語はありませんでした。どの語も、今の変換で"
                                        "書いてあるとおりに出ます。");
@@ -110,11 +111,18 @@ void TextWordsDialog::finished(bool ok) {
                                  "読みが違うものと、覚えないものを外してください。")
                       .arg(report_.words.size());
     }
+    if (const std::string told = ok ? report_.told() : std::string(); !told.empty()) {
+        message += (message.isEmpty() ? QString() : QStringLiteral("\n")) + qs(told);
+    }
     if (!report_.unreadable.empty()) {
-        message += QStringLiteral("\n読めなかったファイル（UTF-8 か UTF-16 のテキストだけを"
-                                  "読めます）:");
-        for (const auto &file : report_.unreadable) {
-            message += QStringLiteral("\n　") + qs(file);
+        constexpr size_t kShown = 8;
+        message += QStringLiteral("\n読めなかったファイル（テキストは UTF-8 か UTF-16、PDF は文字を含むもので、"
+                                  "pdftotext が必要です）:");
+        for (size_t i = 0; i < std::min(kShown, report_.unreadable.size()); ++i) {
+            message += QStringLiteral("\n　") + qs(report_.unreadable[i]);
+        }
+        if (report_.unreadable.size() > kShown) {
+            message += QStringLiteral("\n　ほか %1 個").arg(report_.unreadable.size() - kShown);
         }
     }
     message_->setText(message);

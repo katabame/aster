@@ -44,6 +44,7 @@ sed -i "s/@MODEL_SIZE@/$(stat -c %s "$model")/; s/@MODEL_SHA256@/$model_sha256/"
 {
     for part in "Aster:$root/LICENSE" "llama.cpp:$build/llama-LICENSE" \
         "Emscripten:$build/emscripten-LICENSE" "Monocypher:$root/third_party/monocypher/LICENCE.md" \
+        "zlib (puff):$root/third_party/puff/LICENSE" \
         "mozc-extras.tsv:$root/data/mozc-extras-LICENSE.txt" \
         "emoji-shortcodes.tsv:$root/data/emoji-shortcodes-LICENSE.txt"; do
         printf '======== %s ========\n\n' "${part%%:*}"

@@ -509,6 +509,8 @@ void assistantTests();
 void assistTests();
 void proofreadTests();
 void fileTests();
+void documentTests();
+void contactTests();
 void restyleTests();
 void respellTests();
 void notationDataTests();

@@ -12,6 +12,7 @@
 #include "gpustate.h"
 #include "keys.h"
 #include "discord.h"
+#include "documents.h"
 #include "pipe.h"
 #include "pipebackend.h"
 #include "segments.h"
@@ -21,6 +22,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
 
 #include <algorithm>
 #include <atomic>
@@ -887,6 +889,41 @@ void discordTests() {
     CloseHandle(pipe);
 }
 
+// A PDF of one page that says this, in Latin letters. (A font for more would have to be in it.)
+std::string pdfWith(const std::string &text) {
+    const std::string page = "BT /F1 24 Tf 72 700 Td (" + text + ") Tj ET";
+    const std::string objects[] = {
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Length " + std::to_string(page.size()) + " >>\nstream\n" + page + "\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"};
+    std::string out = "%PDF-1.4\n", table;
+    int number = 0;
+    for (const std::string &object : objects) {
+        std::string at = std::to_string(out.size());
+        table += std::string(10 - at.size(), '0') + at + " 00000 n \n";
+        out += std::to_string(++number) + " 0 obj\n" + object + "\nendobj\n";
+    }
+    const size_t where = out.size();
+    return out + "xref\n0 6\n0000000000 65535 f \n" + table + "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" +
+           std::to_string(where) + "\n%%EOF\n";
+}
+
+// What the filter of Windows makes of a PDF. (It is another program's, and not on every Windows:
+// this only tells.)
+void tellPdf() {
+    const auto path = std::filesystem::temp_directory_path() / L"aster-test.pdf";
+    std::ofstream(path, std::ios::binary) << pdfWith("Hello from Aster");
+    const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    std::cout << "note pdf: " << aster::documentText(path).value_or("(cannot be read)\n") << std::flush;
+    if (initialized) {
+        CoUninitialize();
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 int main() {
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -900,6 +937,7 @@ int main() {
     discordTests();
     keptTests();
     helloTests();
+    tellPdf();
     if (!server.empty()) {
         serverTests(server);
     }

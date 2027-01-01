@@ -441,17 +441,47 @@ TextWords findTextWords(const std::vector<std::u32string> &texts, Zenz *zenz,
     return found;
 }
 
-bool reportTextWords(const std::vector<std::string> &files, Zenz *zenz, const ConversionData &data,
-                     const LearnedWords::Choices &chosen,
+bool reportTextWords(const std::vector<std::string> &files, const SeenDocuments &seen, Zenz *zenz,
+                     const ConversionData &data, const LearnedWords::Choices &chosen,
                      const std::function<bool(const std::string &line)> &write) {
+    constexpr size_t kEnough = 200000; // characters of the documents in folders
     std::vector<std::u32string> texts;
-    for (const auto &file : files) {
-        const auto bytes = fileContents(pathFromUtf8(file));
-        if (const auto text = bytes ? decodeText(*bytes) : std::nullopt) {
-            texts.push_back(toU32(*text));
-        } else if (!write(TextWordsReport::unreadableLine(file))) {
-            return false;
+    auto read = [&](const std::filesystem::path &path) -> std::optional<size_t> {
+        const auto document = documentNow(path); // (before it is read: it may change meanwhile)
+        const auto text = document ? documentText(path) : std::nullopt;
+        if (!text) {
+            return write(TextWordsReport::unreadableLine(toU8Path(path))) ? std::optional<size_t>(0) : std::nullopt;
         }
+        texts.push_back(toU32(*text));
+        return write(TextWordsReport::fileLine(*document)) ? std::optional(texts.back().size()) : std::nullopt;
+    };
+    size_t characters = 0, left = 0;
+    for (const auto &file : files) {
+        const auto path = pathFromUtf8(file);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(path, ec)) {
+            if (!read(path)) {
+                return false;
+            }
+            continue;
+        }
+        for (const SeenDocument &document : documentsIn(path)) {
+            if (seen.has(document)) {
+                continue;
+            }
+            if (characters >= kEnough) {
+                ++left;
+                continue;
+            }
+            const auto length = read(pathFromUtf8(document.path));
+            if (!length) {
+                return false;
+            }
+            characters += *length;
+        }
+    }
+    if (left > 0 && !write(TextWordsReport::leftLine(left))) {
+        return false;
     }
     int told = -1;
     const auto found = findTextWords(texts, zenz, data, chosen, [&](double done) {

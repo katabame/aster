@@ -940,8 +940,8 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
         expect("texts-found", waitFor([&] { return table->rowCount() == 2; }) ? "y" : "n", "y");
         expect("texts-message", message(dialog),
                "書いてあるとおりに出ない語が 2 個ありました。読みが違うものと、覚えないものを"
-               "外してください。\n読めなかったファイル（UTF-8 か UTF-16 のテキストだけを読めます）:"
-               "\n　/c.txt");
+               "外してください。\n読めなかったファイル（テキストは UTF-8 か UTF-16、PDF は文字を含むもので、"
+               "pdftotext が必要です）:\n　/c.txt");
         if (!pictures.empty()) {
             QApplication::processEvents();
             dialog->grab().save(QString::fromStdString(pictures + "/texts.png"));
@@ -986,7 +986,8 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     for (const auto &[script, want] :
          {std::pair("printf 'end\\t12\\n'\n", "覚える語はありませんでした。どの語も、今の変換で"
                                                 "書いてあるとおりに出ます。"),
-          std::pair("printf 'end\\t0\\n'\n", "日本語の文章がありません。"),
+          std::pair("printf 'file\\t1\\t2\\t/a\\nend\\t0\\n'\n", "日本語の文章がありません。"),
+          std::pair("printf 'end\\t0\\n'\n", "前に調べてから変わった文書はありません。"),
           std::pair("echo first >&2\necho no lattice >&2\nexit 1\n",
                     "調べられませんでした。\nno lattice"),
           std::pair("exit 0\n", "調べられませんでした。\n")}) { // (it did not come to the end)
@@ -1000,6 +1001,33 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
         });
         start->click();
     }
+    // A folder: which documents were looked at is kept, once the words were seen to.
+    const std::string seenPath = data + "/texts-seen.tsv";
+    write("printf 'file\\t5\\t6\\t/docs/a.docx\\nfile\\t7\\t8\\t/docs/b.pdf\\nleft\\t3\\nword\\tかわふね\\t川舩\\t川船\\t2\\t2\\t川舩\\nend\\t9\\n'\n");
+    std::filesystem::remove(seenPath);
+    std::string asked = "?";
+    window.chooseFolder = [&](const QString &last) {
+        asked = last.toStdString();
+        return QStringLiteral("/docs");
+    };
+    for (const bool learns : {false, true}) {
+        withDialog([&, learns](QDialog *dialog) {
+            waitFor([&] { return child<QTableWidget>(*dialog, "textWords")->rowCount() == 1; });
+            expect("texts-folder", message(dialog),
+                   "書いてあるとおりに出ない語が 1 個ありました。読みが違うものと、覚えないものを外してください。\n"
+                   "2 個のファイルを調べました。まだ 3 個あります（もう一度フォルダーを選ぶと、続きを調べます）。");
+            child<QPushButton>(*dialog, learns ? "textLearn" : "textClose")->click();
+        });
+        child<QPushButton>(window, "learnFolder")->click();
+        expect("texts-folder-asked", asked, "");
+        expect("texts-folder-seen", read(seenPath), learns ? "# folder\t/docs\n/docs/a.docx\t5\t6\n/docs/b.pdf\t7\t8\n" : "");
+    }
+    window.chooseFolder = [&](const QString &last) {
+        asked = last.toStdString();
+        return QString();
+    };
+    child<QPushButton>(window, "learnFolder")->click();
+    expect("texts-folder-last", asked, "/docs");
     // Stopped: the program ends, too.
     write("echo $$ > " + data + "/pid\nprintf 'progress\\t300\\n'\nexec sleep 60\n");
     withDialog([&](QDialog *dialog) {
@@ -1013,7 +1041,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     start->click();
     const pid_t pid = std::atoi(read(data + "/pid").c_str());
     expect("texts-stopped", pid > 0 && ::kill(pid, 0) != 0 ? "y" : "n", "y");
-    expect("texts-one", std::to_string(aster::HistoryChanges::find(paths.history).learned.size()), "1");
+    expect("texts-one", std::to_string(aster::HistoryChanges::find(paths.history).learned.size()), "2");
 
     std::filesystem::remove(program);
     qputenv("PATH", (dir + "/bin").c_str());
@@ -1606,6 +1634,53 @@ void updatesTests(const std::string &pictures) {
     }
 }
 
+// Words of other programs, and the names of an address book.
+void importTests(const std::string &pictures) {
+    QTemporaryDir home;
+    const std::string dir = home.path().toStdString(), data = dir + "/aster";
+    std::filesystem::create_directories(data);
+    aster::backup::Paths paths;
+    paths.settings = data + "/aster.conf";
+    paths.userDictionary = data + "/user-dictionary.tsv";
+    paths.history = data + "/history.tsv";
+    aster::SettingsWindow window(paths, {});
+    window.show();
+    std::string file;
+    window.chooseWords = [&] { return QString::fromStdString(file); };
+    auto *start = child<QPushButton>(window, "wordImport");
+    auto status = [&] { return child<QLabel>(window, "wordStatus")->text().toStdString(); };
+    start->click(); // (nothing chosen)
+    file = dir + "/words.txt";
+    std::ofstream(file) << "!Microsoft IME\nかわふね\t川舩\t姓\n";
+    start->click();
+    expect("import-words", status() + "|" + read(paths.userDictionary), "1 語を取り込みました（登録済みの語を除く）。|かわふね\t川舩\t姓\n");
+    file = dir + "/people.VCF";
+    std::ofstream(file) << "BEGIN:VCARD\nN:山田;太郎;;;\nEND:VCARD\n";
+    withDialog(answerOk); // (told that there is none)
+    start->click();
+    std::ofstream(file) << "BEGIN:VCARD\nN:齋藤;翔太;;;\nX-PHONETIC-LAST-NAME:さいとう\nX-PHONETIC-FIRST-NAME:しょうた\nEND:VCARD\n"
+                           "BEGIN:VCARD\nN:山田;太郎;;;\nEND:VCARD\n";
+    const std::string made = data + "/dictionaries/contacts.tsv";
+    for (const bool puts : {false, true}) {
+        withDialog([&, puts](QDialog *dialog) {
+            expect("import-contacts", child<QLabel>(*dialog, "contactsTold")->text().toStdString(),
+                   "2 人の連絡先に、読みの付いた名前が 2 個ありました。入れない語を外してください。"
+                   "読みの付いていない 1 人は入れません。\n"
+                   "用途別の辞書（contacts.tsv）に入れます。メールアドレスや電話番号は読みません。");
+            if (!pictures.empty()) {
+                QApplication::processEvents();
+                dialog->grab().save(QString::fromStdString(pictures + "/contacts.png"));
+            }
+            child<QTableWidget>(*dialog, "contactsWords")->item(1, 0)->setCheckState(Qt::Unchecked);
+            child<QPushButton>(*dialog, puts ? "contactsPut" : "contactsClose")->click();
+        });
+        start->click();
+        expect("import-contacts-put", read(made), puts ? "# 連絡先から取り込んだ名前\nさいとう\t齋藤\t姓\t連絡先\n" : "");
+    }
+    expect("import-contacts-status", status(), "1 語を、用途別の辞書 contacts.tsv に入れました。次の変換から使われます。");
+    expect("import-contacts-apart", read(paths.userDictionary), "かわふね\t川舩\t姓\n");
+}
+
 int main(int argc, char **argv) {
     // (It takes a second. A window that nobody closes is a failure, too.)
     ::alarm(120);
@@ -1620,6 +1695,7 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(pictures);
     }
     textWordTests(dir, pictures);
+    importTests(pictures);
     fieldTests(pictures);
     usageTests(pictures);
     encryptionTests(pictures);

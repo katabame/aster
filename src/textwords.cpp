@@ -41,8 +41,39 @@ std::string TextWordsReport::unreadableLine(std::string file) {
     return "unreadable\t" + file + "\n";
 }
 
+std::string TextWordsReport::fileLine(const SeenDocument &document) {
+    return "file\t" + std::to_string(document.time) + "\t" + std::to_string(document.size) + "\t" +
+           document.path + "\n";
+}
+
+std::string TextWordsReport::leftLine(size_t count) { return "left\t" + std::to_string(count) + "\n"; }
+
 std::string TextWordsReport::endLine(size_t clauses) {
     return "end\t" + std::to_string(clauses) + "\n";
+}
+
+std::string TextWordsReport::told() const {
+    if (nothingNew()) {
+        return "前に調べてから変わった文書はありません。";
+    }
+    std::string out;
+    if (files.size() > 1 || left > 0) {
+        out = std::to_string(files.size()) + " 個のファイルを調べました。";
+    }
+    if (left > 0) {
+        out += "まだ " + std::to_string(left) + " 個あります（もう一度フォルダーを選ぶと、続きを調べます）。";
+    }
+    return out;
+}
+
+void TextWordsReport::remember(const std::string &path, const std::string &folder) const {
+    SeenDocuments seen;
+    seen.load(path);
+    for (const SeenDocument &file : files) {
+        seen.add(file);
+    }
+    seen.folder = folder.empty() ? seen.folder : folder;
+    seen.save();
 }
 
 void TextWordsReport::read(std::string_view bytes) {
@@ -60,6 +91,13 @@ void TextWordsReport::read(std::string_view bytes) {
             }
         } else if (fields[0] == "unreadable" && fields.size() == 2) {
             unreadable.emplace_back(fields[1]);
+        } else if (fields[0] == "file" && fields.size() == 4) {
+            SeenDocument document{std::string(fields[3])};
+            if (readNumber(fields[1], document.time) && readNumber(fields[2], document.size)) {
+                files.push_back(std::move(document));
+            }
+        } else if (fields[0] == "left" && fields.size() == 2) {
+            readNumber(fields[1], left);
         } else if (size_t all = 0;
                    fields[0] == "end" && fields.size() == 2 && readNumber(fields[1], all)) {
             clauses = all;
