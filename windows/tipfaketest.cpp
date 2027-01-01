@@ -137,6 +137,7 @@ public:
     std::atomic<unsigned> received{0}, done{0};
     std::atomic<unsigned> characters{0}, conversions{0}; // as it was told of them
     std::atomic<unsigned> paced{0}; // characters that it knows the keys of
+    std::atomic<unsigned> recorded{0}; // words to be learned
     // The text on both sides of the caret, as the last conversion got it.
     std::string context() {
         std::lock_guard lock(mutex_);
@@ -187,6 +188,8 @@ private:
                     answer.type = protocol::Type::Result;
                     answer.result = answerTo(message.request);
                     connection.send(answer);
+                } else if (message.type == protocol::Type::Record) {
+                    ++recorded;
                 } else if (message.type == protocol::Type::Usage) {
                     characters += message.characters;
                     conversions += message.conversions;
@@ -987,7 +990,40 @@ void passwordTests(App &app, Field &field) {
     check("a password: not taken back", !app.press(VK_BACK, Ctrl));
     field.set(L"嘔吐", 0, 2);
     check("a password: 変換", !app.press(VK_CONVERT));
+    // (A window that keeps no history: only nothing is learned.)
+    field.composed->scopes = {static_cast<InputScope>(61)}; // IS_PRIVATE
+    field.set(L"", 0, 0);
+    app.type("ka");
+    app.press(VK_RETURN);
+    expect("a private window", field, "か");
+    if (field.kind != Kind::Untold) {
+        check("a private window: taken back", app.press(VK_BACK, Ctrl) && field.composing() == "か", field.shown());
+        app.press(VK_ESCAPE);
+        app.press(VK_ESCAPE);
+    }
     field.composed->scopes.clear();
+}
+
+// What is learned: nothing in a window that keeps no history.
+void learningTests(App &app) {
+    Field field(Kind::Aware);
+    app.configure("EnableLearning=true\r\n", &field);
+    for (const bool kept : {true, false, true}) {
+        if (kept) {
+            field.composed->scopes.clear();
+        } else {
+            field.composed->scopes = {static_cast<InputScope>(61)}; // IS_PRIVATE
+        }
+        server->recorded = 0;
+        field.set(L"", 0, 0);
+        app.type("ka");
+        app.press(VK_SPACE);
+        app.press(VK_RETURN);
+        pump(50);
+        check(kept ? "learned" : "not learned in a private window", (server->recorded > 0) == kept,
+              std::to_string(server->recorded));
+    }
+    app.configure("", nullptr);
 }
 
 // A game that draws the candidates: it gets them, and there is no window.
@@ -1267,6 +1303,8 @@ int main(int argc, char **argv) {
         }
         group = "refuses";
         fieldKindTests(app);
+        group = "learning";
+        learningTests(app);
     drawingTests(app);
     refusingTests(app);
         group = "old, slow";

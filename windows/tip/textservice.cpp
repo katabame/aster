@@ -231,7 +231,9 @@ public:
     }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool checksBeforeSend() const override { return service_->checksBeforeSend_; }
-    bool learningDisabled() const override { return service_->learningDisabled_; }
+    bool learningDisabled() const override {
+        return service_->learningDisabled_ || service_->private_;
+    }
     std::optional<std::string> textBeforeCaret(size_t length) override {
         std::optional<std::string> before;
         if (service_->terminal_) { // (it has none that could be changed)
@@ -1525,7 +1527,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     leftContext_.reset();
     rightContext_.clear();
     lineBreak_.clear();
-    sensitive_ = false;
+    sensitive_ = private_ = false;
     if (candidateWindow_) {
         candidateWindow_->hide();
     }
@@ -2208,13 +2210,14 @@ void TextService::readSurroundings(TfEditCookie ec, ITfContext *context) {
     }
 }
 
-// Password fields: nothing is learned.
+// Password fields: nothing is learned, and little else done. (In a field that is only private, as
+// all of them in a window that keeps no history, the rest works.)
 void TextService::readInputScope(TfEditCookie ec, ITfContext *context) {
     const ComPtr<ITfRange> anchor = placeIn(ec, context);
     if (!anchor) {
         return;
     }
-    sensitive_ = false;
+    sensitive_ = private_ = false;
     fieldKind_ = FieldKind::Other;
     ComPtr<ITfReadOnlyProperty> property;
     if (SUCCEEDED(context->GetAppProperty(kPropInputScope, property.put())) && property) {
@@ -2230,8 +2233,10 @@ void TextService::readInputScope(TfEditCookie ec, ITfContext *context) {
                 if (SUCCEEDED(scope->GetInputScopes(&scopes, &count))) {
                     for (UINT i = 0; i < count; ++i) {
                         switch (static_cast<int>(scopes[i])) {
+                        case 61: // IS_PRIVATE
+                            private_ = true;
+                            break;
                         case IS_PASSWORD:
-                        case 61: // IS_PRIVATE: not to be learned
                         case 63: // IS_NUMERIC_PASSWORD
                         case 64: // IS_NUMERIC_PIN
                         case 65: // IS_ALPHANUMERIC_PIN

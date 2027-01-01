@@ -33,6 +33,15 @@ bool takesOneKeyEach(const std::u32string &text) {
     });
 }
 
+// What was written in a window that keeps no history is no context of what is written elsewhere
+// (with which that would be learned).
+void Session::forgetPrivate() {
+    if (historyPrivate_ && !host_.learningDisabled()) {
+        history_.clear();
+        historyPrivate_ = false;
+    }
+}
+
 // What goes into the application left of the caret.
 void Session::noteAdded(const std::u32string &text) {
     const size_t lines = text.find_last_of(U'\n');
@@ -44,6 +53,8 @@ void Session::noteAdded(const std::u32string &text) {
         row_.clear();
         return;
     }
+    forgetPrivate();
+    historyPrivate_ = host_.learningDisabled();
     for (const auto &[kept, limit] : {std::pair{&history_, kHistoryLength}, {&row_, kMaxRow}}) {
         *kept += text;
         if (kept->size() > limit) {

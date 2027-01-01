@@ -44,6 +44,7 @@ constexpr Operation kOperations[] = {
     {KeyAction::Phrases, U"ていけいぶんから いれる ゆーざー じしょの", "phrases templates snippets"},
     {KeyAction::GoOn, U"つづきを かかせる", "llm continue go on write"},
     {KeyAction::Reply, U"へんしんを かかせる こぴーした ぶんしょうへの へんじを", "llm reply answer"},
+    {KeyAction::OneCharacter, U"いちじだけ いれる この こうほの かんじを", "one character single kanji"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -101,6 +102,7 @@ std::string Session::operationName(KeyAction action) const {
         return from_ == From::Candidate || !host_.selectedText().empty()
                    ? "コピーした文章への返信を LLM に書かせる（これを要点に）"
                    : "コピーした文章への返信を LLM に書かせる";
+    case KeyAction::OneCharacter: return "この候補の漢字を 1 字だけ入れる…";
     default: return {};
     }
 }
@@ -170,6 +172,9 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     }
     if (mayWrite()) {
         all.push_back(A::Reply);
+    }
+    if (converting && !charactersOf(candidates_[static_cast<size_t>(selected_)]).empty()) {
+        all.push_back(A::OneCharacter);
     }
     if (typed.empty()) {
         return all;
@@ -255,6 +260,10 @@ void Session::runOperation(KeyAction action) {
         openPhrases();
         return;
     }
+    if (action == A::OneCharacter) {
+        openCharacters();
+        return;
+    }
     updateUI(); // (before what is told, which it would take away)
     if (action == A::Translate) {
         translateLeft();
@@ -300,6 +309,9 @@ void Session::viewOperations(SessionView &view) const {
         view.candidates.push_back({operationName(action), keys.empty() ? "" : nameOf(keys.front())});
     }
     view.aux = menu_->typed.empty() ? "操作（文字を打つと絞り込み）" : "操作: " + menu_->typed;
+    if (from_ == From::Selection && menu_->typed.empty() && !menu_->text.empty()) {
+        view.aux += "  選択: " + lengthOf(toU32(menu_->text));
+    }
 }
 
 } // namespace aster

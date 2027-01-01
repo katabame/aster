@@ -1934,6 +1934,20 @@ void setup(TestRunner &t) {
         own->focusIn();
         instance->setCurrentInputMethod(own, "aster", false);
         type(own->uuid(), "zunndamoti", "ズンダモチ");
+        // (Nor what goes into a window that keeps no history, where all the rest works.)
+        own->setCapabilityFlags(CapabilityFlags{CapabilityFlag::Sensitive, CapabilityFlag::SurroundingText});
+        own->surroundingText().setText("前", 1, 1);
+        own->updateSurroundingText();
+        type(own->uuid(), "himitu", "ヒミツ");
+        own->surroundingText().setText("前ヒミツ", 4, 4);
+        own->updateSurroundingText();
+        key(f, own->uuid(), "Control+BackSpace");
+        FCITX_ASSERT(own->surroundingText().text() == "前") << own->surroundingText().text();
+        FCITX_ASSERT(own->inputPanel().preedit().toString() == "ヒミツ" ||
+                     own->inputPanel().clientPreedit().toString() == "ヒミツ")
+            << own->inputPanel().preedit().toString();
+        key(f, own->uuid(), "Escape");
+        key(f, own->uuid(), "Escape");
         own->setCapabilityFlags(CapabilityFlag::Password);
         FCITX_ASSERT(!f->call<ITestFrontend::sendKeyEvent>(own->uuid(), Key("Alt+r"), false));
         own->focusOut();

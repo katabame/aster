@@ -1095,8 +1095,10 @@ std::string FcitxHost::textAfterCaret() {
     return closeLater_ + toU8(text.substr(end, kContextLength));
 }
 
+// (A field that is only private, as all of them in a window that keeps no history, is none to be
+// without the input method's help: learningDisabled.)
 bool FcitxHost::sensitive() const {
-    return ic_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+    return ic_->capabilityFlags().test(fcitx::CapabilityFlag::Password);
 }
 
 // (GNOME Shell stands between the applications of Wayland and Fcitx5, as a client of IBus: all
@@ -1272,7 +1274,10 @@ bool FcitxHost::checksBeforeSend() const {
     return engine_->checksBeforeSend(ic_->program(), terminal());
 }
 
-bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_->program()); }
+bool FcitxHost::learningDisabled() const {
+    return ic_->capabilityFlags().test(fcitx::CapabilityFlag::Sensitive) ||
+           engine_->learningDisabled(ic_->program());
+}
 
 std::optional<std::string> FcitxHost::profile() const { return engine_->profileOf(ic_->program()); }
 
@@ -1960,6 +1965,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::Phrases, &keys.phrases},
         {KeyAction::GoOn, &keys.goOn},
         {KeyAction::Reply, &keys.reply},
+        {KeyAction::OneCharacter, &keys.oneCharacter},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

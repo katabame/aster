@@ -118,6 +118,31 @@ void selectionTests() {
         expect("selection-f7", d.session.wantsKey(Key::special(S::F7)) ? "y" : "n", "n");
     }
     {
+        // How long it is, where not all of it is seen; and the sum of numbers.
+        Case c(config, "ひらがなだけで書いた、少し長い文章。");
+        c.session.processKey(edit);
+        expect("selection-length", c.host.view.aux, "選択した文字列を: ひらがなだけで書いた、少…（18 文字）");
+        Case lines(config, "一行目か\n\n三行目か\u3099");
+        lines.session.processKey(edit);
+        expect("selection-length-lines", lines.host.view.aux, "選択した文字列を: 一行目か⏎⏎三行目か\u3099（8 文字、3 行）");
+        Case pair(config, "二\n行");
+        pair.session.processKey(edit);
+        expect("selection-length-operations", pair.host.view.aux, "操作（文字を打つと絞り込み）  選択: 2 文字、2 行");
+        Case longer(config, std::string(1500, 'a'));
+        longer.session.processKey(edit);
+        expect("selection-length-longer", longer.host.view.aux.substr(longer.host.view.aux.find("選択: ")), "選択: 1000 文字以上");
+        Case sum(config, "1,200円\n3,400円\n");
+        sum.session.processKey(edit);
+        expect("selection-sum", sum.menu() + "|" + sum.host.view.candidates[0].comment, "合計と平均 ほかの操作…|4,600円");
+        sum.session.processKey(Key::special(S::Return));
+        expect("selection-sums", sum.host.view.aux + "|" + sum.host.view.candidates[1].text + sum.host.view.candidates[1].comment,
+               "選択した数の合計と平均|2,300円平均");
+        sum.session.processKey(Key::character('3'));
+        expect("selection-sum-added", sum.state(), "前。1,200円\n3,400円\n合計 4,600円\n|");
+        sum.session.processKey(undo);
+        expect("selection-sum-undone", sum.state(), "前。1,200円\n3,400円\n|");
+    }
+    {
         // Moving in the list, and leaving it.
         Case c(config, "ひらがな");
         c.session.processKey(edit);
@@ -2980,6 +3005,50 @@ void candidateChangesTests() {
         expect("candidate-again", c.host.view.aux, "変換中の「図書」を");
         c.press(S::Right);
         expect("candidate-moves-on", c.state(), "前。|ほん/ "); // (as from a date: it has no segments)
+    }
+    {
+        // One kanji of it, as of a word that is easier to type: from the list, by a key of its
+        // own, and of a segment.
+        Case c;
+        c.convert("kisshou", {"吉祥", "吉章"});
+        c.edit();
+        expect("candidate-one", c.list() + c.host.view.candidates.at(1).comment, "ふりがな,調べる,1 字だけ入れる,ほかの操作…,読みと意味");
+        expect("candidate-one-told", c.host.view.candidates.at(2).comment, "吉、祥");
+        c.choose("1 字だけ");
+        expect("candidate-one-list", c.state() + c.list() + c.host.view.aux, "前。|[吉祥] 吉,祥,「吉祥」のうち 1 字だけ");
+        c.press(S::Escape); // (to the list before)
+        expect("candidate-one-back", c.list() + std::to_string(c.host.view.selected), "ふりがな,調べる,1 字だけ入れる,ほかの操作…,2");
+        c.press(S::Return);
+        c.type("2");
+        expect("candidate-one-chosen", c.state() + c.host.view.candidates.at(1).text, "前。|[祥] 吉祥");
+        c.press(S::Return);
+        expect("candidate-one-commit", c.state() + c.recorded(), "前。祥| ");
+        c.config.keymap.set(aster::KeyAction::OneCharacter, aster::parseKeyBindings("Alt+r"));
+        Key own = Key::character('r');
+        own.alt = true;
+        c.convert("tsujisan", {"辻\U000E0100さん", "つじさん"});
+        c.session->processKey(own);
+        expect("candidate-one-variant", c.list(), "辻\U000E0100,");
+        c.press(S::Return);
+        expect("candidate-one-key", c.state(), "前。祥|[辻\U000E0100] ");
+        c.press(S::Escape);
+        c.press(S::Escape);
+        c.convert("kana", {"仮名", "かな"});
+        c.press(S::Down);
+        c.session->processKey(own);
+        expect("candidate-one-none", c.state() + c.host.notified, "前。祥|[かな] この候補から取れる漢字はありません");
+        c.press(S::Escape);
+        c.press(S::Escape);
+        c.convert("honwokentoushita", {"本を検討した"});
+        c.press(S::Right);
+        c.answer({"本を", "検討した"}, {"ほんを", "けんとうした"});
+        c.answer({"本を"});
+        c.press(S::Right);
+        c.answer({"検討した", "健闘した"});
+        c.session->processKey(own);
+        c.choose("討");
+        c.press(S::Return);
+        expect("candidate-one-segment", c.state(), "前。祥本を討| ");
     }
     {
         // One segment: what comes after it tells what kind of word it is.

@@ -2100,6 +2100,52 @@ void computedTests() {
                             U"999999999*999999999=", U"1・99999999999999="}) {
         expect("calc-bad " + aster::toU8(bad), calc(bad), "");
     }
+    // Powers and percents, as a pocket calculator has them.
+    expect("calc-power", calc(U"2^10="), "1024,1,024,2^10=1024,");
+    expect("calc-powers", calc(U"2^3^2=") + calc(U"ー2^2=") + calc(U"2^ー1="),
+           "512,2^3^2=512,-4,-2^2=-4,0.5,2^-1=0.5,");
+    expect("calc-percent", calc(U"1200*10％=") + calc(U"50%="), "120,1200*10%=120,0.5,50%=0.5,");
+    expect("calc-percent-of", calc(U"1200+10%=") + calc(U"1200ー10%=") + calc(U"100+5*10%="),
+           "1320,1,320,1200+10%=1320,1080,1,080,1200-10%=1080,100.5,100+5*10%=100.5,");
+    expect("calc-percents", calc(U"10%+5%=") + calc(U"(100+10%)*2="), "0.15,10%+5%=0.15,220,(100+10%)*2=220,");
+    expect("calc-power-bad", calc(U"2^=") + calc(U"%=") + calc(U"10%5=") + calc(U"10^99=") + calc(U"(0ー1)^0。5="), "");
+    auto clock = [&](const std::u32string &reading) { return join(aster::clockCandidates(reading)); };
+    expect("clock", clock(U"9:00+1:30="), "10:30,10時間30分,9:00+1:30=10:30,");
+    expect("clock-between", clock(U"18：15ー9：00="), "9:15,9時間15分,18:15-9:00=9:15,");
+    expect("clock-times", clock(U"1:30*3=") + clock(U"2:00・4="), "4:30,4時間30分,1:30*3=4:30,0:30,30分,2:00/4=0:30,");
+    expect("clock-seconds", clock(U"0:03:15*4=") + clock(U"1:00・7="),
+           "0:13:00,13分,0:03:15*4=0:13:00,0:08:34,8分34秒,1:00/7=0:08:34,");
+    expect("clock-long", clock(U"20:00+20:00="), "40:00,40時間,20:00+20:00=40:00,");
+    expect("clock-bad", clock(U"9:00=") + clock(U"9:00+1=") + clock(U"9:60+1:00=") + clock(U"9:0+1:00=") +
+                            clock(U"1:00ー2:00=") + clock(U"9:00+1:30") + clock(U"12:30:+1:00=") + clock(U"1:00*0="),
+           "");
+    {
+        FakeHost host; // (on 2026/12/16)
+        auto days = [&](const std::u32string &reading) {
+            std::string all;
+            for (const auto &one : aster::dayFormulaCandidates(reading, host.now())) {
+                all += one.text + " " + one.comment + ",";
+            }
+            return all;
+        };
+        expect("days-between", days(U"2026・12・31ー2026・12・16="),
+               "15日 2026/12/16 から 2026/12/31 まで,2週間と1日 2026/12/16 から 2026/12/31 まで,");
+        expect("days-backwards", days(U"2026/12/16ー2026/12/20="), "4日 2026/12/16 から 2026/12/20 まで,");
+        expect("days-short", days(U"1・10ー12・20="),
+               "21日 2026/12/20 から 2027/01/10 まで,3週間 2026/12/20 から 2027/01/10 まで,");
+        expect("days-after", days(U"2026/12/16+100=") + days(U"2026/3/1ー1="), "2027/03/26 （金）,2026/02/28 （土）,");
+        expect("days-bad", days(U"12/16+10=") + days(U"2026/2/30ー2026/2/1=") + days(U"2026/12/31ー12/16=") +
+                               days(U"2026/12/31=") + days(U"10ー4/2="),
+               "");
+    }
+    expect("bases", join(aster::baseCandidates("0xff=")) + join(aster::baseCandidates("0b101+1=")),
+           "255,0b11111111,6,0x6,0b110,");
+    expect("bases-sum", join(aster::baseCandidates("0xFF+0x10=")), "271,0x10f,0b100001111,");
+    expect("bases-bad", join(aster::baseCandidates("0x=")) + join(aster::baseCandidates("0xfg=")) +
+                            join(aster::baseCandidates("0b12=")) + join(aster::baseCandidates("255=")) +
+                            join(aster::baseCandidates("0xff")),
+           "");
+
     auto missing = [](const std::u32string &reading) {
         return std::to_string(aster::missingBrackets(reading));
     };
@@ -2170,6 +2216,25 @@ void computedTests() {
         session.processKey(Key::special(S::Space));
         session.processKey(Key::special(S::Return));
         expect("computed-calc", host.committed, "8");
+        // (What is read is what the keys gave: 0xっf, and 9:00 as it is.)
+        for (const auto &[keys, wanted] :
+             {std::pair{"2^10=", "1024"}, {"1200+10%=", "1320"}, {"9:00+1:30=", "10:30"}, {"0xff=", "255"},
+              {"0b1010=", "10"}, {"2026/12/31-2026/12/16=", "15日"}, {"12/31-12/16=", "15日"}}) {
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Space));
+            if (backend.submitted.back().kind == aster::RequestKind::English) {
+                auto none = resultFor(backend.submitted.back(), {});
+                session.onResult(none);
+            }
+            auto result = resultFor(backend.submitted.back(), {aster::toU8(backend.submitted.back().kana)});
+            session.onResult(result);
+            const std::string all = candidateTexts(host.view);
+            expect("computed-" + std::string(keys),
+                   all.find("," + std::string(wanted) + ",") != std::string::npos ? wanted : all, wanted);
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+            session.processKey(Key::special(S::Escape));
+        }
         host.committed.clear();
         convert(session, backend, "100-0001", {"100ー0001"});
         expect("computed-postal", host.view.candidates[1].text + host.view.candidates[1].comment,

@@ -308,7 +308,8 @@ private:
     int looks_ = 0; // so far, whether it has
     std::string selectedText_; // as read last
     std::wstring lineBreak_;   // of the document, once it has told one
-    bool sensitive_ = false;
+    bool sensitive_ = false; // a password
+    bool private_ = false;   // nothing is to be learned
     bool checksBeforeSend_ = false; // it is in CheckBeforeSend
     bool learningDisabled_ = false; // this application is in NoLearningApps
     std::string program_;           // the application this is in

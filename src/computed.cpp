@@ -43,7 +43,7 @@ std::string toAscii(std::u32string_view reading) {
         default: break;
         }
         if (!(c >= U'0' && c <= U'9') &&
-            std::u32string_view(U"+-*/().,=").find(c) == std::u32string_view::npos) {
+            std::u32string_view(U"+-*/().,=^%:").find(c) == std::u32string_view::npos) {
             return {};
         }
         out += static_cast<char>(c);
@@ -92,47 +92,81 @@ private:
     }
     double sum() {
         double value = product();
+        const bool percents = percent_; // (10%+5% is 15%)
         while (!failed_) {
-            if (take('+')) {
-                ++operators_;
-                value += product();
-            } else if (take('-')) {
-                ++operators_;
-                value -= product();
-            } else {
+            const bool less = at_ < text_.size() && text_[at_] == '-';
+            if (!take('+') && !take('-')) {
                 break;
             }
+            ++operators_;
+            const double other = product();
+            // (1200+10%: of what there is, as a pocket calculator has it.)
+            value += (less ? -other : other) * (percent_ && !percents ? value : 1.0);
         }
         return value;
     }
     double product() {
         double value = factor();
         while (!failed_) {
-            if (take('*')) {
-                ++operators_;
-                value *= factor();
-            } else if (take('/')) {
-                ++operators_;
-                const double divisor = factor();
-                if (divisor == 0.0) {
-                    failed_ = true;
-                    return 0.0;
-                }
-                value /= divisor;
-            } else {
-                break;
+            const bool divides = at_ < text_.size() && text_[at_] == '/';
+            if (!take('*') && !take('/')) {
+                return value; // (and percent_ is that of the only factor)
             }
+            ++operators_;
+            const double other = factor();
+            percent_ = false;
+            if (divides && other == 0.0) {
+                failed_ = true;
+                return 0.0;
+            }
+            value = divides ? value / other : value * other;
         }
         return value;
     }
     double factor() {
         if (take('-')) {
-            return -primary();
+            return -power();
         }
         take('+');
-        return primary();
+        return power();
+    }
+    double power() {
+        double value = primary();
+        percent_ = false;
+        if (take('%')) {
+            ++operators_;
+            value /= 100.0;
+            percent_ = true;
+        }
+        if (take('^')) {
+            ++operators_;
+            value = std::pow(value, factor());
+            percent_ = false;
+        }
+        return value;
     }
     double primary() {
+        // 0xff, 0b101.
+        if (const auto base = text_.substr(at_, 2); base == "0x" || base == "0X" || base == "0b" || base == "0B") {
+            const int of = base[1] == 'x' || base[1] == 'X' ? 16 : 2;
+            at_ += 2;
+            double value = 0.0;
+            size_t digits = 0;
+            for (; at_ < text_.size(); ++at_, ++digits) {
+                const char c = text_[at_];
+                const int digit = c >= '0' && c <= '9'   ? c - '0'
+                                  : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                  : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                         : of;
+                if (digit >= of) {
+                    break;
+                }
+                value = value * of + digit;
+            }
+            failed_ = failed_ || digits == 0;
+            ++operators_; // (one alone is worth telling)
+            return value;
+        }
         if (take('(')) {
             const double value = sum();
             if (!take(')')) {
@@ -178,6 +212,7 @@ private:
     std::string_view text_;
     size_t at_ = 0;
     int operators_ = 0;
+    bool percent_ = false; // the last operand was just 10%
     bool failed_ = false;
 };
 
@@ -1631,6 +1666,201 @@ std::vector<Computed> calculatorCandidates(std::u32string_view reading) {
     return out;
 }
 
+std::vector<Computed> baseCandidates(std::string_view text) {
+    constexpr size_t kMaxLength = 64;
+    if (text.size() < 4 || text.size() > kMaxLength || text.back() != '=' ||
+        (text.find("0x") == text.npos && text.find("0X") == text.npos && text.find("0b") == text.npos &&
+         text.find("0B") == text.npos)) {
+        return {};
+    }
+    text.remove_suffix(1);
+    const auto value = Parser(text).parse();
+    const std::string result = value ? formatValue(*value) : std::string();
+    if (result.empty()) {
+        return {};
+    }
+    std::vector<Computed> out = {{result, "計算結果（10 進）", "result", "1234"}};
+    constexpr double kMost = 4294967295.0;
+    if (*value >= 0.0 && *value <= kMost && *value == std::floor(*value)) {
+        const auto whole = static_cast<uint32_t>(*value);
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "0x%x", whole);
+        std::string bits;
+        for (uint32_t rest = whole; rest != 0 || bits.empty(); rest >>= 1) {
+            bits.insert(bits.begin(), static_cast<char>('0' + (rest & 1)));
+        }
+        for (const auto &[written, name] : {std::pair{std::string(hex), "16 進"}, {"0b" + bits, "2 進"}}) {
+            if (written != text) {
+                out.push_back({written, name});
+            }
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// 9:00 or 1:30:15, in seconds.
+std::optional<int64_t> takeClock(std::string_view &text, bool &seconds) {
+    std::string_view rest = text;
+    int digits = 0;
+    const auto hours = takeDigits(rest, &digits);
+    if (!hours || digits > 3 || !take(rest, ":")) {
+        return std::nullopt;
+    }
+    const auto minutes = takeDigits(rest, &digits);
+    if (!minutes || digits != 2 || *minutes > 59) {
+        return std::nullopt;
+    }
+    int64_t value = *hours * 3600 + *minutes * 60;
+    if (take(rest, ":")) {
+        const auto more = takeDigits(rest, &digits);
+        if (!more || digits != 2 || *more > 59) {
+            return std::nullopt;
+        }
+        value += *more;
+        seconds = true;
+    }
+    text = rest;
+    return value;
+}
+
+} // namespace
+
+std::vector<Computed> clockCandidates(std::u32string_view reading) {
+    const std::string all = toAscii(reading);
+    std::string_view text = all;
+    if (text.size() < 6 || text.back() != '=' || text.find(':') == text.npos) {
+        return {};
+    }
+    text.remove_suffix(1);
+    bool seconds = false;
+    int64_t sum = 0;
+    size_t operators = 0;
+    for (bool less = false;;) {
+        auto value = takeClock(text, seconds);
+        if (!value) {
+            return {};
+        }
+        // (1:30*3: so often.)
+        while (!text.empty() && (text[0] == '*' || text[0] == '/')) {
+            const bool divides = text[0] == '/';
+            text.remove_prefix(1);
+            int digits = 0;
+            const auto times = takeDigits(text, &digits);
+            if (!times || *times == 0 || digits > 4 || (!text.empty() && text[0] == ':')) {
+                return {};
+            }
+            *value = divides ? *value / *times : *value * *times;
+            ++operators;
+        }
+        sum += less ? -*value : *value;
+        if (text.empty()) {
+            break;
+        }
+        if (text[0] != '+' && text[0] != '-') {
+            return {};
+        }
+        less = text[0] == '-';
+        text.remove_prefix(1);
+        ++operators;
+    }
+    constexpr int64_t kMost = 3600LL * 10000;
+    if (operators == 0 || sum < 0 || sum >= kMost) {
+        return {};
+    }
+    const int hours = static_cast<int>(sum / 3600), minutes = static_cast<int>(sum / 60 % 60),
+              rest = static_cast<int>(sum % 60);
+    seconds = seconds || rest != 0;
+    const std::string clock = number(hours) + ":" + number(minutes, 2) + (seconds ? ":" + number(rest, 2) : "");
+    std::string said = (hours > 0 ? number(hours) + "時間" : "") + (minutes > 0 ? number(minutes) + "分" : "") +
+                       (rest > 0 ? number(rest) + "秒" : "");
+    return {{clock, "時間の計算", "clock", "h:mm"},
+            {said.empty() ? "0分" : said, "時間の計算", "clock", "h時間"},
+            {all + clock, "式と計算結果", "clock", "="}};
+}
+
+namespace {
+
+// 2026/12/16, or 12/16 (of this year).
+std::optional<chrono::sys_days> takeDay(std::string_view &text, int thisYear, bool &whole) {
+    std::string_view rest = text;
+    int digits = 0;
+    auto first = takeDigits(rest, &digits);
+    if (!first || !take(rest, "/")) {
+        return std::nullopt;
+    }
+    int year = thisYear;
+    if (digits == 4) {
+        year = *first;
+        whole = true;
+        first = takeDigits(rest, &digits);
+        if (!first || !take(rest, "/")) {
+            return std::nullopt;
+        }
+    }
+    const auto day = takeDigits(rest, &digits);
+    if (!day || digits > 2) {
+        return std::nullopt;
+    }
+    const auto found = chrono::year(year) / *first / *day;
+    if (!found.ok()) {
+        return std::nullopt;
+    }
+    text = rest;
+    return chrono::sys_days(found);
+}
+
+} // namespace
+
+std::vector<Computed> dayFormulaCandidates(std::u32string_view reading, const std::tm &now) {
+    const std::string all = toAscii(reading);
+    std::string_view text = all;
+    if (text.size() < 6 || text.back() != '=') {
+        return {};
+    }
+    text.remove_suffix(1);
+    const int thisYear = now.tm_year + 1900;
+    bool whole = false, wholeToo = false;
+    const auto from = takeDay(text, thisYear, whole);
+    if (!from || text.empty() || (text[0] != '+' && text[0] != '-')) {
+        return {};
+    }
+    const bool less = text[0] == '-';
+    text.remove_prefix(1);
+    auto written = [](chrono::sys_days at) {
+        const chrono::year_month_day day = at;
+        return number(static_cast<int>(day.year())) + "/" + number(static_cast<int>(static_cast<unsigned>(day.month())), 2) +
+               "/" + number(static_cast<int>(static_cast<unsigned>(day.day())), 2);
+    };
+    std::string_view rest = text;
+    if (auto to = less ? takeDay(rest, thisYear, wholeToo) : std::nullopt; to && rest.empty()) {
+        if (whole != wholeToo) {
+            return {};
+        }
+        // (1/10-12/20: the one of next year.)
+        chrono::sys_days later = *from;
+        if (!whole && later < *to) {
+            later = monthsFrom(later, 12);
+        }
+        const auto days = (later - *to).count();
+        const int count = static_cast<int>(days < 0 ? -days : days);
+        const std::string between = written(std::min(later, *to)) + " から " + written(std::max(later, *to)) + " まで";
+        std::vector<Computed> out = {{number(count) + "日", between}};
+        if (count >= 7) {
+            out.push_back({number(count / 7) + "週間" + (count % 7 != 0 ? "と" + number(count % 7) + "日" : ""), between});
+        }
+        return out;
+    }
+    int digits = 0;
+    const auto count = takeDigits(text, &digits);
+    if (!whole || !count || digits > 5 || !text.empty()) {
+        return {}; // (12/16+10 is a number)
+    }
+    const chrono::sys_days at = *from + chrono::days(less ? -*count : *count);
+    return {{written(at), std::string("（") + kWeekdays[chrono::weekday(at).c_encoding()] + "）"}};
+}
+
 size_t missingBrackets(std::u32string_view reading) {
     constexpr size_t kMaxBrackets = 8;
     const std::string text = toAscii(reading);
@@ -2037,7 +2267,106 @@ std::vector<Computed> unitWritings(std::string_view text) {
 
 } // namespace
 
+std::vector<Computed> sumWritings(std::string_view text) {
+    constexpr size_t kMaxLength = 1000, kMaxUnit = 4;
+    const std::u32string chars = toHalfWidthAscii(toU32(text));
+    if (chars.size() > kMaxLength) {
+        return {};
+    }
+    auto isDigitAt = [&](size_t at) { return at < chars.size() && chars[at] >= U'0' && chars[at] <= U'9'; };
+    // (A comma stands between two, unless three digits follow it, as in 1,200.)
+    auto isBetween = [&](size_t at) {
+        return std::u32string_view(U"\n\r\t 、;").find(chars[at]) != std::u32string_view::npos ||
+               (chars[at] == U',' && !(at > 0 && isDigitAt(at - 1) && isDigitAt(at + 1) && isDigitAt(at + 2) &&
+                                       isDigitAt(at + 3) && !isDigitAt(at + 4)));
+    };
+    // Numbers with the same before and after them: 1,200円、3,400円.
+    std::vector<double> values;
+    std::u32string sign, unit;
+    char32_t between = U' ';
+    bool groups = false, tight = false;
+    size_t last = 0; // (behind the last of them)
+    for (size_t i = 0; i < chars.size();) {
+        size_t end = i;
+        while (end < chars.size() && !isBetween(end)) {
+            ++end;
+        }
+        std::u32string_view one = std::u32string_view(chars).substr(i, end - i);
+        i = end + 1;
+        if (one.empty()) {
+            between = between == U' ' && !values.empty() && end < chars.size() ? chars[end] : between;
+            continue;
+        }
+        last = end;
+        tight = tight || (end < chars.size() && chars[end] == U',' && isDigitAt(end + 1));
+        if (values.size() == 1 && between == U' ') { // what comes between the first two
+            between = chars[i - 1 - one.size() - 1];
+        }
+        const std::u32string before(
+            one.substr(0, std::u32string_view(U"¥￥$€£").find(one.front()) != std::u32string_view::npos ? 1 : 0));
+        one.remove_prefix(before.size());
+        const size_t digit = one.find_last_of(U"0123456789");
+        if (digit == one.npos || one.size() - digit - 1 > kMaxUnit) {
+            return {};
+        }
+        const std::u32string after(one.substr(digit + 1));
+        std::string figures;
+        for (const char32_t c : one.substr(0, digit + 1)) {
+            if (c == U',') {
+                groups = true;
+            } else if ((c >= U'0' && c <= U'9') || c == U'.' || (c == U'-' && figures.empty())) {
+                figures += static_cast<char>(c);
+            } else {
+                return {};
+            }
+        }
+        if (figures.size() > 1 && figures[0] == '0' && figures[1] != '.') {
+            return {}; // (090 1234 5678 is no such thing)
+        }
+        if (values.empty()) {
+            sign = before;
+            unit = after;
+        } else if (sign != before || unit != after) {
+            return {};
+        }
+        const auto value = Parser("0+" + figures).parse();
+        if (!value) {
+            return {};
+        }
+        values.push_back(*value);
+    }
+    if (values.size() < (tight ? 3 : 2)) { // (12,34 may be one that is written wrong)
+        return {};
+    }
+    double sum = 0.0;
+    for (const double value : values) {
+        sum += value;
+    }
+    auto shown = [&](double value) {
+        std::string result = formatValue(std::round(value * 100.0) / 100.0);
+        if (groups && !result.empty()) {
+            const size_t minus = result[0] == '-' ? 1 : 0, point = std::min(result.find('.'), result.size());
+            const std::string whole = result.substr(minus, point - minus);
+            result = result.substr(0, minus) + (whole.size() > 3 ? grouped(whole) : whole) + result.substr(point);
+        }
+        return result.empty() ? result : toU8(sign) + result + toU8(unit);
+    };
+    const std::string all = shown(sum), mean = shown(sum / static_cast<double>(values.size()));
+    if (all.empty() || mean.empty()) {
+        return {};
+    }
+    // (As one more of them, and before a line break at the end.)
+    const std::u32string whole = toU32(text); // (as long as it is in half width)
+    const std::string apart = between == U'\n' || between == U'\r' ? "\n合計 " : between == U'\t' ? "\t" : " 合計 ";
+    return {{all, kSumName},
+            {mean, "平均"},
+            {toU8(whole.substr(0, last)) + apart + all + toU8(whole.substr(last)), "合計を後ろに足す"}};
+}
+
 std::vector<Computed> rewritings(std::string_view text, const std::tm &now) {
+    if (auto sums = sumWritings(text); !sums.empty()) {
+        return sums;
+    }
     constexpr size_t kMaxLength = 32;
     std::u32string chars = toHalfWidthAscii(toU32(text));
     if (chars.empty() || chars.size() > kMaxLength) {

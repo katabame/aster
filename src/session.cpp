@@ -1931,6 +1931,11 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
             }
         }
         at = insert(at, results);
+        at = insert(at, clockCandidates(reading));
+        // (2026/12/31-2026/12/16 is no number that anyone wants.)
+        const auto days = dayFormulaCandidates(reading, host_.now());
+        at = insert(days.empty() || results.empty() || reading.size() < 15 ? at : size_t{1}, days);
+        at = insert(at, fromKeys(baseCandidates));
         at = insert(at, priceCandidates(reading));
         at = insert(at, fromKeys(unitCandidates));
         at = insert(at, fromKeys(uuidCandidates));
@@ -3594,6 +3599,7 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Block: blockSelected(); return true;
     case A::Furigana: nextFurigana(); return true;
     case A::EditSelection: openCandidateMenu(); return true;
+    case A::OneCharacter: openCharacters(); return true;
     case A::Translate: translateCandidate(key); return true;
     case A::Cancel:
     case A::Backspace:
@@ -5258,6 +5264,7 @@ std::string Session::leftContext() {
         const auto u32 = toU32(*text);
         return toU8(u32.substr(u32.size() > kHistoryLength ? u32.size() - kHistoryLength : 0));
     }
+    forgetPrivate();
     return toU8(history_);
 }
 

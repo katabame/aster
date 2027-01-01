@@ -2380,6 +2380,35 @@ void addWordTests() {
     session.processKey(add);
     expect("addword-not", std::to_string(backend.added.size() - count), "0");
 
+    {
+        // What was written in a window that keeps no history is the context there, and nowhere
+        // else; nothing of it is learned.
+        aster::SessionConfig plain;
+        plain.enablePrediction = false;
+        FakeBackend asked;
+        FakeHost other;
+        aster::Session own(asked, other, plain);
+        auto contextOf = [&](const std::string &keys, const std::string &text) {
+            typeKeys(own, keys);
+            own.processKey(Key::special(S::Space));
+            const std::string context = asked.submitted.back().condition.leftContext;
+            auto made = resultFor(asked.submitted.back(), {text});
+            own.onResult(made);
+            own.processKey(Key::special(S::Return));
+            return context;
+        };
+        contextOf("inu", "犬");
+        expect("private-before", contextOf("neko", "猫"), "犬");
+        other.noLearning = true;
+        const size_t learned = asked.recorded.size();
+        expect("private-within", contextOf("himitsu", "秘密"), "犬猫");
+        expect("private-within-next", contextOf("sono2", "その2"), "犬猫秘密");
+        expect("private-not-learned", std::to_string(asked.recorded.size() - learned), "0");
+        other.noLearning = false;
+        expect("private-elsewhere", contextOf("tori", "鳥"), "");
+        expect("private-elsewhere-next", contextOf("uma", "馬"), "鳥");
+    }
+
     auto profile = [](const char *program) {
         return aster::profileFor("foot, Visual Studio Code.exe = 山田/技術; thunderbird=営業 部;x=",
                                  program).value_or("(none)");

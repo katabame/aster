@@ -934,6 +934,9 @@ private:
     std::vector<KeyAction> changesOfText();
     bool openSelectionMenu();
     void openCandidateMenu();
+    static std::string lengthOf(const std::u32string &text);
+    std::vector<Rephrasing> charactersOf(const std::string &text) const;
+    void openCharacters();
     bool takeLeft();
     bool openLeftChanges();
     bool translateLeft();
@@ -1382,6 +1385,8 @@ private:
     std::optional<Undo> takenBack_; // and the commit of it, if that was the last
     static constexpr size_t kHistoryLength = 40;
     std::u32string history_; // recently committed text (fallback context)
+    bool historyPrivate_ = false; // some of it is from where nothing is to be learned
+    void forgetPrivate();
     uint64_t pendingId_ = 0; // id of the conversion running in the background
     std::deque<Key> queuedKeys_; // keys typed while waiting for it
     ThumbShift thumbs_;          // keys held down in thumb-shift input

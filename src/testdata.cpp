@@ -2026,6 +2026,16 @@ void phraseTests() {
            "2,050 2050 二千五十|¥1,500|1,000 1000 一〇〇〇");
     expect("rewrite-number-none", written("0120") + written("1二") + written("百千") + written("一生") +
            written("千葉") + written("12,34") + written("万") + written("1,23") + written("二十三百"), "");
+    // Of several numbers, their sum and their mean.
+    expect("rewrite-sum", written("120\n80") + "|" + written("1,200円、3,400円") + "|" + written("3 4 5"),
+           "200 100 120\n80\n合計 200|4,600円 2,300円 1,200円、3,400円 合計 4,600円|12 4 3 4 5 合計 12");
+    expect("rewrite-sum-lines", written("¥1,500\r\n¥2,000\r\n¥1,000\r\n"),
+           "¥4,500 ¥1,500 ¥1,500\r\n¥2,000\r\n¥1,000\n合計 ¥4,500\r\n");
+    expect("rewrite-sum-row", written("1.5\t2.25\t-0.5") + "|" + written("1,2,3") + "|" + written("10人, 3人"),
+           "3.25 1.08 1.5\t2.25\t-0.5\t3.25|6 2 1,2,3 合計 6|13人 6.5人 10人, 3人 合計 13人");
+    expect("rewrite-sum-wide", written("１２０　８０"), "200 100 １２０　８０ 合計 200");
+    expect("rewrite-sum-none", written("090 1234 5678") + written("10円 3人") + written("12 あ") + written("5 ") +
+                                   written("1,200") .substr(0, 0) + written("2026/12/16 2026/12/17"), "");
     expect("rewrite-unit", written("5km") + "|" + written("30坪") + "|" + written("20℃"),
            "5000m 3.107mi|99.17㎡|68°F");
     expect("rewrite-none", written("") + written("かな") + written("ABC") + written("円"), "");

@@ -67,6 +67,21 @@ std::u32string changed(KeyAction action, std::u32string_view text) {
 
 } // namespace
 
+// How many characters a text has, and lines. (A longer one may be known only in part.)
+std::string Session::lengthOf(const std::u32string &text) {
+    size_t length = 0, lines = 1;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char32_t c = text[i];
+        const bool joins = (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF) || c == 0x200D ||
+                           c == 0x3099 || c == 0x309A || (c >= 0x300 && c < 0x370);
+        lines += c == U'\n' && i + 1 < text.size() ? 1 : 0;
+        length += c >= 0x20 && !joins ? 1 : 0;
+    }
+    return text.size() > kMaxSelection
+               ? std::to_string(kMaxSelection) + " 文字以上"
+               : std::to_string(length) + " 文字" + (lines > 1 ? "、" + std::to_string(lines) + " 行" : "");
+}
+
 // The text that is to be changed, as it is now.
 std::string Session::changing() {
     if (from_ == From::Candidate) {
@@ -417,6 +432,9 @@ std::vector<KeyAction> Session::changesOfText() {
     if (!translatable(text).empty()) {
         actions.push_back(A::Translate);
     }
+    if (candidate && !charactersOf(text).empty()) {
+        actions.push_back(A::OneCharacter);
+    }
     return actions;
 }
 
@@ -596,6 +614,44 @@ void Session::onLookedUp(const ConversionResult &result) {
     if (result.kind == RequestKind::Reading && !result.candidates.empty()) {
         menu_->reading = result.candidates.front();
     }
+    updateUI();
+}
+
+// The kanji of a candidate to take one of (none: it is one already, or too long to be a word).
+std::vector<Rephrasing> Session::charactersOf(const std::string &text) const {
+    constexpr size_t kMaxWord = 12;
+    const std::u32string chars = toU32(text);
+    std::vector<Rephrasing> out;
+    if (chars.size() < 2 || chars.size() > kMaxWord) {
+        return out;
+    }
+    for (size_t i = 0; i < chars.size(); ++i) {
+        // (With the sign for its variant: 辻󠄀.)
+        const bool variant = i + 1 < chars.size() && chars[i + 1] >= 0xE0100 && chars[i + 1] <= 0xE01EF;
+        const std::string one = toU8(chars.substr(i, variant ? 2 : 1));
+        if (hasKanji(chars.substr(i, 1)) && std::none_of(out.begin(), out.end(), [&](const Rephrasing &other) {
+                return other.text == one;
+            })) {
+            out.push_back({one, one});
+        }
+    }
+    return out;
+}
+
+void Session::openCharacters() {
+    dismissAfterCommit();
+    from_ = From::Candidate;
+    std::string text = changing();
+    std::vector<Rephrasing> characters = charactersOf(text);
+    if (characters.empty()) {
+        from_ = From::Selection;
+        host_.notify("この候補から取れる漢字はありません");
+        return;
+    }
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    menu_->chosen = KeyAction::OneCharacter;
+    menu_->words = std::move(characters);
     updateUI();
 }
 
@@ -787,12 +843,14 @@ void Session::chooseFromMenu(size_t index) {
         showOperations();
         return;
     } else if (action == KeyAction::Rephrase || action == KeyAction::Rewrite ||
-               action == KeyAction::Assist) {
+               action == KeyAction::OneCharacter || action == KeyAction::Assist) {
         // (The list stays, with words or commands in it.)
         if (action == KeyAction::Rephrase) {
             menu_->words = rephrasings(menu_->text);
         } else if (action == KeyAction::Rewrite) {
             menu_->words = rewritable(menu_->text);
+        } else if (action == KeyAction::OneCharacter) {
+            menu_->words = charactersOf(menu_->text);
         } else {
             menu_->commands = config_.assistantCommands;
         }
@@ -901,7 +959,8 @@ void Session::viewMenu(SessionView &view) const {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, word.word});
         }
-        view.aux = "「" + cut(text) + "」の書き方" + page;
+        view.aux = menu_->words.front().word == kSumName ? "選択した数の合計と平均" + page
+                                                         : "「" + cut(text) + "」の書き方" + page;
         return;
     }
     if (menu_->chosen == KeyAction::Honorific) {
@@ -920,7 +979,9 @@ void Session::viewMenu(SessionView &view) const {
         for (const auto &word : menu_->words) {
             view.candidates.push_back({word.text, ""});
         }
-        view.aux = "「" + cut(text) + "」の言い換え" + page;
+        view.aux = (menu_->chosen == KeyAction::OneCharacter ? "「" + cut(text) + "」のうち 1 字だけ"
+                                                            : "「" + cut(text) + "」の言い換え") +
+                   page;
         if (config_.showMeanings) {
             const std::string &word = menu_->words[menu_->selected].word;
             view.description = host_.describe(word);
@@ -955,6 +1016,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::LookUp: name = "調べる"; break;
         case KeyAction::Honorific: name = "敬語にする"; break;
         case KeyAction::Translate: name = becomesJapanese(toU32(menu_->text)) ? "日本語にする" : "英語にする"; break;
+        case KeyAction::OneCharacter: name = "1 字だけ入れる"; break;
         case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }
@@ -965,11 +1027,22 @@ void Session::viewMenu(SessionView &view) const {
         } else if (action == KeyAction::Rephrase) {
             becomes = menu_->said;
         } else if (action == KeyAction::Rewrite) {
-            for (const auto &word : rewritable(menu_->text)) {
+            const auto words = rewritable(menu_->text);
+            if (!words.empty() && words.front().word == kSumName) {
+                name = "合計と平均";
+                becomes = words.front().text;
+                view.candidates.push_back({name, becomes});
+                continue;
+            }
+            for (const auto &word : words) {
                 if (toU32(becomes + word.text).size() > 2 * kShown && !becomes.empty()) {
                     break;
                 }
                 becomes += (becomes.empty() ? "" : "、") + word.text;
+            }
+        } else if (action == KeyAction::OneCharacter) {
+            for (const auto &one : charactersOf(menu_->text)) {
+                becomes += (becomes.empty() ? "" : "、") + one.text;
             }
         } else if (action == KeyAction::LookUp) {
             becomes = "読みと意味";
@@ -983,8 +1056,11 @@ void Session::viewMenu(SessionView &view) const {
     }
     view.aux =
         (from_ == From::Candidate ? "変換中の「" + cut(text) + "」を"
-         : from_ == From::Left    ? "カーソルの左の文章を: " + cut(text)
-                                  : "選択した文字列を: " + cut(text)) +
+         : from_ == From::Left    ? "カーソルの左の文章を: " + inALine(menu_->text, kShown)
+                                  : "選択した文字列を: " + inALine(menu_->text, kShown)) +
+        (from_ != From::Candidate && (text.size() > kShown || text.find(U'\n') != text.npos)
+             ? "（" + lengthOf(text) + "）"
+             : "") +
         page;
 }
 

@@ -196,7 +196,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption goOn{this, "GoOn", keyActionDescription(KeyAction::GoOn),
                               defaultKeys(KeyAction::GoOn), keyConstrain()};
     fcitx::KeyListOption reply{this, "Reply", keyActionDescription(KeyAction::Reply),
-                               defaultKeys(KeyAction::Reply), keyConstrain()};);
+                               defaultKeys(KeyAction::Reply), keyConstrain()};
+    fcitx::KeyListOption oneCharacter{this, "OneCharacter", keyActionDescription(KeyAction::OneCharacter),
+                                      defaultKeys(KeyAction::OneCharacter), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

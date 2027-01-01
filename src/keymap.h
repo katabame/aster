@@ -69,6 +69,7 @@ enum class KeyAction {
     Phrases,       // nothing composed: put in a phrase of the user's dictionary, from a list
     GoOn,          // nothing composed: have a language model write what comes next
     Reply,         // have it write an answer to what is on the clipboard
+    OneCharacter,  // take only one kanji of the candidate
 };
 
 enum class KeyState { Idle, Input, Conversion }; // Idle: nothing composed
@@ -83,7 +84,7 @@ struct KeyActionInfo {
     bool idle;               // used with nothing composed
 };
 
-constexpr size_t kKeyActionCount = 53;
+constexpr size_t kKeyActionCount = 54;
 
 // All actions, in the order they are looked up.
 const std::array<KeyActionInfo, kKeyActionCount> &keyActions();

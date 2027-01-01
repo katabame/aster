@@ -78,6 +78,13 @@ inline constexpr const char *kClipboardShown = "〔クリップボード〕";
 // The value of a formula ending in "=" (12*3= → 36).
 std::vector<Computed> calculatorCandidates(std::u32string_view reading);
 
+// The same with numbers as programs have them, by the keys that were typed (0xff= → 255).
+std::vector<Computed> baseCandidates(std::string_view text);
+// Hours and minutes (9:00+1:30= → 10:30), and days (2026/12/31-2026/12/16= → 15日,
+// 2026/12/16+100=).
+std::vector<Computed> clockCandidates(std::u32string_view reading);
+std::vector<Computed> dayFormulaCandidates(std::u32string_view reading, const std::tm &now);
+
 // How many "(" are missing at the start of what would be a formula with them
 // (1+2)/4= → 1). 0: none, or it is no formula anyway.
 size_t missingBrackets(std::u32string_view reading);
@@ -89,6 +96,9 @@ std::vector<Computed> numberCandidates(std::u32string_view reading);
 // that stands in a text: 2026/12/27, 令和8年12月27日, 午後2時, 1234円, 千二百, 5km. Empty if
 // `text` is not one of them, as a whole.
 std::vector<Computed> rewritings(std::string_view text, const std::tm &now);
+// Of several numbers their sum (the first, by this name) and their mean.
+std::vector<Computed> sumWritings(std::string_view text);
+inline constexpr const char *kSumName = "合計";
 
 // The seven digits of a postal code typed as 1000001 or 100-0001, or empty.
 std::string postalCode(std::u32string_view reading);
