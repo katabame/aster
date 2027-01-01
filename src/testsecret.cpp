@@ -278,11 +278,12 @@ void encryptedSyncTests() {
     b.configure();
     expect("sync-shared-again", wait([&] { return b.knows("鳥") && a.look() == "key 1/0/0"; }), "y");
     // No more encryption: once it is so on all of them.
-    // (A file that was being written when the key went goes as well.)
+    // (A file that is there after the key went goes as well, whenever it was written.)
     const fs::path own = shared / aster::Sync::encryptedName(
                                       aster::Sync(aster::toU8Path(dir / "a/sync-state.tsv")).fileName());
     const std::string late = contentsOf(own);
     expect("sync-leave", yes(!late.empty() && aster::leaveSync(a.history, a.folder)), "y");
+    std::this_thread::sleep_for(100ms);
     write(own, late);
     a.configure();
     a.backend->record("いぬ", "犬");

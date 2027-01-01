@@ -129,7 +129,6 @@ void LocalBackend::syncLoop() {
     SyncFolder files;
     std::string complained; // the folder an error was told about
     bool again = true; // something went wrong, or nothing was done yet
-    bool left = false; // nothing is encrypted here any more: the file that is has to go
     size_t written = 0; // bytes, the last time
     std::unique_lock lock(mutex_);
     // (At the end, what changed since the last time is written, too.)
@@ -144,7 +143,6 @@ void LocalBackend::syncLoop() {
             const auto key = readSyncKey(history);
             const bool lost = !key && isSyncKeyLost(history);
             const bool newKey = !lost && files.setKey(key);
-            left = newKey ? !key : left;
             const auto others = files.read(pathFromUtf8(folder));
             lock.lock();
             if (stopping_ && !last) {
@@ -162,12 +160,12 @@ void LocalBackend::syncLoop() {
             } else if (files.needsKey(sync->fileName())) {
                 error = "the files in the sync folder are encrypted: this device needs the "
                         "passphrase (see the settings window)";
-                if (left) { // (it may have been written just when the key went)
-                    const auto own = pathFromUtf8(folder) / Sync::encryptedName(sync->fileName());
-                    lock.unlock();
-                    left = !removeFile(own);
-                    lock.lock();
-                }
+                // (One of its own may be left, that was being written when the key went: the others
+                // would take this device for one that encrypts still.)
+                const auto own = pathFromUtf8(folder) / Sync::encryptedName(sync->fileName());
+                lock.unlock();
+                removeFile(own);
+                lock.lock();
             } else if (const bool words = again || newKey || files.changed() ||
                                           sync->dictionaryChanged(userDictionaryPath_);
                        due || words || sync->blockedChanged()) {
