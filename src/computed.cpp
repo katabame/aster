@@ -1453,29 +1453,118 @@ std::vector<Computed> unitCandidates(std::string_view text) {
     return out;
 }
 
+namespace {
+
+// What stands for a date in a phrase, without its braces: date, date:年, date+7:/, weekday-1,
+// date+3営業日, month+1. nullopt: something else.
+std::optional<std::string> dateMark(std::string_view mark, const std::tm &now) {
+    std::string_view name = mark;
+    for (const std::string_view known : {"date", "year", "month", "day", "weekday"}) {
+        if (mark.starts_with(known) && (mark.size() == known.size() || mark[known.size()] == '+' ||
+                                        mark[known.size()] == '-' || mark[known.size()] == ':')) {
+            name = known;
+        }
+    }
+    if (name.size() == mark.size() && name != "date" && name != "year" && name != "month" &&
+        name != "day" && name != "weekday") {
+        return std::nullopt;
+    }
+    mark.remove_prefix(name.size());
+    chrono::year_month_day day = dayOf(now);
+    if (!mark.empty() && mark[0] != ':') {
+        const bool back = mark[0] == '-';
+        mark.remove_prefix(1);
+        const auto count = takeDigits(mark);
+        constexpr int kMost = 9999;
+        if (!count || *count > kMost) {
+            return std::nullopt;
+        }
+        const int by = back ? -*count : *count;
+        const bool inMonths = name == "month" && (mark.empty() || mark[0] == ':');
+        const bool inYears = name == "year" && (mark.empty() || mark[0] == ':');
+        if (take(mark, "営業日")) {
+            const auto found = workingDayFrom(day, by);
+            if (!found) {
+                return std::nullopt;
+            }
+            day = found->day;
+        } else if (take(mark, "週間") || take(mark, "週")) {
+            day = chrono::sys_days(day) + chrono::days(7 * by);
+        } else if (inMonths || take(mark, "か月") || take(mark, "ヶ月") || take(mark, "カ月") ||
+                   take(mark, "月")) {
+            day = monthsFrom(day, by);
+        } else if (inYears || take(mark, "年")) {
+            day = monthsFrom(day, 12 * by);
+        } else {
+            take(mark, "日");
+            day = chrono::sys_days(day) + chrono::days(by);
+        }
+    }
+    if (!mark.empty() && (!take(mark, ":") || name != "date")) {
+        return std::nullopt;
+    }
+    const int year = static_cast<int>(day.year());
+    const unsigned month = static_cast<unsigned>(day.month()), date = static_cast<unsigned>(day.day());
+    const std::string short_ = number(static_cast<int>(month)) + "月" + number(static_cast<int>(date)) + "日";
+    const std::string weekday = kWeekdays[chrono::weekday(chrono::sys_days(day)).c_encoding()];
+    if (name == "year") {
+        return number(year);
+    }
+    if (name == "month") {
+        return number(static_cast<int>(month));
+    }
+    if (name == "day") {
+        return number(static_cast<int>(date));
+    }
+    if (name == "weekday") {
+        return weekday;
+    }
+    if (mark.empty() || mark == "/" || mark == "-") {
+        const std::string between = mark == "-" ? "-" : "/";
+        return number(year) + between + number(static_cast<int>(month), 2) + between +
+               number(static_cast<int>(date), 2);
+    }
+    if (mark == "年") {
+        return number(year) + "年" + short_;
+    }
+    if (mark == "和") {
+        return era(day) + short_;
+    }
+    if (mark == "月") {
+        return short_;
+    }
+    if (mark == "曜") {
+        return short_ + "（" + weekday + "）";
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+PhraseBlank blankOf(std::string_view written) {
+    // (｜ and ＝ do as well: they are what is typed in Japanese.)
+    std::string mark(written);
+    for (const auto &[wide, narrow] : {std::pair{std::string_view("｜"), "|"}, {std::string_view("＝"), "="}}) {
+        for (size_t at = 0; (at = mark.find(wide, at)) != std::string::npos;) {
+            mark.replace(at, wide.size(), narrow);
+        }
+    }
+    PhraseBlank blank;
+    const size_t equals = mark.find('=');
+    blank.name = mark.substr(0, equals);
+    for (size_t at = equals; at != mark.npos;) {
+        const size_t end = mark.find('|', at + 1);
+        blank.choices.push_back(mark.substr(at + 1, end == mark.npos ? end : end - at - 1));
+        at = end;
+    }
+    return blank;
+}
+
 std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now,
                                           size_t *behind) {
     if (text.find('{') == std::string::npos) {
         return std::nullopt;
     }
-    const chrono::year_month_day today = dayOf(now);
-    const chrono::sys_days at = today;
-    const std::string y = number(now.tm_year + 1900);
-    const std::string m = number(now.tm_mon + 1), d = number(now.tm_mday);
-    const std::string mm = number(now.tm_mon + 1, 2), dd = number(now.tm_mday, 2);
-    const std::pair<const char *, std::string> values[] = {
-        {"{date}", y + "/" + mm + "/" + dd},
-        {"{date:/}", y + "/" + mm + "/" + dd},
-        {"{date:-}", y + "-" + mm + "-" + dd},
-        {"{date:年}", y + "年" + m + "月" + d + "日"},
-        {"{date:和}", era(today) + m + "月" + d + "日"},
-        {"{time}", number(now.tm_hour, 2) + ":" + number(now.tm_min, 2)},
-        {"{year}", y},
-        {"{month}", m},
-        {"{day}", d},
-        {"{weekday}", kWeekdays[chrono::weekday(at).c_encoding()]},
-        {"{br}", "\n"},
-    };
     std::string out;
     std::optional<size_t> caret;
     bool any = false;
@@ -1491,20 +1580,23 @@ std::optional<std::string> expandTemplate(const std::string &text, const std::tm
         // {?名前} is to be typed (see Fill).
         if (const size_t close = text.compare(i, 2, "{?") == 0 ? text.find('}', i) : text.npos;
             close != text.npos) {
-            out += "〔" + text.substr(i + 2, close - i - 2) + "〕";
+            out += "〔" + blankOf(std::string_view(text).substr(i + 2, close - i - 2)).name + "〕";
             i = close + 1;
             any = true;
             continue;
         }
-        if (text[i] == '{') {
-            for (const auto &[name, value] : values) {
-                const std::string_view key = name;
-                if (text.compare(i, key.size(), key) == 0) {
-                    out += value;
-                    i += key.size();
-                    found = any = true;
-                    break;
-                }
+        if (const size_t close = text[i] == '{' ? text.find('}', i) : text.npos; close != text.npos) {
+            const std::string_view mark = std::string_view(text).substr(i + 1, close - i - 1);
+            const auto value =
+                mark == "br"     ? std::optional<std::string>("\n")
+                : mark == "time" ? std::optional(number(now.tm_hour, 2) + ":" + number(now.tm_min, 2))
+                // (What is there is asked for when it is put in, and not before: see Fill.)
+                : mark == "clipboard" ? std::optional<std::string>(kClipboardShown)
+                                      : dateMark(mark, now);
+            if (value) {
+                out += *value;
+                i = close + 1;
+                found = any = true;
             }
         }
         if (!found) {

@@ -174,6 +174,7 @@ bool decode(std::string_view payload, Message &message) {
         case static_cast<uint8_t>(RequestKind::Pace): return RequestKind::Pace;
         case static_cast<uint8_t>(RequestKind::Words): return RequestKind::Words;
         case static_cast<uint8_t>(RequestKind::Honorific): return RequestKind::Honorific;
+        case static_cast<uint8_t>(RequestKind::Phrases): return RequestKind::Phrases;
         default: return RequestKind::Conversion;
         }
     };

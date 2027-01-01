@@ -2,12 +2,14 @@
 
 #include "synckey.h"
 
+#include "computed.h"
 #include "kana.h"
 #include "segments.h"
 #include "utf8.h"
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <utility>
 
 namespace aster {
@@ -385,6 +387,10 @@ void LocalBackend::submit(ConversionRequest request) {
         askAssistant(request);
         return;
     }
+    if (request.kind == RequestKind::Phrases) {
+        listPhrases(request);
+        return;
+    }
     {
         std::lock_guard lock(mutex_);
         refreshUserDictionary(request.program);
@@ -413,6 +419,35 @@ void LocalBackend::askAssistant(const ConversionRequest &request) {
     }
     assistant_.ask(request.id, toU8(request.kana.substr(0, separator)),
                    toU8(request.kana.substr(separator + 1)));
+}
+
+// The phrases among the user's words: the abbreviations, those with marks, and long ones.
+void LocalBackend::listPhrases(const ConversionRequest &request) {
+    constexpr size_t kMost = 500, kMostBytes = 400000, kLong = 16;
+    ConversionResult result;
+    result.id = request.id;
+    result.kind = RequestKind::Phrases;
+    result.kana = request.kana;
+    result.length = request.length;
+    result.modelAvailable = true;
+    {
+        std::lock_guard lock(mutex_);
+        refreshUserDictionary(request.program);
+        size_t bytes = 0;
+        for (auto &word : userDictionary_ ? userDictionary_->words() : std::vector<UserWord>()) {
+            if (word.pos != "短縮よみ" && !expandTemplate(word.text, std::tm{}) &&
+                toU32(word.text).size() < kLong) {
+                continue;
+            }
+            bytes += word.text.size() + word.reading.size();
+            if (result.candidates.size() >= kMost || bytes > kMostBytes) {
+                break;
+            }
+            result.candidates.push_back(std::move(word.text));
+            result.learned.push_back(std::move(word.reading));
+        }
+    }
+    onResult_(std::move(result));
 }
 
 // A sentence committed in pieces: learned as a whole once it was written again.

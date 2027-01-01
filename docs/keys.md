@@ -122,6 +122,7 @@ Ctrl+Shift+D を続けてもう一度押すと、登録した語の読み・品�
 | [手書きで漢字を探す](conversion.md#手書きで漢字を探す) | 何も入力していないとき |
 | カーソルの左の文章を[見直す](conversion.md#文章の見直し) | 日本語の文章の後ろ |
 | カーソルの左の文章を[英語 / 日本語にする](conversion.md#英語にする) | 文章の後ろ（モデルを取得したときだけ） |
+| [定型文](dictionary.md#一覧から選ぶ)から入れる… | 何も入力していないとき |
 | カーソルの左の文章を書き換える… | 文章の後ろ。[文体](conversion.md#文体をそろえる)、[表記](conversion.md#表記をそろえる)、[敬語](conversion.md#敬語にする)、[LLM](conversion.md#llm-で書き換える) などの一覧を出す |
 
 - キーを割り当ててある操作には、そのキーも並びます。
@@ -197,6 +198,7 @@ KeyToggle=Zenkaku_Hankaku Alt+grave Control+space
 | `RecentCommits` | なし | 何も入力していないとき: [最近の確定の一覧](conversion.md#最近の確定の一覧)から、もう一度入れる |
 | `PasteAs` | なし | 何も入力していないとき: クリップボードの文章を[整えて貼り付ける](conversion.md#整えて貼り付ける) |
 | `Operations` | なし | 何も入力していないとき、変換中: [操作の一覧](#操作の一覧)を開く |
+| `Phrases` | なし | 何も入力していないとき: [定型文の一覧](dictionary.md#一覧から選ぶ)から入れる |
 | `Handwriting` | なし | 何も入力していないとき: [手書きで漢字を探す](conversion.md#手書きで漢字を探す)窓を開く |
 | `OpenSettings` | なし | 何も入力していないとき、変換中: Aster の設定画面を開く |
 | `FixCommit` | Control+Shift+h | 誤変換の指摘が出ているとき: そのとおりに直す、文章を選択しているとき: 誤変換らしい所を探す |

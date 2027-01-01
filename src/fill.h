@@ -21,13 +21,16 @@ public:
     struct Piece {
         std::string text; // as it is, or the name of a blank
         bool blank = false;
+        std::vector<std::string> choices = {}; // what may be in it: the first is, at first
     };
     // `shown` taken apart at the blanks that the phrases (as they are in the dictionary)
     // have. Empty: it has none. `look`: how the settings have a text shown (〔ＩＤ〕).
+    // `clipboard`: what is there, asked for only if one of them has it.
     using Look = std::function<std::string(const std::string &)>;
     static std::vector<Piece> piecesOf(const std::string &shown,
                                        const std::vector<std::string> &phrases,
-                                       const Look &look = {});
+                                       const Look &look = {},
+                                       const std::function<std::string()> &clipboard = {});
 
     // `left`: what is left of it in the application. `update` shows it.
     Fill(Backend &backend, SessionHost &host, const SessionConfig &config, std::vector<Piece> pieces,
@@ -64,6 +67,7 @@ private:
     // (The phrase would go in as it is once another window has the keys.)
     bool opensWindows() const override { return false; }
     bool trying() const override { return host_.trying(); }
+    bool withinPhrase() const override { return true; }
     // The others are those of the application.
     void notify(const std::string &text) override { host_.notify(text); }
     bool editWord(const std::string &reading, const std::string &stored) override {
@@ -143,7 +147,16 @@ private:
     struct Blank {
         size_t piece = 0; // the first place it is in
         std::string value;
+        // Until something is typed in it (or it is emptied), one of the choices is there.
+        bool touched = false;
+        size_t chosen = 0;
     };
+    const std::vector<std::string> &choices() const { return pieces_[blanks_[at_].piece].choices; }
+    // What is in a blank now.
+    const std::string &textIn(const Blank &blank) const;
+    // One of several is being chosen: nothing is typed in the blank.
+    bool choosing() const;
+    std::optional<Done> choose(const Key &key);
     SessionHost &host_;
     SessionConfig config_;
     std::vector<Piece> pieces_;

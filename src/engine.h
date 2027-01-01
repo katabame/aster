@@ -190,7 +190,9 @@ FCITX_CONFIGURATION(
                                    defaultKeys(KeyAction::Translate), keyConstrain()};
     fcitx::KeyListOption handwriting{this, "Handwriting",
                                      keyActionDescription(KeyAction::Handwriting),
-                                     defaultKeys(KeyAction::Handwriting), keyConstrain()};);
+                                     defaultKeys(KeyAction::Handwriting), keyConstrain()};
+    fcitx::KeyListOption phrases{this, "Phrases", keyActionDescription(KeyAction::Phrases),
+                                 defaultKeys(KeyAction::Phrases), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

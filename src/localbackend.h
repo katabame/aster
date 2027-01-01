@@ -112,6 +112,7 @@ public:
 private:
     // With mutex_ held; the words are those for the program from then on.
     void refreshUserDictionary(const std::string &program);
+    void listPhrases(const ConversionRequest &request);
     void refreshChoices();        // the same: the worker uses the words in the history
     void takeHistoryChanges();    // the same: what other programs changed
     bool saveHistory();           // the same

@@ -1,5 +1,7 @@
 #include "session.h"
 
+#include "pastetext.h"
+
 #include "fill.h"
 
 #include "apps.h"
@@ -196,6 +198,7 @@ bool Session::wantsKey(const Key &key) const {
           (action == KeyAction::EditSelection && self.offersOperations()))) ||
         action == KeyAction::Operations || action == KeyAction::OpenSettings ||
         action == KeyAction::Handwriting ||
+        (action == KeyAction::Phrases && !host_.sensitive() && !host_.withinPhrase()) ||
         (action == KeyAction::PasteAs && !host_.sensitive()) ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
@@ -887,6 +890,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
         (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||
         (action == KeyAction::Operations && openOperations()) ||
+        (action == KeyAction::Phrases && openPhrases()) ||
         (action == KeyAction::PasteAs && openPaste())) {
         return true;
     }
@@ -1259,6 +1263,7 @@ void Session::cancelPending() {
     rewriteId_ = 0;
     rewriting_ = {};
     honorificId_ = 0;
+    phrasesId_ = 0;
     settlingId_ = 0;
     arrivingId_ = 0;
     afterKeys_ = nullptr;
@@ -1337,6 +1342,10 @@ bool Session::onResult(ConversionResult &result) {
     }
     if (rewriteId_ != 0 && result.id == rewriteId_) {
         onRewritten(result);
+        return true;
+    }
+    if (phrasesId_ != 0 && result.id == phrasesId_) {
+        onPhrases(result);
         return true;
     }
     if (honorificId_ != 0 && result.id == honorificId_) {
@@ -4780,9 +4789,10 @@ bool Session::startFill(const std::string &display, std::optional<Undo> &undo) {
     const Fill::Look look = [this](const std::string &text) { return shown(text); };
     std::vector<std::pair<size_t, std::string>> found;
     for (const auto &[text, stored] : templates_) {
-        const size_t at = stored.find("{?") == std::string::npos
-                              ? std::string::npos
-                              : std::min(display.find(look(text)), display.find(styled(text)));
+        const bool fills = stored.find("{?") != std::string::npos ||
+                           stored.find("{clipboard}") != std::string::npos;
+        const size_t at = !fills ? std::string::npos
+                                 : std::min(display.find(look(text)), display.find(styled(text)));
         if (at != std::string::npos) {
             found.emplace_back(at, stored);
         }
@@ -4792,18 +4802,60 @@ bool Session::startFill(const std::string &display, std::optional<Undo> &undo) {
     for (auto &[at, stored] : found) {
         phrases.push_back(std::move(stored));
     }
-    auto pieces = Fill::piecesOf(display, phrases, look);
+    std::string told;
+    auto pieces = Fill::piecesOf(display, phrases, look, [&] {
+        std::u32string text = plainPaste(toU32(host_.clipboardText()));
+        if (host_.runsLines()) {
+            text = joinLines(text, false);
+        }
+        if (text.empty() || text.size() > kMaxSelection) {
+            told = host_.trying()  ? "試し打ちの欄では、クリップボードを読めません"
+                   : text.empty() ? "クリップボードに文字がありません"
+                                  : "クリップボードの文章が長すぎるので、入れませんでした（" +
+                                        std::to_string(kMaxSelection) + " 文字まで）";
+            text.clear();
+        }
+        return toU8(text);
+    });
     if (pieces.empty()) {
         return false;
     }
     placing_ = 0;
     clear();
+    if (std::none_of(pieces.begin(), pieces.end(), [](const auto &piece) { return piece.blank; })) {
+        std::string text;
+        for (const auto &piece : pieces) {
+            text += piece.text;
+        }
+        commitFilled(text);
+        if (!told.empty()) {
+            host_.notify(told);
+        }
+        return true;
+    }
     filled_ = std::make_unique<Undo>(std::move(*undo));
     fill_ = std::make_unique<Fill>(backend_, host_, config_, std::move(pieces), leftContext(),
                                    [this](const SessionView &view) { host_.update(view); });
     fill_->takeOver(std::exchange(chord_, Chord())); // (the next one may have begun)
     updateUI();
+    if (!told.empty()) {
+        host_.notify(told);
+    }
     return true;
+}
+
+// A phrase with all that is in it. Ctrl+BackSpace takes it away.
+void Session::commitFilled(const std::string &text) {
+    host_.update(SessionView());
+    pieces_.clear();
+    if (!text.empty()) {
+        host_.commit(text); // (what was typed in it is counted already)
+        noteAdded(toU32(text));
+        Undo undo; // (it is not composed again: it goes)
+        undo.text = undo.shown = text;
+        keepUndo(std::move(undo));
+    }
+    updateUI();
 }
 
 void Session::fillKey(const Key &key) { endFill(static_cast<int>(fill_->processKey(key))); }
@@ -4828,16 +4880,7 @@ void Session::endFill(int done) {
     if (done == static_cast<int>(Fill::Done::Cancel)) {
         restoreUndone(std::move(*before));
     } else {
-        host_.update(SessionView());
-        pieces_.clear();
-        if (!text.empty()) {
-            host_.commit(text); // (what was typed in it is counted already)
-            noteAdded(toU32(text));
-            Undo undo; // (it is not composed again: it goes)
-            undo.text = undo.shown = text;
-            keepUndo(std::move(undo));
-        }
-        updateUI();
+        commitFilled(text);
     }
     if (!rest.empty()) { // (typed ahead)
         queuedKeys_.insert(queuedKeys_.begin(), rest.begin(), rest.end());

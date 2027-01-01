@@ -675,6 +675,16 @@ void userDictionaryTests() {
         };
         using K = aster::RequestKind;
         expect("userdict-backend", convert(1, U"あすた", K::Conversion, true), "/Aster,");
+        {
+            // The phrases among them.
+            const std::string before = aster::fileContents(aster::pathFromUtf8(path)).value_or("");
+            std::ofstream(aster::pathFromUtf8(path), std::ios::binary | std::ios::app)
+                << "にっぽう\t{date}の日報\nたんしゅく\t短い\t短縮よみ\nじゅうしょ\t東京都千代田区千代田一丁目一番地一号\n"
+                   "かっこ\t{x}\n";
+            expect("userdict-phrases", convert(90, std::u32string(1, aster::kSegmentsSeparator), K::Phrases, true),
+                   "じゅうしょ,たんしゅく,にっぽう,/東京都千代田区千代田一丁目一番地一号,短い,{date}の日報,");
+            std::ofstream(aster::pathFromUtf8(path), std::ios::binary) << before;
+        }
         expect("userdict-backend-prediction", convert(2, U"あす", K::Prediction, true), "/Aster,");
         expect("userdict-backend-private", convert(3, U"あすた", K::Conversion, false), "/Aster,");
         // Of no other kind: it would be taken for the answer (a text in another
@@ -2046,6 +2056,16 @@ void phraseTests() {
         expect("template-caret " + text, got + " " + std::to_string(behind), want);
     }
     expect("template-none", aster::expandTemplate("{^o^}", host.now()).value_or("-"), "-");
+    // Other days than today (December 16, a Wednesday).
+    for (const auto &[mark, want] : std::vector<std::pair<std::string, std::string>>{
+             {"{date+7}", "2026/12/23"}, {"{date+7:年}", "2026年12月23日"}, {"{date-1:月}", "12月15日"},
+             {"{date+3営業日:曜}", "12月21日（月）"}, {"{date+2週:-}", "2026-12-30"}, {"{date+1か月}", "2027/01/16"},
+             {"{date+20:和}", "令和9年1月5日"}, {"{month+1}", "1"}, {"{month-12}", "12"}, {"{year+1}", "2027"},
+             {"{weekday+1}", "木"}, {"{day+20日}", "5"}, {"{date:曜}", "12月16日（水）"}, {"{clipboard}", "〔クリップボード〕"},
+             {"{?敬称=様|さん}", "〔敬称〕"}, {"{?敬称＝様｜さん}", "〔敬称〕"}, {"{dates}", "-"}, {"{date+}", "-"}, {"{date+7x}", "-"}, {"{day:年}", "-"},
+             {"{date+99999}", "-"}, {"{date:?}", "-"}}) {
+        expect("template-date " + mark, aster::expandTemplate(mark, host.now()).value_or("-"), want);
+    }
 
     using S = aster::Key::Sym;
     using aster::Key;

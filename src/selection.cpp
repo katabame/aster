@@ -645,7 +645,8 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
         return std::nullopt;
     }
     const bool plain = !hasModifier(key);
-    const bool finds = menu_->chosen == KeyAction::Operations;
+    const bool finds =
+        menu_->chosen == KeyAction::Operations || menu_->chosen == KeyAction::Phrases;
     if (finds && plain && key.sym == Key::Sym::Char && isAsciiLetter(static_cast<unsigned char>(key.ch)) &&
         kanaOf(key) == 0) {
         return std::pair(MenuKey::Type, static_cast<size_t>(static_cast<unsigned char>(key.ch)));
@@ -662,7 +663,7 @@ std::optional<std::pair<Session::MenuKey, size_t>> Session::menuKey(const Key &k
         }
     }
     if (const auto idle = config_.keymap.lookup(key, KeyState::Idle);
-        idle == KeyAction::EditSelection || (finds && idle == KeyAction::Operations) ||
+        idle == KeyAction::EditSelection || (finds && (idle == KeyAction::Operations || idle == KeyAction::Phrases)) ||
         (!menu_->recent.empty() && idle == KeyAction::RecentCommits)) {
         return std::pair(MenuKey::Stop, size_t{0}); // (pressed again: it closes)
     }
@@ -734,7 +735,13 @@ void Session::handleMenuKey(MenuKey key, size_t index) {
         closeMenu();
         break;
     case MenuKey::Stop: closeMenu(); break;
-    case MenuKey::Type: typeInOperations(static_cast<char32_t>(index)); return;
+    case MenuKey::Type:
+        if (menu_->chosen == KeyAction::Phrases) {
+            typeInPhrases(static_cast<char32_t>(index));
+        } else {
+            typeInOperations(static_cast<char32_t>(index));
+        }
+        return;
     case MenuKey::Nothing: return;
     }
     updateUI();
@@ -753,6 +760,10 @@ void Session::chooseFromMenu(size_t index) {
     }
     if (menu_->chosen == KeyAction::Operations) {
         runOperation(menu_->operations[index]);
+        return;
+    }
+    if (menu_->chosen == KeyAction::Phrases) {
+        commitPhrase(menu_->found[index]);
         return;
     }
     if (menu_->chosen == KeyAction::PasteAs) {
@@ -851,6 +862,11 @@ void Session::viewMenu(SessionView &view) const {
     }
     if (menu_->chosen == KeyAction::Operations) {
         viewOperations(view);
+        return;
+    }
+    if (menu_->chosen == KeyAction::Phrases) {
+        viewPhrases(view);
+        view.aux += page;
         return;
     }
     if (menu_->chosen == KeyAction::PasteAs) {

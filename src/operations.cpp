@@ -41,6 +41,7 @@ constexpr Operation kOperations[] = {
      "translate english japanese"},
     {KeyAction::EditSelection, U"いま かいた ぶんしょうを かきかえる かえる かーそるの ひだりの",
      "rewrite change"},
+    {KeyAction::Phrases, U"ていけいぶんから いれる ゆーざー じしょの", "phrases templates snippets"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -92,8 +93,23 @@ std::string Session::operationName(KeyAction action) const {
                    ? "カーソルの左の文章を日本語にする"
                    : "カーソルの左の文章を英語にする";
     case KeyAction::EditSelection: return "カーソルの左の文章を書き換える…";
+    case KeyAction::Phrases: return "定型文から入れる…";
     default: return {};
     }
+}
+
+// The kana of what was typed to find something in a list, without the letters that make none yet.
+std::u32string Session::kanaOfTyped(const std::string &typed) const {
+    const std::u32string keys = toU32(typed);
+    if (!std::all_of(keys.begin(), keys.end(), isAsciiLetter)) {
+        return keys;
+    }
+    Composer composer;
+    composer.setTable(romajiTable());
+    for (const char c : typed) {
+        composer.insert(c);
+    }
+    return composer.fixedKana();
 }
 
 // Those there are now; with something typed, those that have a word that begins with it.
@@ -139,19 +155,13 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
             all.push_back(A::EditSelection);
         }
     }
+    if (!converting && !host_.sensitive() && !host_.trying() && !host_.withinPhrase()) {
+        all.push_back(A::Phrases);
+    }
     if (typed.empty()) {
         return all;
     }
-    const std::u32string keys = toU32(typed);
-    std::u32string kana = keys;
-    if (std::all_of(keys.begin(), keys.end(), isAsciiLetter)) {
-        Composer composer;
-        composer.setTable(romajiTable());
-        for (const char c : typed) {
-            composer.insert(c);
-        }
-        kana = composer.fixedKana(); // (without the letters that make none yet)
-    }
+    const std::u32string kana = kanaOfTyped(typed);
     std::erase_if(all, [&](KeyAction action) {
         const Operation &one = operationOf(action);
         return !beginsWord<char>(one.words, typed) && !beginsWord<char32_t>(one.reading, kana);
@@ -215,6 +225,10 @@ void Session::runOperation(KeyAction action) {
     }
     if (action == A::PasteAs) {
         openPaste();
+        return;
+    }
+    if (action == A::Phrases) {
+        openPhrases();
         return;
     }
     updateUI(); // (before what is told, which it would take away)

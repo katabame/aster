@@ -90,6 +90,9 @@ enum class RequestKind {
     Honorific,  // `kana` is a text as it was written: `candidates` are the texts with it said
                 // out of respect, and `learned` the kind of each, for the user (servers
                 // before 0.29.0 answer with a conversion)
+    Phrases,    // (`kana` is only U+EE01): `candidates` are the phrases of the user's
+                // dictionaries as they are there, and `learned` their readings (servers
+                // before 0.31.0 answer with a conversion)
 };
 
 // A conversion of a longer reading, all of it, for which only one candidate is asked is a live one:

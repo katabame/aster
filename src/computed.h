@@ -65,6 +65,16 @@ std::vector<Computed> unitCandidates(std::string_view text);
 std::optional<std::string> expandTemplate(const std::string &text, const std::tm &now,
                                           size_t *behind = nullptr);
 
+// A blank of a phrase, by what there is between {? and }: 名前, 名前=田中 (that is in it until
+// something is typed), 敬称=様|さん|御中 (one of them is to be chosen).
+struct PhraseBlank {
+    std::string name;
+    std::vector<std::string> choices;
+};
+PhraseBlank blankOf(std::string_view mark);
+// What stands for {clipboard} until the phrase is put in.
+inline constexpr const char *kClipboardShown = "〔クリップボード〕";
+
 // The value of a formula ending in "=" (12*3= → 36).
 std::vector<Computed> calculatorCandidates(std::u32string_view reading);
 

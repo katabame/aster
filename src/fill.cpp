@@ -2,6 +2,7 @@
 
 #include "fill.h"
 
+#include "computed.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -12,18 +13,26 @@ namespace aster {
 std::string blankShown(const std::string &name) { return "〔" + name + "〕"; }
 
 std::vector<Fill::Piece> Fill::piecesOf(const std::string &shown,
-                                        const std::vector<std::string> &phrases, const Look &look) {
+                                        const std::vector<std::string> &phrases, const Look &look,
+                                        const std::function<std::string()> &clipboard) {
     std::vector<Piece> pieces;
+    std::optional<std::string> copied; // (asked for once)
     size_t at = 0;
     for (const auto &phrase : phrases) {
-        for (size_t open = 0; (open = phrase.find("{?", open)) != std::string::npos;) {
+        for (size_t open = 0; (open = phrase.find('{', open)) != std::string::npos;) {
             const size_t close = phrase.find('}', open);
             if (close == std::string::npos) {
                 break;
             }
-            const std::string name = phrase.substr(open + 2, close - open - 2);
+            const std::string_view mark = std::string_view(phrase).substr(open + 1, close - open - 1);
+            const bool copies = mark == "clipboard" && clipboard;
+            if (!copies && !mark.starts_with('?')) {
+                ++open;
+                continue;
+            }
             open = close + 1;
-            std::string blank = blankShown(name);
+            PhraseBlank made = copies ? PhraseBlank() : blankOf(mark.substr(1));
+            std::string blank = copies ? kClipboardShown : blankShown(made.name);
             size_t found = shown.find(blank, at);
             if (const std::string looks = look ? look(blank) : blank;
                 shown.find(looks, at) < found) {
@@ -36,7 +45,12 @@ std::vector<Fill::Piece> Fill::piecesOf(const std::string &shown,
             if (found > at) {
                 pieces.push_back({shown.substr(at, found - at), false});
             }
-            pieces.push_back({name, true});
+            if (copies) {
+                copied = copied ? copied : clipboard();
+                pieces.push_back({*copied, false});
+            } else {
+                pieces.push_back({std::move(made.name), true, std::move(made.choices)});
+            }
             at = found + blank.size();
         }
     }
@@ -63,6 +77,8 @@ Fill::Fill(Backend &backend, SessionHost &host, const SessionConfig &config,
         blankOf_[i] = static_cast<size_t>(same - blanks_.begin());
         if (same == blanks_.end()) {
             blanks_.push_back({i, {}});
+        } else if (auto &first = pieces_[same->piece].choices; first.empty()) {
+            first = pieces_[i].choices; // ({?名前} … {?名前=田中})
         }
     }
     // What is offered after a commit would be in the way of the keys of the phrase.
@@ -72,10 +88,19 @@ Fill::Fill(Backend &backend, SessionHost &host, const SessionConfig &config,
     inner_ = std::make_unique<Session>(backend, here, config_);
 }
 
+const std::string &Fill::textIn(const Blank &blank) const {
+    const auto &choices = pieces_[blank.piece].choices;
+    return blank.touched || choices.empty() ? blank.value : choices[blank.chosen];
+}
+
+bool Fill::choosing() const {
+    return !blanks_[at_].touched && choices().size() > 1 && view_.preedit.empty() && !inner_->busy();
+}
+
 std::string Fill::textOf(size_t begin, size_t end, bool shown) const {
     std::string out;
     for (size_t i = begin; i < end; ++i) {
-        const std::string &text = pieces_[i].blank ? blanks_[blankOf_[i]].value : pieces_[i].text;
+        const std::string &text = pieces_[i].blank ? textIn(blanks_[blankOf_[i]]) : pieces_[i].text;
         out += text.empty() && shown ? blankShown(pieces_[i].text) : text;
     }
     return out;
@@ -87,7 +112,10 @@ std::string Fill::after() const {
     return textOf(blanks_[at_].piece + 1, pieces_.size(), false);
 }
 
-void Fill::commit(const std::string &text) { value() += text; }
+void Fill::commit(const std::string &text) {
+    value() += text;
+    blanks_[at_].touched = true;
+}
 
 std::optional<std::string> Fill::surroundingText() {
     return left_ + before();
@@ -132,7 +160,11 @@ void Fill::show() {
     add(breaks(textOf(0, piece, true)), false);
     add(breaks(value()), false);
     const size_t begin = view.preeditText().size();
-    if (view_.preedit.empty()) {
+    const bool whole = !blanks_[at_].touched && !choices().empty();
+    if (view_.preedit.empty() && whole && !textIn(blanks_[at_]).empty()) {
+        add(breaks(textIn(blanks_[at_])), true); // (what is typed takes its place)
+        view.cursor = view.preeditText().size();
+    } else if (view_.preedit.empty()) {
         view.cursor = begin;
         if (value().empty()) {
             add(blankShown(pieces_[piece].text), true);
@@ -145,7 +177,15 @@ void Fill::show() {
     std::string aux = pieces_[piece].text.empty() ? "定型文" : pieces_[piece].text;
     aux += "  [" + std::to_string(at_ + 1) + "/" + std::to_string(blanks_.size()) + "]";
     if (view_.preedit.empty() && view_.aux.empty()) {
-        aux += at_ + 1 < blanks_.size() ? "  Enter で次へ" : "  Enter で確定";
+        aux += choosing() ? "  Space で選ぶ、" : whole ? "  打つと置き換え、" : "  ";
+        aux += at_ + 1 < blanks_.size() ? "Enter で次へ" : "Enter で確定";
+    }
+    if (choosing()) {
+        view.conversion = true;
+        for (const std::string &choice : choices()) {
+            view.candidates.push_back({choice.empty() ? "（なし）" : breaks(choice), ""});
+        }
+        view.selected = static_cast<int>(blanks_[at_].chosen);
     }
     view.aux = aux + (view_.aux.empty() ? "" : "  ") + view_.aux;
     update_(view);
@@ -180,6 +220,11 @@ Fill::Done Fill::take(const Key &key) {
     }
     if (action == A::Backspace) {
         std::u32string text = toU32(value());
+        if (!blanks_[at_].touched && !choices().empty()) { // (it may be left empty, too)
+            blanks_[at_].touched = true;
+            show();
+            return Done::No;
+        }
         if (text.empty()) {
             go(at_ > 0 ? at_ - 1 : at_);
             return Done::No;
@@ -195,9 +240,29 @@ Fill::Done Fill::take(const Key &key) {
         const char ch = key.sym == Key::Sym::Space ? ' ' : key.sym == Key::Sym::Char ? key.ch : '\0';
         if (ch != '\0') {
             value() += ch;
+            blanks_[at_].touched = true;
             show();
         }
     }
+    return Done::No;
+}
+
+// Chooses one of several (nullopt: the key is not for that).
+std::optional<Fill::Done> Fill::choose(const Key &key) {
+    using A = KeyAction;
+    size_t &chosen = blanks_[at_].chosen;
+    const bool plain = !key.ctrl && !key.alt && !key.super;
+    if (plain && key.sym == Key::Sym::Char && key.ch >= '1' && key.ch <= '9' &&
+        static_cast<size_t>(key.ch - '1') < choices().size()) {
+        chosen = static_cast<size_t>(key.ch - '1');
+        return take(Key::special(Key::Sym::Return));
+    }
+    switch (config_.keymap.lookup(key, KeyState::Conversion).value_or(A::Convert)) {
+    case A::NextCandidate: chosen = (chosen + 1) % choices().size(); break;
+    case A::PrevCandidate: chosen = (chosen + choices().size() - 1) % choices().size(); break;
+    default: return std::nullopt;
+    }
+    show();
     return Done::No;
 }
 
@@ -219,6 +284,11 @@ Fill::Done Fill::takeGiven() {
 }
 
 Fill::Done Fill::processKey(const Key &key) {
+    if (choosing() && !key.modifier) {
+        if (const auto done = choose(key)) {
+            return *done;
+        }
+    }
     // (A list that is open there has its keys first: Enter chooses from it.)
     const bool wanted = key.modifier || inner_->wantsKey(key);
     if (wanted && inner_->processKey(key)) {
@@ -250,6 +320,10 @@ Fill::Done Fill::onResult(ConversionResult &result, bool &taken) {
 }
 
 Fill::Done Fill::selectCandidate(int index) {
+    if (choosing() && index >= 0 && static_cast<size_t>(index) < choices().size()) {
+        blanks_[at_].chosen = static_cast<size_t>(index);
+        return take(Key::special(Key::Sym::Return));
+    }
     inner_->selectCandidate(index);
     return takeGiven();
 }

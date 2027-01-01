@@ -234,6 +234,8 @@ public:
     virtual bool opensWindows() const { return true; }
     // Whether it is a field to try the settings in (trial.h), where nothing is kept.
     virtual bool trying() const { return false; }
+    // Whether it is a blank of a phrase (fill.h), which holds no other phrase.
+    virtual bool withinPhrase() const { return false; }
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
@@ -888,6 +890,7 @@ private:
     // Phrases with parts to be typed (fill.h): 〔名前〕様. True: it is being filled in now,
     // and not committed. `undo`: what takes the commit back.
     bool startFill(const std::string &display, std::optional<Undo> &undo);
+    void commitFilled(const std::string &text);
     void fillKey(const Key &key);
     void fillMade(const Key &key); // (see takeOver)
     // What a key or an answer made of it (as Fill::Done).
@@ -943,6 +946,13 @@ private:
     bool openOperations();
     void showOperations();
     void typeInOperations(char32_t c);
+    std::u32string kanaOfTyped(const std::string &typed) const;
+    // The phrases of the user's dictionary (phrases.cpp).
+    bool openPhrases();
+    void onPhrases(const ConversionResult &result);
+    void typeInPhrases(char32_t c);
+    void commitPhrase(size_t index);
+    void viewPhrases(SessionView &view) const;
     void runOperation(KeyAction action);
     void openSettings();
     void openHandwriting();
@@ -1280,6 +1290,13 @@ private:
         std::vector<std::string> recent; // or a list of its own: the last commits
         std::vector<KeyAction> operations; // the same, for Operations
         std::string typed;                 // to find one
+        struct Phrase {
+            std::string reading;
+            std::string stored; // as it is in the dictionary
+            std::string shown;
+        };
+        std::vector<Phrase> phrases; // the same, for Phrases
+        std::vector<size_t> found;   // which of them fit what was typed
         struct Paste {
             std::string name;
             std::string text; // what is put in, or
@@ -1289,11 +1306,12 @@ private:
         size_t selected = 0;
         bool further() const {
             return !words.empty() || !commands.empty() || chosen == KeyAction::LookUp ||
-                   chosen == KeyAction::Operations;
+                   chosen == KeyAction::Operations || chosen == KeyAction::Phrases;
         }
         size_t size() const {
             return chosen == KeyAction::LookUp ? std::max<size_t>(senses.size(), 1)
                    : chosen == KeyAction::Operations ? operations.size()
+                   : chosen == KeyAction::Phrases    ? found.size()
                    : chosen == KeyAction::PasteAs    ? pastes.size()
                    : further() ? words.size() + commands.size()
                                : actions.size() + recent.size();
@@ -1336,6 +1354,7 @@ private:
     Rewriting rewriting_;
     uint64_t rewriteId_ = 0; // the request for it
     uint64_t honorificId_ = 0; // request for the ways to say a text out of respect
+    uint64_t phrasesId_ = 0;   // request for the phrases
     std::string honored_;      // which is this
     uint64_t settlingId_ = 0; // waiting for the host (whenSettled)
     uint64_t arrivingId_ = 0; // waiting for a key to get to the application (waitForKey)

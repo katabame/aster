@@ -580,6 +580,139 @@ void afterCommitTests() {
         expect("fill-none", std::to_string(aster::Fill::piecesOf("〔x〕", {"{date}"}).size()), "0");
         expect("fill-unnamed", std::to_string(aster::Fill::piecesOf("a〔〕b〔〕", {"a{?}b{?}"}).size()), "4");
     }
+    {
+        // Blanks that have something in them, one of some choices, and what is on the clipboard.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto type = [&](const std::string &keys, const std::string &text) {
+            typeKeys(session, keys);
+            session.processKey(Key::special(S::Space));
+            auto result = resultFor(backend.submitted.back(), {text});
+            session.onResult(result);
+        };
+        auto state = [&] {
+            return host.committed + "|" + host.view.preeditText() + "|" + host.view.aux + "|" +
+                   candidateTexts(host.view);
+        };
+        auto press = [&](S sym) { session.processKey(Key::special(sym)); };
+        const std::string phrase = "{?名前=田中}{?敬称=様|さん|御中}へ、{?敬称}";
+        type("rei", phrase);
+        expect("fill-default-candidate", host.view.preeditText(), "〔名前〕〔敬称〕へ、〔敬称〕");
+        press(S::Return);
+        expect("fill-default", state(), "|田中様へ、様|名前  [1/2]  打つと置き換え、Enter で次へ|");
+        press(S::Return);
+        expect("fill-choices", state(), "|田中様へ、様|敬称  [2/2]  Space で選ぶ、Enter で確定|様,さん,御中,");
+        press(S::Space);
+        expect("fill-choice", state() + std::to_string(host.view.selected),
+               "|田中さんへ、さん|敬称  [2/2]  Space で選ぶ、Enter で確定|様,さん,御中,1");
+        press(S::Up);
+        press(S::Up);
+        expect("fill-choice-before", host.view.preeditText(), "田中御中へ、御中");
+        press(S::Return);
+        expect("fill-choice-done", state(), "田中御中へ、御中|||");
+        // Something else typed in the place of each, and a digit for one of them.
+        host.committed.clear();
+        type("rei", phrase);
+        press(S::Return);
+        typeKeys(session, "ka");
+        expect("fill-default-typed", host.view.preeditText(), "か様へ、様");
+        press(S::Return);
+        expect("fill-default-replaced", host.view.preeditText(), "か様へ、様");
+        press(S::Return);
+        session.processKey(Key::character('2'));
+        expect("fill-choice-digit", state(), "かさんへ、さん|||");
+        host.committed.clear();
+        type("rei", phrase);
+        press(S::Return);
+        press(S::BackSpace);
+        expect("fill-default-emptied", host.view.preeditText(), "〔名前〕様へ、様");
+        press(S::Return);
+        typeKeys(session, "ki");
+        expect("fill-choice-typed", state(), "|〔名前〕きへ、様|敬称  [2/2]|");
+        for (int i = 0; i < 4; ++i) { // (what is typed, the phrase, the candidates, the reading)
+            press(S::Escape);
+        }
+        expect("fill-choice-left", state(), "|||");
+        // The clipboard is read once the phrase goes in, and not before.
+        host.clip = "二行の\n文章\n";
+        type("rei", "「{clipboard}」{?日}");
+        expect("fill-clipboard-candidate", host.view.preeditText() + std::to_string(host.clipRead), "「〔クリップボード〕」〔日〕0");
+        press(S::Return);
+        expect("fill-clipboard", state() + std::to_string(host.clipRead), "|「二行の⏎文章」〔日〕|日  [1/1]  Enter で確定|1");
+        for (int i = 0; i < 3; ++i) {
+            press(S::Escape);
+        }
+        type("rei", "「{clipboard}」");
+        press(S::Return);
+        expect("fill-clipboard-alone", state(), "「二行の\n文章」|||");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        host.tells = true;
+        session.processKey(undo);
+        expect("fill-clipboard-undone", state(), "|||");
+        host.clip.clear();
+        type("rei", "「{clipboard}」");
+        press(S::Return);
+        expect("fill-clipboard-empty", host.committed + host.notified, "「」クリップボードに文字がありません");
+    }
+    for (const bool old : {false, true}) {
+        // The phrases of the dictionary, from a list.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.keymap.set(aster::KeyAction::Phrases, {*aster::parseKeyBinding("Control+t")});
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        Key open = Key::character('t');
+        open.ctrl = true;
+        expect("phrases-wants", session.wantsKey(open) ? "y" : "n", "y");
+        session.processKey(open);
+        typeKeys(session, "re"); // (typed ahead: for the list)
+        auto asked = backend.submitted.back();
+        expect("phrases-asked", asked.kind == RequestKind::Phrases ? "y" : "n", "y");
+        auto result = resultFor(asked, {"{?名前}様、ありがとうございます。", "{date:月}の日報", "A社の担当"},
+                                {"おれい", "にっぽう", "たんとう"});
+        if (old) {
+            result = resultFor(asked, {"？"});
+            result.kind = RequestKind::Conversion;
+        }
+        session.onResult(result);
+        auto state = [&] {
+            std::string out = host.view.aux + "|";
+            for (const auto &c : host.view.candidates) out += c.text + "=" + c.comment + ",";
+            return out;
+        };
+        if (old) {
+            expect("phrases-old", state() + host.notified, "|定型文の一覧を出せません（変換サーバーが古い版です）");
+            continue;
+        }
+        expect("phrases-typed-ahead", state(), "定型文: re|〔名前〕様、ありがとうございます。=おれい,");
+        session.processKey(Key::special(S::BackSpace));
+        session.processKey(Key::special(S::BackSpace));
+        expect("phrases-list", state(), "定型文（文字を打つと絞り込み）|〔名前〕様、ありがとうございます。=おれい,"
+                                        "12月16日の日報=にっぽう,A社の担当=たんとう,");
+        typeKeys(session, "ni");
+        expect("phrases-found", state(), "定型文: ni|12月16日の日報=にっぽう,");
+        session.processKey(Key::special(S::Return));
+        expect("phrases-in", host.committed + host.view.preeditText(), "12月16日の日報");
+        // One with a blank is filled in first.
+        host.committed.clear();
+        session.processKey(open);
+        auto again = resultFor(backend.submitted.back(), {"{?名前}様"}, {"おれい"});
+        session.onResult(again);
+        session.processKey(Key::character('1'));
+        typeKeys(session, "ka");
+        session.processKey(Key::special(S::Return));
+        session.processKey(Key::special(S::Return));
+        expect("phrases-filled", host.committed, "か様");
+        session.processKey(open);
+        auto none = resultFor(backend.submitted.back(), {});
+        session.onResult(none);
+        expect("phrases-none", host.view.aux + (host.notified.find("定型文がありません") == 0 ? "y" : "n"), "y");
+    }
 
     auto wrong = [&](Case &c, int down = 0, std::vector<std::string> learned = {}) {
         c.host.committed.clear();
