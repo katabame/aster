@@ -444,8 +444,11 @@ std::vector<FileCheck::Sentence> FileCheck::unknown(const std::vector<Passage> &
     std::vector<Sentence> out;
     std::set<View> listed;
     for (const auto &passage : passages) {
-        // (以外と → 意外と: an example, or what becomes of something. No sentence.)
-        if (!passage.paragraph && passage.text.find_first_of(U"→⇒") != View::npos) {
+        // (以外と → 意外と: an example, or what becomes of something. No sentence. And of a word in
+        // a cell or a heading nothing tells which one it is.)
+        constexpr size_t kWord = 5;
+        if (!passage.paragraph && (passage.text.size() <= kWord ||
+                                   passage.text.find_first_of(U"→⇒") != View::npos)) {
             continue;
         }
         for (const auto &[begin, end] : sentencesOf(passage.text)) {

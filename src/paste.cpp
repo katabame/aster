@@ -67,6 +67,21 @@ bool Session::openPaste() {
     if (!assistable(clip_).empty()) {
         pastes.push_back({"LLM で書き換える", {}, KeyAction::Assist});
     }
+    // (New ones go to the end: those who choose by the digits know where the others are.)
+    auto add = [&](const char *name, const std::u32string &written) {
+        if (!written.empty()) {
+            pastes.push_back({name, toU8(written)});
+        }
+    };
+    const std::u32string clean = withoutTracking(text);
+    add("URL から追跡用の印を取る", clean);
+    add("URL の %E3… を日本語に戻す", readableAddresses(clean.empty() ? text : clean));
+    if (!host_.runsLines()) {
+        const std::u32string table = markdownTable(text), code = table.empty() ? codeBlock(text) : table;
+        add("Markdown の表にする", table);
+        add("コードブロックにする（```）", table.empty() ? code : std::u32string());
+        add("箇条書きにする（- ）", code.empty() ? bulletList(text) : std::u32string());
+    }
     updateUI();
     return true;
 }

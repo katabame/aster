@@ -3233,6 +3233,36 @@ void pasteTests() {
            "改行の多い文章です。\n　次の段落です。\n・一つ目\n・二つ目\n- three 4\n1. five 10時に始まる");
     expect("paste-join-none", join(U"") + join(U"\n \n") + join(U"\n\n", true) + join(U"一行"), "一行");
     expect("paste-quote", aster::toU8(aster::quoteLines(U"一\n\n二")), "> 一\n>\n> 二");
+    auto u8 = [](const std::u32string &text) { return aster::toU8(text); };
+    expect("paste-table", u8(aster::markdownTable(U"品名\t数\t値段\nりんご|青\t3\t1,200\n\"二行の\nセル\"\t\t-5%")),
+           "| 品名 | 数 | 値段 |\n|---|---|---:|\n| りんご\\|青 | 3 | 1,200 |\n| 二行の<br>セル |  | -5% |");
+    expect("paste-table-none", u8(aster::markdownTable(U"一行\tだけ") + aster::markdownTable(U"表\tの\nようで違う") +
+                                  aster::markdownTable(U"ふつうの\n文章")), "");
+    for (const auto &[before, after] : std::vector<std::pair<std::u32string, std::string>>{
+             {U"見て https://example.com/a?utm_source=x&id=3&fbclid=abc#top です", "見て https://example.com/a?id=3#top です"},
+             {U"https://youtu.be/abc?si=zzz&t=30", "https://youtu.be/abc?t=30"},
+             {U"https://example.com/?si=zzz&t=30&s=1", ""},
+             {U"https://x.com/a/status/1?s=20&t=abc", "https://x.com/a/status/1"},
+             {U"https://fax.com/a?s=20", ""},
+             {U"https://www.amazon.co.jp/%E6%9C%AC/dp/B012345678/ref=sr_1_1?keywords=a", "https://www.amazon.co.jp/dp/B012345678"},
+             {U"https://www.amazon.co.jp/s?k=本", ""},
+             {U"https://example.com/a#:~:text=%E8%AA%9E", "https://example.com/a"},
+             {U"二つ https://a.jp/?gclid=1 と https://b.jp/", "二つ https://a.jp/ と https://b.jp/"},
+             {U"utm_source=x", ""}}) {
+        expect("paste-tracking " + u8(before), u8(aster::withoutTracking(before)), after);
+    }
+    for (const auto &[before, after] : std::vector<std::pair<std::u32string, std::string>>{
+             {U"https://ja.wikipedia.org/wiki/%E6%97%A5%E6%9C%AC%E8%AA%9E?a=%2F%20", "https://ja.wikipedia.org/wiki/日本語?a=%2F%20"},
+             {U"https://a.jp/%93%FA%96%7B", ""}, // (Shift_JIS)
+             {U"https://a.jp/%E3%80%80%E3%80%8C", ""}, // (　「: they would end it)
+             {U"https://a.jp/%E3%81", ""}, {U"100%E3%81%82", ""}}) {
+        expect("paste-readable " + u8(before), u8(aster::readableAddresses(before)), after);
+    }
+    expect("paste-code", u8(aster::codeBlock(U"if (a) {\n  b();\n}")), "```\nif (a) {\n  b();\n}\n```");
+    expect("paste-code-none", u8(aster::codeBlock(U"ふつうの文章です。\n二行目です。") + aster::codeBlock(U"a();")), "");
+    expect("paste-bullets", u8(aster::bulletList(U"牛乳\n・卵\n\n* パン\n-1度")), "- 牛乳\n- 卵\n- パン\n- -1度");
+    expect("paste-bullets-none", u8(aster::bulletList(U"- 一\n- 二") + aster::bulletList(U"一つだけ") +
+                                    aster::bulletList(U"切れた\n文です。")), "");
 
     struct Case {
         aster::SessionConfig config;
@@ -3345,6 +3375,26 @@ void pasteTests() {
         expect("paste-terminal", c.list(), "文字だけを貼り付ける=rm a [1mrm b,");
         c.key('1');
         expect("paste-terminal-done", c.host.committed, "前。rm a [1mrm b");
+    }
+    {
+        // What only some texts are offered, after the others.
+        auto names = [](const Case &c, size_t last) {
+            std::string out;
+            const auto &all = c.host.view.candidates;
+            for (size_t i = all.size() - std::min(last, all.size()); i < all.size(); ++i) {
+                out += all[i].text + ",";
+            }
+            return out;
+        };
+        Case table("品\t数\nりんご\t3");
+        table.open();
+        expect("paste-offers-table", names(table, 2), "敬語にする（尊敬語、謙譲語）,Markdown の表にする,");
+        Case address("https://example.com/%E8%AA%9E?utm_source=x");
+        address.open();
+        expect("paste-offers-address", names(address, 9),
+               "文字だけを貼り付ける,引用にする,URL から追跡用の印を取る,URL の %E3… を日本語に戻す,");
+        address.key('4');
+        expect("paste-address", address.host.committed, "前。https://example.com/語");
     }
     {
         // Nothing there, too much of it, and a password.

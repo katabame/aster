@@ -18,4 +18,18 @@ std::u32string joinLines(std::u32string_view text, bool paragraphs);
 // Each line behind "> ".
 std::u32string quoteLines(std::u32string_view text);
 
+// The others are only for what they fit (empty: it is no such text, or nothing would change).
+
+// Cells with tabs between them, as from Excel, as a table in Markdown.
+std::u32string markdownTable(std::u32string_view text);
+// The addresses in it without what only tells their site where one comes from (utm_source,
+// fbclid, and the names of things in those of Amazon).
+std::u32string withoutTracking(std::u32string_view text);
+// %E3%81%82 as あ. What is ASCII stays: %2F would mean something else.
+std::u32string readableAddresses(std::u32string_view text);
+// Lines of a program, between ```.
+std::u32string codeBlock(std::u32string_view text);
+// A list in Markdown, an item a line.
+std::u32string bulletList(std::u32string_view text);
+
 } // namespace aster

@@ -471,7 +471,8 @@ void afterCommitTests() {
             session.processKey(alt);
             session.processKey(enter);
             expect("fill-pasted-lines", candidateTexts(host.view),
-                   terminal ? "文字だけを貼り付ける," : "文字だけを貼り付ける,改行を取る,引用にする,");
+                   terminal ? "文字だけを貼り付ける,"
+                            : "文字だけを貼り付ける,改行を取る,引用にする,箇条書きにする（- ）,");
             session.processKey(enter);
             host.committed.clear();
             session.processKey(enter);
