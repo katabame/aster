@@ -546,11 +546,14 @@ private:
     int extra_ = 0;        // and to delete, where that is not done anyway
     std::unique_ptr<fcitx::EventSourceTime> waitTimer_;
     // settle(): waiting for the modifier keys to go up (for no more than that: Released, in
-    // whenReleased), then for the application to tell where the caret is after an arrow key.
-    enum class Settle { No, Released, Keys, Arrow, Told };
+    // whenReleased), then for the application to tell where the caret is after an arrow key; or
+    // what is around something that is composed there for that (Probed), and that to go (Seen).
+    enum class Settle { No, Released, Probed, Seen, Keys, Arrow, Told };
     Settle settle_ = Settle::No;
     std::function<void(bool)> then_;
     uint64_t heldBy_ = 0; // no longer than that
+    bool there_ = false;  // the caret is where it was (Seen)
+    void probe();
     Around before_; // what was told before that key
     Around place_;  // where the caret, or the selection, was
     bool supposed_ = false; // it did not tell of that selection

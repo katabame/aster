@@ -182,6 +182,9 @@ void Session::takeBack(const std::string &shown, std::function<void()> then) {
             then();
         } else {
             updateUI();
+            if (!safe && !host_.terminal()) { // (it was moved, without a word of that before)
+                host_.notify("カーソルの位置が変わったので、戻しませんでした");
+            }
         }
         replayQueuedKeys();
     });

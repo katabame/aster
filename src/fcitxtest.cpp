@@ -120,6 +120,10 @@ public:
         selected_ = length;
         tell();
     }
+    // As LibreOffice does, it tells of the sentence that the caret is in, with what is composed,
+    // and not that the caret was moved.
+    bool office = false;
+    void moveTo(size_t behind) { behind_ = behind; }
     // It tells nothing from now on.
     void becomeTerminal() {
         terminal_ = true;
@@ -162,6 +166,15 @@ private:
         }
         return all;
     }
+    std::pair<std::string, size_t> sentence() const {
+        std::u32string all = aster::toU32(text);
+        all.insert(caret(), aster::toU32(composed));
+        const size_t at = caret() + utf8::length(composed);
+        const size_t before = at == 0 ? std::u32string::npos : all.rfind(U'。', at - 1);
+        const size_t begin = before == std::u32string::npos ? 0 : before + 1;
+        const size_t end = std::min(all.find(U'。', at), all.size() - 1) + 1;
+        return {aster::toU8(all.substr(begin, end - begin)), at - begin};
+    }
     std::pair<std::string, size_t> paragraph() const {
         const std::u32string all = aster::toU32(text);
         const size_t before = caret() < 2 ? std::u32string::npos : all.rfind(U'\n', caret() - 2);
@@ -177,6 +190,8 @@ private:
         } else if (keepsOld && composed.empty()) {
             last_ = old_ ? *old_ : paragraph();
             onTheirWay_.push_back(last_);
+        } else if (office) {
+            onTheirWay_.push_back(sentence());
         } else {
             onTheirWay_.emplace_back(told(), caret());
         }
@@ -248,6 +263,9 @@ private:
             } else if (sym == FcitxKey_Right && behind_ > 0) {
                 behind_ -= std::max<size_t>(std::exchange(selected_, 0), 1);
                 tell();
+            } else if (sym == FcitxKey_BackSpace && office && caret() > 0) {
+                const auto at = utf8::ncharByteLength(text.begin(), caret() - 1);
+                text.erase(at, utf8::ncharByteLength(text.begin(), caret()) - at);
             }
         }
     }
@@ -2339,6 +2357,38 @@ void setup(TestRunner &t) {
         (*app)->press(Key("Escape"));
         (*app)->press(Key("Escape"));
     }));
+    //     LibreOffice, connected so: a sentence goes with BackSpaces, where the caret is as it was. It
+    //     does not tell that it was moved (by a click): something is composed there to be told of.
+    for (const bool moved : {false, true}) {
+        t.steps.push_back(step([=, &t] {
+            *app = std::make_unique<WaylandContext>(instance, *t.dispatcher, "libreoffice-writer");
+            (*app)->office = true;
+            (*app)->focusIn();
+            instance->setCurrentInputMethod(app->get(), "aster", false);
+            (*app)->start("前の文。後の文。", 4);
+            (*app)->type("a i period F6 Return");
+        }));
+        t.steps.push_back(arrive(250000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == "前の文。あい。後の文。") << (*app)->text;
+            if (moved) {
+                (*app)->moveTo(9);
+            }
+            (*app)->press(Key(FcitxKey_Control_L, KeyStates(), 37));
+            (*app)->press(Key(FcitxKey_BackSpace, KeyState::Ctrl, 22));
+            (*app)->press(Key(FcitxKey_Control_L, KeyState::Ctrl, 37), true);
+        }));
+        t.steps.push_back(arrive(400000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*app)->text == (moved ? "前の文。あい。後の文。" : "前の文。後の文。") &&
+                         (*app)->composed == (moved ? "" : "あい。") && (*app)->lost == 0 &&
+                         (*app)->given == (moved ? "" : "BackSpace BackSpace BackSpace "))
+                << (*app)->text << "|" << (*app)->composed << "|" << (*app)->given << (*app)->lost;
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+        }));
+        t.steps.push_back(arrive(100000));
+    }
     // 36. Firefox tells of a caret where something is selected: what that is comes from
     //     the primary selection, and an arrow key shows whether it is still selected.
     const auto select = [=](const std::string &text, size_t behind, size_t length) {

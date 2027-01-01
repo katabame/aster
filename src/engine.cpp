@@ -212,6 +212,7 @@ constexpr std::string_view kLibreOffices = "soffice, soffice.bin, libreoffice";
 constexpr std::string_view kLibreOfficeWindows = // (without the module, by the name of the window)
     "libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, libreoffice-math, "
     "libreoffice-base";
+constexpr const char *kProbe = "・"; // composed to be told what is around it
 constexpr std::u32string_view kSentenceEnds = U".!?。．！？｡‼⁇⁈⁉\n";
 constexpr size_t kLongText = 3000;
 constexpr size_t kLongSelection = 1800; // half of that is told left of a caret
@@ -401,9 +402,22 @@ bool FcitxHost::toldOfProbe() const {
 
 // The application told what is around the caret (or Fcitx repeated it).
 void FcitxHost::told() {
-    const auto &cached = ic_->surroundingText();
+    auto &cached = ic_->surroundingText();
     const Around now = aroundOf(cached);
     asked_ = false;
+    if ((settle_ == Settle::Probed || settle_ == Settle::Seen) && cached.isValid()) {
+        const std::u32string left = leftOf(place_), probe = toU32(kProbe);
+        if (settle_ == Settle::Probed && leftOf(now).ends_with(probe)) {
+            there_ = isSentenceAt(now, left + probe, toU32(place_.text).substr(left.size()));
+            settle_ = Settle::Seen;
+            showPreedit("");
+            settleIn(kSettleTime);
+        }
+        told_.push_back(now); // (what is known stays)
+        expected_ = place_;
+        cached.setText(place_.text, place_.cursor, place_.anchor);
+        return;
+    }
     if (wait_ == Wait::Dropped && inGnomeShell() && !droppedText_.empty() &&
         now.cursor == expected_.cursor && now.cursor == now.anchor &&
         toU32(now.text) == leftOf(expected_) + droppedText_ +
@@ -681,14 +695,28 @@ void FcitxHost::whenReleased(std::function<void(bool)> then) {
         waiting_.push_back([this, then = std::move(then)] { whenReleased(then); });
         return;
     }
+    then_ = std::move(then);
     if (down_.empty() || !onWayland()) {
-        then(true);
+        probe();
         return;
     }
-    then_ = std::move(then);
     settle_ = Settle::Released;
     heldBy_ = fcitx::now(CLOCK_MONOTONIC) + kMaxHeld;
     settleIn(kMaxHeld);
+}
+
+// LibreOffice does not tell on Wayland that the caret was moved (by a click), but of the sentence
+// where something is composed: BackSpaces are for where that fits what is known.
+void FcitxHost::probe() {
+    const auto *around = surrounding();
+    if (!onWayland() || terminal() || !around || dropping()) {
+        endSettling(true);
+        return;
+    }
+    place_ = aroundOf(*around);
+    settle_ = Settle::Probed;
+    settleIn(kMaxWait);
+    showPreedit(kProbe);
 }
 
 void FcitxHost::settle(const std::string &selected, std::function<void(bool)> then) {
@@ -762,7 +790,13 @@ void FcitxHost::settleIn(uint64_t microseconds) {
             if ((settle_ == Settle::Released || settle_ == Settle::Keys) && !down_.empty() && time < heldBy_) {
                 settleIn(heldBy_ - time); // (it was up for a moment: the same key twice)
             } else if (settle_ == Settle::Released) {
-                endSettling(down_.empty());
+                if (down_.empty()) {
+                    probe();
+                } else {
+                    endSettling(false);
+                }
+            } else if (settle_ == Settle::Probed || settle_ == Settle::Seen) {
+                endSettling(settle_ == Settle::Seen && there_);
             } else if (settle_ == Settle::Keys && down_.empty()) {
                 pressArrow();
             } else if (settle_ == Settle::Told) {
@@ -830,7 +864,9 @@ std::string FcitxHost::selectedIn(const Around &around) {
 }
 
 void FcitxHost::endSettling(bool safe) {
-    settle_ = Settle::No;
+    if (std::exchange(settle_, Settle::No) == Settle::Probed) {
+        showPreedit("");
+    }
     if (const auto then = std::exchange(then_, nullptr)) {
         then(safe);
     }
