@@ -95,6 +95,7 @@ bool Session::goesDirect(const Key &key) const {
 
 // A key went to the application, with nothing composed.
 void Session::notePassed(const Key &key) {
+    notePassage(key);
     using S = Key::Sym;
     if (key.modifier || key.sym == S::Other || key.sym == S::Sentence) {
         return;

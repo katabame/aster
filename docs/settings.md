@@ -261,6 +261,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | `AppSettings` | 空 | [特定のアプリだけで変える設定](#特定のアプリだけで変える設定)（例: `foot = LiveConversion=false; WINWORD.EXE = Punctuation=，．`） |
 | `ShowMode`（Windows） | 有効 | オンとオフを切り替えたとき、カーソルのそばに `あ` か `A` を 1 秒だけ表示する |
 | `CheckForUpdates` | 有効 | [新しいリリース](#更新の確認)を確認して通知する |
+| `AutoBackup` | 有効 | 週に 1 回、設定・辞書・学習した候補の[バックアップを自動で作る](dictionary.md#自動バックアップ)（このパソコンの中に、5 つまで） |
 | `KeepUsage` | 無効 | 入力した文字数、変換の回数、打つ速さを、[日ごとに記録する](#入力の記録)（文章は記録しない） |
 | `DiscordPresence` | 無効 | [Discord](#discord-への表示) のプロフィールに、Aster を使っていることを表示する |
 | `DiscordAlways` | 無効 | 入力していないときも Discord に表示する |

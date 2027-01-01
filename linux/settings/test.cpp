@@ -2,6 +2,7 @@
 //
 //   aster-settings-test [directory for pictures of the pages]
 
+#include "autobackup.h"
 #include "handwritingwindow.h"
 #include "trialwidget.h"
 #include "diagnosispage.h"
@@ -1356,6 +1357,26 @@ void encryptionTests(const std::string &pictures) {
     });
     child<QPushButton>(window, "restore")->click();
     expect("backup-restored", asked + " " + read(paths.settings), "この合言葉では読めません PageSize=5\n");
+    // Those that Aster made by itself.
+    auto *made = child<QComboBox>(window, "backups");
+    auto *back = child<QPushButton>(window, "restoreMade");
+    expect("backups-none", made->currentText().toStdString() + (back->isEnabled() ? "y" : "n"), "まだありませんn");
+    const std::string autos = aster::backup::autoFolder(paths.history);
+    std::ofstream(paths.settings) << "PageSize=3\n";
+    aster::backup::save(paths, autos + "/aster-20261226.txt");
+    std::ofstream(paths.settings) << "PageSize=4\n";
+    aster::backup::save(paths, autos + "/aster-20270102.txt");
+    std::ofstream(paths.settings) << "PageSize=9\n";
+    aster::SettingsWindow later(paths, {});
+    made = child<QComboBox>(later, "backups");
+    expect("backups", std::to_string(made->count()) + made->currentText().section(QStringLiteral("（"), 0, 0).toStdString(), "22027年1月2日");
+    made->setCurrentIndex(1);
+    withDialog([&](QDialog *box) {
+        withDialog(answerOk);
+        answerOk(box);
+    });
+    child<QPushButton>(later, "restoreMade")->click();
+    expect("backups-restored", read(paths.settings), "PageSize=3\n");
 }
 
 // How much was written on each day.

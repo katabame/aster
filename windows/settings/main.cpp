@@ -5,6 +5,7 @@
 
 #include "apps.h"
 #include "assistanttext.h"
+#include "autobackup.h"
 #include "backup.h"
 #include "blocklist.h"
 #include "chord.h"
@@ -817,6 +818,12 @@ private:
             kIdBackup);
         add(kOther, L"BUTTON", L"ファイルから戻す...", WS_TABSTOP, kLeft + 190, y[kOther] + 102,
             180, 28, kIdRestore);
+        add(kOther, L"STATIC", L"自動バックアップ:", SS_CENTERIMAGE, kLeft, y[kOther] + 142, 120, 24, -1);
+        add(kOther, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft + 124, y[kOther] + 142, 250, 160,
+            kIdBackups);
+        add(kOther, L"BUTTON", L"これに戻す(&B)...", WS_TABSTOP, kLeft + 384, y[kOther] + 140, 140, 28,
+            kIdRestoreMade);
+        listBackups();
 
         add(-1, L"BUTTON", L"はじめに(&G)...", WS_TABSTOP, 16, kHeight - 40, kPagesWidth, 28, kIdGuide);
         trial_.emplace(hwnd_, kIdTrial, font_, dpi_,
@@ -987,7 +994,8 @@ private:
               {L"うまく動かないときに調べる（診断、不具合の報告、モデルや辞書の有無）", kDiagnosis, kIdDiagnosis},
               {L"設定ファイルのフォルダーを開く", kOther, kIdOpenFolder},
               {L"バックアップをファイルに保存する", kOther, kIdBackup},
-              {L"バックアップをファイルから戻す", kOther, kIdRestore}}) {
+              {L"バックアップをファイルから戻す", kOther, kIdRestore},
+              {L"自動バックアップに戻す（復元）", kOther, kIdBackups}}) {
             all.push_back({label, page, control});
         }
         for (size_t i = 0; i < keys_.size(); ++i) {
@@ -2510,13 +2518,6 @@ private:
 
     // Backup ----------------------------------------------------------------------
 
-    static backup::Paths backupPaths() {
-        return {"windows", narrow(Settings::path()), narrow(userDictionaryPath()),
-                narrow(historyPath()), narrow(blockedPath()),
-                narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable)),
-                narrow(ownNotationPath()), narrow(kanaLayoutPath(kOwnKanaLayout))};
-    }
-
     void tell(const std::wstring &text, UINT icon) {
         MessageBoxW(hwnd_, text.c_str(), L"Aster の設定", MB_OK | icon);
     }
@@ -2559,8 +2560,22 @@ private:
         }
     }
 
-    void restoreBackup() {
-        const std::wstring path = chooseFile(L"戻すバックアップ");
+    // Those that Aster made by itself.
+    void listBackups() {
+        backups_ = backup::madeBackups(backup::autoFolder(narrow(historyPath())));
+        for (const auto &made : backups_) {
+            SendMessageW(item(kIdBackups), CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>(widen(backup::nameOf(made)).c_str()));
+        }
+        if (backups_.empty()) {
+            SendMessageW(item(kIdBackups), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"まだありません"));
+        }
+        SendMessageW(item(kIdBackups), CB_SETCURSEL, 0, 0);
+        EnableWindow(item(kIdBackups), !backups_.empty());
+        EnableWindow(item(kIdRestoreMade), !backups_.empty());
+    }
+
+    void restoreBackup(const std::wstring &path) {
         if (path.empty() ||
             MessageBoxW(hwnd_,
                         L"辞書、学習した候補、候補に出さない語は、今あるものに加えます（消しません）。\n"
@@ -2841,7 +2856,13 @@ private:
             }
             break;
         case kIdBackup: backUp(); break;
-        case kIdRestore: restoreBackup(); break;
+        case kIdRestore: restoreBackup(chooseFile(L"戻すバックアップ")); break;
+        case kIdRestoreMade:
+            if (const auto chosen = static_cast<size_t>(SendMessageW(item(kIdBackups), CB_GETCURSEL, 0, 0));
+                chosen < backups_.size()) {
+                restoreBackup(widen(backups_[chosen].file));
+            }
+            break;
         case kIdOwnNotation: editOwnNotation(); break;
         case kIdNotationLearned: findStyle(); break;
         case kIdNotationStyles: chooseStyle(); break;
@@ -2968,6 +2989,7 @@ private:
     const update::Source source_;
     std::optional<UpdatesPage> updates_;
     std::optional<TranslatorPage> translator_;
+    std::vector<backup::Made> backups_;
     std::optional<TrialField> trial_;
     bool updated_ = false;
     HWND hwnd_ = nullptr;

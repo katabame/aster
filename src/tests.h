@@ -519,6 +519,7 @@ void usageTests();
 void discordTests();
 void userDictionaryTests();
 void backupTests();
+void autoBackupTests();
 void secretTests();
 void encryptedSyncTests();
 void encryptedBackupTests();

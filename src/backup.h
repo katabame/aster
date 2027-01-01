@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -15,7 +16,8 @@ namespace aster::backup {
 //
 // Kinds: settings (its name is the system: they differ), words (the user
 // dictionary), dictionary (one for a purpose, by its file name), history,
-// blocked, romaji and chords (the user's own tables). Kinds that are not known
+// blocked, romaji and chords (the user's own tables), notation, layout, and ignored (what is not
+// to be told of when texts are looked over). Kinds that are not known
 // are passed over. With a passphrase all of it is encrypted (secret.h).
 struct Paths {
     std::string system;         // "linux" or "windows"
@@ -27,6 +29,7 @@ struct Paths {
     std::string chords;
     std::string notation; // (kOwnNotation)
     std::string layout;   // (kOwnKanaLayout)
+    std::string ignored;  // (kIgnoredFindings)
 };
 
 #ifndef _WIN32
@@ -62,6 +65,7 @@ struct Restored {
     bool chords = false;
     bool notation = false;
     bool layout = false;
+    bool ignored = false;
     bool otherSettings = false; // those of another system: not used
 };
 
@@ -73,6 +77,10 @@ struct Restored {
 // Nothing is written unless the whole backup can be read.
 Error restore(const Paths &paths, const std::string &file, Restored *restored = nullptr,
               const std::string &passphrase = {});
+
+// Puts another text in the place of what was learned in a backup that is not encrypted, if it is
+// another. False: it cannot be read or written.
+bool changeHistory(const std::string &file, const std::function<std::string(const std::string &history)> &change);
 
 // The settings of a backup for this computer: with what is only for it as in
 // `current`. (Exposed for tests.)

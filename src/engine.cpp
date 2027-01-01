@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "apps.h"
+#include "autobackup.h"
 #include "ownnotation.h"
 #include "utf8.h"
 
@@ -32,6 +33,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -1704,6 +1706,10 @@ void AsterEngine::updateLoop() {
             }
         }
         wait = update::kCheckIntervalSeconds;
+        if (const auto paths = backup::pathsHere(); autoBackup_ && !paths.history.empty() &&
+            !backup::backUpIfDue(paths, backup::autoFolder(paths.history), std::time(nullptr))) {
+            FCITX_WARN() << "aster: the backup could not be made";
+        }
         if (!checkForUpdates_) {
             continue;
         }
@@ -2006,6 +2012,7 @@ void AsterEngine::applyConfig() {
     sessionConfig_.autoCloseBrackets = *config_.autoCloseBrackets;
     sessionConfig_.spaceAroundAlnum = *config_.spaceAroundAlnum;
     checkForUpdates_ = *config_.checkForUpdates;
+    autoBackup_ = *config_.autoBackup;
     usage_.setPath(*config_.keepUsage ? usagePath_ : std::string());
     if (presence_) {
         presence_->configure(*config_.discordPresence, *config_.discordClientId,

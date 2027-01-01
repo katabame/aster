@@ -1955,14 +1955,16 @@ void setup(TestRunner &t) {
         type(u, "aiueo", "アイウエオ");
         altKey(f, u, "r");
         const auto list = ic->inputPanel().candidateList();
-        FCITX_ASSERT(list && list->size() > 2 &&
-                     list->candidate(0).text().toString() == "アイウエオ" &&
-                     list->candidate(1).text().toString() == "ズンダモチ" &&
-                     list->label(1).toString().find('2') == 0);
+        // (The second may be the whole of what was typed here, in many steps.)
+        FCITX_ASSERT(list && list->size() > 3 && list->candidate(0).text().toString() == "アイウエオ");
+        const int at = list->candidate(1).text().toString() == "ズンダモチ" ? 1 : 2;
+        FCITX_ASSERT(list->candidate(at).text().toString() == "ズンダモチ" &&
+                     list->label(at).toString().find(static_cast<char>('1' + at)) == 0)
+            << list->candidate(1).text().toString();
         FCITX_ASSERT(ic->inputPanel().auxUp().toString().find("最近の確定（Ctrl+Delete で一覧から消す）") == 0)
             << ic->inputPanel().auxUp().toString();
         expect("ズンダモチ");
-        key(f, u, "2");
+        key(f, u, at == 1 ? "2" : "3");
         FCITX_ASSERT(!ic->inputPanel().candidateList());
         config = RawConfig();
         config.setValueByPath("Keys/RecentCommits", "");

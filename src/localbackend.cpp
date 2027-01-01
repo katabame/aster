@@ -232,10 +232,14 @@ void LocalBackend::setHistoryPath(const std::string &path) {
     counts_.setPath(counts);
     phrases_.setPath(path.empty() ? std::string()
                                   : toU8Path(pathFromUtf8(path).parent_path() / "phrase-counts.tsv"));
+    backups_.setFolder(path.empty() ? std::string() : backup::autoFolder(path));
     std::error_code ec;
     const auto size = path.empty() ? 1 : std::filesystem::file_size(pathFromUtf8(path), ec);
     if (size == 0 || ec == std::errc::no_such_file_or_directory) {
         clearCounts(); // (all was cleared by hand)
+        if (size == 0 && !ec) { // (a file that is not there may be lost: then they are needed)
+            backups_.forgetAll();
+        }
     }
     historyDirectoryTime_ = {};
     sync_.reset();
@@ -371,6 +375,9 @@ void LocalBackend::takeHistoryChanges() {
         syncSoon();
     }
     changes.apply(history_);
+    for (const auto &gone : changes.forgotten) {
+        backups_.forget(gone.reading, gone.text);
+    }
     if (saveHistory()) { // (else they are taken again)
         for (const auto &file : files) {
             removeFile(file); // (the settings window may be reading it)
@@ -510,6 +517,7 @@ void LocalBackend::forget(const std::string &reading, const std::string &text) {
             !saveHistory()) {
             error = "failed to save " + historyPath_;
         }
+        backups_.forget(reading, text);
     }
     if (!error.empty()) {
         onError_(error);
@@ -557,6 +565,7 @@ void LocalBackend::clearHistory() {
             syncSoon();
         }
         history_.clear();
+        backups_.forgetAll();
         clearCounts();
         if (!historyPath_.empty() && !saveHistory()) {
             error = "failed to save " + historyPath_;

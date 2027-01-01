@@ -413,6 +413,7 @@ public:
         line_ = {};
         run_ = {};
         pressedLast_.reset();
+        passage_ = {};
         dismissAfterCommit();
     }
     // The application did not take what was committed last: that cannot be taken back,
@@ -966,7 +967,20 @@ private:
     bool openPaste();
     void choosePaste(size_t index);
     void pasteText(const std::string &pasted, const std::string &told);
-    std::vector<std::string> recentTexts();
+    struct Recent {
+        std::string text;
+        bool passage = false; // it was written in more than one
+    };
+    std::vector<Recent> recentTexts();
+    void notePlace();
+    void writePassage(const std::u32string &text);
+    void takeFromPassage(const std::u32string &text);
+    void notePassage(const Key &key);
+    struct {
+        uint64_t id = 0;     // the text that is being written (RecentCommits::write; 0: none)
+        std::string between; // what was typed since the last commit, which the application got
+        bool fresh = false;  // the next commit begins another
+    } passage_;
     bool openRecentCommits();
     void forgetRecent(size_t index);
     void commitRecent(const std::string &text);
@@ -1303,7 +1317,7 @@ private:
         std::string reading;       // the same
         bool asked = false;        // the reading is waited for
         std::vector<AssistantCommand> commands; // the same, for Assist
-        std::vector<std::string> recent; // or a list of its own: the last commits
+        std::vector<Recent> recent; // or a list of its own: the last commits
         std::vector<KeyAction> operations; // the same, for Operations
         std::string typed;                 // to find one
         struct Phrase {

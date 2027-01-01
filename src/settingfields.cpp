@@ -184,6 +184,8 @@ constexpr Row kRows[] = {
     {{P::Other, K::Check, "ShowMode",
       "オン・オフを切り替えたとき、カーソルのそばに あ か A を少しの間だけ表示する", "true"},
      On::Windows},
+    {{P::Other, K::Check, "AutoBackup",
+      "週に 1 回、設定・辞書・学習した候補のバックアップを自動で作る（このパソコンの中に、5 つまで）", "true"}},
     {{P::Other, K::Check, "DiscordPresence",
       "Discord のプロフィールに Aster を使っていることを表示する（今日の回数つき。文章は送らない）",
       "false"}},

@@ -814,7 +814,7 @@ void Session::closeMenu() {
 
 void Session::chooseFromMenu(size_t index) {
     if (!menu_->recent.empty()) {
-        commitRecent(menu_->recent[index]);
+        commitRecent(menu_->recent[index].text);
         return;
     }
     if (menu_->chosen == KeyAction::Operations) {
@@ -922,9 +922,10 @@ void Session::viewMenu(SessionView &view) const {
                                        : "";
     if (!menu_->recent.empty()) {
         for (const auto &recent : menu_->recent) {
-            view.candidates.push_back({inALine(recent, kRecentShown), ""});
+            view.candidates.push_back({inALine(recent.text, kRecentShown),
+                                       recent.passage ? "文章、" + lengthOf(toU32(recent.text)) : ""});
         }
-        const std::string &chosen = menu_->recent[menu_->selected];
+        const std::string &chosen = menu_->recent[menu_->selected].text;
         if (toU32(chosen).size() > kRecentShown) {
             view.description = inALine(chosen, kRecentDescribed);
         }

@@ -300,6 +300,7 @@ int main(int argc, char **argv) {
     modelTests();
     historyContextTests();
     backupTests();
+    autoBackupTests();
     secretTests();
     encryptedSyncTests();
     encryptedBackupTests();

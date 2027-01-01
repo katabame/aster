@@ -39,6 +39,7 @@ bool isPlainTab(const Key &key) {
 
 // Called before the text goes into the application.
 void Session::noteCommit(const std::string &shown) {
+    notePlace();
     if (!config_.predictNext && !config_.checkHomophones && !config_.suggestWords &&
         !config_.predictPhrases) {
         return;

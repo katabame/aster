@@ -58,6 +58,8 @@ enum SettingsControl : int {
     kIdOpenDictionaries,
     kIdBackup,
     kIdRestore,
+    kIdBackups,
+    kIdRestoreMade,
     kIdGpuStatus,
     kIdSearch,
     kIdFound,

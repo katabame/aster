@@ -4821,6 +4821,97 @@ void recentTests() {
         c.key(open);
         expect("recent-composing", c.lines() + "|" + c.host.view.preeditText(), "|あさ");
     }
+    {
+        // What was written in several commits, as one: the second in the list, as the last commit is
+        // put in by Enter and 1. What was typed between them is in it, too.
+        Case c(config);
+        auto passages = [&] {
+            std::string out;
+            for (const auto &text : c.host.recent.passages()) out += text + ";";
+            return out;
+        };
+        auto typed = [&](const Key &key) { // that the application gets
+            if (!c.key(key)) {
+                key.sym == S::BackSpace ? c.host.committed.erase(c.host.committed.size() - 1)
+                                        : c.host.committed += key.sym == S::Return ? "\n" : key.sym == S::Space ? " " : std::string(1, static_cast<char>(key.ch));
+            }
+        };
+        c.commit("honjitsuno", "本日の");
+        c.commit("kaigi", "会議");
+        expect("passage-short", passages(), "");
+        c.commit("ha15jikara", "は15時からです。");
+        expect("passage", passages(), "本日の会議は15時からです。;");
+        typed(Key::special(S::Return));
+        c.commit("yoroshiku", "よろしく");
+        // One that is taken back goes from it, and so does what BackSpace takes.
+        c.key(undo);
+        expect("passage-undone", passages(), "本日の会議は15時からです。\n;");
+        c.key(Key::special(S::Return));
+        expect("passage-undone-again", passages(), "本日の会議は15時からです。\nよろしく;");
+        typed(Key::special(S::Space));
+        typed(Key::special(S::BackSpace));
+        c.key(Key::special(S::BackSpace));
+        expect("passage-backspace", passages(), "本日の会議は15時からです。\nよろし;");
+        c.commit("ku", "く");
+        c.key(open);
+        expect("passage-list", c.lines() + "|" + c.host.view.candidates.at(1).comment, "*よろしく/本日の会議は15時からです。⏎よろしく/は15時からです。/会議/本日の|文章、18 文字、2 行");
+        c.key(Key::special(S::Escape));
+        // Elsewhere, another one: after the caret moved, and in another field. That of a message that
+        // was sent ends, too.
+        c.key(Key::special(S::Left));
+        c.commit("tsugino", "次の予定をお知らせします");
+        c.commit("bunshou", "文章");
+        expect("passage-moved", passages(), "次の予定をお知らせします文章;本日の会議は15時からです。\nよろしく;");
+        c.session.forgetCommit();
+        c.commit("betsuno", "別の欄に書いた長い文章");
+        c.commit("desu", "です");
+        typed(Key::special(S::Return));
+        c.host.committed.clear(); // (sent)
+        c.commit("sonotsugi", "その次に送った長い文章");
+        c.commit("desu", "ですよ");
+        expect("passage-sent", passages(),
+               "その次に送った長い文章ですよ;別の欄に書いた長い文章です;次の予定をお知らせします文章;本日の会議は15時からです。\nよろしく;");
+        c.key(open);
+        expect("passage-order", c.lines().substr(0, std::string("*ですよ/その次に送った長い文章ですよ/その").size()), "*ですよ/その次に送った長い文章ですよ/その");
+        c.key(Key::character('2'));
+        expect("passage-put", c.host.committed, "その次に送った長い文章ですよその次に送った長い文章ですよ");
+        expect("passage-put-once", passages().substr(0, passages().find(';')), "その次に送った長い文章ですよ");
+        c.key(open);
+        for (int i = 0; i < 20 && !c.host.view.candidates.at(static_cast<size_t>(c.host.view.selected)).text.starts_with("別の欄に書いた長い文章です"); ++i) {
+            c.key(Key::special(S::Down));
+        }
+        c.key(forget);
+        expect("passage-forgotten", std::to_string(passages().find("別の欄")), std::to_string(std::string::npos));
+        c.key(Key::special(S::Escape));
+        // Only so many, and not for ever longer.
+        aster::RecentCommits recent;
+        uint64_t id = 0;
+        for (int i = 0; i < 700; ++i) id = recent.write(id, "これは長い文章の一部です。");
+        std::string sizes;
+        for (const auto &text : recent.passages()) sizes += text.size() <= 12000 ? "y" : "n";
+        expect("passage-long", sizes, "yyy");
+        for (int i = 0; i < 30; ++i) recent.write(recent.write(0, "これは長い文章"), "の一部です。" + std::to_string(i));
+        expect("passage-most", std::to_string(recent.passages().size()) + recent.passages()[0], "10これは長い文章の一部です。29");
+    }
+    {
+        // In a terminal a line break would run what is there: Enter ends the text, and one with more
+        // lines goes in as one.
+        Case c(config);
+        c.host.isTerminal = true;
+        c.commit("honjitsuno", "本日の会議は15時");
+        c.commit("karadesu", "からです。");
+        c.key(Key::special(S::Return));
+        c.commit("tsugi", "次のコマンドの説明");
+        c.commit("desu", "です。");
+        std::string all;
+        for (const auto &text : c.host.recent.passages()) all += text + ";";
+        expect("passage-terminal", all, "次のコマンドの説明です。;本日の会議は15時からです。;");
+        c.host.recent.add("一行目\n二行目");
+        c.host.committed.clear();
+        c.key(open);
+        c.key(Key::special(S::Return));
+        expect("recent-terminal-lines", c.host.committed, "一行目二行目");
+    }
     for (const bool chords : {false, true}) {
         // Typed ahead of a conversion, the next letter with it.
         auto typing = config;

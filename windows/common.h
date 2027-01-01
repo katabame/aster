@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backup.h"
+
 // Shared by the text service DLL, the conversion server and their tests.
 
 #include <windows.h>
@@ -98,6 +100,8 @@ std::wstring romajiTablePath(const std::string &name);
 std::wstring chordTablePath(const std::string &name);
 // What became of the GPU (gpustate.h), in localDirectory() ($ASTER_GPU_STATE).
 std::wstring gpuStatePath();
+// What a backup is made of.
+backup::Paths backupPaths();
 // The best of the models that translate (translation.h; empty: there is none), and where that of
 // this name is, or would be.
 std::wstring translatorPath();

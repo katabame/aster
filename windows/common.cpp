@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "chord.h"
+#include "filecheck.h"
 #include "kanachords.h"
 #include "ownnotation.h"
 #include "romajiedit.h"
@@ -352,6 +353,14 @@ std::wstring usagePath() { return userFile(L"ASTER_USAGE", L"usage.tsv"); }
 
 std::wstring gpuStatePath() {
     return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);
+}
+
+backup::Paths backupPaths() {
+    const std::string dictionary = narrow(userDictionaryPath());
+    return {"windows", narrow(Settings::path()), dictionary, narrow(historyPath()), narrow(blockedPath()),
+            narrow(romajiTablePath(kOwnRomajiTable)), narrow(chordTablePath(kOwnChordTable)),
+            narrow(ownNotationPath()), narrow(kanaLayoutPath(kOwnKanaLayout)),
+            toU8Path(pathFromUtf8(dictionary).parent_path() / kIgnoredFindings)};
 }
 
 std::wstring translatorPath(const char *file) {

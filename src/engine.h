@@ -299,6 +299,7 @@ FCITX_CONFIGURATION(
         "入力した文字数と変換の回数を日ごとに記録する（文章は記録しない。「Aster の設定」で見られます）", false};
     fcitx::Option<bool> checkForUpdates{
         this, "CheckForUpdates", settingLabel("CheckForUpdates"), true};
+    fcitx::Option<bool> autoBackup{this, "AutoBackup", settingLabel("AutoBackup"), true};
     fcitx::Option<bool> fullWidthSpace{
         this, "FullWidthSpace", settingLabel("FullWidthSpace"), true};
     fcitx::Option<bool> useGpu{this, "UseGpu", settingLabel("UseGpu"), false};
@@ -740,7 +741,7 @@ private:
     std::mutex updateMutex_;
     std::condition_variable updateWake_;
     bool updateStopping_ = false;
-    std::atomic<bool> checkForUpdates_{true};
+    std::atomic<bool> checkForUpdates_{true}, autoBackup_{true};
     update::Fetcher updateFetcher_;
 };
 

@@ -175,7 +175,8 @@ private:
     // Has the input method use another table. False: the settings cannot be saved.
     bool chooseTable(const char *key, const std::string &name);
     void backUp();
-    void restoreBackup();
+    void restoreBackup(const QString &path);
+    void loadBackups();
     // The files to share, encrypted or not.
     std::string sharedFolder() const;
     void loadEncryption();
@@ -212,6 +213,8 @@ private:
     QComboBox *romajiTable_;
     TrialWidget *trial_;
     QPushButton *romajiEdit_, *chordEdit_, *chordFit_, *guide_, *backUp_, *restore_, *ownNotation_ = nullptr, *notationLearned_ = nullptr, *notationStyles_;
+    QComboBox *backups_;
+    QPushButton *restoreMade_;
     QLabel *romajiStatus_;
     std::string romajiName_; // as in the settings
     QComboBox *chordTable_;

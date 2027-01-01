@@ -3,6 +3,7 @@
 #include "blocklist.h"
 #include "chord.h"
 #include "dictionaries.h"
+#include "filecheck.h"
 #include "history.h"
 #include "kanachords.h"
 #include "ownnotation.h"
@@ -64,6 +65,8 @@ const Table kTables[] = {
          own.assign(text);
          return !own.empty();
      }},
+    {"ignored", "", kIgnoredFindings, &Paths::ignored, &Restored::ignored,
+     [](const std::string &text) { return !text.empty() && checkUtf8(text) == Utf8State::Valid; }},
 };
 
 // nullopt: cannot be read. A file that is not there is empty.
@@ -190,6 +193,16 @@ Error parse(std::string_view text, std::vector<File> &files) {
     }
 }
 
+// The same the other way.
+std::string together(const std::vector<File> &files) {
+    std::string text = std::string(kName) + std::string(kVersion) + '\n';
+    for (const auto &f : files) {
+        text += "file\t" + f.kind + '\t' + f.name + '\t' + std::to_string(f.contents.size()) + '\n' +
+                f.contents + '\n';
+    }
+    return text + "end\t" + checksum(text) + '\n';
+}
+
 // Settings that are only for one computer.
 bool isLocal(std::string_view key, std::string_view value) {
     for (const auto &table : kTables) {
@@ -287,7 +300,8 @@ Paths pathsHere() {
     return {"linux", config + "/fcitx5/conf/aster.conf", data + "/aster/user-dictionary.tsv",
             data + "/aster/history.tsv", data + "/aster/blocked.tsv",
             data + "/aster/" + kOwnRomajiTable, data + "/aster/" + kOwnChordTable,
-            data + "/aster/" + kOwnNotation, data + "/aster/" + kOwnKanaLayout};
+            data + "/aster/" + kOwnNotation, data + "/aster/" + kOwnKanaLayout,
+            data + "/aster/" + kIgnoredFindings};
 }
 #endif
 
@@ -334,12 +348,7 @@ Error save(const Paths &paths, const std::string &file, const std::string &passp
             files.push_back({table.kind, "", *contents});
         }
     }
-    std::string text = std::string(kName) + std::string(kVersion) + '\n';
-    for (const auto &f : files) {
-        text += "file\t" + f.kind + '\t' + f.name + '\t' + std::to_string(f.contents.size()) + '\n' +
-                f.contents + '\n';
-    }
-    text += "end\t" + checksum(text) + '\n';
+    std::string text = together(files);
     if (!passphrase.empty()) {
         const auto key = secret::newKey(passphrase);
         auto encrypted = key ? secret::encrypt(text, *key) : std::nullopt;
@@ -349,6 +358,34 @@ Error save(const Paths &paths, const std::string &file, const std::string &passp
         text = std::move(*encrypted);
     }
     return write(pathFromUtf8(file), text, true) ? Error::None : Error::CannotWrite;
+}
+
+bool changeHistory(const std::string &file, const std::function<std::string(const std::string &history)> &change) {
+    const fs::path path = pathFromUtf8(file);
+    const auto text = fileContents(path);
+    std::vector<File> files;
+    if (!text || parse(*text, files) != Error::None) {
+        return false;
+    }
+    bool changed = false;
+    for (File &f : files) {
+        if (f.kind == "history") {
+            std::string now = change(f.contents);
+            changed = changed || now != f.contents;
+            f.contents = std::move(now);
+        }
+    }
+    if (!changed) {
+        return true;
+    }
+    // (It is no newer for that.)
+    std::error_code ec;
+    const auto time = fs::last_write_time(path, ec);
+    const bool put = write(path, together(files), true);
+    if (put && !ec) {
+        fs::last_write_time(path, time, ec);
+    }
+    return put;
 }
 
 Error restore(const Paths &paths, const std::string &file, Restored *restored,

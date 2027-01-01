@@ -215,6 +215,7 @@ add_library(aster-input STATIC
   src/userdictionary.cpp
   src/dictionaries.cpp
   src/backup.cpp
+  src/autobackup.cpp
   src/inflection.cpp
   src/computed.cpp
   src/cpushare.cpp

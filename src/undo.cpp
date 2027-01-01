@@ -44,6 +44,7 @@ void Session::forgetPrivate() {
 
 // What goes into the application left of the caret.
 void Session::noteAdded(const std::u32string &text) {
+    writePassage(text);
     const size_t lines = text.find_last_of(U'\n');
     line_ = lines == std::u32string::npos
                 ? Line{line_.begins, line_.length + text.size()}
@@ -65,6 +66,7 @@ void Session::noteAdded(const std::u32string &text) {
 
 // What is taken out of there.
 void Session::noteDeleted(const std::u32string &text) {
+    takeFromPassage(text);
     line_.length -= std::min(line_.length, text.size());
     const size_t length = std::min(history_.size(), text.size());
     if (history_.compare(history_.size() - length, length, text, text.size() - length, length) == 0) {

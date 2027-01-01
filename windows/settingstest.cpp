@@ -5,6 +5,7 @@
 // Needs aster-settings.exe next to it and a desktop. Uses files of its own,
 // not the user's.
 
+#include "backup.h"
 #include "common.h"
 #include "history.h"
 #include "secret.h"
@@ -1701,6 +1702,46 @@ int wmain(int argc, wchar_t **argv) {
         press(run.window, IDCANCEL);
         expect("contacts-closes", run.ended() ? "y" : "n", "y");
         SetEnvironmentVariableW(L"ASTER_WORDS", nullptr);
+    }
+    {
+        // The backups that Aster made by itself.
+        const auto made = history.parent_path() / L"backups";
+        const std::string settings = contents(config);
+        for (const bool any : {false, true}) {
+            if (any) {
+                const backup::Paths paths{"windows", narrow(config.wstring()), narrow(words.wstring()), narrow(history.wstring()),
+                                          narrow(blocked.wstring())};
+                write(config, "[Aster]\r\nPageSize=4\r\n");
+                expect("backups-made", backup::save(paths, narrow((made / L"aster-20270102.txt").wstring())) == backup::Error::None ? "y" : "n", "y");
+                write(config, settings);
+            }
+            Run run(program);
+            showPage(run.window, L"その他");
+            HWND list = GetDlgItem(run.window, kIdBackups);
+            wchar_t shown[100] = {};
+            SendMessageW(list, WM_GETTEXT, 100, reinterpret_cast<LPARAM>(shown));
+            expect("backups", std::string(narrow(shown).starts_with(any ? "2027年1月2日（" : "まだありません") ? "" : narrow(shown)) +
+                                  (IsWindowEnabled(GetDlgItem(run.window, kIdRestoreMade)) ? "y" : "n"), any ? "y" : "n");
+            if (argc > 1 && any) {
+                capture(run.window, std::filesystem::path(argv[1]) / "settings-backups.bmp");
+            }
+            if (any) {
+                PostMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdRestoreMade, BN_CLICKED), 0);
+                HWND asks = run.dialog();
+                expect("backups-asks", asks ? "y" : "n", "y");
+                PostMessageW(asks, WM_COMMAND, IDOK, 0);
+                waitFor([&] { return IsWindow(asks) ? nullptr : run.window; });
+                HWND told = run.dialog();
+                expect("backups-told", told ? "y" : "n", "y");
+                dismiss(told);
+                waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+                expect("backups-restored", contents(config).find("PageSize=4") != std::string::npos ? "y" : contents(config), "y");
+            }
+            press(run.window, IDCANCEL);
+            expect("backups-closes", run.ended() ? "y" : "n", "y");
+        }
+        write(config, settings);
+        std::filesystem::remove_all(made);
     }
     updateTests(program, self, config, argc > 1 ? argv[1] : L"");
     {

@@ -18,6 +18,7 @@
 //                            running server (translation.h)
 
 #include "common.h"
+#include "autobackup.h"
 #include "discord.h"
 #include "documents.h"
 #include "gpustate.h"
@@ -40,6 +41,7 @@
 #include <algorithm>
 #include <atomic>
 #include <csignal>
+#include <ctime>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -628,7 +630,8 @@ int shutdownServer() {
     return 0;
 }
 
-// Tells about new releases: checks GitHub once an hour and shows a
+// What is done once an hour: a backup, when it is time for one (autobackup.h), and
+// to tell about new releases, as GitHub has them, with a
 // notification (a balloon of a tray icon; a toast on Windows 10 and 11).
 class UpdateChecker {
 public:
@@ -657,7 +660,13 @@ private:
         DWORD wait = update::kFirstCheckDelaySeconds * 1000;
         while (WaitForSingleObject(stop_, wait) == WAIT_TIMEOUT) {
             wait = update::kCheckIntervalSeconds * 1000;
-            if (!Settings::load().getBool("CheckForUpdates", true)) {
+            const Settings settings = Settings::load();
+            if (const auto paths = backupPaths();
+                settings.getBool("AutoBackup", true) &&
+                !backup::backUpIfDue(paths, backup::autoFolder(paths.history), std::time(nullptr))) {
+                log(kLogName, "the backup could not be made");
+            }
+            if (!settings.getBool("CheckForUpdates", true)) {
                 continue;
             }
             const auto latest = fetcher_.fetchLatest();

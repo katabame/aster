@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assistant.h"
+#include "autobackup.h"
 #include "dictionaries.h"
 #include "history.h"
 #include "request.h"
@@ -101,6 +102,7 @@ public:
     void addWord(const std::string &reading, const std::string &text) override;
     // Forgets all that was learned.
     void clearHistory();
+    void finishBackups() { backups_.finish(); } // (for tests)
     void noteUsage(size_t characters, size_t conversions) override;
     void notePace(const Pace &pace) override;
     // Where these two go (set before use).
@@ -161,6 +163,7 @@ private:
     std::condition_variable syncWake_;
     std::thread syncThread_; // made when a folder is set
 
+    backup::BackupForgetter backups_;
     Assistant assistant_;     // (their threads use the members above)
     ConversionWorker worker_;
 };

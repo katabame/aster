@@ -15,6 +15,7 @@
 #include "notationdialog.h"
 #include "passphrasedialog.h"
 #include "chorddialog.h"
+#include "autobackup.h"
 #include "contactsdialog.h"
 #include "documents.h"
 #include "guidedialog.h"
@@ -513,7 +514,8 @@ std::vector<SettingsWindow::Place> SettingsWindow::places() const {
              {"うまく動かないときに調べる（診断、不具合の報告、モデルや辞書の有無）", P::Diagnosis, diagnosis_},
              {"共有するファイルを暗号化する合言葉を決める", P::Learning, encrypt_},
              {"バックアップをファイルに保存する（暗号化もできる）", P::Other, backUp_},
-             {"バックアップをファイルから戻す", P::Other, restore_}}) {
+             {"バックアップをファイルから戻す", P::Other, restore_},
+             {"自動バックアップに戻す（復元）", P::Other, backups_}}) {
         all.push_back({QString::fromUtf8(label), {}, page, target, {}});
     }
     for (const auto &action : keyActions()) {
@@ -1656,12 +1658,26 @@ QWidget *SettingsWindow::otherPage() {
     backUp_ = button("backUp", QStringLiteral("バックアップを保存(&S)..."));
     restore_ = button("restore", QStringLiteral("バックアップから戻す(&R)..."));
     connect(backUp_, &QPushButton::clicked, this, [this] { backUp(); });
-    connect(restore_, &QPushButton::clicked, this, [this] { restoreBackup(); });
+    connect(restore_, &QPushButton::clicked, this, [this] { restoreBackup(chooseBackup({})); });
     auto *row = new QHBoxLayout;
     row->addWidget(backUp_);
     row->addWidget(restore_);
     row->addStretch(1);
     inner->addLayout(row);
+    backups_ = new QComboBox;
+    backups_->setObjectName(QStringLiteral("backups"));
+    restoreMade_ = button("restoreMade", QStringLiteral("これに戻す(&B)..."));
+    connect(restoreMade_, &QPushButton::clicked, this,
+            [this] { restoreBackup(backups_->currentData().toString()); });
+    auto *made = new QHBoxLayout;
+    auto *label = new QLabel(QStringLiteral("自動バックアップ:"));
+    label->setBuddy(backups_);
+    made->addWidget(label);
+    made->addWidget(backups_);
+    made->addWidget(restoreMade_);
+    made->addStretch(1);
+    inner->addLayout(made);
+    loadBackups();
     layout->addWidget(box);
     return scrolled(widget);
 }
@@ -1701,8 +1717,21 @@ void SettingsWindow::backUp() {
     }
 }
 
-void SettingsWindow::restoreBackup() {
-    const QString path = chooseBackup({});
+// Those that Aster made by itself.
+void SettingsWindow::loadBackups() {
+    backups_->clear();
+    for (const auto &made : backup::madeBackups(backup::autoFolder(paths_.history))) {
+        backups_->addItem(qs(backup::nameOf(made)), qs(made.file));
+    }
+    const bool any = backups_->count() > 0;
+    if (!any) {
+        backups_->addItem(QStringLiteral("まだありません"));
+    }
+    backups_->setEnabled(any);
+    restoreMade_->setEnabled(any);
+}
+
+void SettingsWindow::restoreBackup(const QString &path) {
     if (path.isEmpty() ||
         QMessageBox::question(
             this, kTitle,

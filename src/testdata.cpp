@@ -3006,3 +3006,118 @@ void learnedWordTests() {
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+// The backups that are made by themselves, and what is forgotten in them.
+void autoBackupTests() {
+    namespace backup = aster::backup;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aster-test-auto-backup";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto at = [&](const char *name) { return aster::toU8Path(dir / name); };
+    auto put = [&](const char *name, const std::string &text) { std::ofstream(dir / name, std::ios::binary) << text; };
+    backup::Paths paths;
+    paths.system = "linux";
+    paths.settings = at("aster.conf");
+    paths.userDictionary = at("user-dictionary.tsv");
+    paths.history = at("history.tsv");
+    paths.blocked = at("blocked.tsv");
+    paths.ignored = at("proofread-ignored.txt");
+    const std::string folder = backup::autoFolder(paths.history);
+    constexpr int64_t kDay = 24 * 3600;
+    std::tm noon{};
+    noon.tm_year = 126, noon.tm_mon = 11, noon.tm_mday = 16, noon.tm_hour = 12;
+    const int64_t now = std::mktime(&noon);
+    auto made = [&] {
+        std::string out;
+        for (const auto &one : backup::madeBackups(folder)) out += std::to_string(one.day) + ",";
+        return out;
+    };
+    auto older = [&](int days) { // the last one was made so long ago
+        fs::last_write_time(aster::pathFromUtf8(backup::madeBackups(folder).at(0).file),
+                            fs::file_time_type::clock::now() - std::chrono::hours(24 * days));
+    };
+    auto learned = [&](const std::string &file) {
+        std::string out;
+        backup::changeHistory(file, [&](const std::string &text) {
+            for (const auto &entry : aster::UserHistory::parse(text)) out += entry.text + ",";
+            return text;
+        });
+        return out;
+    };
+    put("aster.conf", "PageSize=5\n");
+    std::string good = backup::backUpIfDue(paths, folder, now) ? "y" : "n";
+    expect("auto-backup-nothing", good + made(), "y");
+    put("history.tsv", "かわふね\t川舩\t100\t2\nかわ\t川\t90\t1\n");
+    put("user-dictionary.tsv", "ずんだ\tズンダ\t名詞\n");
+    put("proofread-ignored.txt", "既定\n");
+    good = backup::backUpIfDue(paths, folder, now) ? "y" : "n";
+    expect("auto-backup", good + made(), "y20261216,");
+#ifndef _WIN32
+    expect("auto-backup-own", std::to_string(static_cast<int>(fs::status(dir / "backups" / "aster-20261216.txt").permissions() &
+                                                              fs::perms::all)), std::to_string(0600));
+#endif
+    put("history.tsv", "あした\t明日\t200\t1\nかわふね\t川舩\t100\t2\nかわ\t川\t90\t1\n");
+    backup::backUpIfDue(paths, folder, now + 3 * kDay);
+    older(6);
+    backup::backUpIfDue(paths, folder, now + 6 * kDay);
+    expect("auto-backup-not-due", made(), "20261216,");
+    older(8);
+    backup::backUpIfDue(paths, folder, now + 8 * kDay);
+    expect("auto-backup-due", made() + learned(backup::madeBackups(folder).at(0).file) + learned(backup::madeBackups(folder).at(1).file),
+           "20261224,20261216,明日,川舩,川,川舩,川,");
+    // One that would be the same is not made; the last counts as one of today.
+    older(8);
+    backup::backUpIfDue(paths, folder, now + 16 * kDay);
+    put("blocked.tsv", "\t凶\n");
+    backup::backUpIfDue(paths, folder, now + 17 * kDay);
+    expect("auto-backup-same", made(), "20261224,20261216,");
+    put("backups/other.txt", "x");
+    put("backups/aster-2026122x.txt", "x");
+    for (int i = 3; i < 8; ++i) {
+        older(8);
+        put("user-dictionary.tsv", "ずんだ\tズンダ\t名詞\nよみ\t語" + std::to_string(i) + "\n");
+        backup::backUpIfDue(paths, folder, now + i * 8 * kDay);
+    }
+    expect("auto-backup-kept", made() + (fs::exists(dir / "backups" / "other.txt") ? "y" : "n"),
+           "20270210,20270202,20270125,20270117,20270109,y");
+    expect("auto-backup-name", backup::nameOf({"", 20270102, 1'234'567}) + backup::nameOf({"", 20261216, 1}),
+           "2027年1月2日（1.2 MB）2026年12月16日（1 KB）");
+
+    // What is forgotten goes from all of them, and the rest stays as it was.
+    {
+        const std::string first = backup::madeBackups(folder).at(0).file;
+        const auto before = fs::last_write_time(aster::pathFromUtf8(first));
+        aster::LocalBackend backend([](aster::ConversionResult) {}, [](const std::string &) {});
+        backend.setUserDictionaryPath(paths.userDictionary);
+        backend.setHistoryPath(paths.history);
+        backend.forget("かわ", "川舩");
+        aster::HistoryChanges changes;
+        changes.forgotten.push_back({"あした", "明日", 1'000'000'000'000});
+        expect("auto-backup-changes", changes.leave(paths.history) ? "y" : "n", "y");
+        backend.preload();
+        backend.finishBackups();
+        std::string all;
+        for (const auto &one : backup::madeBackups(folder)) all += learned(one.file);
+        expect("auto-backup-forgotten", all, "川,川,川,川,川,");
+        expect("auto-backup-time", fs::last_write_time(aster::pathFromUtf8(first)) == before ? "y" : "n", "y");
+        backend.clearHistory();
+        backend.finishBackups();
+        all.clear();
+        for (const auto &one : backup::madeBackups(folder)) all += learned(one.file);
+        expect("auto-backup-cleared", all + std::to_string(backup::madeBackups(folder).size()), "5");
+        backup::Paths other = paths;
+        for (std::string *path : {&other.settings, &other.userDictionary, &other.history, &other.blocked, &other.ignored}) {
+            *path += ".other";
+        }
+        backup::Restored done;
+        const int error = static_cast<int>(backup::restore(other, first, &done));
+        expect("auto-backup-restored", std::to_string(error) + std::to_string(done.words) +
+                                           std::to_string(done.learned) + (done.settings ? "y" : "n") + (done.ignored ? "y" : "n") +
+                                           aster::fileContents(aster::pathFromUtf8(other.ignored)).value_or(""), "020yy既定\n");
+    }
+    // (A broken one is left alone.)
+    put("broken.txt", "Aster backup 1\nfile\thistory\t\t3\nabc\nend\t0\n");
+    expect("auto-backup-broken", backup::changeHistory(at("broken.txt"), [](const std::string &) { return std::string(); }) ? "y" : "n", "n");
+    fs::remove_all(dir);
+}
