@@ -10,12 +10,14 @@ const std::vector<GuideTopic> &guideTopics() {
     static const std::vector<GuideTopic> topics = {
         {"入力方式",
          "ふだんの打ち方を選んでください。",
-         {{"ローマ字入力", {{"KanaInput", ""}, {"ThumbShift", ""}, {"ChordInput", ""}}},
+         // (A layout of one's own would go before all of these.)
+         {{"ローマ字入力", {{"KanaInput", ""}, {"ThumbShift", ""}, {"ChordInput", ""}, {"KanaLayout", ""}}},
           {"ローマ字入力。1 つの音のキーを同時に押す（K+O → こ）",
-           {{"KanaInput", ""}, {"ThumbShift", ""}, {"ChordInput", "true"}}},
+           {{"KanaInput", ""}, {"ThumbShift", ""}, {"ChordInput", "true"}, {"KanaLayout", ""}}},
           {"かな入力（JIS 配列のキーに書いてあるかな）",
-           {{"KanaInput", "true"}, {"ThumbShift", ""}, {"ChordInput", ""}}},
-          {"親指シフト（NICOLA）", {{"KanaInput", ""}, {"ThumbShift", "true"}, {"ChordInput", ""}}}},
+           {{"KanaInput", "true"}, {"ThumbShift", ""}, {"ChordInput", ""}, {"KanaLayout", ""}}},
+          {"親指シフト（NICOLA）",
+           {{"KanaInput", ""}, {"ThumbShift", "true"}, {"ChordInput", ""}, {"KanaLayout", ""}}}},
          true,
          "きょうはいいてんきですね"},
         {"変換のしかた",

@@ -312,6 +312,7 @@ void Session::leaveLead() {
         return;
     }
     lead_ = 0;
+    leadWritten_.clear();
     if (!goesOn() && std::any_of(typed_.begin(), typed_.end(), isCapital)) {
         composer_.clear();
         composer_.insertLiteral(toU32(typed_));

@@ -89,11 +89,15 @@ void readSettings(const SettingValue &value, SessionConfig &config) {
     config.thumbRight =
         parseKeyBinding(read.get("ThumbRightKey", "Henkan")).value_or(KeyBinding{Key::Sym::Henkan});
     config.keepRepeats = read.getBool("KeepRepeatedLetters", false);
-    setSymbols(read.get("Symbols"), read.getBool("HalfWidthSymbols", false),
-               read.getBool("WaveDash", false), config);
     config.assistantCommands = assistantAddress(read.get("AssistantUrl"))
                                    ? assistantCommands(read.get("AssistantCommands"))
                                    : std::vector<AssistantCommand>{};
+}
+
+void readSymbols(const SettingValue &value, SessionConfig &config) {
+    const Reader read{value};
+    setSymbols(read.get("Symbols"), read.getBool("HalfWidthSymbols", false),
+               read.getBool("WaveDash", false), config);
 }
 
 } // namespace aster

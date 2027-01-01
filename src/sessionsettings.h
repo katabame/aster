@@ -15,4 +15,8 @@ using SettingValue = std::function<std::string(const std::string &key)>;
 // are for the caller.
 void readSettings(const SettingValue &value, SessionConfig &config);
 
+// How symbols are written (Symbols, HalfWidthSymbols, WaveDash), once the caller has set the
+// romaji table: they are other keys of that (setSymbols).
+void readSymbols(const SettingValue &value, SessionConfig &config);
+
 } // namespace aster

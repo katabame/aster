@@ -760,7 +760,8 @@ void TextService::loadConfig() {
     }
     configLoaded_ = true;
     configTime_ = s.unreadable() ? std::filesystem::file_time_type() : time;
-    readSettings([&s](const std::string &key) { return s.get(key); }, config_);
+    const SettingValue value = [&s](const std::string &key) { return s.get(key); };
+    readSettings(value, config_);
     config_.romajiTable = nullptr;
     romajiPath_.clear();
     romajiTime_ = {};
@@ -794,6 +795,7 @@ void TextService::loadConfig() {
             log(L"tip", "failed to load the table of chords " + name);
         }
     }
+    readSymbols(value, config_); // (after the romaji table)
     ownNotationTime_ = fileTime(ownNotationPath());
     const auto own = OwnNotation::load(narrow(ownNotationPath()));
     config_.notation = !s.get("Notation").empty() || !own || !own->empty() ||

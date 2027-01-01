@@ -2272,8 +2272,10 @@ void AsterEngine::fieldEntered(fcitx::InputContext *ic) {
                                                    : FieldKind::Other;
     const auto *entry = instance_->inputMethodEntry(ic);
     const bool on = entry && entry->addon() == "aster" && !listsApp(*config_.offApps, ic->program());
-    const bool shared = instance_->globalConfig().shareInputState() != fcitx::PropertyPropagatePolicy::No;
-    auto &fields = shared ? fieldSwitch_ : state(ic)->fieldSwitch;
+    using Share = fcitx::PropertyPropagatePolicy;
+    const Share share = instance_->globalConfig().shareInputState();
+    auto &fields = share == Share::No ? state(ic)->fieldSwitch
+                                      : fieldSwitches_[share == Share::Program ? ic->program() : std::string()];
     const auto turn = fields.enter(startsOffIn(*config_.asciiFields, kind), on);
     if (!turn) {
         return;

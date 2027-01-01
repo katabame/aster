@@ -70,10 +70,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <share.h>
+#else
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/utsname.h>
@@ -365,6 +369,45 @@ struct FakeHost : aster::SessionHost {
     aster::RecentCommits *recentCommits() override { return keepsRecent ? &recent : nullptr; }
 };
 
+// While it lives, nobody can read the file: another program has it, say.
+class Unreadable {
+public:
+    explicit Unreadable(const std::filesystem::path &path) : path_(path) {
+#ifdef _WIN32
+        file_ = _wfsopen(path.c_str(), L"rb", _SH_DENYRW);
+#else
+        std::filesystem::permissions(path, std::filesystem::perms::none);
+        root_ = geteuid() == 0 && seteuid(65534) == 0; // (root reads it all the same)
+#endif
+    }
+    ~Unreadable() {
+#ifdef _WIN32
+        if (file_) {
+            std::fclose(file_);
+        }
+#else
+        // (Nothing could look into this process any more, as the leak sanitizer does.)
+        if (root_ && (seteuid(0) != 0 || prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) != 0)) {
+            std::cerr << "FAIL unreadable-root\n";
+            ++failures;
+        }
+        std::error_code ec;
+        std::filesystem::permissions(
+            path_, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);
+#endif
+    }
+    Unreadable(const Unreadable &) = delete;
+    Unreadable &operator=(const Unreadable &) = delete;
+
+private:
+    std::filesystem::path path_;
+#ifdef _WIN32
+    FILE *file_ = nullptr;
+#else
+    bool root_ = false;
+#endif
+};
+
 inline void typeKeys(aster::Session &session, const std::string &text) {
     for (char ch : text) {
         session.processKey(aster::Key::character(ch));
@@ -440,6 +483,8 @@ void emojiUseTests();
 void slipTests();
 void formerTests();
 void undoTests();
+void shownOnTheWayTests();
+void trialTests();
 void punctuationTests();
 void rightContextTests();
 void punctuationCandidateTests();

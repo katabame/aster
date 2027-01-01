@@ -50,6 +50,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace {
 
@@ -652,6 +653,14 @@ void handwritingTests(const std::string &pictures) {
     expect("writing-undone", std::to_string(area->strokes().size()), "2");
     child<QPushButton>(window, "writingClear")->click();
     expect("writing-cleared", std::to_string(found->count()), "0");
+    // By their keys, while the mouse is still held: that stroke is over.
+    for (const char *name : {"writingUndo", "writingClear"}) {
+        send(QEvent::MouseButtonPress, {40, 100});
+        child<QPushButton>(window, name)->click();
+        send(QEvent::MouseMove, {60, 100});
+        send(QEvent::MouseButtonRelease, {80, 100});
+        expect("writing-while-drawn", std::to_string(area->strokes().size()), "0");
+    }
 }
 
 // The times of keys pressed together, found from what is typed in a window.
@@ -841,7 +850,8 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     paths.settings = data + "/aster.conf";
     paths.userDictionary = data + "/user-dictionary.tsv";
     paths.history = data + "/history.tsv";
-    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nEnableNames=True\nNotation=\"ください, できる\"\n";
+    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nEnableNames=True\nNotation=\"ください, できる\"\n"
+                                     "ModelPath=~/other.gguf\n";
     qputenv("PATH", (dir + "/bin:" + before).c_str());
     auto write = [&](const std::string &script) {
         std::ofstream(program, std::ios::trunc)
@@ -894,7 +904,22 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     });
     start->click();
     expect("texts-arguments", read(data + "/arguments"),
-           "-t\n4\n--notation\nください, できる\n--gpu\n--names\n--text-words\n/a b.txt\n/c.txt\n");
+           "-m\n" + QDir::homePath().toStdString() +
+               "/other.gguf\n-t\n4\n--notation\nください, できる\n--gpu\n--names\n--text-words\n"
+               "/a b.txt\n/c.txt\n");
+    {
+        // The field to try the settings in converts with the same files.
+        const auto fake = std::exchange(aster::TrialWidget::makeBackend, nullptr);
+        write("");
+        std::filesystem::remove(data + "/arguments");
+        QKeyEvent pressed(QEvent::KeyPress, Qt::Key_K, Qt::NoModifier, QStringLiteral("k"));
+        QCoreApplication::sendEvent(child<QWidget>(window, "trial"), &pressed);
+        const std::string want = "--backend\n-m\n" + QDir::homePath().toStdString() +
+                                 "/other.gguf\n--notation\nください, できる\n--names\n";
+        waitFor([&] { return read(data + "/arguments") == want; });
+        expect("trial-arguments", read(data + "/arguments"), want);
+        aster::TrialWidget::makeBackend = fake;
+    }
     const auto left = aster::HistoryChanges::find(paths.history);
     expect("texts-learned",
            left.learned.size() == 1 ? left.learned[0].reading + left.learned[0].text : "", "さいとう齋藤");

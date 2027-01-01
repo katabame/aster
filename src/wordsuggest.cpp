@@ -207,8 +207,7 @@ bool WordCounts::never(const std::string &text, int64_t time) {
 void WordCounts::clear() {
     items_.clear();
     if (!path_.empty()) {
-        std::error_code ec;
-        std::filesystem::remove(pathFromUtf8(path_), ec);
+        removeFile(pathFromUtf8(path_));
     }
 }
 

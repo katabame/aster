@@ -577,8 +577,8 @@ struct AsterState : public fcitx::InputContextProperty {
     AsterState(AsterEngine *engine, fcitx::InputContext *ic);
     FcitxHost host;
     Session session;
-    bool activated = false;
-    FieldSwitch fieldSwitch; // at least once
+    bool activated = false; // at least once
+    FieldSwitch fieldSwitch;
 };
 
 class AsterEngine : public fcitx::InputMethodEngineV2 {
@@ -702,7 +702,8 @@ private:
     // What is offered after a commit goes when the caret moves.
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> focusWatch_, capabilityWatch_;
-    FieldSwitch fieldSwitch_; // where the fields share whether it is on
+    std::map<std::string, FieldSwitch> fieldSwitches_; // where the fields (of a program) share
+                                                       // whether it is on
     fcitx::ScopedConnection modifiersWatch_;
     fcitx::EventDispatcher dispatcher_;
     std::string usagePath_; // (empty: there is no home directory)

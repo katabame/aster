@@ -4,9 +4,11 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace aster {
@@ -21,11 +23,34 @@ fs::path nextTo(const std::string &history, const char *name) {
     return pathFromUtf8(history).parent_path() / name;
 }
 
+// How often what cannot be read now is tried again, in all for as long as replaceFile tries: the
+// input method or the program that sends the files may have it, and nobody else then (on
+// Windows). It would pass for a file with another passphrase.
+constexpr int kTries = 10;
+constexpr std::chrono::milliseconds kMoment(20);
+
+std::optional<std::string> readSoon(const fs::path &path) {
+    auto contents = fileContents(path);
+    std::error_code ec;
+    for (int tries = 0; !contents && tries < kTries && fs::exists(path, ec); ++tries) {
+        std::this_thread::sleep_for(kMoment);
+        contents = fileContents(path);
+    }
+    return contents;
+}
+
 // The name of the file that this device writes ("": it wrote none yet).
 std::string ownName(const std::string &history) {
-    const fs::path state = nextTo(history, "sync-state.tsv");
+    const std::string state = toU8Path(nextTo(history, "sync-state.tsv"));
     std::error_code ec;
-    return fs::exists(state, ec) ? Sync(toU8Path(state)).fileName() : std::string();
+    for (int tries = 0; tries < kTries && fs::exists(pathFromUtf8(state), ec); ++tries) {
+        // (Where the state cannot be read now, each has a new name.)
+        if (const std::string name = Sync(state).fileName(); Sync(state).fileName() == name) {
+            return name;
+        }
+        std::this_thread::sleep_for(kMoment);
+    }
+    return {};
 }
 
 struct Shared {
@@ -52,7 +77,7 @@ std::optional<std::vector<Shared>> filesIn(const std::string &folder, const std:
         file.encrypted = Sync::isEncryptedFile(name);
         file.own = !own.empty() && (name == own || name == Sync::encryptedName(own));
         if (file.encrypted) {
-            file.contents = fileContents(it->path()).value_or("");
+            file.contents = readSoon(it->path()).value_or("");
         }
         files.push_back(std::move(file));
     }
@@ -84,7 +109,7 @@ bool writeKey(const std::string &history, const secret::Key &key) {
 std::string syncKeyPath(const std::string &history) { return toU8Path(nextTo(history, "sync-key")); }
 
 std::optional<secret::Key> readSyncKey(const std::string &history) {
-    const auto text = history.empty() ? std::nullopt : fileContents(nextTo(history, "sync-key"));
+    const auto text = history.empty() ? std::nullopt : readSoon(nextTo(history, "sync-key"));
     return text ? secret::parseKey(*text) : std::nullopt;
 }
 
@@ -147,13 +172,15 @@ SyncJoin joinSync(const std::string &history, const std::string &folder,
 bool leaveSync(const std::string &history, const std::string &folder) {
     std::error_code ec;
     const fs::path path = nextTo(history, "sync-key");
-    fs::remove(path, ec);
-    if (ec || fs::exists(path, ec)) {
+    if (!removeFile(path) || fs::exists(path, ec)) { // (the input method may be reading it)
         return false;
     }
-    // (Else the others would take this device for one that encrypts still.)
+    // (Else the others would take this device for one that encrypts still. The program that sends
+    // the files to them may have it open for longer than a moment.)
     if (const std::string own = ownName(history); !own.empty() && !folder.empty()) {
-        removeFile(pathFromUtf8(folder) / pathFromUtf8(Sync::encryptedName(own)));
+        const fs::path file = pathFromUtf8(folder) / pathFromUtf8(Sync::encryptedName(own));
+        for (int tries = 0; tries < 5 && !removeFile(file); ++tries) {
+        }
     }
     return true;
 }

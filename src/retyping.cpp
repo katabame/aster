@@ -178,6 +178,8 @@ std::optional<bool> Session::handleEditingKey(const Key &key) {
     case A::HalfKatakana:
     case A::FullAlpha:
     case A::HalfAlpha:
+    case A::EditSelection: // (these two are of what it is converted to)
+    case A::Translate:
         putBackEdited();
         if (pendingId_ != 0) {
             queuedKeys_.push_front(key); // once there are candidates to choose it from

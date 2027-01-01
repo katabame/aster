@@ -127,6 +127,7 @@ void LocalBackend::syncLoop() {
     SyncFolder files;
     std::string complained; // the folder an error was told about
     bool again = true; // something went wrong, or nothing was done yet
+    bool left = false; // nothing is encrypted here any more: the file that is has to go
     size_t written = 0; // bytes, the last time
     std::unique_lock lock(mutex_);
     // (At the end, what changed since the last time is written, too.)
@@ -141,6 +142,7 @@ void LocalBackend::syncLoop() {
             const auto key = readSyncKey(history);
             const bool lost = !key && isSyncKeyLost(history);
             const bool newKey = !lost && files.setKey(key);
+            left = newKey ? !key : left;
             const auto others = files.read(pathFromUtf8(folder));
             lock.lock();
             if (stopping_ && !last) {
@@ -158,6 +160,12 @@ void LocalBackend::syncLoop() {
             } else if (files.needsKey(sync->fileName())) {
                 error = "the files in the sync folder are encrypted: this device needs the "
                         "passphrase (see the settings window)";
+                if (left) { // (it may have been written just when the key went)
+                    const auto own = pathFromUtf8(folder) / Sync::encryptedName(sync->fileName());
+                    lock.unlock();
+                    left = !removeFile(own);
+                    lock.lock();
+                }
             } else if (const bool words = again || newKey || files.changed() ||
                                           sync->dictionaryChanged(userDictionaryPath_);
                        due || words || sync->blockedChanged()) {
@@ -355,7 +363,7 @@ void LocalBackend::takeHistoryChanges() {
     changes.apply(history_);
     if (saveHistory()) { // (else they are taken again)
         for (const auto &file : files) {
-            std::filesystem::remove(file, ec);
+            removeFile(file); // (the settings window may be reading it)
         }
     }
 }
@@ -379,7 +387,9 @@ void LocalBackend::submit(ConversionRequest request) {
         }
         takeHistoryChanges();
         refreshChoices();
-        typed_ += request.kind != RequestKind::Next && request.kind != RequestKind::Review;
+        // (These follow a commit by themselves.)
+        typed_ += request.kind != RequestKind::Next && request.kind != RequestKind::Review &&
+                  request.kind != RequestKind::Proofread;
         latestId_ = request.id;
         latest_ = request;
         recent_.add(request);
@@ -485,9 +495,9 @@ void LocalBackend::clearCounts() {
     counts_.clear();
     phrases_.clear();
     if (!historyPath_.empty()) {
-        std::error_code ec;
-        for (const char *name : {"forms.tsv", "emoji-used.tsv"}) {
-            std::filesystem::remove(pathFromUtf8(historyPath_).parent_path() / name, ec);
+        // (The last two also if they could not be read.)
+        for (const char *name : {"forms.tsv", "emoji-used.tsv", "word-counts.tsv", "phrase-counts.tsv"}) {
+            removeFile(pathFromUtf8(historyPath_).parent_path() / name);
         }
     }
 }

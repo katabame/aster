@@ -92,7 +92,7 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     using A = KeyAction;
     const bool converting = mode_ == Mode::Conversion && !candidates_.empty();
     std::vector<KeyAction> all;
-    if (converting && !host_.sensitive()) {
+    if (converting && !host_.sensitive() && !host_.trying()) {
         const std::string &text = candidates_[static_cast<size_t>(selected_)];
         all.push_back(A::AddWord);
         if (std::find(learned_.begin(), learned_.end(), text) != learned_.end()) {
@@ -105,16 +105,18 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     if (!converting && !recentTexts().empty()) {
         all.push_back(A::RecentCommits);
     }
-    if (!converting && !host_.sensitive()) {
+    if (!converting && !host_.sensitive() && !host_.trying()) {
         all.push_back(A::PasteAs);
     }
-    if (config_.enableLearning) {
+    if (config_.enableLearning && !host_.trying()) {
         all.push_back(A::PauseLearning);
     }
     all.push_back(A::ToggleLive);
     all.push_back(A::TogglePunctuation);
-    all.push_back(A::OpenSettings);
-    if (!converting) {
+    if (host_.opensWindows()) {
+        all.push_back(A::OpenSettings);
+    }
+    if (!converting && host_.opensWindows()) {
         all.push_back(A::Handwriting);
     }
     if (!converting && !leftToProofread(false).empty()) {

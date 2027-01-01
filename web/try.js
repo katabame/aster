@@ -3,7 +3,7 @@
 const MODEL = { url: 'zenz-v3.2-small.gguf', size: @MODEL_SIZE@, sha256: '@MODEL_SHA256@' };
 const $ = id => document.getElementById(id);
 const field = $('field'), keys = $('keys'), list = $('list'), told = $('told');
-let input, worker, asked = false;
+let input, worker, asked = 0, waiting = 0; // requests: how many, and the one that has no answer yet
 
 function say(text) { $('state').textContent = text; }
 
@@ -60,7 +60,7 @@ async function start() {
       worker.onerror = event => reject(new Error(event.message || '変換を始められません'));
       worker.postMessage({ model }, [model]);
     });
-    worker.onmessage = ({ data }) => { result(data.result); };
+    worker.onmessage = ({ data }) => { result(data); };
     input = module;
     $('begin').hidden = true;
     $('trial').hidden = false;
@@ -77,17 +77,17 @@ async function start() {
 // From the input method: a frame with a request, or (Cancel) without one. src/protocol.h
 function submit(frame) {
   const cancels = frame[4] === 2;
-  asked = !cancels;
-  worker.postMessage(cancels ? {} : { frame, typing: !pressedToConvert });
+  waiting = cancels ? 0 : ++asked;
+  worker.postMessage(cancels ? {} : { frame, typing: !pressedToConvert, number: asked });
 }
 let pressedToConvert = false;
 
-function result(frame) {
+function result({ result: frame, number }) {
+  if (number === waiting) waiting = 0; // (the answer may make it ask for more)
   const at = input._malloc(frame.length);
   input.HEAPU8.set(frame, at);
   input._aster_result(at, frame.length);
   input._free(at);
-  asked = false;
   show();
 }
 
@@ -149,7 +149,7 @@ function show() {
   const from = field.querySelector('u') ?? line;
   list.style.left = Math.max(0, Math.min(from.offsetLeft - 8, field.clientWidth - list.offsetWidth)) + 'px';
   list.style.top = line.offsetTop + line.offsetHeight + 8 + 'px';
-  told.textContent = view.told || (asked && pressedToConvert ? '変換中…' : view.aux);
+  told.textContent = view.told || (waiting && pressedToConvert ? '変換中…' : view.aux);
   // For screen readers.
   keys.setAttribute('aria-description', view.left + view.preedit.map(part => part[0]).join('') + view.right);
 }

@@ -465,6 +465,12 @@ public:
         write(settings);
         focus(to);
     }
+    // The user's own romaji table.
+    void writeTable(const std::string &text) const {
+        const auto path = config_.parent_path() / "romaji.tsv";
+        std::ofstream(path, std::ios::binary) << text;
+        SetEnvironmentVariableW(L"ASTER_ROMAJI", path.c_str());
+    }
     void write(const std::string &settings) {
         std::ofstream(config_, std::ios::binary)
             << "[Aster]\r\nEnableLearning=false\r\nShowMode=false\r\n" << settings;
@@ -836,6 +842,13 @@ void settingTests(App &app, Field &field) {
         }
         app.focus(&field);
     }
+    // A romaji table of the user's own, with a symbol for one of its keys.
+    app.writeTable("vk\tか\n");
+    app.configure("RomajiTable=romaji.tsv\r\nSymbols=／\r\n", &field);
+    field.set(L"", 0, 0);
+    app.type("vk/");
+    app.press(VK_RETURN);
+    expect("its own table and symbols", field, "か／");
     app.configure("AutoCloseBrackets=true\r\n", &field);
     // The settings are changed, but cannot be read: all stays as it is until they can.
     app.focus(nullptr);

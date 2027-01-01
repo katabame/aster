@@ -1387,6 +1387,41 @@ void setup(TestRunner &t) {
     t.steps.push_back(step([=, ic = t.ic] {
         FCITX_ASSERT(instance->inputMethod(ic) == "aster");
     }));
+    // 26c. Where the fields of a program share whether it is on, those of another one have nothing
+    //      to do with it: neither does it go on there, nor is it forgotten.
+    auto share = [instance](const char *how, fcitx::PropertyPropagatePolicy policy) {
+        RawConfig global;
+        instance->globalConfig().save(global);
+        global.setValueByPath("Behavior/ShareInputState", how);
+        instance->globalConfig().load(global, true);
+        instance->inputContextManager().setPropertyPropagatePolicy(policy);
+    };
+    t.steps.push_back(step([=, ic = t.ic] {
+        share("Program", fcitx::PropertyPropagatePolicy::Program);
+        ic->setCapabilityFlags(ic->capabilityFlags() | email);
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "testim") << instance->inputMethod(ic);
+        ic->focusOut();
+        auto *other = instance->inputContextManager().findByUUID(
+            f->call<ITestFrontend::createInputContext>("plainapp"));
+        other->focusIn();
+        instance->deactivate(); // (the user has it off there)
+        other->focusOut();
+        other->focusIn();
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        auto *other = instance->lastFocusedInputContext();
+        FCITX_ASSERT(other && other->program() == "plainapp");
+        FCITX_ASSERT(instance->inputMethod(other) == "testim") << "turned on in another program";
+        other->focusOut();
+        ic->focusIn();
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(email));
+    }));
+    t.steps.push_back(step([=, ic = t.ic] {
+        FCITX_ASSERT(instance->inputMethod(ic) == "aster") << "not turned on again";
+        share("No", fcitx::PropertyPropagatePolicy::No);
+    }));
     // 27. Escape with nothing composed turns the input method off there, and
     //     still goes to the application; also when it was typed ahead, and with
     //     it what was typed after it.

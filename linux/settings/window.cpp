@@ -238,13 +238,26 @@ QWidget *above(QWidget *large, QWidget *settings, bool first = false) {
     return page;
 }
 
+// A path of the settings: ~/ is the home directory, as the input method has it.
+std::string inHome(const std::string &path) {
+    return path.starts_with("~/") ? QDir::homePath().toStdString() + path.substr(1) : path;
+}
+
+// The files that aster-cli converts with, where the settings name others.
+QStringList chosenFiles(const std::function<std::string(const std::string &key)> &value) {
+    QStringList arguments;
+    for (const auto &[key, option] : {std::pair("ModelPath", "-m"), std::pair("DictionaryPath", "-d")}) {
+        if (const std::string path = value(key); !path.empty()) {
+            arguments << QString::fromLatin1(option) << qs(inHome(path));
+        }
+    }
+    return arguments;
+}
+
 // A file named in the settings, as the input method finds it.
 std::string namedPath(const std::string &name) {
-    if (name.rfind("~/", 0) == 0) {
-        return QDir::homePath().toStdString() + name.substr(1);
-    }
     return name.find('/') != std::string::npos
-               ? name
+               ? inHome(name)
                : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                         QStringLiteral("aster/") + qs(name))
                      .toStdString();
@@ -806,11 +819,11 @@ void SettingsWindow::learnFromTexts() {
         return;
     }
     // (As the input method converts.)
-    QStringList arguments;
     const std::string settings = readFile(paths_.settings).value_or("");
-    for (const auto &[key, option] :
-         {std::pair("ModelPath", "-m"), std::pair("DictionaryPath", "-d"), std::pair("Threads", "-t"),
-          std::pair("BeamWidth", "-b"), std::pair("Notation", "--notation")}) {
+    QStringList arguments =
+        chosenFiles([&settings](const std::string &key) { return confValue(settings, key); });
+    for (const auto &[key, option] : {std::pair("Threads", "-t"), std::pair("BeamWidth", "-b"),
+                                      std::pair("Notation", "--notation")}) {
         if (const std::string value = confValue(settings, key); !value.empty()) {
             arguments << QString::fromLatin1(option) << qs(value);
         }
@@ -1012,7 +1025,8 @@ Installed SettingsWindow::installed(const std::string &data) const {
     };
     what.fetch = "「データ」のページで取得してください。";
     what.setting = [this](const std::string &key) {
-        return confValue(readFile(paths_.settings).value_or(""), key);
+        const std::string value = confValue(readFile(paths_.settings).value_or(""), key);
+        return key == "ModelPath" || key == "DictionaryPath" ? inHome(value) : value;
     };
     what.table = [this](const std::string &key, const std::string &name) {
         return key == "RomajiTable"           ? romajiPath(name)
@@ -1359,6 +1373,7 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         if (const std::string name = value("KanaLayout"); !name.empty()) {
             setKanaLayout(KanaLayout::load(name == kOwnKanaLayout ? paths_.layout : namedPath(name)), config);
         }
+        readSymbols(value, config);
         if (const std::string name = value("ChordTable"); !name.empty()) {
             config.chordTable = ChordTable::load(name == kStandardChordTable ? chordsFile_.toStdString()
                                                  : name == kOwnChordTable    ? paths_.chords
@@ -1378,7 +1393,7 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         }
     };
     settings.arguments = [value] {
-        QStringList arguments;
+        QStringList arguments = chosenFiles(value);
         if (const std::string preferred = value("Notation"); !preferred.empty()) {
             arguments << QStringLiteral("--notation") << qs(preferred);
         }
@@ -1600,7 +1615,7 @@ QWidget *SettingsWindow::encryptionRow() {
 
 std::string SettingsWindow::sharedFolder() const {
     const std::string folder = confValue(readFile(paths_.settings).value_or(""), "SyncFolder");
-    return folder.starts_with("~/") ? QDir::homePath().toStdString() + folder.substr(1) : folder;
+    return inHome(folder);
 }
 
 void SettingsWindow::loadEncryption() {

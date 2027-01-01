@@ -164,10 +164,11 @@ void encryptedSyncTests() {
         }
     };
     auto wait = [](const std::function<bool()> &until) {
-        for (int i = 0; i < 1000 && !until(); ++i) {
+        bool done = false; // (not asked once more: a file may be written again just then)
+        for (int i = 0; i < 1000 && !(done = until()); ++i) {
             std::this_thread::sleep_for(5ms);
         }
-        return yes(until());
+        return yes(done);
     };
     auto files = [&] { // how many of each kind, and whether they tell anything
         int encrypted = 0, plain = 0, tells = 0;
@@ -263,7 +264,7 @@ void encryptedSyncTests() {
     expect("sync-older-look", a.look(), "key 1/0/1");
     expect("sync-look-plain", aster::syncLookText(aster::lookAtSync(a.history, a.folder)),
            "共有するファイルを暗号化しています。暗号化していないファイルが 1 個あります（ほかの端末のもの）。");
-    fs::remove(old);
+    expect("sync-older-gone", wait([&] { return aster::removeFile(old); }), "y"); // (it is being read)
     // Another passphrase: the other device needs it, too.
     expect("sync-change-asks", a.join("battery staple"), "wrong key 1/0/0");
     expect("sync-change", a.join("battery staple", true), "done key 0/1/0");
@@ -277,11 +278,18 @@ void encryptedSyncTests() {
     b.configure();
     expect("sync-shared-again", wait([&] { return b.knows("鳥") && a.look() == "key 1/0/0"; }), "y");
     // No more encryption: once it is so on all of them.
-    expect("sync-leave", yes(aster::leaveSync(a.history, a.folder)), "y");
+    // (A file that was being written when the key went goes as well.)
+    const fs::path own = shared / aster::Sync::encryptedName(
+                                      aster::Sync(aster::toU8Path(dir / "a/sync-state.tsv")).fileName());
+    const std::string late = contentsOf(own);
+    expect("sync-leave", yes(!late.empty() && aster::leaveSync(a.history, a.folder)), "y");
+    write(own, late);
     a.configure();
     a.backend->record("いぬ", "犬");
+    const auto left = [&] { return files() + " " + a.look(); };
+    expect("sync-left", wait([&] { return left() == "1/0/0 - 0/1/0"; }), "y");
     std::this_thread::sleep_for(100ms);
-    expect("sync-left", files() + " " + a.look(), "1/0/0 - 0/1/0");
+    expect("sync-left-alone", left(), "1/0/0 - 0/1/0");
     expect("sync-leave-too", yes(aster::leaveSync(b.history, b.folder)), "y");
     b.configure();
     expect("sync-plain-again", wait([&] { return files() == "0/2/2" && b.knows("犬"); }), "y");
@@ -310,6 +318,33 @@ void encryptedSyncTests() {
     expect("sync-both-shared", wait([&] { return d.look() == "key 1/0/0" && e.look() == "key 1/0/0"; }), "y");
     d.backend.reset();
     e.backend.reset();
+
+    // What cannot be read for a moment (another program has it) is not a file with another
+    // passphrase, nor one of another device.
+    const auto during = [](const fs::path &file, const std::function<std::string()> &what) {
+        auto now = std::make_unique<Unreadable>(file);
+        std::thread later([&now] {
+            std::this_thread::sleep_for(60ms);
+            now.reset();
+        });
+        const std::string got = what();
+        later.join();
+        return got;
+    };
+    for (const auto &entry : fs::directory_iterator(apart)) {
+        expect("sync-busy", during(entry.path(), [&] { return d.look(); }), "key 1/0/0");
+        expect("sync-busy-join", during(entry.path(), [&] { return d.join("correct horse"); }),
+               "done key 1/0/0");
+    }
+    for (const char *name : {"sync-state.tsv", "sync-key"}) {
+        expect("sync-busy-own", during(dir / "d" / name, [&] { return d.look(); }), "key 1/0/0");
+    }
+#ifdef _WIN32 // (elsewhere a file can be taken away while it is read)
+    expect("sync-busy-leave", during(dir / "d/sync-key", [&] {
+               const std::string left = yes(aster::leaveSync(d.history, d.folder));
+               return left + d.look();
+           }), "y- 0/1/0");
+#endif
     fs::remove_all(dir);
 }
 

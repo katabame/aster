@@ -230,6 +230,10 @@ public:
     virtual bool openSettings() { return false; }
     // Opens the window to find kanji by writing them.
     virtual bool openHandwriting() { return false; }
+    // Whether these two are of use now.
+    virtual bool opensWindows() const { return true; }
+    // Whether it is a field to try the settings in (trial.h), where nothing is kept.
+    virtual bool trying() const { return false; }
     // The zenz-v3 profile for this application, if it has its own.
     virtual std::optional<std::string> profile() const { return std::nullopt; }
     // The application, by its name or path (empty: not known).
@@ -258,6 +262,8 @@ public:
     // held: settle waits.
     virtual bool terminal() const { return false; }
     virtual bool backspace(size_t /*count*/) { return false; }
+    // Whether a line break in what is pasted is Enter in the end: it would run a command.
+    virtual bool runsLines() const { return terminal(); }
     // Whether these two work in this field, as far as is known.
     virtual bool canReplace() { return true; }
     // Before `selected` (selectedText), or what is left of the caret (if it is
@@ -418,6 +424,13 @@ public:
     // The host turns the input method off because of an Escape: what was typed
     // after that, ahead of a conversion, is for the application as well.
     void giveBackQueued();
+    // What was typed after a key that ended what this session is for (a blank of a phrase).
+    std::deque<Key> takeQueuedKeys() { return std::exchange(queuedKeys_, {}); }
+    // A key that another session has made of what was pressed (a chord, a kana of a thumb key),
+    // as if it had been typed ahead.
+    void takeOver(const Key &key);
+    // The keys of a chord that are down there.
+    void takeOver(Chord chord) { chord_ = std::move(chord); }
     // Whether something is offered after a commit (nothing is composed), which goes when the
     // caret does.
     bool offering() const {
@@ -783,6 +796,7 @@ private:
         std::string leadWritten;
         Converting state;
     };
+    static bool hasPhrase(const Undo &undo);
     static uint64_t newRequestId();
     void keepUndo(std::optional<Undo> undo);
     void noteRecent(const std::string &text, const std::string &shown);
@@ -825,6 +839,7 @@ private:
     enum class Place { Message, Line, Within }; // at the beginning of the one or the other
     enum class Direct { No, Word, Line };       // until a space, or until Enter
     Place place();
+    bool typesOther(const Key &key) const;
     Direct commandOf(const Key &key);
     bool goesDirect(const Key &key) const;
     void notePassed(const Key &key);
@@ -847,8 +862,9 @@ private:
 
     // Phrases with parts to be typed (fill.h): 〔名前〕様. True: it is being filled in now,
     // and not committed. `undo`: what takes the commit back.
-    bool startFill(const std::string &shown, std::optional<Undo> &undo);
+    bool startFill(const std::string &display, std::optional<Undo> &undo);
     void fillKey(const Key &key);
+    void fillMade(const Key &key); // (see takeOver)
     // What a key or an answer made of it (as Fill::Done).
     void endFill(int done);
 

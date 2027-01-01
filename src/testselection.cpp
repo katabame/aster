@@ -2027,6 +2027,22 @@ void proofreadTests() {
         commit("a", "亜");
         c.host.isTerminal = true;
         expect("proof-left-terminal", c.session.wantsKey(fix) ? "y" : "n", "n");
+        // Nothing in it that could be wrong: it ends at once.
+        c.host.isTerminal = false;
+        for (const bool selected : {false, true}) {
+            c.host.committed = "前の行\n";
+            c.host.selected.clear();
+            commit("hai", "はい");
+            c.host.selected = selected ? "はい" : "";
+            c.host.telling.clear();
+            const size_t asked = c.backend.submitted.size();
+            expect("proof-short-wants", c.session.wantsKey(fix) ? "y" : "n", "y");
+            c.session.processKey(fix);
+            expect("proof-short",
+                   std::to_string(c.backend.submitted.size() - asked) + "|" + c.host.view.aux +
+                       "|" + c.host.telling + (c.session.offering() ? "|offering" : ""),
+                   "0||直した方がよさそうな所は見つかりませんでした");
+        }
     }
     {
         // Before Return sends a message.

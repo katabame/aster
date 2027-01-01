@@ -52,6 +52,9 @@ private:
     void update(const SessionView &view) override;
     void forwardKey(const Key &key) override { take(key); }
     void notify(const std::string &text) override;
+    void switchSettings(const Switched &what) override { what.apply(config_); } // (until setConfig)
+    bool opensWindows() const override { return false; }
+    bool trying() const override { return true; }
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;

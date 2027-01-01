@@ -53,12 +53,14 @@ private:
         switch (id) {
         case IDCANCEL: done_ = true; break;
         case kIdWritingUndo:
+            drawing_ = false; // (by a key, while the mouse is still held)
             if (!strokes_.empty()) {
                 strokes_.pop_back();
                 find();
             }
             break;
         case kIdWritingClear:
+            drawing_ = false;
             strokes_.clear();
             find();
             break;

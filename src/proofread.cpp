@@ -19,6 +19,7 @@ namespace {
 
 constexpr size_t kMaxText = 400;    // characters selected
 constexpr size_t kAround = 8;       // characters shown around a word
+constexpr const char *kNothingFound = "直した方がよさそうな所は見つかりませんでした";
 
 } // namespace
 
@@ -100,6 +101,10 @@ bool Session::proofread(const std::string &selected, bool left) {
     proof.shown = selected;
     proof.text = text;
     proof.sentences = sentencesOf(text);
+    if (proof.sentences.empty()) { // (はい。: there is nothing to ask)
+        host_.notify(kNothingFound);
+        return true;
+    }
     proof.before = condition();
     proof.before.rightContext.clear();
     // (The caret may be at either end of what is selected.)
@@ -230,7 +235,7 @@ bool Session::finishProofreading() {
     clear();
     updateUI();
     if (proof.words.empty()) {
-        host_.notify("直した方がよさそうな所は見つかりませんでした");
+        host_.notify(kNothingFound);
     } else if (text != proof.text && same) {
         const std::string told = std::to_string(changed) + " か所を直しました" +
                                  hint(KeyAction::UndoCommit, " で戻せます）", "（");

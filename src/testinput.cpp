@@ -2,6 +2,8 @@
 #include "chordedit.h"
 #include "tests.h"
 
+#include "sessionsettings.h"
+
 #include "chordfit.h"
 #include "handwriting.h"
 
@@ -808,6 +810,62 @@ void directTests() {
                "日本語|\n/me |あ");
     }
 
+    // In another way to type kana the keys of these signs are kana (but for ・ on that of /).
+    {
+        const auto layout = aster::KanaLayout::parse("[配列]\n名称=試し\n\n[ローマ字シフト無し]\n無\n"
+                                                     "そ,に,は,ら,ち,ぐ,ば,こ,が,ひ,、\n無\n"
+                                                     "す,ま,き,る,つ,て,た,で,．,れ\n");
+        const auto marks = aster::KanaLayout::parse("[配列]\n名称=試し\n\n[ローマ字シフト無し]\n無\n"
+                                                    "そ\n無\nす,ま,き,る,つ,て,た,で,．,・\n");
+        auto first = [](char ch, unsigned code, const std::function<void(aster::SessionConfig &)> &set) {
+            FakeBackend backend;
+            FakeHost host;
+            host.isTerminal = host.commands = true;
+            aster::SessionConfig config;
+            config.enablePrediction = false;
+            set(config);
+            aster::Session session(backend, host, config);
+            Key key = Key::character(ch);
+            key.code = code;
+            key.time = 1000;
+            const std::string wanted = session.wantsKey(key) ? "" : "!";
+            const bool taken = session.processKey(key);
+            key.time = 1200;
+            session.releaseKey(key);
+            return wanted + (taken ? host.view.preeditText() : std::string(1, ch));
+        };
+        auto both = [&](const std::function<void(aster::SessionConfig &)> &set) {
+            return first('@', 26, set) + first('/', 53, set);
+        };
+        expect("direct-romaji", both([](aster::SessionConfig &) {}), "!@!/");
+        expect("direct-kana", both([](aster::SessionConfig &c) { c.kanaInput = true; }), "゛め");
+        expect("direct-thumb", both([](aster::SessionConfig &c) { c.thumbShift = true; }), "、!/");
+        expect("direct-layout", both([&](aster::SessionConfig &c) { aster::setKanaLayout(layout, c); }), "、れ");
+        expect("direct-layout-mark", both([&](aster::SessionConfig &c) { aster::setKanaLayout(marks, c); }),
+               "!@!/");
+    }
+    // A key that is on its way to the application may begin another line there.
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.commands = host.tells = host.slow = true;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Space));
+        session.processKey(Key::special(S::Return));
+        session.processKey(Key::special(S::Return, true));
+        auto result = resultFor(backend.submitted.back(), {"亜"});
+        session.onResult(result);
+        host.committed.clear();
+        const bool taken = session.processKey(Key::character('/'));
+        host.committed = "亜\n"; // (it is there now)
+        host.underway = false;
+        session.keyArrived();
+        expect("direct-underway", (taken ? "y" : "n") + host.view.preeditText(), "y・");
+    }
+
     // Lists, headings and quotations.
     for (const bool live : {false, true}) {
         App app = live ? chat : other;
@@ -991,6 +1049,22 @@ void symbolTests() {
                                                                     ? "y"
                                                                     : "n"),
                changed ? "1n" : "0y");
+    }
+    // From the settings: what the keys of the user's own table are goes before the symbols.
+    {
+        const aster::SettingValue value = [](const std::string &key) {
+            return std::string(key == "Symbols" ? "／" : "");
+        };
+        aster::SessionConfig config;
+        aster::readSettings(value, config);
+        config.enablePrediction = false;
+        config.romajiTable = aster::RomajiTable::parse("vk\tか\n");
+        aster::readSymbols(value, config);
+        FakeBackend backend;
+        FakeHost typed;
+        aster::Session session(backend, typed, config);
+        typeKeys(session, "vk/");
+        expect("symbols-own-table", typed.view.preeditText(), "か／");
     }
 }
 
@@ -3468,6 +3542,21 @@ void retypingTests() {
     answer({"箸を"});
     expect("retype-katakana", preedit(), "[ハシヲ^]渡る|人| ");
     leave();
+    // The list of changes is of what it is converted to, and the others stay.
+    {
+        Key list = Key::character(';');
+        list.alt = true;
+        begin(1);
+        press(S::BackSpace);
+        session.processKey(list);
+        expect("retype-list-asked", preedit() + last(), "箸を|[わたる^]人| わたる/箸を/人 ");
+        answer({"渡る"});
+        expect("retype-list", preedit() + host.view.aux, "箸を|[渡る^]人| 変換中の「渡る」を");
+        press(S::Escape);
+        press(S::Return);
+        expect("retype-list-commit", host.committed, "箸を渡る人");
+        leave();
+    }
     // What is typed there neither ends the sentence nor closes a bracket.
     config.commitOnPeriod = config.liveConversion = config.autoCloseBrackets = true;
     begin(1);
@@ -3789,6 +3878,9 @@ void kanaLayoutTests() {
         const auto found = fit.fit({});
         expect("timing-fit", std::to_string(found.before) + std::to_string(found.after) +
                                  (found.timing.apart > 65 && found.timing.together == 25 ? "y" : "n"), "20y");
+        // Times that were written by hand, longer than any that is tried.
+        const auto slowest = ChordTiming::parse("250, 300, 350, 60, 50, 60");
+        expect("timing-fit-slowest", slowest && fit.fit(*slowest).after <= 2 ? "y" : "n", "y");
         aster::FitRun run(nullptr, nullptr, {});
         expect("timing-run", run.next() ? "y" : "n", "n");
         run.key('a', 100, false);

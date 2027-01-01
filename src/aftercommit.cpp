@@ -95,7 +95,7 @@ void Session::keepPiece() {
     }
     std::optional<Piece> piece;
     if (undo_ && undo_->shown == shownCommit_ && !undo_->pieces && !undo_->computed &&
-        !undo_->predicted && undo_->templates.empty() && !undo_->kana.empty()) {
+        !undo_->predicted && !hasPhrase(*undo_) && !undo_->kana.empty()) {
         piece = Piece{undo_->kana, undo_->text, undo_->shown, beforeCommit_, undo_->known,
                       undo_->learned};
         if (undo_->converting) {
@@ -500,12 +500,15 @@ void Session::commitNext(int index) {
     composer_.clear();
     composer_.insertLiteral(toU32(word.reading));
     if (canLearn()) {
-        backend_.record(word.reading, word.text);
+        backend_.record(word.reading, asStored(word.text));
     }
     const std::string display = afterCaret(shown(word.text, composer_.kana()));
     auto undo = undoFor(word.text, display);
     if (undo) {
         undo->pieces = true; // (converted, when it is taken back)
+    }
+    if (startFill(display, undo)) {
+        return;
     }
     clear();
     commitText(display, true);

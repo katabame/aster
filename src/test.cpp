@@ -60,6 +60,8 @@ int main(int argc, char **argv) {
     translatorTests(argv[0]);
     kanaLayoutTests();
     undoTests();
+    shownOnTheWayTests();
+    trialTests();
     formerTests();
     punctuationTests();
     englishTests();

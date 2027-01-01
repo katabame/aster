@@ -23,9 +23,11 @@ public:
         bool blank = false;
     };
     // `shown` taken apart at the blanks that the phrases (as they are in the dictionary)
-    // have. Empty: it has none.
+    // have. Empty: it has none. `look`: how the settings have a text shown (〔ＩＤ〕).
+    using Look = std::function<std::string(const std::string &)>;
     static std::vector<Piece> piecesOf(const std::string &shown,
-                                       const std::vector<std::string> &phrases);
+                                       const std::vector<std::string> &phrases,
+                                       const Look &look = {});
 
     // `left`: what is left of it in the application. `update` shows it.
     Fill(Backend &backend, SessionHost &host, const SessionConfig &config, std::vector<Piece> pieces,
@@ -33,10 +35,14 @@ public:
 
     enum class Done { No, Commit, Cancel };
     Done processKey(const Key &key);
-    // The same of a key that goes up, and of an answer.
+    Done takeOver(const Key &key); // (Session::takeOver)
+    void takeOver(Chord chord) { inner_->takeOver(std::move(chord)); }
+    // The same of a key that goes up, of an answer and of a click.
     Done releaseKey(const Key &key);
     Done onResult(ConversionResult &result, bool &taken);
-    void selectCandidate(int index) { inner_->selectCandidate(index); }
+    Done selectCandidate(int index);
+    // The keys typed after the one that ended it: they are for what comes then.
+    std::vector<Key> takeKeysLeft();
     bool wantsRelease(const Key &key) const { return inner_->wantsRelease(key); }
     bool busy() const { return inner_->busy(); }
     // What is being typed goes in as it is seen; and all of the phrase.
@@ -48,16 +54,25 @@ private:
     void commit(const std::string &text) override;
     void update(const SessionView &view) override;
     void forwardKey(const Key &key) override { given_.push_back(key); }
+    // (The keys typed after one that was given back wait until the blank is done with it.)
+    bool pressing() const override { return !given_.empty(); }
+    void switchSettings(const Switched &what) override;
     std::optional<std::string> surroundingText() override;
     std::string textAfterCaret() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
+    // (The phrase would go in as it is once another window has the keys.)
+    bool opensWindows() const override { return false; }
+    bool trying() const override { return host_.trying(); }
     // The others are those of the application.
     void notify(const std::string &text) override { host_.notify(text); }
     bool editWord(const std::string &reading, const std::string &stored) override {
         return host_.editWord(reading, stored);
     }
+    std::string clipboardText() override { return host_.clipboardText(); }
+    bool runsLines() const override { return host_.runsLines(); }
     bool canTranslate() override { return host_.canTranslate(); }
+    bool turnsOn(const Key &key) const override { return host_.turnsOn(key); }
     std::optional<std::string> profile() const override { return host_.profile(); }
     std::string program() const override { return host_.program(); }
     bool sensitive() const override { return host_.sensitive(); }
@@ -121,8 +136,8 @@ private:
     std::string after() const;
     // All of the text between two pieces, with what is in the blanks.
     std::string textOf(size_t begin, size_t end, bool shown) const;
-    Done handleKey(const Key &key);
-    Done handleGiven(Done done);
+    Done take(const Key &key);
+    Done takeGiven();
     void go(size_t to);
 
     struct Blank {
@@ -137,7 +152,7 @@ private:
     std::vector<Blank> blanks_;
     size_t at_ = 0;
     SessionView view_; // of the session in the blank
-    std::vector<Key> given_;
+    std::vector<Key> given_; // by that session, to be done with
     std::function<void(const SessionView &)> update_;
     std::unique_ptr<Session> inner_;
 };

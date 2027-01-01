@@ -230,7 +230,7 @@ char32_t Session::kanaOf(const Key &key) const {
 // Types the character or the kana of a key. False: it has none.
 bool Session::typeKey(const Key &key) {
     if (fill_) { // (a phrase with blanks was committed for it)
-        fillKey(key);
+        fillMade(key);
         return true;
     }
     if (config_.thumbShift) {
@@ -657,7 +657,7 @@ bool Session::takeKey(const Key &key) {
 
 bool Session::feedKey(const Key &key) {
     if (fill_) { // (typed ahead)
-        fillKey(key);
+        fillMade(key);
         return true;
     }
     if (pendingId_ != 0) {
@@ -752,7 +752,7 @@ bool Session::passesSegment(const Key &key) const {
 
 bool Session::dispatchKey(const Key &key) {
     if (fill_) { // (typed ahead)
-        fillKey(key);
+        fillMade(key);
         return true;
     }
     if (key.sym == Key::Sym::Sentence) {
@@ -1115,6 +1115,10 @@ void Session::replayQueuedKeys() {
         }
         const Key key = queuedKeys_.front();
         queuedKeys_.pop_front();
+        if (fill_) {
+            fillMade(key);
+            continue;
+        }
         const bool chosen = proof_ || menu_ || assist_; // (a chord is its letters there)
         if (key.output || (!key.pressed.empty() && (key.sym == Key::Sym::Other || chosen))) {
             const std::vector<Key> made = keysOf(key);
@@ -1203,6 +1207,7 @@ void Session::reset() {
     }
     dismissOffer();
     if (fill_) {
+        fill_->takeKeysLeft(); // (as those that wait here)
         endFill(1);
     } else {
         commitAll();
@@ -1343,6 +1348,7 @@ bool Session::onResult(ConversionResult &result) {
         return true;
     }
     if (nextId_ != 0 && result.id == nextId_) {
+        expandTemplates(result); // (of the phrases that were chosen there before)
         onNext(result);
         requestSendCheck();
         return true;
@@ -1720,6 +1726,7 @@ void Session::onCorrection(ConversionResult &result) {
     if (mode_ != Mode::Conversion || pendingId_ != 0 || convLength_ != composer_.kana().size()) {
         return;
     }
+    expandTemplates(result);
     if (slip) {
         // The first one that has the word as it is written.
         const std::string typed = toU8(composer_.kana()), reading = toU8(slip->reading);
@@ -1748,7 +1755,6 @@ void Session::onCorrection(ConversionResult &result) {
     if (result.kind != RequestKind::Correction || result.candidates.empty()) {
         return;
     }
-    expandTemplates(result);
     // (Blocked for what was typed, or for what may be meant.)
     removeBlocked(result.candidates, toU8(composer_.kana()), false);
     removeBlocked(result.candidates, toU8(result.kana), false);
@@ -2109,6 +2115,10 @@ bool Session::looksWhileTyping() const {
 }
 
 bool Session::requestLive() {
+    if (mode_ == Mode::Input && pendingId_ == 0 && typed_.empty() && live_.plain &&
+        !live_.text.empty() && live_.typed == composer_.displayText()) {
+        return false; // taken back: it stays as it was committed until more is typed
+    }
     if (!looksWhileTyping()) {
         clearLive();
         return false;
@@ -2380,7 +2390,9 @@ Session::Live Session::composeLive() {
         const std::u32string rest = composer_.kana().substr(live.kana.size());
         composer_.clear();
         composer_.insertLiteral(live.reading + rest);
-        keyShiftTyped_ = typedWithWords(live.words);
+        if (!typed_.empty()) { // (they are not known if this was taken back)
+            keyShiftTyped_ = typedWithWords(live.words);
+        }
         typed_.clear();
     }
     return live;
@@ -4202,14 +4214,21 @@ void Session::trimTyped() {
     typed_ = typed;
     chords_ = chords;
     // A part of what the last keys made is left (ちょっと, きゃ): as if it had been
-    // typed by itself. The words before it are found still.
+    // typed by itself. The words before it are found still, and the one that a space ended
+    // stays as it is.
     const auto table = romajiTable();
-    for (size_t length = typed_.size(); length-- > 0;) {
-        std::string keys = typed_.substr(0, length);
-        if (const std::u32string made = kanaOfKeys(keys); kana.compare(0, made.size(), made) == 0) {
-            keys += (table ? *table : RomajiTable::standard()).keysFor(kana.substr(made.size()));
-            if (kanaOfKeys(keys) == kana) {
-                typed_ = std::move(keys);
+    const size_t lead = std::min(lead_, typed_.size());
+    const std::string before = typed_.substr(0, lead);
+    if (!kana.starts_with(toU32(before))) {
+        return;
+    }
+    const std::u32string rest = kana.substr(toU32(before).size());
+    for (size_t length = typed_.size(); length-- > lead;) {
+        std::string keys = typed_.substr(lead, length - lead);
+        if (const std::u32string made = kanaOfKeys(keys); rest.compare(0, made.size(), made) == 0) {
+            keys += (table ? *table : RomajiTable::standard()).keysFor(rest.substr(made.size()));
+            if (kanaOfKeys(keys) == rest) {
+                typed_ = before + keys;
                 typedEdited_ = true;
             }
             return;
@@ -4384,7 +4403,7 @@ void Session::selectAlpha(bool fullWidth) {
 
 void Session::selectCandidate(int index) {
     if (fill_) {
-        fill_->selectCandidate(index);
+        endFill(static_cast<int>(fill_->selectCandidate(index)));
         return;
     }
     joined_.reset();
@@ -4508,6 +4527,10 @@ bool Session::addWord() {
     if ((!converting && !undo_) || host_.sensitive()) {
         return converting;
     }
+    if (host_.trying()) {
+        tellAddWord("試し打ちの欄では登録できません");
+        return true;
+    }
     if (!converting && undo_->kana.empty()) {
         tellAddWord(undo_->replaced.empty() ? "一覧から入れた文字列は登録できません"
                                             : "置き換えた文字列は登録できません");
@@ -4570,6 +4593,7 @@ void Session::saveWord(const std::string &reading) {
     newWord_ = {};
     backend_.addWord(reading, word.stored);
     added_ = {reading, word.stored};
+    clearLive(); // (what is shown while typing may be another word for it)
     tellAddWord("ユーザー辞書に登録しました: " + reading + " → " + word.text +
                 "（もう一度押すと、読みや品詞を直せます）");
 }
@@ -4711,15 +4735,17 @@ void Session::commitAll() {
     updateUI();
 }
 
-bool Session::startFill(const std::string &shown, std::optional<Undo> &undo) {
+bool Session::startFill(const std::string &display, std::optional<Undo> &undo) {
     if (!undo || host_.sensitive()) {
         return false;
     }
-    // (Those that are in it, in the order they are in.)
+    // (Those that are in it, in the order they are in, and as the settings have them shown.)
+    const Fill::Look look = [this](const std::string &text) { return shown(text); };
     std::vector<std::pair<size_t, std::string>> found;
     for (const auto &[text, stored] : templates_) {
-        const size_t at = stored.find("{?") == std::string::npos ? std::string::npos
-                                                                 : shown.find(styled(text));
+        const size_t at = stored.find("{?") == std::string::npos
+                              ? std::string::npos
+                              : std::min(display.find(look(text)), display.find(styled(text)));
         if (at != std::string::npos) {
             found.emplace_back(at, stored);
         }
@@ -4729,7 +4755,7 @@ bool Session::startFill(const std::string &shown, std::optional<Undo> &undo) {
     for (auto &[at, stored] : found) {
         phrases.push_back(std::move(stored));
     }
-    auto pieces = Fill::piecesOf(shown, phrases);
+    auto pieces = Fill::piecesOf(display, phrases, look);
     if (pieces.empty()) {
         return false;
     }
@@ -4738,33 +4764,48 @@ bool Session::startFill(const std::string &shown, std::optional<Undo> &undo) {
     filled_ = std::make_unique<Undo>(std::move(*undo));
     fill_ = std::make_unique<Fill>(backend_, host_, config_, std::move(pieces), leftContext(),
                                    [this](const SessionView &view) { host_.update(view); });
+    fill_->takeOver(std::exchange(chord_, Chord())); // (the next one may have begun)
     updateUI();
     return true;
 }
 
 void Session::fillKey(const Key &key) { endFill(static_cast<int>(fill_->processKey(key))); }
 
+void Session::fillMade(const Key &key) { endFill(static_cast<int>(fill_->takeOver(key))); }
+
+void Session::takeOver(const Key &key) {
+    queuedKeys_.push_back(key);
+    if (pendingId_ == 0) {
+        replayQueuedKeys();
+    }
+}
+
 void Session::endFill(int done) {
     if (done == static_cast<int>(Fill::Done::No)) {
         return;
     }
     const auto before = std::exchange(filled_, nullptr);
+    const std::vector<Key> rest = fill_->takeKeysLeft();
     const std::string text = done == static_cast<int>(Fill::Done::Commit) ? fill_->finish() : "";
     fill_.reset();
     if (done == static_cast<int>(Fill::Done::Cancel)) {
         restoreUndone(std::move(*before));
-        return;
+    } else {
+        host_.update(SessionView());
+        pieces_.clear();
+        if (!text.empty()) {
+            host_.commit(text); // (what was typed in it is counted already)
+            noteAdded(toU32(text));
+            Undo undo; // (it is not composed again: it goes)
+            undo.text = undo.shown = text;
+            keepUndo(std::move(undo));
+        }
+        updateUI();
     }
-    host_.update(SessionView());
-    pieces_.clear();
-    if (!text.empty()) {
-        host_.commit(text); // (what was typed in it is counted already)
-        noteAdded(toU32(text));
-        Undo undo; // (it is not composed again: it goes)
-        undo.text = undo.shown = text;
-        keepUndo(std::move(undo));
+    if (!rest.empty()) { // (typed ahead)
+        queuedKeys_.insert(queuedKeys_.begin(), rest.begin(), rest.end());
+        replayQueuedKeys();
     }
-    updateUI();
 }
 
 void Session::commitText(const std::string &text, bool converted) {
@@ -4941,10 +4982,19 @@ void Session::keepTokens(const std::u32string &text, std::u32string &styled) con
         }
         begin = end;
     }
-    const std::vector<std::pair<std::string, std::string>> none;
-    const bool typing = mode_ == Mode::Input;
-    for (const auto *words : {&englishWords_, typing ? &live_.words : &none,
-                              typing ? &liveBefore_.words : &none}) {
+    // The one that a space ended: whatever follows it.
+    if (isToken(leadWritten_)) {
+        keep(toU32(leadWritten_));
+    }
+    // Those that were found: in what is shown or, where nothing is, so far.
+    std::vector<const std::vector<std::pair<std::string, std::string>> *> found{&englishWords_};
+    if (const Live *live = mode_ == Mode::Input ? liveShown() : nullptr) {
+        found.push_back(&live->words);
+    } else if (mode_ == Mode::Input) {
+        found.push_back(&live_.words);
+        found.push_back(&liveBefore_.words);
+    }
+    for (const auto *words : found) {
         for (const auto &[typed, written] : *words) {
             if (isToken(typed)) {
                 keep(toU32(typed));

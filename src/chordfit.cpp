@@ -146,6 +146,9 @@ ChordFit::Result ChordFit::fit(const ChordTiming &now) const {
                     found.emplace_back(wrong(with), value);
                 }
             }
+            if (found.empty()) {
+                continue; // (the others are longer than what is tried here)
+            }
             const size_t least = std::min_element(found.begin(), found.end())->first;
             if (least >= out.after) {
                 continue; // (as they are they do as well)

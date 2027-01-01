@@ -18,9 +18,13 @@ bool Session::openPaste() {
     }
     dismissAfterCommit();
     updateUI(); // (before what is told)
+    if (host_.trying()) { // (there it cannot be read)
+        host_.notify("試し打ちの欄では貼り付けられません");
+        return true;
+    }
     std::u32string text = plainPaste(toU32(host_.clipboardText()));
-    if (host_.terminal()) {
-        text = joinLines(text, false); // (a line break is Enter there)
+    if (host_.runsLines()) {
+        text = joinLines(text, false);
     }
     if (text.empty()) {
         host_.notify("クリップボードに文字がありません");
@@ -44,7 +48,7 @@ bool Session::openPaste() {
             pastes.push_back({"段落の中の改行だけを取る", toU8(paragraphs)});
         }
     }
-    if (!host_.terminal()) {
+    if (!host_.runsLines()) {
         pastes.push_back({"引用にする", toU8(quoteLines(text))});
     }
     if (!respellable(clip_).empty()) {
@@ -96,7 +100,7 @@ void Session::choosePaste(size_t index) {
 // Puts it in, as if it had been typed. Ctrl+BackSpace takes it away.
 void Session::pasteText(const std::string &pasted, const std::string &told) {
     const std::string text =
-        host_.terminal() ? toU8(joinLines(plainPaste(toU32(pasted)), false)) : pasted;
+        host_.runsLines() ? toU8(joinLines(plainPaste(toU32(pasted)), false)) : pasted;
     clip_.clear();
     clear();
     pieces_.clear();

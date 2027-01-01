@@ -5,16 +5,16 @@ let module, waiting, timer;
 
 function convert() {
   timer = undefined;
-  const frame = waiting;
+  const { frame, number } = waiting;
   waiting = undefined;
-  if (!frame || !module) return;
+  if (!module) return;
   const at = module._malloc(frame.length);
   module.HEAPU8.set(frame, at);
   const size = module._aster_convert(at, frame.length);
   module._free(at);
   if (size) {
     const answer = module._aster_answer();
-    postMessage({ result: module.HEAPU8.slice(answer, answer + size) });
+    postMessage({ result: module.HEAPU8.slice(answer, answer + size), number });
   }
 }
 
@@ -34,7 +34,7 @@ onmessage = async ({ data }) => {
     return;
   }
   // (All that has arrived meanwhile comes before the timer. While one types, nothing is begun.)
-  waiting = data.frame;
+  waiting = data.frame && data;
   clearTimeout(timer);
   timer = waiting && setTimeout(convert, data.typing ? 250 : 0);
 };

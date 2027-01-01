@@ -281,7 +281,9 @@ void Session::restoreUndone(Undo undo) {
         live_ = std::move(undo.live);
         live_.typed = composer_.displayText(); // (n at its end is ん now)
         live_.asked = liveKeys().request();
-        live_.kana = live_.typed.substr(0, live_.kana.size());
+        // (The words in it are in what is composed: composeLive.)
+        const bool read = !live_.words.empty() && live_.word.empty();
+        live_.kana = live_.typed.substr(0, (read ? live_.reading : live_.kana).size());
     }
     if (undo.shortcode) {
         for (; undo.right > 0; --undo.right) {
@@ -294,6 +296,14 @@ void Session::restoreUndone(Undo undo) {
     updateUI();
 }
 
+// Whether what was committed has a phrase with marks in it (today's date). Those that were only
+// offered on the way are there as well.
+bool Session::hasPhrase(const Undo &undo) {
+    return std::any_of(undo.templates.begin(), undo.templates.end(), [&undo](const auto &phrase) {
+        return undo.text.find(phrase.first) != std::string::npos;
+    });
+}
+
 Session::Former Session::formerOf(const Undo &undo) {
     Former former;
     former.text = undo.text;
@@ -302,7 +312,7 @@ Session::Former Session::formerOf(const Undo &undo) {
     former.learned = undo.learned;
     former.english = undo.english;
     former.predicted = undo.predicted;
-    former.computed = undo.computed || !undo.templates.empty();
+    former.computed = undo.computed || hasPhrase(undo);
     if (undo.converting && !undo.state.corrected.empty() && undo.text == undo.state.corrected) {
         former.kana = toU32(undo.state.correctedReading); // (not the slip)
     } else if (!undo.word.empty() && isPlainAscii(undo.text)) {

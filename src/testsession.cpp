@@ -2,6 +2,7 @@
 #include "tests.h"
 
 #include "fill.h"
+#include "trial.h"
 
 void afterCommitTests() {
     using aster::Key;
@@ -83,6 +84,26 @@ void afterCommitTests() {
         back.ctrl = true;
         c.session->processKey(back);
         expect("next-undo", c.host.committed, "お世話になって");
+    }
+    {
+        // Phrases that were chosen there before, with the date in them, or to be filled in. What
+        // is learned keeps their marks.
+        Case c(true, false);
+        c.commit("osewaninatte", {"お世話になって"});
+        c.answer({"{date}に", "{?名前}様"}, {"きょうに", "なまえさま"});
+        expect("next-phrases", c.state(), "お世話になって||2026/12/16に,〔名前〕様,");
+        c.backend.recorded.clear();
+        c.session->processKey(tab);
+        c.session->processKey(enter);
+        expect("next-phrase", c.host.committed + "," + (c.backend.recorded.empty() ? "" : c.backend.recorded[0].second),
+               "お世話になって2026/12/16に,{date}に");
+        c.answer({"{?名前}様"}, {"なまえさま"});
+        c.session->processKey(tab);
+        c.session->processKey(enter);
+        typeKeys(*c.session, "a");
+        c.session->processKey(enter);
+        c.session->processKey(enter);
+        expect("next-blanks", c.host.committed, "お世話になって2026/12/16にあ様");
     }
     {
         // Any other key after Tab takes the word, and does what it does.
@@ -301,6 +322,144 @@ void afterCommitTests() {
             }
             expect("fill-typed-on", host.view.preeditText(), "か様⏎〔日〕の件、〔名前〕様へ");
             session.reset();
+        }
+        // A list that is open in a blank has its keys first: Return chooses, Escape and BackSpace
+        // close it, and the phrase stays.
+        Key alt = Key::character(';');
+        alt.alt = true;
+        host.clip = "田中";
+        host.committed.clear();
+        type("rei", phrase);
+        session.processKey(enter);
+        session.processKey(alt);
+        expect("fill-operations", std::to_string(host.view.candidates.size()) + host.view.candidates[0].text,
+               "4クリップボードから整えて貼り付ける"); // (no windows: the phrase would go in)
+        for (const S sym : {S::Escape, S::BackSpace}) {
+            session.processKey(Key::special(sym));
+            expect("fill-list-closed", state(), "|〔名前〕様⏎〔日〕の件、〔名前〕様へ|名前  [1/2]  Enter で次へ");
+            session.processKey(alt);
+        }
+        session.processKey(enter);
+        session.processKey(enter);
+        expect("fill-pasted", state(), "|田中様⏎〔日〕の件、田中様へ|名前  [1/2]  Enter で次へ");
+        session.processKey(Key::special(S::Tab));
+        session.processKey(alt);
+        session.selectCandidate(0);
+        session.selectCandidate(0);
+        expect("fill-clicked", host.view.preeditText(), "田中様⏎田中の件、田中様へ");
+        session.reset();
+        // In a terminal a line break would run what is before it, also by way of a blank.
+        for (const bool terminal : {false, true}) {
+            host.isTerminal = terminal;
+            host.clip = "ls\n-l\n";
+            type("rei", "{?日}の件");
+            session.processKey(enter);
+            session.processKey(alt);
+            session.processKey(enter);
+            expect("fill-pasted-lines", candidateTexts(host.view),
+                   terminal ? "文字だけを貼り付ける," : "文字だけを貼り付ける,改行を取る,引用にする,");
+            session.processKey(enter);
+            host.committed.clear();
+            session.processKey(enter);
+            expect("fill-pasted-line", host.committed, terminal ? "ls -lの件" : "ls\n-lの件");
+        }
+        host.isTerminal = false;
+        session.reset();
+        // What is switched there is so at once, for what is typed in it as well.
+        {
+            struct Switching : FakeHost {
+                aster::SessionConfig *config = nullptr;
+                void switchSettings(const aster::Switched &what) override { what.apply(*config); }
+            } other;
+            aster::SessionConfig own = config;
+            Key live = Key::character('l');
+            live.alt = true;
+            own.keymap.set(aster::KeyAction::ToggleLive, {aster::bindingOf(live)});
+            other.config = &own;
+            FakeBackend asked;
+            aster::Session there(asked, other, own);
+            typeKeys(there, "rei");
+            there.processKey(Key::special(S::Space));
+            auto result = resultFor(asked.submitted.back(), {phrase});
+            there.onResult(result);
+            there.processKey(enter);
+            there.processKey(live);
+            typeKeys(there, "ao");
+            expect("fill-switched", std::string(own.liveConversion ? "y" : "n") + other.notified +
+                                        aster::toU8(asked.submitted.back().kana), "yライブ変換: オンあお");
+        }
+        // Typed ahead of a conversion in a blank: Return twice goes to the next one, where the
+        // letters are typed. So it does where all of it is done, and after an Escape.
+        host.committed.clear();
+        type("rei", phrase);
+        session.processKey(enter);
+        typeKeys(session, "yamada");
+        for (const S sym : {S::Space, S::Return, S::Return}) session.processKey(Key::special(sym));
+        typeKeys(session, "ka");
+        answer({"山田"});
+        expect("fill-ahead-next", state(), "|山田様⏎かの件、山田様へ|日  [2/2]");
+        for (const S sym : {S::Space, S::Return, S::Return}) session.processKey(Key::special(sym));
+        typeKeys(session, "ki");
+        answer({"火"});
+        expect("fill-ahead-done", state(), "山田様\n火の件、山田様へ|き|");
+        session.processKey(Key::special(S::Escape));
+        host.committed.clear();
+        type("rei", phrase);
+        session.processKey(enter);
+        typeKeys(session, "a");
+        for (const S sym : {S::Space, S::Return, S::BackSpace, S::BackSpace}) session.processKey(Key::special(sym));
+        typeKeys(session, "ki");
+        answer({"亜"});
+        expect("fill-ahead-erased", host.view.preeditText(), "き様⏎〔日〕の件、〔名前〕様へ");
+        session.reset();
+        // Chords are typed once, whether they go over the candidate or ahead of it, and a key of
+        // the next one that is down already is not lost.
+        for (const bool ahead : {false, true}) {
+            aster::SessionConfig own = config;
+            own.chordInput = true;
+            FakeBackend asked;
+            FakeHost other;
+            aster::Session there(asked, other, own);
+            uint32_t now = 1000;
+            auto chord = [&](const std::string &keys) {
+                for (const bool down : {true, false}) {
+                    for (const char ch : keys) {
+                        Key key = Key::character(ch);
+                        key.time = now += 10;
+                        down ? there.processKey(key) : there.releaseKey(key);
+                    }
+                }
+                now += 200;
+            };
+            auto reply = [&] {
+                auto result = resultFor(asked.submitted.back(), {phrase});
+                there.onResult(result);
+            };
+            chord("er");
+            chord("i");
+            there.processKey(Key::special(S::Space));
+            if (!ahead) reply();
+            chord("at");
+            if (ahead) reply();
+            chord("ki");
+            expect("fill-chords", other.view.preeditText(), "たき様⏎〔日〕の件、〔名前〕様へ");
+        }
+        // Shown as the settings have letters and digits in it.
+        for (const bool wide : {false, true}) {
+            aster::SessionConfig own = config;
+            own.spaceAroundAlnum = !wide;
+            own.alnumWidth = wide ? aster::SessionConfig::AlnumWidth::Full : aster::SessionConfig::AlnumWidth::Keep;
+            FakeBackend asked;
+            FakeHost other;
+            aster::Session there(asked, other, own);
+            typeKeys(there, "rei");
+            there.processKey(Key::special(S::Space));
+            auto result = resultFor(asked.submitted.back(), {"{?名前}様のURLは{?ID}です"});
+            there.onResult(result);
+            there.processKey(enter);
+            expect("fill-styled", other.view.preeditText() + other.view.aux,
+                   wide ? "〔名前〕様のＵＲＬは〔ID〕です名前  [1/2]  Enter で次へ"
+                        : "〔名前〕様の URL は〔ID〕です名前  [1/2]  Enter で次へ");
         }
         // One that is not to be filled in.
         expect("fill-none", std::to_string(aster::Fill::piecesOf("〔x〕", {"{date}"}).size()), "0");
@@ -2927,6 +3086,134 @@ void undoTests() {
             }
         }
     }
+}
+
+// Small things that depended on what had been shown on the way.
+void shownOnTheWayTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    Key undo = Key::special(S::BackSpace);
+    undo.ctrl = true;
+    {
+        // A phrase with a date that was only offered: what was chosen instead is a word as any
+        // other, also once it is taken back.
+        aster::SessionConfig config;
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "aa");
+        auto offered = resultFor(backend.submitted.back(), {"{date}です", "嗚呼"});
+        session.onResult(offered);
+        session.processKey(Key::special(S::Space));
+        answerNoEnglish(session, backend);
+        auto converted = resultFor(backend.submitted.back(), {"嗚呼"});
+        session.onResult(converted);
+        session.processKey(Key::special(S::Return));
+        session.processKey(undo);
+        session.processKey(Key::special(S::Return));
+        typeKeys(session, "a");
+        session.processKey(Key::special(S::Return));
+        session.processKey(undo);
+        session.processKey(undo); // (with the one before it)
+        auto again = resultFor(backend.submitted.back(), {"ああ亜", "亜"});
+        session.onResult(again);
+        session.processKey(Key::special(S::Down));
+        backend.recorded.clear();
+        session.processKey(Key::special(S::Return));
+        expect("phrase-only-offered", host.committed + (backend.recorded.empty() ? "" : backend.recorded[0].second),
+               "嗚呼あ嗚呼あ");
+    }
+    {
+        // A word that was just registered is what the live conversion shows from then on.
+        aster::SessionConfig config;
+        config.enablePrediction = config.correctTypos = false;
+        config.liveConversion = true;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "ao");
+        auto live = resultFor(backend.submitted.back(), {"青"});
+        session.onResult(live);
+        session.processKey(Key::special(S::F7));
+        Key add = Key::character('d', true);
+        add.ctrl = true;
+        session.processKey(add);
+        const size_t asked = backend.submitted.size();
+        session.processKey(Key::special(S::BackSpace));
+        expect("registered-live", (backend.submitted.size() > asked ? "asked " : "") +
+                                      (backend.added.empty() ? "" : backend.added[0].second), "asked アオ");
+    }
+    {
+        // With a space around English, the text is the same again after it was taken back.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.spaceAroundAlnum = true;
+        FakeBackend backend;
+        FakeHost host;
+        host.tells = true;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "ain.cp");
+        for (size_t n = 0; n != backend.submitted.size();) {
+            n = backend.submitted.size();
+            auto found = resultFor(backend.submitted.back(), {"in.cp"}, {"in.cp"});
+            found.kana = U"あin.cp";
+            found.length = 6;
+            session.onResult(found);
+        }
+        expect("space-shown", host.view.preeditText(), "あ in.cp");
+        session.processKey(Key::special(S::Return));
+        session.processKey(undo);
+        expect("space-taken-back", host.committed + "|" + host.view.preeditText(), "|あ in.cp");
+        session.processKey(Key::special(S::Return));
+        expect("space-again", host.committed, "あ in.cp");
+    }
+}
+
+// The field of the settings windows to try them in: nothing is kept there.
+void trialTests() {
+    using aster::Key;
+    using S = aster::Key::Sym;
+    Key list = Key::character(';'), add = Key::character('D'), paste = Key::character('p');
+    list.alt = paste.alt = true;
+    add.ctrl = add.shift = true;
+    FakeBackend backend;
+    aster::Trial trial(backend, {}, [] {});
+    aster::SessionConfig config;
+    config.enablePrediction = false;
+    config.keymap.set(aster::KeyAction::PasteAs, {*aster::parseKeyBinding("Alt+p")});
+    trial.setConfig(config);
+    auto type = [&](const std::string &text) {
+        for (const char c : text) trial.press(Key::character(c));
+    };
+    type("ka");
+    trial.press(Key::special(S::Space));
+    trial.onResult(resultFor(backend.submitted.back(), {"蚊", "香"}));
+    trial.press(add);
+    const std::string &aux = trial.view().aux;
+    expect("trial-adds-nothing", aux.substr(std::min(aux.size(), aux.rfind(' ') + 1)) + "|" +
+                                     std::to_string(backend.added.size()),
+           "試し打ちの欄では登録できません|0");
+    trial.press(Key::special(S::Return));
+    trial.press(add);
+    expect("trial-adds-nothing-after", aster::toU8(trial.left()) + "|" + trial.told(),
+           "蚊|試し打ちの欄では登録できません");
+    // Only what has an effect is offered, and it has: until the settings are read again.
+    trial.clear();
+    trial.press(paste);
+    expect("trial-pastes-nothing", trial.told(), "試し打ちの欄では貼り付けられません");
+    trial.press(list);
+    std::string offered;
+    for (const auto &one : trial.view().candidates) offered += one.text + ",";
+    expect("trial-operations", offered, "ライブ変換をオンにする,句読点を ，． にする,");
+    trial.press(Key::special(S::Return));
+    expect("trial-switched", trial.told(), "ライブ変換: オン");
+    type("kiku");
+    expect("trial-switched-asks", backend.submitted.back().kind == aster::RequestKind::Conversion ? "y" : "n", "y");
+    trial.setConfig(config);
+    const size_t asked = backend.submitted.size();
+    type("kiku");
+    expect("trial-settings-again", std::to_string(backend.submitted.size() - asked), "0");
 }
 
 // Punctuation and symbols as the user sets them (，．, ! ?): shown and

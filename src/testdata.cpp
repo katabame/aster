@@ -4,15 +4,6 @@
 #include "settingfields.h"
 #include "tests.h"
 
-#ifdef _WIN32
-#include <map>
-#include <set>
-#include <cstdio>
-#include <share.h>
-#else
-#include <sys/prctl.h>
-#endif
-
 // How much is written on each day.
 void usageTests() {
     using namespace std::chrono_literals;
@@ -1236,49 +1227,6 @@ void longHistoryTests() {
     fs::remove_all(dir);
 }
 
-namespace {
-
-// While it lives, nobody can read the file: another program has it, say.
-class Unreadable {
-public:
-    explicit Unreadable(const std::filesystem::path &path) : path_(path) {
-#ifdef _WIN32
-        file_ = _wfsopen(path.c_str(), L"rb", _SH_DENYRW);
-#else
-        std::filesystem::permissions(path, std::filesystem::perms::none);
-        root_ = geteuid() == 0 && seteuid(65534) == 0; // (root reads it all the same)
-#endif
-    }
-    ~Unreadable() {
-#ifdef _WIN32
-        if (file_) {
-            std::fclose(file_);
-        }
-#else
-        // (Nothing could look into this process any more, as the leak sanitizer does.)
-        if (root_ && (seteuid(0) != 0 || prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) != 0)) {
-            std::cerr << "FAIL unreadable-root\n";
-            ++failures;
-        }
-        std::error_code ec;
-        std::filesystem::permissions(
-            path_, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);
-#endif
-    }
-    Unreadable(const Unreadable &) = delete;
-    Unreadable &operator=(const Unreadable &) = delete;
-
-private:
-    std::filesystem::path path_;
-#ifdef _WIN32
-    FILE *file_ = nullptr;
-#else
-    bool root_ = false;
-#endif
-};
-
-} // namespace
-
 // Files that cannot be read, for a moment or at all: nothing of them is lost, and nothing
 // goes down.
 void unreadableTests() {
@@ -1438,16 +1386,19 @@ void unreadableTests() {
         };
         auto told = [&](const std::string &text) { // by how many devices
             size_t devices = 0;
-            for (const auto &entry : fs::directory_iterator(shared)) {
-                devices += read(entry.path()).find(text) != std::string::npos;
+            for (const auto &entry : fs::directory_iterator(shared)) { // (not one being written)
+                devices += entry.path().extension() == ".tsv" &&
+                           read(entry.path()).find(text) != std::string::npos;
             }
             return devices;
         };
         auto wait = [&](const std::string &text) {
-            for (int i = 0; i < 1000 && told(text) == 0; ++i) {
+            // (Not asked once more: it may be written again just then.)
+            size_t devices = 0;
+            for (int i = 0; i < 1000 && (devices = told(text)) == 0; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            return std::to_string(told(text));
+            return std::to_string(devices);
         };
         auto backend = start();
         backend->record("うし", "牛");

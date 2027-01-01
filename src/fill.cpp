@@ -12,7 +12,7 @@ namespace aster {
 std::string blankShown(const std::string &name) { return "〔" + name + "〕"; }
 
 std::vector<Fill::Piece> Fill::piecesOf(const std::string &shown,
-                                        const std::vector<std::string> &phrases) {
+                                        const std::vector<std::string> &phrases, const Look &look) {
     std::vector<Piece> pieces;
     size_t at = 0;
     for (const auto &phrase : phrases) {
@@ -23,8 +23,13 @@ std::vector<Fill::Piece> Fill::piecesOf(const std::string &shown,
             }
             const std::string name = phrase.substr(open + 2, close - open - 2);
             open = close + 1;
-            const std::string blank = blankShown(name);
-            const size_t found = shown.find(blank, at);
+            std::string blank = blankShown(name);
+            size_t found = shown.find(blank, at);
+            if (const std::string looks = look ? look(blank) : blank;
+                shown.find(looks, at) < found) {
+                found = shown.find(looks, at);
+                blank = looks;
+            }
             if (found == std::string::npos) {
                 continue;
             }
@@ -152,16 +157,12 @@ void Fill::go(size_t to) {
     show();
 }
 
-Fill::Done Fill::handleKey(const Key &key) {
-    if (key.modifier) {
-        inner_->processKey(key);
-        return Done::No;
-    }
-    if (inner_->composing() || inner_->busy()) {
-        inner_->processKey(key);
-        return Done::No;
-    }
+// What a key does in the blank that is not for the session there.
+Fill::Done Fill::take(const Key &key) {
     using A = KeyAction;
+    if (key.modifier) {
+        return Done::No;
+    }
     const auto action = config_.keymap.lookup(key, KeyState::Input);
     if (key.sym == Key::Sym::Tab && key.shift) {
         go(at_ > 0 ? at_ - 1 : at_);
@@ -189,9 +190,6 @@ Fill::Done Fill::handleKey(const Key &key) {
         show();
         return Done::No;
     }
-    if (inner_->wantsKey(key) && inner_->processKey(key)) {
-        return Done::No;
-    }
     if (!key.ctrl && !key.alt && !key.super) {
         // (The input method leaves these to the application.)
         const char ch = key.sym == Key::Sym::Space ? ' ' : key.sym == Key::Sym::Char ? key.ch : '\0';
@@ -203,26 +201,70 @@ Fill::Done Fill::handleKey(const Key &key) {
     return Done::No;
 }
 
-// The keys that the session gave back meanwhile.
-Fill::Done Fill::handleGiven(Done done) {
-    for (size_t i = 0; done == Done::No && i < given_.size(); ++i) {
-        const Key key = given_[i];
-        done = handleKey(key);
+// The keys that the session gave back, one after the other. Those typed after them go on then,
+// and may give back more.
+Fill::Done Fill::takeGiven() {
+    while (!given_.empty()) {
+        const Key key = given_.front();
+        given_.erase(given_.begin());
+        inner_->keyPassed(key);
+        if (const Done done = take(key); done != Done::No) {
+            return done;
+        }
+        if (given_.empty()) {
+            inner_->keyArrived();
+        }
     }
-    given_.clear();
-    return done;
+    return Done::No;
 }
 
-Fill::Done Fill::processKey(const Key &key) { return handleGiven(handleKey(key)); }
+Fill::Done Fill::processKey(const Key &key) {
+    // (A list that is open there has its keys first: Enter chooses from it.)
+    const bool wanted = key.modifier || inner_->wantsKey(key);
+    if (wanted && inner_->processKey(key)) {
+        return takeGiven();
+    }
+    if (!wanted) {
+        inner_->keyPassed(key);
+    }
+    if (const Done done = takeGiven(); done != Done::No) {
+        given_.push_back(key);
+        return done;
+    }
+    return take(key);
+}
+
+Fill::Done Fill::takeOver(const Key &key) {
+    inner_->takeOver(key);
+    return takeGiven();
+}
 
 Fill::Done Fill::releaseKey(const Key &key) {
     inner_->releaseKey(key);
-    return handleGiven(Done::No);
+    return takeGiven();
 }
 
 Fill::Done Fill::onResult(ConversionResult &result, bool &taken) {
     taken = inner_->onResult(result);
-    return handleGiven(Done::No);
+    return takeGiven();
+}
+
+Fill::Done Fill::selectCandidate(int index) {
+    inner_->selectCandidate(index);
+    return takeGiven();
+}
+
+std::vector<Key> Fill::takeKeysLeft() {
+    std::vector<Key> keys = std::exchange(given_, {});
+    for (Key &key : inner_->takeQueuedKeys()) {
+        keys.push_back(std::move(key));
+    }
+    return keys;
+}
+
+void Fill::switchSettings(const Switched &what) {
+    host_.switchSettings(what);
+    what.apply(config_); // (the session in the blank has settings of its own)
 }
 
 std::string Fill::finish() {

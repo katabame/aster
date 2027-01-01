@@ -299,6 +299,17 @@ void segmentTests() {
                 told += result(id++);
             }
             expect("suggest-backend", told, seen ? "----" : "--学校勉強-");
+            // What is looked at by itself after a commit (CheckBeforeSend) is nothing that was typed.
+            const std::u32string other = U"がっこう\uEE01学校\uEE01よむ\uEE01読む";
+            const std::u32string noun = U"べんきょう\uEE01勉強\uEE01がっこうに\uEE01学校に";
+            told.clear();
+            for (int i = 0; i < 3; ++i) {
+                backend.submit(request(id, aster::RequestKind::Suggest, noun));
+                backend.submit(request(id + 1, aster::RequestKind::Proofread, other));
+                told += result(id);
+                id += 2;
+            }
+            expect("suggest-looked-at", told, "--勉強学校");
             std::ofstream(dir / "forms.tsv") << "date\ty-m-d\n";
             backend.clearHistory();
             expect("suggest-backend-cleared",
@@ -2195,6 +2206,7 @@ void englishRunTests() {
             bool live = true, chords = false, tells = true, english = true;
             std::string before; // in the application already
             const char *symbols = "";
+            bool wide = false;
         };
         // What was committed and what is composed. ("^" takes back the commit, "\b" and "\e" are
         // BackSpace and Escape, "_" is the second candidate.) The answers come at once, or only
@@ -2212,6 +2224,9 @@ void englishRunTests() {
                 config.liveConversion = app.live;
                 config.chordInput = app.chords;
                 config.correctEnglish = app.english;
+                if (app.wide) {
+                    config.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+                }
                 aster::setSymbols(app.symbols, false, false, config);
                 aster::Session session(backend, host, config);
                 size_t answered = 0;
@@ -2304,6 +2319,9 @@ void englishRunTests() {
                 expect(name + "-written", type(app, "github  it\n").substr(0, 6), "GitHub");
                 expect(name + "-back", type(app, "push i\b\bit"), "|ぷしt");
                 expect(name + "-back-word", type(app, "push it now\b\b\b"), "push |it ");
+                // (A part of what the last keys made is left.)
+                expect(name + "-back-part", type(app, "push kyo\b"), "|pushき");
+                expect(name + "-back-part-on", type(app, "push kyo\bwo\n"), "pushきを|");
                 expect(name + "-escape", type(app, "push it now \x1b"), "push it |");
             }
         }
@@ -2313,6 +2331,12 @@ void englishRunTests() {
         app.symbols = "：！（）";
         expect("run-symbols", type(app, "yes, it: main! (now)\n"), "yes, it: main! (now)|");
         app.symbols = "";
+        // What a space ended stays as it was typed, whatever follows.
+        app.wide = true;
+        expect("run-wide", type(app, "5.c kyo"), "|5.cきょ");
+        expect("run-wide-back", type(app, "5.c kyo\b"), "|5.cき");
+        expect("run-wide-commit", type(app, "5.c kyo\bwo\n"), "5.cきを|");
+        app.wide = false;
         expect("run-taken-back-later", type(app, "push it now\n^"), "push |it now");
         app.english = false;
         expect("run-off", type(app, "push site").find("push ") == std::string::npos ? "y" : "n", "y");

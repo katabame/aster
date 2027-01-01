@@ -1162,6 +1162,7 @@ private:
         if (const std::string name = of("KanaLayout"); !name.empty()) {
             setKanaLayout(KanaLayout::load(narrow(kanaLayoutPath(name))), config);
         }
+        readSymbols(of, config);
         if (const std::string name = of("ChordTable"); !name.empty()) {
             config.chordTable = ChordTable::load(narrow(chordTablePath(name)));
         }
@@ -1382,7 +1383,7 @@ private:
             return false;
         }
         if (!changed && own) {
-            std::filesystem::remove(linkTarget(std::filesystem::path(path)), ec);
+            removeFile(linkTarget(std::filesystem::path(path)));
         }
         listRomaji();
         showRomaji(name);

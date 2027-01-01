@@ -4,7 +4,9 @@
 
 #include "session.h"
 
+#include "kanalayout.h"
 #include "letters.h"
+#include "thumbshift.h"
 #include "utf8.h"
 
 #include <algorithm>
@@ -44,11 +46,28 @@ Session::Place Session::place() {
     return line_.length > 0 || !host_.selectedText().empty() ? Place::Within : line_.begins;
 }
 
+// Whether the key of a sign types something else here (め for /, 、 for @), but for the mark that
+// / types in romaji, too.
+bool Session::typesOther(const Key &key) const {
+    char32_t typed = kanaOf(key);
+    if (config_.thumbShift && typed == 0 && !key.shift) {
+        typed = thumbKana(key.code, ThumbFace::Plain);
+    } else if (const unsigned code = layoutKeyOf(key)) {
+        const auto *made = key.shift ? config_.kanaLayout->shifted(code) : config_.kanaLayout->find({code});
+        const LayoutStep *only = made && made->steps.size() == 1 ? &made->steps[0] : nullptr;
+        typed = !only                 ? U'\uFFFD' // (several, or nothing without other keys)
+                : only->ch == key.ch ? 0
+                : only->kana != 0    ? only->kana
+                                     : U'\uFFFD'; // (BackSpace, say)
+    }
+    return typed != 0 && typed != U'・';
+}
+
 // What the key begins, if it is typed now.
 Session::Direct Session::commandOf(const Key &key) {
     const bool sign = key.sym == Key::Sym::Char && !hasModifier(key) &&
                       (key.ch == '/' || key.ch == '@' || key.ch == '!');
-    if (!sign || kanaOf(key) != 0 || !host_.takesCommands()) {
+    if (!sign || typesOther(key) || !host_.takesCommands()) {
         return Direct::No;
     }
     // (@ is the name of a file or of somebody, also within what is written. Elsewhere the names
@@ -65,9 +84,9 @@ Session::Direct Session::commandOf(const Key &key) {
 
 // Whether the key belongs to a command, or begins one: it is for the application.
 bool Session::goesDirect(const Key &key) const {
-    if (composing() || pendingId_ != 0 || proof_ || menu_ || assist_ || nextSelected_ >= 0 ||
-        hasModifier(key) || (key.sym != Key::Sym::Char && key.sym != Key::Sym::Space)) {
-        return false;
+    if (composing() || pendingId_ != 0 || host_.pressing() || proof_ || menu_ || assist_ ||
+        nextSelected_ >= 0 || hasModifier(key) || (key.sym != Key::Sym::Char && key.sym != Key::Sym::Space)) {
+        return false; // (a key that is on its way there may be Enter)
     }
     // (Asking the application what is in it changes nothing in the session. A space ends a word:
     // it is half as wide, too.)

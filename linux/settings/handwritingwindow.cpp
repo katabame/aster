@@ -24,6 +24,7 @@ WritingArea::WritingArea(QWidget *parent) : QWidget(parent) {
 }
 
 void WritingArea::undo() {
+    drawing_ = false; // (by a key, while the mouse is still held)
     if (!strokes_.empty()) {
         strokes_.pop_back();
         update();
@@ -32,6 +33,7 @@ void WritingArea::undo() {
 }
 
 void WritingArea::clear() {
+    drawing_ = false;
     strokes_.clear();
     update();
     changed();
