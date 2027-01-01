@@ -807,10 +807,10 @@ void TextService::loadConfig() {
     terminal_ = isTerminal(program_);
     startOff_ = listsApp(s.get("OffApps"), program_);
     escapeOff_ = listsApp(s.get("EscapeOffApps"), program_);
-    takesCommands_ = takesCommands(s.get("CommandApps", "terminal"), program_, terminal_);
+    takesCommands_ = listsAppOrTerminal(s.get("CommandApps", "terminal"), program_, terminal_);
     showMode_ = s.getBool("ShowMode", true);
     asciiFields_ = s.get("AsciiFields", "email, tel, number");
-    checksBeforeSend_ = listsApp(s.get("CheckBeforeSend"), program_);
+    checksBeforeSend_ = listsAppOrTerminal(s.get("CheckBeforeSend"), program_, terminal_);
     learningDisabled_ = listsApp(s.get("NoLearningApps"), program_);
     appProfile_ = profileFor(s.get("AppProfiles"), program_);
     applyAppSettings(s.get("AppSettings"), program_, config_);

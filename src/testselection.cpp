@@ -2024,11 +2024,7 @@ void proofreadTests() {
         c.answer({"意外"}, {"0 2"});
         expect("proof-left-changed", c.host.committed + (c.session.offering() ? " offering" : ""),
                "前の行\n以外と簡単だ。そうですねx");
-        commit("a", "亜");
-        c.host.isTerminal = true;
-        expect("proof-left-terminal", c.session.wantsKey(fix) ? "y" : "n", "n");
         // Nothing in it that could be wrong: it ends at once.
-        c.host.isTerminal = false;
         for (const bool selected : {false, true}) {
             c.host.committed = "前の行\n";
             c.host.selected.clear();
@@ -2043,6 +2039,48 @@ void proofreadTests() {
                        "|" + c.host.telling + (c.session.offering() ? "|offering" : ""),
                    "0||直した方がよさそうな所は見つかりませんでした");
         }
+    }
+    for (const bool slow : {false, true}) {
+        // In a terminal, which tells nothing: what was committed in its line, and only what
+        // changes goes.
+        Case c(config, "");
+        c.host.tells = false;
+        c.host.isTerminal = true;
+        c.host.slow = slow;
+        c.host.committed.clear();
+        auto commit = [&](const std::string &keys, const std::string &written) {
+            typeKeys(c.session, keys);
+            c.session.processKey(Key::special(S::Space));
+            c.answer({written}, {});
+            c.session.processKey(Key::special(S::Return));
+        };
+        auto arrive = [&] {
+            if (std::exchange(c.host.underway, false)) {
+                c.session.keyArrived();
+            }
+        };
+        commit("kyouha", "今日は");
+        commit("igaitokanntann", "以外と簡単");
+        commit("desu", "です。");
+        expect("proof-terminal-wants", c.session.wantsKey(fix) ? "y" : "n", "y");
+        c.session.processKey(fix);
+        expect("proof-terminal-asked", c.asked(), "|今日は以外と簡単です。");
+        c.answer({"意外"}, {"3 2"});
+        c.session.processKey(Key::special(S::Return));
+        arrive();
+        expect("proof-terminal-done", c.host.committed + "|" + std::to_string(c.host.backspaces),
+               "今日は意外と簡単です。|8");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        c.session.processKey(undo);
+        arrive();
+        expect("proof-terminal-undo", c.host.committed, "今日は以外と簡単です。");
+        // Once another key went there, nothing is known of it any more.
+        commit("ne", "ね");
+        c.session.processKey(Key::special(S::Left));
+        expect("proof-terminal-moved", c.session.wantsKey(fix) ? "y" : "n", "n");
+        commit("hai", "はい😀");
+        expect("proof-terminal-wide", c.session.wantsKey(fix) ? "y" : "n", "n");
     }
     {
         // Before Return sends a message.
@@ -2099,6 +2137,17 @@ void proofreadTests() {
         expect("send-slip", c.session.wantsKey(enter) ? "y" : "n", "y");
         c.session.processKey(enter);
         c.session.processKey(Key::special(S::Escape));
+        // In a terminal as well.
+        c.host.committed.clear();
+        c.host.isTerminal = true;
+        commit("igai", "以外で簡単");
+        expect("send-terminal-asked", c.asked(), "|以外で簡単");
+        c.answer({"意外"}, {"0 2"});
+        expect("send-terminal", c.session.wantsKey(enter) ? "y" : "n", "y");
+        c.session.processKey(enter);
+        c.session.processKey(fix);
+        expect("send-terminal-fixed", c.host.committed + "|" + c.host.view.aux, "意外で簡単|");
+        c.host.isTerminal = false;
         // Elsewhere nothing is asked.
         c.host.checks = false;
         c.host.committed.clear();
@@ -3723,6 +3772,61 @@ void translatorTests(const std::string &self) {
         expect("translate-commit", c.state() + std::to_string(c.backend.recorded.size()), "前。I read a book.|0");
         c.press(S::BackSpace, true);
         expect("translate-undone", c.state(), "前。|[I read a book.]");
+    }
+    for (const bool terminal : {false, true}) {
+        // With nothing selected, what is left of the caret. In a terminal it is put in in one line.
+        Case c([&](Case &made) {
+            made.host.isTerminal = terminal;
+            made.host.tells = !terminal;
+            made.config.keymap.set(aster::KeyAction::Operations, {*aster::parseKeyBinding("Control+o")});
+        });
+        const std::string name = terminal ? "-terminal" : "";
+        auto wants = [&] {
+            Key key = Key::character('e');
+            key.alt = true;
+            return std::string(c.session->wantsKey(key) ? "y" : "n");
+        };
+        expect("translate-left-wants" + name, wants(), terminal ? "n" : "y");
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む"});
+        c.press(S::Return);
+        expect("translate-left-wants-now" + name, wants(), "y");
+        c.alt('e');
+        expect("translate-left-asked" + name, c.asked() + c.host.view.aux,
+               (terminal ? "本を読む" : "前。本を読む") + std::string("英語にしています…  Esc でやめる"));
+        c.answer({"I read\na book."});
+        expect("translate-left-shown" + name, c.list(), "I read,a book.,");
+        c.press(S::Return);
+        expect("translate-left" + name, c.state() + "|" + c.host.telling,
+               terminal ? "前。I read a book.||英語にしました（Ctrl+BackSpace で戻せます）"
+                        : "I read\na book.||英語にしました（Ctrl+BackSpace で戻せます）");
+        c.press(S::BackSpace, true);
+        expect("translate-left-undone" + name, c.state(), "前。本を読む|");
+        // From the list of operations; and what else may be made of it.
+        c.type("desu");
+        c.press(S::Return);
+        Key list = Key::character('o');
+        list.ctrl = true;
+        c.session->processKey(list);
+        c.type("eigo");
+        expect("translate-left-operation" + name, c.list(), "カーソルの左の文章を英語にする,");
+        c.press(S::Return);
+        expect("translate-left-operation-asked" + name, c.asked(), terminal ? "本を読むです" : "前。本を読むです");
+        c.press(S::Escape);
+        c.session->processKey(list);
+        c.type("kakika");
+        expect("change-left-operation" + name, c.list(), "カーソルの左の文章を書き換える…,");
+        c.press(S::Return);
+        expect("change-left" + name, c.host.view.aux + "|" + c.list(),
+               std::string("カーソルの左の文章を: ") + (terminal ? "" : "前。") +
+                   "本を読むです|ふりがな,文体をそろえる（です・ます / だ・である）,調べる,敬語にする,英語にする,");
+        c.choose("文体");
+        expect("change-left-asked" + name, aster::toU8(c.backend.submitted.back().kana),
+               terminal ? "本を読むです" : "前。本を読むです");
+        c.answer({terminal ? "本を読みます" : "前。本を読みます"}, {"polite", "1", "0"});
+        expect("change-left-done" + name, c.host.committed + std::to_string(c.host.backspaces),
+               terminal ? "前。本を読みます" + std::to_string(c.host.backspaces) : "前。本を読みます0");
     }
     {
         // Before it is converted, with keys typed ahead: they are for what comes.

@@ -900,6 +900,8 @@ private:
     // The paragraph left of the caret, or what it ends with. `now`: only right after a commit.
     std::string leftToProofread(bool now);
     bool proofread(const std::string &text, bool left);
+    std::string leftText();
+    bool isLeft(const std::string &text) const;
     void replaceLeft(const std::string &before, const std::string &after, const std::string &told);
     void proofreadNext();
     void onProofread(const ConversionResult &result);
@@ -929,6 +931,9 @@ private:
     std::vector<KeyAction> changesOfText();
     bool openSelectionMenu();
     void openCandidateMenu();
+    bool takeLeft();
+    bool openLeftChanges();
+    bool translateLeft();
     bool openChanges();
     void closeMenu();
     // What else can be done (operations.cpp).
@@ -1299,10 +1304,11 @@ private:
     enum class From {
         Selection, // what is selected in the application, or
         Candidate, // the candidate that is chosen (or that of the active segment), or
-        Clipboard, // what is there, to be put in: clip_
+        Clipboard, // what is there, to be put in, or
+        Left,      // what is left of the caret (in a terminal, in its line):
     };
     From from_ = From::Selection;
-    std::string clip_;
+    std::string clip_; // of the last two
     struct Assist {
         std::string text;    // selected
         std::string name;    // of what is made of it

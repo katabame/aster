@@ -200,7 +200,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `EnableLearning` | 有効 | 選んだ候補を[学習する](dictionary.md#学習のしくみ) |
 | `EnableNames` | 無効 | 人名・作品名・地名などの[固有名詞の辞書](dictionary.md#固有名詞の辞書)を使う（Linux では、先にデータを取得する） |
 | `SuggestWords` | 無効 | 何度も続けて確定した名詞の組を、[ユーザー辞書に登録するようすすめる](dictionary.md#登録の提案) |
-| `CheckBeforeSend` | 空 | Enter で送る前に、誤変換を[調べる](conversion.md#送る前の確認)アプリ（例: `discord, slack`） |
+| `CheckBeforeSend` | 空 | Enter で送る前に、誤変換を[調べる](conversion.md#送る前の確認)アプリ（例: `discord, slack`）。`terminal` は端末すべて |
 | `NoLearningApps` | 空 | 学習しないアプリ（例: `keepassxc, foot`）。学習した候補も表示しない |
 | `AppDictionaries` | 空 | 特定のアプリだけで使う[辞書](dictionary.md#用途別の辞書)（例: `Code.exe = programming; WINWORD.EXE = 医療, 法律`） |
 | `SyncFolder` | 空 | 学習とユーザー辞書をほかの端末と[共有する](dictionary.md#ほかの端末との共有)フォルダー（空なら共有しない） |

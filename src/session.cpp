@@ -188,7 +188,8 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::LookUp && self.canLookUp(self.host_.selectedText())) ||
         (action == KeyAction::Honorific && !self.honorable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
-        (action == KeyAction::Translate && !self.translatable(self.host_.selectedText()).empty()) ||
+        (action == KeyAction::Translate && (!self.translatable(self.host_.selectedText()).empty() ||
+                                            !self.translatable(self.leftText()).empty())) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
@@ -880,7 +881,8 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Honorific && askHonorifics()) ||
         (action == KeyAction::Assist && openAssistant()) ||
-        (action == KeyAction::Translate && state == KeyState::Idle && translate()) ||
+        (action == KeyAction::Translate && state == KeyState::Idle &&
+         (translate() || translateLeft())) ||
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
         (action == KeyAction::RecentCommits && openRecentCommits()) || (left && reconvertLeft()) ||
         (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||

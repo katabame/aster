@@ -36,7 +36,11 @@ constexpr Operation kOperations[] = {
     {KeyAction::TogglePunctuation, U"くとうてんを 、。，．に する", "punctuation comma period toggle"},
     {KeyAction::OpenSettings, U"あすたーの せっていを ひらく", "aster settings options preferences config"},
     {KeyAction::Handwriting, U"てがきで かんじを さがす", "handwriting kanji draw"},
-    {KeyAction::FixCommit, U"いま かいた ぶんしょうを みなおす", "proofread check"},
+    {KeyAction::FixCommit, U"いま かいた ぶんしょうを みなおす かーそるの ひだりの", "proofread check"},
+    {KeyAction::Translate, U"いま かいた ぶんしょうを えいごに にほんごに する かーそるの ひだりの",
+     "translate english japanese"},
+    {KeyAction::EditSelection, U"いま かいた ぶんしょうを かきかえる かえる かーそるの ひだりの",
+     "rewrite change"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -83,6 +87,11 @@ std::string Session::operationName(KeyAction action) const {
     case KeyAction::OpenSettings: return "Aster の設定を開く";
     case KeyAction::Handwriting: return "手書きで漢字を探す";
     case KeyAction::FixCommit: return "カーソルの左の文章を見直す";
+    case KeyAction::Translate:
+        return becomesJapanese(toU32(const_cast<Session *>(this)->leftText()))
+                   ? "カーソルの左の文章を日本語にする"
+                   : "カーソルの左の文章を英語にする";
+    case KeyAction::EditSelection: return "カーソルの左の文章を書き換える…";
     default: return {};
     }
 }
@@ -121,6 +130,14 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     }
     if (!converting && !leftToProofread(false).empty()) {
         all.push_back(A::FixCommit);
+    }
+    if (const std::string left = converting ? std::string() : leftText(); !left.empty()) {
+        if (!translatable(left).empty()) {
+            all.push_back(A::Translate);
+        }
+        if (!restylable(left).empty() || !assistable(left).empty() || !respellable(left).empty()) {
+            all.push_back(A::EditSelection);
+        }
     }
     if (typed.empty()) {
         return all;
@@ -201,6 +218,14 @@ void Session::runOperation(KeyAction action) {
         return;
     }
     updateUI(); // (before what is told, which it would take away)
+    if (action == A::Translate) {
+        translateLeft();
+        return;
+    }
+    if (action == A::EditSelection) {
+        openLeftChanges();
+        return;
+    }
     switch (action) {
     case A::AddWord: addWord(); break;
     case A::Forget: forgetSelected(); break;

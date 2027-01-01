@@ -632,7 +632,7 @@ public:
     // Until Fcitx restarts, or learning goes on again.
     bool learningPaused() const { return learningPaused_; }
     bool learningDisabled(const std::string &program) const;
-    bool checksBeforeSend(const std::string &program) const;
+    bool checksBeforeSend(const std::string &program, bool terminal) const;
     void setLearningPaused(bool paused, fcitx::InputContext *ic);
     void switchSettings(const Switched &what);
     std::optional<std::string> profileOf(const std::string &program) const;

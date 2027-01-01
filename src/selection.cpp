@@ -74,7 +74,38 @@ std::string Session::changing() {
                    ? candidates_[static_cast<size_t>(selected_)]
                    : std::string();
     }
+    if (from_ == From::Left) {
+        return isLeft(clip_) ? clip_ : std::string();
+    }
     return from_ == From::Clipboard ? clip_ : host_.selectedText();
+}
+
+// The text left of the caret is to be changed from now on. False: there is none.
+bool Session::takeLeft() {
+    clip_ = leftText();
+    from_ = clip_.empty() ? From::Selection : From::Left;
+    return !clip_.empty();
+}
+
+// The list of what may be made of it.
+bool Session::openLeftChanges() {
+    dismissAfterCommit();
+    if (takeLeft() && openChanges()) {
+        return true;
+    }
+    from_ = From::Selection;
+    clip_.clear();
+    return false;
+}
+
+bool Session::translateLeft() {
+    dismissAfterCommit();
+    if (takeLeft() && translate()) {
+        return true;
+    }
+    from_ = From::Selection;
+    clip_.clear();
+    return false;
 }
 
 bool Session::mayChange() const {
@@ -349,14 +380,14 @@ std::vector<KeyAction> Session::changesOfText() {
         return actions;
     }
     const std::string text = changing(); // (asked once: Windows reads it each time)
-    const bool candidate = from_ == From::Candidate;
-    if (!candidate && !reconvertible(text).empty()) {
+    const bool candidate = from_ == From::Candidate, left = from_ == From::Left;
+    if (!candidate && !left && !reconvertible(text).empty()) {
         actions.push_back(A::Reconvert);
     }
     for (const KeyAction action :
          {A::Hiragana, A::Katakana, A::HalfKatakana, A::FullAlpha, A::HalfAlpha, A::Furigana}) {
-        // (Its kana are candidates as well.)
-        if ((!candidate || action == A::Furigana) && !selectionFor(action, text).empty()) {
+        // (Its kana are candidates as well. And nobody has a whole line in them.)
+        if (((!candidate && !left) || action == A::Furigana) && !selectionFor(action, text).empty()) {
             actions.push_back(action);
         }
     }
@@ -587,7 +618,9 @@ bool Session::openChanges() {
     if (actions.empty()) {
         return false;
     }
-    actions.push_back(KeyAction::Operations); // (at the end, for the digits of the others)
+    if (from_ != From::Left) { // (that is where it was opened from)
+        actions.push_back(KeyAction::Operations); // (at the end, for the digits of the others)
+    }
     menu_ = Menu{};
     menu_->text = changing();
     menu_->actions = std::move(actions);
@@ -933,14 +966,16 @@ void Session::viewMenu(SessionView &view) const {
         view.candidates.push_back({name, becomes});
     }
     view.aux =
-        (from_ == From::Candidate ? "変換中の「" + cut(text) + "」を" : "選択した文字列を: " + cut(text)) +
+        (from_ == From::Candidate ? "変換中の「" + cut(text) + "」を"
+         : from_ == From::Left    ? "カーソルの左の文章を: " + cut(text)
+                                  : "選択した文字列を: " + cut(text)) +
         page;
 }
 
 // Runs `then`, which replaces text in the application, once that is safe. Keys
 // typed meanwhile wait.
 void Session::whenSettled(const std::string &selected, std::function<void()> then) {
-    if (from_ != From::Selection) { // (nothing in the application goes)
+    if (from_ == From::Candidate || from_ == From::Clipboard) { // (nothing in the application goes)
         then();
         return;
     }
@@ -1018,6 +1053,17 @@ void Session::replaceSelection(const std::string &before, const std::string &aft
     }
     if (from_ == From::Clipboard) {
         pasteText(after, told);
+        return;
+    }
+    if (from_ == From::Left) {
+        from_ = From::Selection;
+        clip_.clear();
+        // (What they begin with stays there: a terminal needs a BackSpace for each character.)
+        const std::u32string old = toU32(before), next = toU32(after);
+        size_t same = static_cast<size_t>(
+            std::mismatch(old.begin(), old.end(), next.begin(), next.end()).first - old.begin());
+        same = std::min(same, std::max(old.size(), size_t{1}) - 1);
+        replaceLeft(toU8(old.substr(same)), toU8(next.substr(std::min(same, next.size()))), told);
         return;
     }
     whenSettled(before, [this, before, after, told] {

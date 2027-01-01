@@ -194,7 +194,7 @@ bool isDiscord(std::string_view program) {
                     program);
 }
 
-bool takesCommands(std::string_view list, std::string_view program, bool terminal) {
+bool listsAppOrTerminal(std::string_view list, std::string_view program, bool terminal) {
     return listsApp(list, program) || (terminal && listsApp(list, "terminal"));
 }
 

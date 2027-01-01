@@ -400,7 +400,7 @@ bool Session::dismissAfterCommit() {
 // Whether the caret is still after what was committed, as far as one can tell.
 bool Session::stillAfterCommit() {
     if (proof_ && proof_->left) {
-        return host_.textBeforeCaret(proof_->text.size()) == proof_->shown;
+        return isLeft(proof_->shown);
     }
     if (proof_) { // (nothing else is offered then)
         return host_.selectedText() == proof_->shown;
@@ -412,7 +412,7 @@ bool Session::stillAfterCommit() {
         return changing() == assist_->text;
     }
     if (sendWarning_) {
-        return host_.textBeforeCaret(toU32(sendWarning_->text).size()) == sendWarning_->text;
+        return isLeft(sendWarning_->text);
     }
     std::string text = fix_ ? fix_->shown : shownCommit_; // (the former ends with the latter)
     auto before = host_.textBeforeCaret(toU32(text).size());

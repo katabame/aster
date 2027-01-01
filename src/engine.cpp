@@ -1268,7 +1268,9 @@ void FcitxHost::deleteSelection() {
     }
 }
 
-bool FcitxHost::checksBeforeSend() const { return engine_->checksBeforeSend(ic_->program()); }
+bool FcitxHost::checksBeforeSend() const {
+    return engine_->checksBeforeSend(ic_->program(), terminal());
+}
 
 bool FcitxHost::learningDisabled() const { return engine_->learningDisabled(ic_->program()); }
 
@@ -2235,8 +2237,8 @@ void AsterEngine::switchSettings(const Switched &what) {
     updateSessionConfigs();
 }
 
-bool AsterEngine::checksBeforeSend(const std::string &program) const {
-    return listsApp(*config_.checkBeforeSend, program);
+bool AsterEngine::checksBeforeSend(const std::string &program, bool terminal) const {
+    return listsAppOrTerminal(*config_.checkBeforeSend, program, terminal);
 }
 
 bool AsterEngine::learningDisabled(const std::string &program) const {
@@ -2299,7 +2301,7 @@ bool AsterEngine::escapeTurnsOff(const std::string &program) const {
 }
 
 bool AsterEngine::takesCommands(const std::string &program, bool terminal) const {
-    return aster::takesCommands(*config_.commandApps, program, terminal);
+    return listsAppOrTerminal(*config_.commandApps, program, terminal);
 }
 
 // (Fcitx keeps the key only while the input method is off.)

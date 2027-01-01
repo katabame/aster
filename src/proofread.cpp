@@ -6,6 +6,7 @@
 
 #include "furigana.h"
 #include "letters.h"
+#include "pastetext.h"
 #include "segments.h"
 #include "sentences.h"
 #include "utf8.h"
@@ -64,20 +65,46 @@ std::string Session::selectedText() {
                : text;
 }
 
-std::string Session::leftToProofread(bool now) {
-    // (The key is one of the application's otherwise: 履歴 in a browser.)
-    if (host_.sensitive() || host_.terminal() || (now && !undo_) || !host_.selectedText().empty()) {
+// The text left of the caret, if nothing is selected: of its paragraph what fits, from the first
+// sentence that is all there. In a terminal, which tells nothing, what was committed last in its
+// line; only what takes one BackSpace each, as it may be to go.
+std::string Session::leftText() {
+    if (host_.sensitive() || composing()) {
         return {};
     }
-    std::u32string text = toU32(host_.textBeforeCaret(kMaxText).value_or(std::string()));
-    const bool cut = text.size() >= kMaxText;
+    std::u32string text;
+    bool cut = false;
+    if (host_.terminal()) {
+        size_t from = row_.size();
+        while (from > 0 && row_.size() - from < kMaxText && takesOneKeyEach(row_.substr(from - 1, 1))) {
+            --from;
+        }
+        text = row_.substr(from);
+        cut = from > 0;
+    } else if (host_.selectedText().empty()) {
+        text = toU32(host_.textBeforeCaret(kMaxText).value_or(std::string()));
+        cut = text.size() >= kMaxText;
+    }
     if (const size_t line = text.find_last_of(U"\n\r\t⏎\uFFFC"); line != std::u32string::npos) {
         text.erase(0, line + 1);
-    } else if (cut) { // (from the first sentence that is all there)
+    } else if (cut) {
         const size_t end = text.find_first_of(U"。．！？");
-        text.erase(0, end == std::u32string::npos ? 0 : end + 1);
+        text.erase(0, end == std::u32string::npos || end + 1 == text.size() ? 0 : end + 1);
     }
-    return std::none_of(text.begin(), text.end(), isJapaneseLetter) ? std::string() : toU8(text);
+    return toU8(text);
+}
+
+// Whether the text is still left of the caret, as far as that can be known.
+bool Session::isLeft(const std::string &text) const {
+    return host_.terminal() ? row_.ends_with(toU32(text))
+                            : host_.textBeforeCaret(toU32(text).size()) == text;
+}
+
+std::string Session::leftToProofread(bool now) {
+    // (The key is one of the application's otherwise: 履歴 in a browser.)
+    const std::string text = now && !undo_ ? std::string() : leftText();
+    const std::u32string chars = toU32(text);
+    return std::none_of(chars.begin(), chars.end(), isJapaneseLetter) ? std::string() : text;
 }
 
 bool Session::startProofreading(const std::string &left) {
@@ -230,8 +257,8 @@ bool Session::finishProofreading() {
             first = word->begin;
         }
     }
-    const bool same = proof.left ? host_.textBeforeCaret(proof.text.size()) == proof.shown
-                                 : host_.selectedText() == proof.shown;
+    const bool same =
+        proof.left ? isLeft(proof.shown) : host_.selectedText() == proof.shown;
     clear();
     updateUI();
     if (proof.words.empty()) {
@@ -248,15 +275,13 @@ bool Session::finishProofreading() {
     return true;
 }
 
-// Puts a text in the place of one that is left of the caret.
-void Session::replaceLeft(const std::string &before, const std::string &after,
+// Puts a text in the place of one that is left of the caret. In a terminal, in one line: a line
+// break would run it.
+void Session::replaceLeft(const std::string &before, const std::string &written,
                           const std::string &told) {
-    whenSettled({}, [this, before, after, told] {
-        if (host_.textBeforeCaret(toU32(before).size()) != before) {
-            return;
-        }
-        host_.deleteBeforeCaret(before);
-        noteDeleted(toU32(before));
+    const std::string after =
+        host_.runsLines() ? toU8(joinLines(plainPaste(toU32(written)), false)) : written;
+    auto put = [this, before, after, told] {
         host_.commit(after);
         noteAdded(toU32(after));
         Undo undo;
@@ -265,6 +290,19 @@ void Session::replaceLeft(const std::string &before, const std::string &after,
         undo_ = std::move(undo);
         updateUI();
         host_.notify(told);
+    };
+    if (host_.terminal()) {
+        if (canTakeBack(before)) {
+            takeBack(before, std::move(put));
+        }
+        return;
+    }
+    whenSettled({}, [this, before, put = std::move(put)] {
+        if (isLeft(before)) {
+            host_.deleteBeforeCaret(before);
+            noteDeleted(toU32(before));
+            put();
+        }
     });
 }
 
