@@ -6,6 +6,7 @@
 #include "session.h"
 
 #include "letters.h"
+#include "pastetext.h"
 #include "segments.h"
 #include "utf8.h"
 
@@ -146,12 +147,81 @@ void Session::translateCandidate(const Key &key) {
     }
 }
 
-void Session::askAssistant(const std::string &text, const AssistantCommand &command) {
-    assist_ = Assist{text, command.name, {}, {}, {}, 0, command.instruction == kToEnglish};
+// Whether a language model may be asked to write something.
+bool Session::mayWrite() const {
+    return !config_.assistantCommands.empty() && !host_.sensitive() && !host_.trying() && mayChange();
+}
+
+// The text left of the caret that is to go on: all that is told of it, as the paragraphs before
+// say what it is about.
+std::string Session::leftToGoOn() {
+    if (!mayWrite() || from_ == From::Candidate || !host_.selectedText().empty()) {
+        return {};
+    }
+    const std::string text =
+        host_.terminal() ? leftText() : host_.textBeforeCaret(kMaxSelection).value_or(std::string());
+    const std::u32string chars = toU32(text);
+    constexpr std::ptrdiff_t kLeast = 2;
+    return std::count_if(chars.begin(), chars.end(), [](char32_t c) { return c > U' ' && c != U'　'; }) < kLeast
+               ? std::string()
+               : text;
+}
+
+bool Session::askToGoOn() {
+    dismissAfterCommit();
+    const std::string text = leftToGoOn();
+    if (text.empty()) {
+        return false;
+    }
+    from_ = From::Left;
+    clip_ = text;
+    askAssistant(text, {"続き", kGoOn});
+    return true;
+}
+
+// An answer to what is on the clipboard. What is selected, or being converted, are its points, and
+// it takes their place.
+bool Session::askToReply() {
+    if (!mayWrite()) {
+        return false;
+    }
+    constexpr size_t kMostReceived = 4000;
+    const From from = from_ == From::Candidate ? From::Candidate : From::Selection;
+    dismissAfterCommit();
+    updateUI(); // (before what is told)
+    from_ = from;
+    std::u32string received = plainPaste(toU32(host_.clipboardText()));
+    if (received.empty() || received.size() > kMostReceived) {
+        from_ = From::Selection;
+        host_.notify(received.empty() ? "返信する文章を、先にコピーしてください"
+                                      : "コピーした文章が長すぎます（" + std::to_string(kMostReceived) + " 文字まで）");
+        return true;
+    }
+    const std::string copied = toU8(received), points = changing();
+    if (points.empty()) {
+        from_ = From::Clipboard;
+        clip_ = copied;
+    }
+    askAssistant(points.empty() ? copied : points, {"返信", kReply},
+                 points.empty() ? copied : toU8(received + kSegmentsSeparator + toU32(points)));
+    assist_->received = copied;
+    updateUI();
+    return true;
+}
+
+void Session::askAssistant(const std::string &text, const AssistantCommand &command,
+                           const std::string &sent) {
+    assist_ = Assist();
+    assist_->text = text;
+    assist_->name = command.name;
+    assist_->translates = command.instruction == kToEnglish;
+    assist_->writes = command.instruction == kGoOn    ? Assist::Writes::More
+                      : command.instruction == kReply ? Assist::Writes::Reply
+                                                      : Assist::Writes::Nothing;
     ConversionRequest request;
     request.id = newRequestId();
     request.kind = RequestKind::Assist;
-    request.kana = toU32(command.instruction) + kSegmentsSeparator + toU32(text);
+    request.kana = toU32(command.instruction) + kSegmentsSeparator + toU32(sent.empty() ? text : sent);
     request.length = request.kana.size();
     request.useHistory = false;
     assistId_ = request.id;
@@ -207,7 +277,9 @@ void Session::onAssisted(const ConversionResult &result) {
         assist_->written = result.candidates.front();
         const std::u32string written = toU32(assist_->written);
         assist_->lines = linesOf(written);
-        assist_->changes = translates ? std::string() : changesBetween(toU32(assist_->text), written);
+        assist_->changes = translates || assist_->writes != Assist::Writes::Nothing
+                               ? std::string()
+                               : changesBetween(toU32(assist_->text), written);
         updateUI();
         return;
     }
@@ -271,7 +343,14 @@ void Session::takeAssisted() {
     const Assist done = std::move(*assist_);
     assist_.reset();
     updateUI();
-    if (changing() == done.text) { // (else something else is selected by now)
+    if (changing() == done.text && done.writes == Assist::Writes::More) {
+        from_ = From::Selection;
+        clip_.clear();
+        pasteText(done.written, "続きを入れました" + hint(KeyAction::UndoCommit, " で消せます）", "（"));
+    } else if (changing() == done.text && done.writes == Assist::Writes::Reply) {
+        replaceSelection(done.text, done.written,
+                         "返信を入れました" + hint(KeyAction::UndoCommit, " で消せます）", "（"));
+    } else if (changing() == done.text) { // (else something else is selected by now)
         replaceSelection(done.text, done.written,
                          (!done.translates                         ? "書き換えました"
                           : becomesJapanese(toU32(done.text)) ? "日本語にしました"
@@ -284,7 +363,9 @@ void Session::viewAssist(SessionView &view) const {
     if (assist_->lines.empty()) {
         view.aux = assist_->translates ? (becomesJapanese(toU32(assist_->text)) ? "日本語" : "英語") +
                                              std::string("にしています…  ") + stop
-                                       : "LLM が書き換えています（" + assist_->name + "）…  " + stop;
+                   : assist_->writes != Assist::Writes::Nothing
+                       ? "LLM が" + assist_->name + "を書いています…  " + stop
+                       : "LLM が書き換えています（" + assist_->name + "）…  " + stop;
         return;
     }
     const size_t pages = (assist_->lines.size() + kLines - 1) / kLines;
@@ -293,18 +374,21 @@ void Session::viewAssist(SessionView &view) const {
          ++i) {
         view.candidates.push_back({assist_->lines[i], ""});
     }
-    view.aux = assist_->name + ": " + hint(KeyAction::Commit, " で置き換え  ") + stop;
+    const bool puts = assist_->writes != Assist::Writes::Nothing;
+    view.aux = assist_->name + ": " + hint(KeyAction::Commit, puts ? " で入れる  " : " で置き換え  ") + stop;
     if (pages > 1) {
         view.aux += "  [" + std::to_string(assist_->page + 1) + "/" + std::to_string(pages) + "]" +
                     hint(KeyAction::NextPage, " で次へ", " ");
     }
     if (!assist_->changes.empty()) {
         view.description = "変わるところ: " + assist_->changes;
-    } else if (assist_->translates) { // (to be compared: a small model takes some things wrongly)
+    } else if (assist_->translates || !assist_->received.empty()) {
+        // (To be compared: a small model takes some things wrongly.)
         constexpr size_t kShown = 200;
-        std::u32string text = toU32(assist_->text);
+        std::u32string text = toU32(assist_->translates ? assist_->text : assist_->received);
         std::replace_if(text.begin(), text.end(), [](char32_t c) { return c < 0x20; }, U' ');
-        view.description = "元の文章: " + toU8(text.substr(0, kShown)) + (text.size() > kShown ? "…" : "");
+        view.description = (assist_->translates ? "元の文章: " : "受け取った文章: ") + toU8(text.substr(0, kShown)) +
+                           (text.size() > kShown ? "…" : "");
     }
 }
 

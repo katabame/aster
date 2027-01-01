@@ -1265,17 +1265,47 @@ void assistantTests() {
             std::string out;
             const auto commands = aster::assistantCommands(own);
             for (size_t i = 0; i < commands.size(); ++i) {
-                out += (i > 0 ? "|" : "") + commands[i].name +
-                       (i < 4 ? "" : "=" + commands[i].instruction);
+                const bool given = i < 4 || commands[i].name == "要点から文章にする";
+                out += (i > 0 ? "|" : "") + commands[i].name + (given ? "" : "=" + commands[i].instruction);
             }
             return out;
         };
         const std::string always = "誤字を直す|丁寧にする|短くする|英語にする";
-        expect("assistant-commands", names(""), always);
+        const std::string last = "|要点から文章にする"; // (behind the user's own)
+        expect("assistant-commands", names(""), always + last);
         expect("assistant-commands-own", names(" 敬語 = 取引先への敬語にする。;; 関西弁にする ;=x; y= ; z＝a=b；w"),
-               always + "|敬語=取引先への敬語にする。|関西弁にする=関西弁にする|z=a=b|w=w");
+               always + "|敬語=取引先への敬語にする。|関西弁にする=関西弁にする|z=a=b|w=w" + last);
         expect("assistant-commands-many",
                std::to_string(aster::assistantCommands("a;b;c;d;e;f;g;h").size()), "10");
+    }
+    {
+        // Where it is to write something of its own, it is told so, and what it has of the text again
+        // goes.
+        using Values = std::vector<std::pair<std::string, std::string>>;
+        for (const auto &[texts, want] : std::vector<std::pair<std::pair<std::string, std::string>, std::string>>{
+                 {{"機能は次のとおりです。\n- 分類\n- ", "- 日付ごとの整理"}, "日付ごとの整理"},
+                 {{"昨日は雨だったので、", "昨日は雨だったので、家にいた。"}, "家にいた。"},
+                 {{"昨日は雨だったので、", "家にいた。"}, "家にいた。"},
+                 {{"Today I will", "write it."}, " write it."},
+                 {{"ここで", "で"}, "で"}}) {
+            expect("assistant-goes-on " + texts.second, aster::continuationOf(texts.first, texts.second), want);
+        }
+        auto sent = [](const char *instruction, const std::string &text) {
+            const auto request = aster::json::parse(aster::assistantRequest("m", instruction, text, false));
+            return (*request)["messages"].at(0)["content"].string() + "\n" +
+                   (*request)["messages"].at(1)["content"].string();
+        };
+        auto has = [](const std::string &text, const char *part) { return text.find(part) != std::string::npos ? "y" : "n"; };
+        const std::string more = sent(aster::kGoOn, "昨日は雨だったので、");
+        expect("assistant-sent-more", std::string(has(more, "文章を書く手伝い")) + has(more, "続く文章") +
+                                          has(more, "<書いている文章>\n昨日は雨だったので、\n"), "yyy");
+        for (const auto &[text, parts] : Values{{"いつにしますか\uEE01木曜", "ynnny"}, {"いつにしますか", "nynnn"},
+                                                {"おめでとう！", "nnynn"}, {"Could you come?", "nynyn"}}) {
+            const std::string reply = sent(aster::kReply, text);
+            expect("assistant-sent-reply " + text,
+                   std::string(has(reply, "要点を全部")) + has(reply, "まだ決まっていません") + has(reply, "お祝いです") +
+                       has(reply, "not in Japanese") + has(reply, "<要点>\n木曜\n</要点>"), parts);
+        }
     }
     {
         // What a model may put around what it was asked for.
@@ -1777,6 +1807,73 @@ void assistTests() {
         expect("assist-long-done", c.host.committed.size() > 1500 && c.host.selected.empty() ? "y" : "n", "y");
     }
     {
+        // What comes after the text left of the caret.
+        aster::SessionConfig own = config;
+        own.keymap.set(aster::KeyAction::GoOn, {*aster::parseKeyBinding("Alt+g")});
+        own.keymap.set(aster::KeyAction::Reply, {*aster::parseKeyBinding("Alt+r")});
+        Key more = Key::character('g'), reply = Key::character('r');
+        more.alt = reply.alt = true;
+        Case c(own, "");
+        c.host.committed = "昨日は雨だったので、";
+        expect("write-more-wants", c.session.wantsKey(more) ? "y" : "n", "y");
+        c.key(more);
+        expect("write-more-asked", c.asked() + c.host.view.aux,
+               std::string(aster::kGoOn) + "|昨日は雨だったので、LLM が続きを書いています…  Esc でやめる");
+        c.answer({"家にいた。"});
+        expect("write-more-shown", c.lines() + c.host.view.aux + c.state(),
+               "家にいた。続き: Enter で入れる  Esc でやめる昨日は雨だったので、|");
+        c.key(Key::special(S::Return));
+        expect("write-more", c.state() + c.host.telling, "昨日は雨だったので、家にいた。|続きを入れました（Ctrl+BackSpace で消せます）");
+        Key undo = Key::special(S::BackSpace);
+        undo.ctrl = true;
+        c.key(undo);
+        expect("write-more-undone", c.state(), "昨日は雨だったので、|");
+        c.key(more);
+        c.host.committed += "x"; // (changed meanwhile)
+        c.answer({"家にいた。"});
+        expect("write-more-changed", c.state() + c.lines(), "昨日は雨だったので、x|");
+        c.host.committed.clear();
+        expect("write-more-nothing", c.session.wantsKey(more) ? "y" : "n", "n");
+        // An answer to what was copied; what is selected are its points.
+        c.host.clip = "いつにしますか？\n";
+        expect("write-reply-wants", c.session.wantsKey(reply) ? "y" : "n", "y");
+        c.key(reply);
+        expect("write-reply-asked", c.asked(), std::string(aster::kReply) + "|いつにしますか？");
+        c.answer({"確認します。"});
+        expect("write-reply-shown", c.lines() + c.host.view.aux + c.host.view.description,
+               "確認します。返信: Enter で入れる  Esc でやめる受け取った文章: いつにしますか？");
+        c.key(Key::special(S::Return));
+        expect("write-reply", c.state() + c.host.telling, "確認します。|返信を入れました（Ctrl+BackSpace で消せます）");
+        c.host.selected = "木曜";
+        c.key(reply);
+        expect("write-reply-points", c.asked(), std::string(aster::kReply) + "|いつにしますか？|木曜");
+        c.answer({"木曜でお願いします。"});
+        c.key(Key::special(S::Return));
+        expect("write-reply-replaced", c.state(), "確認します。木曜でお願いします。|");
+        c.host.clip.clear();
+        c.key(reply);
+        expect("write-reply-nothing", c.host.notified + c.host.view.aux, "返信する文章を、先にコピーしてください");
+        // While something is converted, that are the points.
+        c.host.clip = "いつにしますか？";
+        typeKeys(c.session, "mokuyou");
+        c.key(Key::special(S::Space));
+        c.answer({"木曜"});
+        Key edit = Key::character(';');
+        edit.alt = true;
+        c.key(edit);
+        for (int i = 0; i < 20 && c.lines().find("コピーした") == std::string::npos; ++i) {
+            c.key(Key::special(S::Up)); // (the last one has the others)
+            c.key(Key::special(S::Return));
+        }
+        typeKeys(c.session, "hensin");
+        expect("write-reply-listed", c.lines(), "コピーした文章への返信を LLM に書かせる（これを要点に）");
+        c.key(Key::special(S::Return));
+        expect("write-reply-converting", c.asked(), std::string(aster::kReply) + "|いつにしますか？|木曜");
+        c.answer({"木曜でお願いします。"});
+        c.key(Key::special(S::Return));
+        expect("write-reply-candidate", c.host.view.preeditText(), "木曜でお願いします。");
+    }
+    {
         // Where it cannot be asked, it is not in the list.
         aster::SessionConfig without = config;
         without.assistantCommands.clear();
@@ -1794,7 +1891,7 @@ void assistTests() {
             if (c.session.wantsKey(edit)) {
                 c.session.processKey(edit);
             }
-            expect("assist-not-listed", c.lines().find("LLM") == std::string::npos ? "y" : "n", "y");
+            expect("assist-not-listed", c.lines().find("LLM で") == std::string::npos ? "y" : "n", "y");
         }
         aster::SessionConfig own = config;
         own.keymap.set(aster::KeyAction::Assist, {*aster::parseKeyBinding("Control+Shift+g")});

@@ -998,7 +998,13 @@ private:
     enum class AssistKey { Take, Next, Prev, Stop, Nothing };
     std::string assistable(const std::string &text) const;
     bool openAssistant();
-    void askAssistant(const std::string &text, const AssistantCommand &command);
+    // `sent`: what the model gets, if that is not the text.
+    void askAssistant(const std::string &text, const AssistantCommand &command,
+                      const std::string &sent = {});
+    bool mayWrite() const;
+    std::string leftToGoOn();
+    bool askToGoOn();
+    bool askToReply();
     void stopAssistant();
     void onAssisted(const ConversionResult &result);
     std::optional<AssistKey> assistKey(const Key &key) const;
@@ -1335,6 +1341,9 @@ private:
         std::string changes; // what differs, if that can be told
         size_t page = 0;     // of the lines
         bool translates = false; // (in English)
+        enum class Writes { Nothing, More, Reply };
+        Writes writes = Writes::Nothing; // a text of its own: what comes next, or an answer
+        std::string received;            // that it is an answer to
     };
     std::optional<Assist> assist_;
     uint64_t assistId_ = 0; // request for it

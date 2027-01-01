@@ -1958,6 +1958,8 @@ void AsterEngine::applyKeys() {
         {KeyAction::Translate, &keys.translate},
         {KeyAction::Handwriting, &keys.handwriting},
         {KeyAction::Phrases, &keys.phrases},
+        {KeyAction::GoOn, &keys.goOn},
+        {KeyAction::Reply, &keys.reply},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {

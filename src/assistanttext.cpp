@@ -127,7 +127,34 @@ std::vector<AssistantCommand> assistantCommands(std::string_view own) {
             commands.push_back({std::string(name), std::string(instruction)});
         }
     }
+    // (Behind the user's own: who chooses those by their digits knows where they are.)
+    if (commands.size() < kMostCommands) {
+        commands.push_back({"要点から文章にする",
+                            "箇条書きやメモの要点を、つながりのある自然な文章にする。要点にあることは全部入れ、"
+                            "ないことは足さない。です・ます調にし、改行は段落の切れ目だけにする。"});
+    }
     return commands;
+}
+
+std::string continuationOf(const std::string &written, std::string_view answer) {
+    const std::u32string before = toU32(written);
+    std::u32string after = toU32(answer);
+    const auto isSpace = [](char32_t c) { return c == U' ' || c == U'\n' || c == U'\t' || c == U'　'; };
+    while (!after.empty() && isSpace(after.front())) {
+        after.erase(0, 1);
+    }
+    // (A list that was begun, or the words before the caret: "- - 日付".)
+    constexpr size_t kLeast = 2;
+    for (size_t length = std::min(before.size(), after.size()); length >= kLeast; --length) {
+        if (before.compare(before.size() - length, length, after, 0, length) == 0) {
+            after.erase(0, length);
+            break;
+        }
+    }
+    const auto isWord = [](char32_t c) { return c < 0x80 && std::isalnum(static_cast<int>(c)) != 0; };
+    const bool apart = !before.empty() && !after.empty() && isWord(after.front()) &&
+                       (isWord(before.back()) || before.back() == U'.' || before.back() == U',');
+    return (apart ? " " : "") + toU8(after);
 }
 
 namespace {

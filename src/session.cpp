@@ -199,6 +199,8 @@ bool Session::wantsKey(const Key &key) const {
         action == KeyAction::Operations || action == KeyAction::OpenSettings ||
         action == KeyAction::Handwriting ||
         (action == KeyAction::Phrases && !host_.sensitive() && !host_.withinPhrase()) ||
+        (action == KeyAction::GoOn && !self.leftToGoOn().empty()) ||
+        (action == KeyAction::Reply && mayWrite()) ||
         (action == KeyAction::PasteAs && !host_.sensitive()) ||
         (action == KeyAction::RecentCommits && !self.recentTexts().empty())) {
         return true;
@@ -891,6 +893,7 @@ bool Session::dispatchKey(const Key &key) {
         (left && action == KeyAction::EditSelection && offersOperations() && openOperations()) ||
         (action == KeyAction::Operations && openOperations()) ||
         (action == KeyAction::Phrases && openPhrases()) ||
+        (action == KeyAction::GoOn && askToGoOn()) || (action == KeyAction::Reply && askToReply()) ||
         (action == KeyAction::PasteAs && openPaste())) {
         return true;
     }

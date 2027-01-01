@@ -42,6 +42,8 @@ constexpr Operation kOperations[] = {
     {KeyAction::EditSelection, U"いま かいた ぶんしょうを かきかえる かえる かーそるの ひだりの",
      "rewrite change"},
     {KeyAction::Phrases, U"ていけいぶんから いれる ゆーざー じしょの", "phrases templates snippets"},
+    {KeyAction::GoOn, U"つづきを かかせる", "llm continue go on write"},
+    {KeyAction::Reply, U"へんしんを かかせる こぴーした ぶんしょうへの へんじを", "llm reply answer"},
 };
 
 const Operation &operationOf(KeyAction action) {
@@ -94,6 +96,11 @@ std::string Session::operationName(KeyAction action) const {
                    : "カーソルの左の文章を英語にする";
     case KeyAction::EditSelection: return "カーソルの左の文章を書き換える…";
     case KeyAction::Phrases: return "定型文から入れる…";
+    case KeyAction::GoOn: return "LLM に続きを書かせる";
+    case KeyAction::Reply:
+        return from_ == From::Candidate || !host_.selectedText().empty()
+                   ? "コピーした文章への返信を LLM に書かせる（これを要点に）"
+                   : "コピーした文章への返信を LLM に書かせる";
     default: return {};
     }
 }
@@ -158,6 +165,12 @@ std::vector<KeyAction> Session::operationsNow(const std::string &typed) {
     if (!converting && !host_.sensitive() && !host_.trying() && !host_.withinPhrase()) {
         all.push_back(A::Phrases);
     }
+    if (!leftToGoOn().empty()) {
+        all.push_back(A::GoOn);
+    }
+    if (mayWrite()) {
+        all.push_back(A::Reply);
+    }
     if (typed.empty()) {
         return all;
     }
@@ -216,7 +229,18 @@ void Session::typeInOperations(char32_t c) {
 
 void Session::runOperation(KeyAction action) {
     using A = KeyAction;
+    const From from = from_;
     closeMenu();
+    if (action == A::GoOn || action == A::Reply) {
+        from_ = from;
+        updateUI();
+        if (action == A::GoOn) {
+            askToGoOn();
+        } else {
+            askToReply();
+        }
+        return;
+    }
     if (action == A::RecentCommits) {
         if (!openRecentCommits()) {
             updateUI();

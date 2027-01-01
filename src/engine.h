@@ -192,7 +192,11 @@ FCITX_CONFIGURATION(
                                      keyActionDescription(KeyAction::Handwriting),
                                      defaultKeys(KeyAction::Handwriting), keyConstrain()};
     fcitx::KeyListOption phrases{this, "Phrases", keyActionDescription(KeyAction::Phrases),
-                                 defaultKeys(KeyAction::Phrases), keyConstrain()};);
+                                 defaultKeys(KeyAction::Phrases), keyConstrain()};
+    fcitx::KeyListOption goOn{this, "GoOn", keyActionDescription(KeyAction::GoOn),
+                              defaultKeys(KeyAction::GoOn), keyConstrain()};
+    fcitx::KeyListOption reply{this, "Reply", keyActionDescription(KeyAction::Reply),
+                               defaultKeys(KeyAction::Reply), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,

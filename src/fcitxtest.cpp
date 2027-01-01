@@ -1281,7 +1281,7 @@ void setup(TestRunner &t) {
         key(f, u, "Up");
         key(f, u, "Up");
         key(f, u, "Return");
-        FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 4 &&
+        FCITX_ASSERT(ic->inputPanel().candidateList()->size() == 5 &&
                      ic->inputPanel().candidateList()->candidate(0).text().toString() == "誤字を直す");
         key(f, u, "1");
         FCITX_ASSERT(ic->inputPanel().auxUp().toString().find("LLM が書き換えています") == 0)

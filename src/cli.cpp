@@ -406,6 +406,8 @@ int rewriteTexts(const aster::AssistantOptions &options, std::string instruction
             instruction = command.instruction;
         }
     }
+    // (The points of an answer come after U+EE01.)
+    instruction = instruction == "続き" ? aster::kGoOn : instruction == "返信" ? aster::kReply : instruction;
     aster::Http http;
     bool ok = true;
     for (const auto &text : texts) {
