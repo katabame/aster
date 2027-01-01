@@ -528,7 +528,10 @@ private:
             case Kind::KanaInput:
             case Kind::Choice:
             case Kind::ColorScheme: {
-                const int wide = field.kind == Kind::KanaInput ? 100 : 140;
+                // (In line with the fields next to it; or there is place for the longest name.)
+                const int wide = field.kind == Kind::KanaInput     ? 100
+                                 : field.kind == Kind::ColorScheme ? 140
+                                                                   : 180;
                 add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, wide - 10, 24, label);
                 HWND combo = add(page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
                                  kLeft + wide, top, 240, 160, id);

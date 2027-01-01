@@ -35,7 +35,7 @@ private:
                             kHeight - 158, kIdKeyPresetList);
         SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);
         int column = 0;
-        for (const auto &[name, width] : {std::pair{L"操作", 210}, {L"今のキー", 190}, {L"変わった後", 228}}) {
+        for (const auto &[name, width] : {std::pair{L"操作", 210}, {L"今のキー", 190}, {L"変わった後", 220}}) {
             LVCOLUMNW made{};
             made.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
             made.pszText = const_cast<wchar_t *>(name);

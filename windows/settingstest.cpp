@@ -125,6 +125,66 @@ HWND field(HWND window, const std::wstring &label) {
     return nullptr;
 }
 
+// What does not fit where it is shown: words that are cut off, and lists that can be moved
+// sideways. (Two names were cut off with the font of Windows, and no one saw it in the pictures.)
+std::string cutOff(HWND window) {
+    struct Look {
+        HDC dc = nullptr;
+        std::string found{};
+    };
+    Look look{GetDC(window)};
+    NONCLIENTMETRICSW metrics{};
+    metrics.cbSize = sizeof(metrics);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+    HFONT font = CreateFontIndirectW(&metrics.lfMessageFont); // (the same: theirs is of use in their process only)
+    HGDIOBJ old = SelectObject(look.dc, font);
+    auto see = [](HWND child, LPARAM to) -> BOOL {
+        Look &look = *reinterpret_cast<Look *>(to);
+        if (!IsWindowVisible(child)) {
+            return TRUE;
+        }
+        wchar_t type[64] = {}, text[2000] = {};
+        GetClassNameW(child, type, 64);
+        SendMessageW(child, WM_GETTEXT, 2000, reinterpret_cast<LPARAM>(text));
+        const auto style = static_cast<DWORD>(GetWindowLongW(child, GWL_STYLE));
+        RECT place{};
+        GetClientRect(child, &place);
+        auto cut = [&](const wchar_t *words, UINT how, LONG beside) {
+            RECT needed{0, 0, place.right - beside, 0};
+            DrawTextW(look.dc, words, -1, &needed, DT_CALCRECT | DT_EXPANDTABS | how);
+            if (*words && (needed.right > place.right - beside || needed.bottom > place.bottom + 2)) {
+                look.found += "[" + narrow(words) + "] ";
+            }
+        };
+        if (lstrcmpiW(type, L"Static") == 0) {
+            const DWORD kind = style & SS_TYPEMASK;
+            if ((kind <= SS_RIGHT || kind == SS_LEFTNOWORDWRAP) && (style & SS_ELLIPSISMASK) == 0) {
+                const bool one = kind == SS_LEFTNOWORDWRAP || (style & SS_CENTERIMAGE) != 0;
+                cut(text, (one ? DT_SINGLELINE : DT_WORDBREAK) | (style & SS_NOPREFIX ? DT_NOPREFIX : 0), 0);
+            }
+        } else if (lstrcmpiW(type, L"Button") == 0) {
+            const DWORD kind = style & BS_TYPEMASK;
+            const bool marked = kind == BS_AUTOCHECKBOX || kind == BS_AUTORADIOBUTTON; // (by a mark in front)
+            cut(text, DT_SINGLELINE, marked ? 18 : 6);
+        } else if (lstrcmpiW(type, L"ComboBox") == 0 && (style & CBS_SORT) == 0) { // (not the fonts)
+            for (LRESULT i = 0; i < SendMessageW(child, CB_GETCOUNT, 0, 0); ++i) {
+                if (SendMessageW(child, CB_GETLBTEXTLEN, static_cast<WPARAM>(i), 0) < 2000) {
+                    SendMessageW(child, CB_GETLBTEXT, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(text));
+                    cut(text, DT_SINGLELINE | DT_NOPREFIX, 24);
+                }
+            }
+        } else if (lstrcmpiW(type, WC_LISTVIEWW) == 0 && (style & WS_HSCROLL) != 0) {
+            look.found += "[a list, sideways] ";
+        }
+        return TRUE;
+    };
+    EnumChildWindows(window, see, reinterpret_cast<LPARAM>(&look));
+    SelectObject(look.dc, old);
+    DeleteObject(font);
+    ReleaseDC(window, look.dc);
+    return look.found;
+}
+
 void capture(HWND window, const std::filesystem::path &path) {
     RECT rc{};
     GetClientRect(window, &rc);
@@ -159,6 +219,17 @@ void capture(HWND window, const std::filesystem::path &path) {
     DeleteObject(bitmap);
     DeleteDC(memory);
     ReleaseDC(window, screen);
+
+    wchar_t type[64] = {};
+    GetClassNameW(window, type, 64);
+    if (lstrcmpW(type, L"#32770") != 0) { // (a message box makes itself large enough)
+        const std::string cut = cutOff(window), name = "fits " + narrow(path.stem().wstring());
+        if (underWine()) { // (with another font)
+            std::cout << (cut.empty() ? "ok   " : "note ") << name << (cut.empty() ? "" : ": " + cut) << "\n";
+        } else {
+            expect(name, cut, "");
+        }
+    }
 }
 
 struct Run {
