@@ -83,6 +83,37 @@ public:
 
     // The part of speech of a word of the user's.
     int userPosId(const std::string &pos) const;
+    const Connection &connection() const { return connection_; }
+
+    // The lowest costs of short readings that stand between two words. For many that are nearly
+    // the same (typo.cpp): what the dictionary has for a part of them is looked up once.
+    class Between {
+    public:
+        Between(const LatticeConverter &converter, const UserDictionary *user)
+            : converter_(converter), user_(user) {}
+        // After a word with the right id `rid`, and before one with the left id `lid` (0: at the
+        // beginning, at the end), with what follows each word. The first `kept` of its characters
+        // are best those of the last one, too: what they cost is known then.
+        int cost(std::u32string_view reading, size_t kept, int rid, int lid);
+
+    private:
+        struct Word {
+            int lid, rid, cost;
+        };
+        // The lowest cost of all that ends at a place, by the right id of its last word.
+        struct End {
+            int rid, cost;
+        };
+        const std::vector<Word> &wordsFor(std::u32string_view reading);
+        // Goes on from each place before `reach` with the words that end behind `behind`.
+        void goOn(std::u32string_view reading, size_t behind, size_t reach);
+        const LatticeConverter &converter_;
+        const UserDictionary *user_;
+        std::unordered_map<std::u32string, std::vector<Word>> words_;
+        std::u32string kept_;
+        int rid_ = -1;
+        std::vector<std::vector<End>> ends_;
+    };
 
 private:
     struct Lattice;

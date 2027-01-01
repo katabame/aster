@@ -75,7 +75,7 @@ Session::Session(Backend &backend, SessionHost &host, const SessionConfig &confi
 
 Session::~Session() {
     if (pendingId_ != 0 || predictionId_ != 0 || liveId_ != 0 || nextId_ != 0 || reviewId_ != 0 ||
-        rivalId_ != 0 || sendId_ != 0 ||        proofId_ != 0) {
+        rivalId_ != 0 || meantId_ != 0 || sendId_ != 0 || proofId_ != 0) {
         backend_.cancel();
     }
     stopAssistant();
@@ -1357,6 +1357,10 @@ bool Session::onResult(ConversionResult &result) {
         onRival(result);
         return true;
     }
+    if (meantId_ != 0 && result.id == meantId_) {
+        onMeant(result);
+        return true;
+    }
     if (reviewId_ != 0 && result.id == reviewId_) {
         onReview(result);
         requestSendCheck();
@@ -2547,6 +2551,10 @@ void Session::submit(ConversionRequest request) {
             rivalId_ = 0;
             rivalAsked_ = {};
         }
+        if (meantId_ != 0 && request.id != meantId_) {
+            meantId_ = 0;
+            meantAsked_.clear();
+        }
         sendId_ = request.id == sendId_ ? sendId_ : 0;
     }
     request.program = host_.program();
@@ -3436,7 +3444,7 @@ bool Session::handleInputKey(const Key &key) {
         }
         return true;
     case A::FixCommit:
-        if (takeRival()) {
+        if (takeMeant() || takeRival()) {
             updateUI();
         }
         return true;
@@ -5151,6 +5159,10 @@ void Session::clear() {
     correctionId_ = 0;
     slip_.reset();
     corrected_.clear();
+    meantId_ = 0;
+    meantAsked_.clear();
+    meant_ = {};
+    unmeant_.reset();
     predicted_ = false;
     composer_.clear();
     candidates_.clear();
@@ -5220,7 +5232,8 @@ void Session::updateUI() {
         // (Chosen already: nothing to predict. Nor is there in the middle of a sentence.)
     } else if (completions_.empty() && !shortcodeMode_) {
         requestPrediction();
-        requestRival(); // (after all that is shown first)
+        requestMeant(); // (after all that is shown first)
+        requestRival();
     } else if (mode_ == Mode::Input && pendingId_ == 0) {
         clearPrediction(); // the completions take their place
     }
@@ -5326,7 +5339,9 @@ void Session::updateUI() {
             }
             view.aux += hint(KeyAction::Predict, " で予測を選択", view.aux.empty() ? "" : "  ");
         }
-        if (const Rival *rival = rivalShown()) {
+        if (const std::string meant = tellMeant(); !meant.empty()) {
+            view.aux += (view.aux.empty() ? "" : "  ") + meant;
+        } else if (const Rival *rival = rivalShown()) {
             view.aux += (view.aux.empty() ? "" : "  ") + rival->mine + " / " + rival->word +
                         hint(KeyAction::FixCommit, " で替える）", "（");
         }

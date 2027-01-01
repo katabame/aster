@@ -820,6 +820,25 @@ private:
         std::string word;        // the other
         std::string mine;        // that it is in place of
     };
+    // What the keys of a live conversion may have been meant for, if one of them was a slip
+    // (meant.cpp).
+    struct Meant {
+        std::u32string kana;    // what was typed
+        std::u32string reading; // what was meant,
+        std::string text;       // and what that is converted to
+    };
+    struct Unmeant { // what was typed, once the other is in its place
+        Composer composer;
+        std::string typed;
+        std::vector<TypedChord> chords;
+        Live live;
+        std::u32string instead;
+    };
+    void requestMeant();
+    void onMeant(ConversionResult &result);
+    bool meantShown() const;
+    std::string tellMeant() const;
+    bool takeMeant();
     void requestRival();
     void onRival(const ConversionResult &result);
     const Rival *rivalShown() const;
@@ -1172,6 +1191,10 @@ private:
     void keepSentence(const Piece *piece); // (nullptr: none that is kept)
     std::vector<Piece> pieces_; // the last commits of the sentence
     std::vector<Piece> sentence_; // all of them since it began (PredictPhrases)
+    uint64_t meantId_ = 0;      // request for what was meant
+    std::u32string meantAsked_; // by this
+    Meant meant_;
+    std::optional<Unmeant> unmeant_;
     uint64_t rivalId_ = 0;      // request for another homophone
     Rival rivalAsked_;          // of what (without `other`)
     Rival rival_;

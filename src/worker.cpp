@@ -555,7 +555,14 @@ void ConversionWorker::run() {
                 const auto reading =
                     data.lattice && data.dictionary
                         ? correctTypo(TypedKeys::ofRequest(request->kana), *data.dictionary,
-                                      *data.lattice, data.user, cancelled)
+                                      *data.lattice, data.user, cancelled,
+                                      result.modelAvailable
+                                          ? TypedScores([&](const std::vector<std::string> &readings,
+                                                            bool whole) {
+                                                return zenz_->scoreTyped(request->condition, readings,
+                                                                         whole, cancelled);
+                                            })
+                                          : TypedScores())
                         : std::nullopt;
                 if (const auto word = !reading && findEnglish_
                                           ? misspelledWord(TypedKeys::ofRequest(request->kana), mixed)

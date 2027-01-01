@@ -187,7 +187,7 @@ void afterCommitTests() {
         // While typing: another homophone that is nearly as likely.
         aster::SessionConfig config;
         config.liveConversion = config.hintHomophones = true;
-        config.enablePrediction = false;
+        config.enablePrediction = config.correctTypos = false;
         FakeBackend backend;
         FakeHost host;
         aster::Session session(backend, host, config);
@@ -242,6 +242,93 @@ void afterCommitTests() {
         typeKeys(session, "ishi");
         answer({"意思"}, {"意思"});
         expect("rival-learned", isRival(), "none");
+    }
+
+    {
+        // While typing: what was meant, if the keys were a slip.
+        aster::SessionConfig config;
+        config.liveConversion = true;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto answer = [&](std::vector<std::string> candidates, std::vector<std::string> learned = {}) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates),
+                                    std::move(learned));
+            session.onResult(result);
+        };
+        auto meant = [&](const char32_t *reading, std::vector<std::string> candidates) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates));
+            result.kana = reading;
+            session.onResult(result);
+        };
+        auto asked = [&] {
+            return backend.submitted.back().kind == RequestKind::Correction
+                       ? aster::toU8(backend.submitted.back().kana)
+                       : std::string("none");
+        };
+        auto state = [&] { return host.view.preeditText() + "|" + host.view.aux; };
+        typeKeys(session, "arigatuo");
+        expect("meant-not-yet", asked(), "none");
+        answer({"蟻が津尾"});
+        expect("meant-asked", asked(), "arigatuo\uEE01");
+        meant(U"ありがとう", {"ありがとう"});
+        expect("meant-told", state(), "蟻が津尾|もしかして: ありがとう（Ctrl+Shift+H で直す）");
+        const size_t before = backend.submitted.size();
+        session.processKey(fix);
+        expect("meant-taken", state(), "ありがとう|打ち間違いを直しました（Ctrl+Shift+H で戻す）");
+        session.processKey(fix);
+        expect("meant-back", state(), "蟻が津尾|");
+        session.processKey(fix);
+        expect("meant-once", state() + std::to_string(backend.submitted.size() - before), "蟻が津尾|0");
+        session.processKey(Key::special(S::Escape));
+        // What is typed next goes on from what was meant.
+        typeKeys(session, "arigatuo");
+        answer({"蟻が津尾"});
+        meant(U"ありがとう", {"ありがとう"});
+        session.processKey(fix);
+        typeKeys(session, "gozaimasu");
+        expect("meant-goes-on", aster::toU8(backend.submitted.back().kana), "ありがとうございます");
+        answer({"ありがとうございます"});
+        expect("meant-keys", asked(), "arigatougozaimasu\uEE01");
+        meant(U"ありがとうございます", {});
+        backend.recorded.clear();
+        session.processKey(enter);
+        expect("meant-committed", host.committed + (backend.recorded.empty() ? "" : "|" + backend.recorded[0].first),
+               "ありがとうございます|ありがとうございます");
+        // A long sentence: only where it is another one.
+        host.committed.clear();
+        typeKeys(session, "asitanokaigihasanjikaradesyun");
+        answer({"明日の会議は三時からでしゅ"});
+        expect("meant-letters-wait", asked(), "none"); // (more is to come)
+        typeKeys(session, "e");
+        answer({"明日の会議は三時からでしゅね"});
+        meant(U"あしたのかいぎはさんじからですね", {"明日の会議は三時からですね"});
+        expect("meant-part", state(),
+               "明日の会議は三時からでしゅね|もしかして: 明日の会議は三時からですね（Ctrl+Shift+H で直す）");
+        typeKeys(session, "ga");
+        answer({"明日の会議は三時からでしゅねが、よろしくお願いします"});
+        meant(U"あしたのかいぎはさんじからですねが", {"明日の会議は三時からですねが、よろしくお願いします"});
+        expect("meant-around", host.view.aux, "もしかして: …時からですねが、よ…（Ctrl+Shift+H で直す）");
+        session.processKey(enter);
+        // Nothing for what was chosen before, where the keys are not known, from an old server, and
+        // when it is switched off.
+        typeKeys(session, "arigatuo");
+        answer({"蟻が津尾"}, {"蟻が津尾"});
+        expect("meant-learned", asked(), "none");
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "arigatuo");
+        answer({"蟻が津尾"});
+        auto old = resultFor(backend.submitted.back(), {"有賀都緒"});
+        old.kind = RequestKind::Conversion;
+        session.onResult(old);
+        expect("meant-old-server", state(), "蟻が津尾|");
+        session.processKey(Key::special(S::Escape));
+        config.correctTypos = false;
+        typeKeys(session, "arigatuo");
+        answer({"蟻が津尾"});
+        expect("meant-off", asked(), "none");
+        session.processKey(Key::special(S::Escape));
     }
 
     {
@@ -1053,6 +1140,42 @@ void sessionTests() {
                 expect("typo-lattice", typo ? aster::toU8(*typo) : "-", "くるまで");
                 expect("typo-lattice-right",
                        aster::correctTypo("kurumade", dictionary, lattice) ? "y" : "n", "n");
+                // What is looked at only around the slip costs what the whole costs.
+                std::string wrong;
+                for (const std::string keys :
+                     {"kurmade", "kurumdae", "krumade", "kurumadde", "kuruamde", "jurumade", "kurumad",
+                      "kisyadekuru", "kisyadekuur", "kisyadewkuru", "kiyadekuru", "kosyadekuru"}) {
+                    const auto best = aster::bestTypoFix(keys, lattice);
+                    const auto found = aster::likelyFixes(keys, lattice, nullptr, 1, -1000000);
+                    if (best.has_value() == found.empty() ||
+                        (best && (best->cost != found[0].cost || best->typedCost != found[0].typedCost))) {
+                        wrong += keys + (best ? "=" + aster::toU8(best->reading) : "") + " ";
+                    }
+                }
+                expect("typo-around", wrong, "");
+                // The model knows which of them is typed.
+                std::string heard;
+                auto scores = [&heard](const std::vector<std::string> &readings, bool whole) {
+                    std::vector<float> out;
+                    for (const auto &reading : readings) {
+                        out.push_back(reading == "くるまで" ? 20.0f : reading == readings[0] ? 0.0f : 1.0f);
+                    }
+                    heard = readings[0] + (whole ? " all" : " more");
+                    return out;
+                };
+                auto corrected = [&](aster::TypedKeys keys, bool more = false) {
+                    if (more) {
+                        keys.complete = keys.keys.size();
+                    }
+                    heard.clear();
+                    const auto reading = aster::correctTypo(keys, dictionary, lattice, nullptr, {}, scores);
+                    return (reading ? aster::toU8(*reading) : "-") + " " + heard;
+                };
+                expect("typo-model", corrected("kurmade") + "|" + corrected("kurumade"),
+                       "くるまで くrまで all|- ");
+                expect("typo-model-more", corrected("kurmade", true) + "|" + corrected("kurumde", true),
+                       "くるまで くrまで more|- "); // (the end may go on)
+                expect("typo-model-laughs", corrected("kurumadew") + "|" + corrected("kurmadewww"), "- |- ");
             }
             {
                 aster::UserDictionary user;

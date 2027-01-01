@@ -152,6 +152,7 @@ add_library(aster-input STATIC
   src/history.cpp
   src/session.cpp
   src/aftercommit.cpp
+  src/meant.cpp
   src/undo.cpp
   src/direct.cpp
   src/englishrun.cpp

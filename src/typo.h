@@ -41,16 +41,30 @@ struct TypoCorrection {
     int typedCost = 0; // of the reading as typed
 };
 
+// The readings most likely meant of keys of any length (but a whole page), up to `most` of them,
+// the likeliest first: those that cost at least `least` less than what was typed. Only what is
+// around the slip is looked at anew, so that it takes a few milliseconds. While more is being
+// typed (typed.complete) the end is left alone: it is no word yet.
+std::vector<TypoCorrection> likelyFixes(const TypedKeys &typed, const LatticeConverter &lattice,
+                                        const UserDictionary *user, size_t most, int least,
+                                        const std::function<bool()> &cancelled = {});
+
 // The reading most likely meant, whatever the difference (for tuning).
 std::optional<TypoCorrection> bestTypoFix(const TypedKeys &typed, const LatticeConverter &lattice,
                                           const UserDictionary *user = nullptr,
                                           const std::function<bool()> &cancelled = {});
 
+// How likely it is that readings are typed (natural logarithms; empty: that is not known), all of
+// each (`whole`) or as the beginning of more.
+using TypedScores =
+    std::function<std::vector<float>(const std::vector<std::string> &readings, bool whole)>;
+
 // The reading meant, if `typed` is clearly a slip: it makes much better words
-// than what was typed, which is no word itself.
+// than what was typed, which is no word itself, and is much likelier to `scores`.
 std::optional<std::u32string> correctTypo(const TypedKeys &typed, const Dictionary &dictionary,
                                           const LatticeConverter &lattice,
                                           const UserDictionary *user = nullptr,
-                                          const std::function<bool()> &cancelled = {});
+                                          const std::function<bool()> &cancelled = {},
+                                          const TypedScores &scores = {});
 
 } // namespace aster

@@ -1005,6 +1005,39 @@ std::vector<float> Zenz::scoreReadings(const std::string &text, const ZenzCondit
     return scoreAfter("", true, condition, whole, cancelled, nullptr);
 }
 
+std::vector<float> Zenz::scoreTyped(const ZenzCondition &condition,
+                                    const std::vector<std::string> &readings, bool whole,
+                                    const std::function<bool()> &cancelled) {
+    // What they all begin with is read only once.
+    std::vector<std::u32string> texts;
+    for (const auto &reading : readings) {
+        texts.push_back(normalizeForZenz(toU32(reading)));
+        if (whole || texts.back().empty()) {
+            texts.back() += kOutputTag;
+        }
+    }
+    size_t same = texts.empty() ? 0 : texts.front().size() - 1;
+    for (const auto &text : texts) {
+        const auto differs = std::mismatch(text.begin(), text.end() - 1, texts.front().begin(),
+                                           texts.front().end() - 1).first;
+        same = std::min(same, static_cast<size_t>(differs - text.begin()));
+    }
+    std::vector<std::string> rest;
+    for (const auto &text : texts) {
+        rest.push_back(toU8(std::u32string_view(text).substr(same)));
+    }
+    // (What would come after the end of the reading does not count.)
+    std::vector<std::vector<float>> characters;
+    auto scores = scoreAfter(texts.empty() ? "" : toU8(std::u32string_view(texts.front()).substr(0, same)),
+                             true, condition, rest, cancelled, &characters);
+    for (size_t i = 0; i < scores.size() && i < characters.size(); ++i) {
+        if (std::isfinite(scores[i])) {
+            scores[i] = std::accumulate(characters[i].begin(), characters[i].end(), 0.0f);
+        }
+    }
+    return scores;
+}
+
 std::vector<float> Zenz::scoreAfter(const std::string &reading, bool openReading,
                                     const ZenzCondition &condition,
                                     const std::vector<std::string> &candidates,

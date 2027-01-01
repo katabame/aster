@@ -95,6 +95,12 @@ public:
                                      const std::vector<std::string> &readings,
                                      const std::function<bool()> &cancelled = {});
 
+    // Log probability that each of `readings` (kana, and what was left of the keys) is typed,
+    // after what they all begin with: to compare them. `whole`: and nothing after it. Thread-safe.
+    std::vector<float> scoreTyped(const ZenzCondition &condition,
+                                  const std::vector<std::string> &readings, bool whole,
+                                  const std::function<bool()> &cancelled = {});
+
     // Log probability of each character of `text` (UTF-32) as the conversion of
     // `reading`, after the ones before it. Empty: it is too long. Thread-safe.
     std::vector<float> scoreCharacters(const std::string &reading, const ZenzCondition &condition,

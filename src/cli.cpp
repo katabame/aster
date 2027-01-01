@@ -527,6 +527,7 @@ void usage() {
                  "      aster-download-model --only translate fetches\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
+                 "      (-M: without the model)\n"
                  "  -E  find what is no kana in keys typed as romaji (githubnipushsuru): English\n"
                  "      words and tokens (main.cpp, v1.2); the reading, the words as they are\n"
                  "      usually written, its cost and that of a slip\n"
@@ -1079,13 +1080,26 @@ int main(int argc, char **argv) {
             return 1;
         }
         const aster::UserDictionary *words = user.empty() ? nullptr : &user;
+        aster::Zenz zenz; // (it knows better what is likely typed)
+        if (std::string error; !latticeOnly && !options.modelPath.empty() &&
+                               !zenz.load(options, &error)) {
+            std::cerr << error << "\n";
+            return 1;
+        }
+        aster::TypedScores scores;
+        if (zenz.loaded()) {
+            scores = [&](const std::vector<std::string> &readings, bool whole) {
+                return zenz.scoreTyped(cond, readings, whole);
+            };
+        }
         auto show = [&](const std::string &input) {
             const auto typed = typedBy(input);
             const auto t0 = std::chrono::steady_clock::now();
-            const auto best = aster::bestTypoFix(typed, lattice, words);
+            const auto chosen = aster::correctTypo(typed, dictionary, lattice, words, {}, scores);
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t0).count();
-            const auto chosen = aster::correctTypo(typed, dictionary, lattice, words);
+            const auto fixes = aster::likelyFixes(typed, lattice, words, 1, -8000);
+            const auto best = fixes.empty() ? std::nullopt : std::optional(fixes.front());
             std::cout << input << "\t" << aster::toU8(aster::readingOf(typed.keys)) << "\t"
                       << (chosen ? aster::toU8(*chosen) : "-");
             if (best) {

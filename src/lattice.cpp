@@ -351,6 +351,139 @@ std::vector<int> LatticeConverter::behindWith(std::u32string_view reading,
     return behind;
 }
 
+// (As latticeOf has them, each part of speech once.)
+const std::vector<LatticeConverter::Between::Word> &
+LatticeConverter::Between::wordsFor(std::u32string_view reading) {
+    const auto [at, added] = words_.try_emplace(std::u32string(reading));
+    std::vector<Word> &words = at->second;
+    if (!added) {
+        return words;
+    }
+    auto add = [&words](int lid, int rid, int cost) {
+        const auto same = std::find_if(words.begin(), words.end(), [&](const Word &word) {
+            return word.lid == lid && word.rid == rid;
+        });
+        if (same == words.end()) {
+            words.push_back({lid, rid, cost});
+        } else {
+            same->cost = std::min(same->cost, cost);
+        }
+    };
+    const char32_t first = reading.front();
+    if (std::all_of(reading.begin(), reading.end(), isKana)) {
+        std::u32string hiragana(reading);
+        std::transform(hiragana.begin(), hiragana.end(), hiragana.begin(), toHiragana);
+        const std::string key = toU8(hiragana);
+        for (const auto &entry : converter_.dictionary_.lookup(key, kMaxEntries)) {
+            const size_t tab = entry.extra.find('\t');
+            int lid = -1, rid = -1;
+            if (tab != std::string::npos &&
+                std::from_chars(entry.extra.data(), entry.extra.data() + tab, lid).ec ==
+                    std::errc{} &&
+                std::from_chars(entry.extra.data() + tab + 1,
+                                entry.extra.data() + entry.extra.size(), rid).ec == std::errc{}) {
+                add(lid, rid, entry.cost);
+            }
+        }
+        if (user_ && reading.size() <= user_->longestReading()) {
+            for (const UserWord *word : user_->inSentence(key)) {
+                const int id = converter_.userPosId(word->pos);
+                add(id, id, reading.size() == 1 ? 9000 : reading.size() == 2 ? 5000 : 2500);
+            }
+        }
+        if (reading.size() == 1) {
+            add(converter_.nounId_, converter_.nounId_, kUnknownKanaCost);
+        }
+    } else if (std::all_of(reading.begin(), reading.end(), isAscii)) {
+        const bool number = std::all_of(reading.begin(), reading.end(), [](char32_t c) {
+            return (c >= U'0' && c <= U'9') || c == U'.' || c == U',';
+        });
+        const int id = number ? converter_.numberId_ : converter_.nounId_;
+        add(id, id, kPassThroughCost);
+    } else if (reading.size() == 1) {
+        const int id = first == U'。'   ? converter_.periodId_
+                       : first == U'、' ? converter_.commaId_
+                                        : converter_.symbolId_;
+        add(id, id, kPassThroughCost);
+    }
+    return words;
+}
+
+void LatticeConverter::Between::goOn(std::u32string_view reading, size_t behind, size_t reach) {
+    constexpr int kHopeless = 10000; // (behind the best one there: that does not turn any more)
+    const Connection &connection = converter_.connection_;
+    for (size_t at = behind >= kMaxWordLength ? behind - kMaxWordLength : 0; at < reach; ++at) {
+        auto &before = ends_[at];
+        int best = kInfinity;
+        for (const End &end : before) {
+            best = std::min(best, end.cost);
+        }
+        const bool letters = isAscii(reading[at]);
+        if (best >= kInfinity || (letters && at > 0 && isAscii(reading[at - 1]))) {
+            continue; // (a run of letters is one word)
+        }
+        std::erase_if(before, [best](const End &end) { return end.cost > best + kHopeless; });
+        size_t longest = isKana(reading[at]) ? std::min(reach - at, kMaxWordLength) : 1;
+        while (letters && at + longest < reading.size() && isAscii(reading[at + longest])) {
+            ++longest;
+        }
+        if (at + longest > reach) {
+            continue; // (letters that go on: as a whole, later)
+        }
+        int lastLid = -1, lastCost = 0;
+        for (size_t length = letters ? longest : 1; length <= longest; ++length) {
+            if (!letters && length > 1 && !isKana(reading[at + length - 1])) {
+                break;
+            }
+            if (at + length <= behind) {
+                continue;
+            }
+            for (const Word &word : wordsFor(reading.substr(at, length))) {
+                if (word.lid != lastLid) {
+                    lastLid = word.lid;
+                    lastCost = kInfinity;
+                    for (const End &end : before) {
+                        lastCost = std::min(lastCost, end.cost + connection.cost(end.rid, word.lid));
+                    }
+                }
+                const int cost = lastCost + word.cost;
+                auto &after = ends_[at + length];
+                const auto same = std::find_if(after.begin(), after.end(),
+                                               [&](const End &end) { return end.rid == word.rid; });
+                if (same == after.end()) {
+                    after.push_back({word.rid, cost});
+                } else {
+                    same->cost = std::min(same->cost, cost);
+                }
+            }
+        }
+    }
+}
+
+int LatticeConverter::Between::cost(std::u32string_view reading, size_t kept, int rid, int lid) {
+    const size_t n = reading.size();
+    kept = std::min(kept, n);
+    while (kept > 0 && isAscii(reading[kept - 1])) {
+        --kept; // (letters are one word with those after them)
+    }
+    const auto same = reading.substr(0, kept);
+    if (rid != rid_ || same != kept_ || ends_.empty()) {
+        rid_ = rid;
+        kept_ = same;
+        ends_.assign(kept + 1, {});
+        ends_[0].push_back({rid, 0});
+        goOn(reading, 0, kept);
+    }
+    ends_.resize(kept + 1);
+    ends_.resize(n + 1);
+    goOn(reading, kept, n);
+    int best = n == 0 ? converter_.connection_.cost(rid, lid) : kInfinity;
+    for (const End &end : ends_[n]) {
+        best = std::min(best, end.cost + converter_.connection_.cost(end.rid, lid));
+    }
+    return best;
+}
+
 std::vector<LatticePath> LatticeConverter::convert(std::u32string_view reading, size_t maxPaths,
                                                    size_t boundary,
                                                    const UserDictionary *user) const {
