@@ -276,6 +276,11 @@ public:
     // held: settle waits.
     virtual bool terminal() const { return false; }
     virtual bool backspace(size_t /*count*/) { return false; }
+    // Whether `text`, left of the caret, goes only that way: in a terminal, or where the application
+    // would not delete all of it (LibreOffice: no more than of the sentence that the caret is in).
+    virtual bool erasesWithKeys(const std::string & /*text*/) { return terminal(); }
+    // Calls it once no modifier key is held (false: it is not to be done any more).
+    virtual void whenReleased(std::function<void(bool)> then) { settle({}, std::move(then)); }
     // Whether a line break in what is pasted is Enter in the end: it would run a command.
     virtual bool runsLines() const { return terminal(); }
     // Whether these two work in this field, as far as is known.
@@ -1082,6 +1087,7 @@ private:
     void noteAdded(const std::u32string &text);
     void noteDeleted(const std::u32string &text);
     bool canTakeBack(const std::string &shown) const;
+    bool canErase(const std::string &shown) const;
     void takeBack(const std::string &shown, std::function<void()> then);
     void restoreUndone(Undo undo);
     bool undoFormer();

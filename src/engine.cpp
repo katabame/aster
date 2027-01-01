@@ -190,6 +190,7 @@ constexpr uint64_t kMaxMove = 300000;  // for the application to tell that the c
 constexpr uint64_t kNextKey = 1000000; // the same, if it tells at the next key only (GTK 3)
 
 // For press(), in microseconds: the application has the key by then (5 ms do).
+constexpr uint64_t kEachKey = 3000; // for each BackSpace after the first, on top of:
 constexpr uint64_t kKeyTime = 30000;
 
 // For commits in a key or an answer (Wait::Passing), in microseconds.
@@ -208,6 +209,10 @@ constexpr std::string_view kFirefoxes =
     "firefox, firefox-esr, firefox-nightly, firefox-developer-edition, librewolf, waterfox, "
     "floorp, zen, zen-browser, icecat, thunderbird, betterbird, tor browser, mullvad browser";
 constexpr std::string_view kLibreOffices = "soffice, soffice.bin, libreoffice";
+constexpr std::string_view kLibreOfficeWindows = // (without the module, by the name of the window)
+    "libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, libreoffice-math, "
+    "libreoffice-base";
+constexpr std::u32string_view kSentenceEnds = U".!?。．！？｡‼⁇⁈⁉\n";
 constexpr size_t kLongText = 3000;
 constexpr size_t kLongSelection = 1800; // half of that is told left of a caret
 constexpr size_t kSameText = 8;         // characters that tell where a caret is
@@ -429,8 +434,9 @@ void FcitxHost::told() {
         }
     }
     if (cached.isValid() && told_.empty()) {
+        const bool known = now == bare_; // (what was composed there is gone)
         takeOutComposed(now);
-        notePicked(now);
+        notePicked(now, known || (composed_ && now == composed_->told));
     }
     if ((settle_ == Settle::Arrow || settle_ == Settle::Told) && cached.isValid()) {
         if (arrivedAt(now)) {
@@ -475,12 +481,39 @@ bool FcitxHost::toldLate(const Around &now) const {
                                  [&](const std::u32string &with) { return text.starts_with(with); }));
 }
 
+// Whether that is what is told of a caret between these two by an application that tells of the
+// sentence that it is in.
+bool FcitxHost::isSentenceAt(const Around &now, const std::u32string &left, const std::u32string &right) {
+    const std::u32string text = toU32(now.text);
+    if (now.cursor != now.anchor || now.cursor > text.size() || text.empty()) {
+        return false;
+    }
+    const std::u32string before = text.substr(0, now.cursor), behind = text.substr(now.cursor);
+    const auto ends = [](const std::u32string &part) {
+        const size_t last = part.find_last_not_of(U" 　");
+        return last == std::u32string::npos || kSentenceEnds.find(part[last]) != std::u32string::npos;
+    };
+    return left.ends_with(before) && right.starts_with(behind) &&
+           ends(left.substr(0, left.size() - before.size())) &&
+           (behind.size() == right.size() || (!behind.empty() && ends(behind)));
+}
+
 // LibreOffice tells what is composed as a part of its text, where it would be the
 // context of its own conversion: the Session gets the text without it. In other
 // applications the text is what it was before, whatever is composed.
 void FcitxHost::takeOutComposed(const Around &now) {
     std::u32string text = toU32(now.text);
     const bool composing = !composition_[0].text.empty();
+    if (tellsSentences() && !(now == bare_)) {
+        // (With or without what is composed, which may end a sentence: what is left of that is known.)
+        const std::u32string left = leftOf(bare_), right = toU32(bare_.text).substr(left.size());
+        for (const auto &[composed, cursor] : {composition_[0], composition_[1], Composed{}}) {
+            if (isSentenceAt(now, left + composed.substr(0, cursor), composed.substr(cursor) + right)) {
+                composed_ = Seen{now, bare_, now.cursor};
+                return;
+            }
+        }
+    }
     if (inGnomeShell() && !likeFirefox_ && composing && now.cursor == now.anchor &&
         now.cursor == bare_.cursor && leftOf(now) == leftOf(bare_)) {
         const std::u32string there = toU32(bare_.text);
@@ -520,6 +553,7 @@ void FcitxHost::takeOutComposed(const Around &now) {
         if (!composed.empty() && now.cursor == now.anchor && now.cursor >= cursor &&
             now.cursor <= text.size() &&
             text.compare(now.cursor - cursor, composed.size(), composed) == 0) {
+            likeOffice_ = likeOffice_ || inGnomeShell(); // (no other does)
             const auto caret = static_cast<unsigned int>(now.cursor - cursor);
             text.erase(caret, composed.size());
             composed_ = Seen{now, {toU8(text), caret, caret}, caret};
@@ -535,29 +569,32 @@ bool FcitxHost::firefox() const { return likeFirefox_ || listsApp(kFirefoxes, ic
 
 bool FcitxHost::libreOffice() const { return listsApp(kLibreOffices, ic_->program()); }
 
+bool FcitxHost::tellsSentences() const {
+    return (likeOffice_ && !likeFirefox_) || libreOffice() || listsApp(kLibreOfficeWindows, ic_->program());
+}
+
 // LibreOffice tells of the sentence that the caret is in or, if some text in one
 // paragraph is selected, of that alone, with a caret before it. If that is a part of the
 // sentence that it told of before, at the caret, it is where it was selected.
-void FcitxHost::notePicked(const Around &now) {
+// (`caret`: it is known to be one.)
+void FcitxHost::notePicked(const Around &now, bool caret) {
     if (!libreOffice() || (picked_ && now == picked_->first)) {
         return;
     }
     picked_.reset();
     const std::u32string text = toU32(now.text), all = toU32(sentence_.text);
-    const size_t caret = sentence_.cursor;
-    if (composition_[0].text.empty() && now.cursor == 0 && now.anchor == 0 && !text.empty() &&
-        text.size() < all.size() && caret <= all.size()) {
+    const size_t at = sentence_.cursor;
+    if (!caret && composition_[0].text.empty() && now.cursor == 0 && now.anchor == 0 && !text.empty() &&
+        text.size() < all.size() && at <= all.size()) {
         // (Made from there, or up to there; or around it, by a double click.)
-        const size_t first = caret - std::min(caret, text.size());
-        size_t begin = all.compare(caret, text.size(), text) == 0
-                           ? caret
-                           : all.find(text, first);
-        if (begin <= caret) {
+        const size_t first = at - std::min(at, text.size());
+        const size_t begin = all.compare(at, text.size(), text) == 0 ? at : all.find(text, first);
+        if (begin <= at) {
             const auto from = static_cast<unsigned int>(begin);
             const auto to = static_cast<unsigned int>(begin + text.size());
             // (The caret is at the end that was moved: the left one if it was up to there.)
-            picked_.emplace(now, to == caret ? Around{sentence_.text, from, to}
-                                             : Around{sentence_.text, to, from});
+            picked_.emplace(now, to == at ? Around{sentence_.text, from, to}
+                                          : Around{sentence_.text, to, from});
             return;
         }
     }
@@ -637,22 +674,29 @@ void FcitxHost::askAgain() {
 //
 // What is only supposed to be selected (supposed) has to be so by then: a caret alone would
 // go one character to the right.
-void FcitxHost::settle(const std::string &selected, std::function<void(bool)> then) {
+// BackSpaces follow, which would be other keys with those that are held.
+void FcitxHost::whenReleased(std::function<void(bool)> then) {
     endSettling(false);
-    if (terminal()) { // (nothing is told, but BackSpaces follow)
-        if (wait_ == Wait::Passing) { // (what they are to delete is not there yet)
-            waiting_.push_back([this, then = std::move(then)] { settle({}, then); });
-            return;
-        }
-        if (down_.empty() || !onWayland()) {
-            then(true);
-            return;
-        }
-        then_ = std::move(then);
-        settle_ = Settle::Keys;
-        settleIn(kMaxHeld);
+    if (wait_ == Wait::Passing) { // (what they are to delete is not there yet)
+        waiting_.push_back([this, then = std::move(then)] { whenReleased(then); });
         return;
     }
+    if (down_.empty() || !onWayland()) {
+        then(true);
+        return;
+    }
+    then_ = std::move(then);
+    settle_ = Settle::Released;
+    heldBy_ = fcitx::now(CLOCK_MONOTONIC) + kMaxHeld;
+    settleIn(kMaxHeld);
+}
+
+void FcitxHost::settle(const std::string &selected, std::function<void(bool)> then) {
+    if (terminal()) { // (nothing is told, but BackSpaces follow)
+        whenReleased(std::move(then));
+        return;
+    }
+    endSettling(false);
     const auto *around = surrounding();
     if (seen_ && !selected.empty() && selectedIn(seen_->right) == selected) {
         then(true); // (it was asked about since)
@@ -671,6 +715,7 @@ void FcitxHost::settle(const std::string &selected, std::function<void(bool)> th
         return;
     }
     settle_ = Settle::Keys; // (Alt+Left leaves the page in a browser)
+    heldBy_ = fcitx::now(CLOCK_MONOTONIC) + kMaxHeld;
     settleIn(kMaxHeld);
 }
 
@@ -713,8 +758,11 @@ void FcitxHost::settleIn(uint64_t microseconds) {
     settleTimer_ = engine_->instance()->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + microseconds, 1,
         [this](fcitx::EventSourceTime *, uint64_t) {
-            if (settle_ == Settle::Keys && down_.empty() && terminal()) {
-                endSettling(true);
+            const uint64_t time = fcitx::now(CLOCK_MONOTONIC);
+            if ((settle_ == Settle::Released || settle_ == Settle::Keys) && !down_.empty() && time < heldBy_) {
+                settleIn(heldBy_ - time); // (it was up for a moment: the same key twice)
+            } else if (settle_ == Settle::Released) {
+                endSettling(down_.empty());
             } else if (settle_ == Settle::Keys && down_.empty()) {
                 pressArrow();
             } else if (settle_ == Settle::Told) {
@@ -791,7 +839,7 @@ void FcitxHost::endSettling(bool safe) {
 // Nothing was replaced after all: the caret goes back to where it was (or to an end of
 // what was selected).
 void FcitxHost::unsettle() {
-    if (settle_ == Settle::Keys) { // (no arrow key was pressed)
+    if (settle_ == Settle::Keys || settle_ == Settle::Released) { // (no arrow key was pressed)
         endSettling(false);
     } else if (settling()) { // (once it is told of where the caret is)
         then_ = [this](bool safe) {
@@ -918,7 +966,7 @@ void FcitxHost::noteReleased() {
     if (!down_.empty()) {
         return;
     }
-    if (settle_ == Settle::Keys) {
+    if (settle_ == Settle::Keys || settle_ == Settle::Released) {
         settleIn(kReleased);
     }
     if (!toPress_.empty() || !closeLater_.empty()) {
@@ -1227,10 +1275,29 @@ bool FcitxHost::terminal() const {
 }
 
 bool FcitxHost::backspace(size_t count) {
+    if (const auto *around = terminal() ? nullptr : surrounding()) {
+        const Around before = aroundOf(*around);
+        std::u32string text = toU32(before.text);
+        const size_t end = std::min<size_t>(before.cursor, text.size());
+        const size_t caret = end - std::min(end, count);
+        text.erase(caret, end - caret);
+        bare_ = {toU8(text), static_cast<unsigned int>(caret), static_cast<unsigned int>(caret)};
+        expect(before, bare_);
+    }
     for (size_t i = 0; i < count; ++i) {
         press(kBackSpaceKey);
     }
+    if (count > 1 && toPress_.empty()) {
+        keyIn(kKeyTime + (count - 1) * kEachKey);
+    }
     return true;
+}
+
+// LibreOffice deletes what is asked for within the sentence that the caret is in, and nothing if
+// it is more; and where a sentence was committed, the caret is in the next one.
+bool FcitxHost::erasesWithKeys(const std::string &text) {
+    return terminal() || (tellsSentences() && takesKeys() &&
+                          toU32(text).find_first_of(kSentenceEnds) != std::u32string::npos);
 }
 
 std::optional<std::string> FcitxHost::textBeforeCaret(size_t length) {

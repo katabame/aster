@@ -255,6 +255,10 @@ struct FakeHost : aster::SessionHost {
     size_t backspaces = 0;
     bool terminal() const override { return isTerminal; }
     bool refusesKeys = false;
+    bool bySentence = false; // as LibreOffice: no more than of the one that the caret is in
+    bool erasesWithKeys(const std::string &text) override {
+        return isTerminal || (bySentence && text.find("。") != std::string::npos);
+    }
     bool backspace(size_t count) override {
         if (refusesKeys) {
             return false;

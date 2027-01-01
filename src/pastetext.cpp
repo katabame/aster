@@ -93,6 +93,7 @@ std::u32string plainPaste(std::u32string_view text) {
 std::u32string joinLines(std::u32string_view text, bool paragraphs) {
     std::u32string out;
     bool begins = true; // nothing is on the line yet
+    const bool cells = text.find(U'\t') != std::u32string_view::npos; // (rows of a table stay apart)
     for (const std::u32string &line : linesOf(text)) {
         if (paragraphs && !begins && beginsParagraph(line)) {
             out += U'\n';
@@ -105,7 +106,7 @@ std::u32string joinLines(std::u32string_view text, bool paragraphs) {
         if (part.empty()) {
             continue;
         }
-        if (!begins && isNarrow(out.back()) && isNarrow(part.front())) {
+        if (!begins && (cells || (isNarrow(out.back()) && isNarrow(part.front())))) {
             out += U' ';
         }
         out += part;

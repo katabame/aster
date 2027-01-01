@@ -291,8 +291,8 @@ void Session::replaceLeft(const std::string &before, const std::string &written,
         updateUI();
         host_.notify(told);
     };
-    if (host_.terminal()) {
-        if (canTakeBack(before)) {
+    if (host_.erasesWithKeys(before)) { // (what is selected would go with them: not where that may be)
+        if (row_.ends_with(toU32(before)) && canTakeBack(before)) {
             takeBack(before, std::move(put));
         }
         return;

@@ -306,19 +306,38 @@ public:
     std::string given;
 
 private:
-    void tell() {
+    void tell() { // (with what is composed)
+        const std::u32string composed = aster::toU32(inputPanel().clientPreedit().toString());
+        const std::u32string was = text;
+        const size_t caret = caret_, anchor = anchor_;
+        if (!composed.empty()) {
+            replace(std::min(anchor_, caret_), std::max(anchor_, caret_), composed);
+        }
+        tellText();
+        text = was, caret_ = caret, anchor_ = anchor;
+    }
+    void tellText() {
         const auto [begin, end] = std::minmax(anchor_, caret_);
         std::u32string told = text.substr(begin, end - begin);
         size_t at = 0;
         if (told.empty()) {
-            const size_t before = begin == 0 ? std::u32string::npos : text.rfind(U'。', begin - 1);
-            const size_t from = before == std::u32string::npos ? 0 : before + 1;
-            const size_t to = std::min(text.find(U'。', begin), text.size() - 1) + 1;
+            const size_t from = sentence();
+            const size_t to = text.empty() ? 0 : std::min(text.find(U'。', begin), text.size() - 1) + 1;
             told = text.substr(from, to - from);
             at = begin - from;
         }
-        surroundingText().setText(aster::toU8(told), at, at);
-        updateSurroundingText();
+        if (std::pair now{aster::toU8(told), at}; now != told_) { // (nothing that is as it was)
+            told_ = now;
+            surroundingText().setText(now.first, static_cast<unsigned int>(at), static_cast<unsigned int>(at));
+            updateSurroundingText();
+        }
+    }
+    size_t sentence() const { // where that of the caret begins
+        const size_t before = caret_ == 0 ? std::u32string::npos : text.rfind(U'。', caret_ - 1);
+        return before == std::u32string::npos ? 0
+               : before + 1 < text.size()     ? before + 1
+               : before == 0                  ? 0
+                                              : text.rfind(U'。', before - 1) + 1; // (none follows)
     }
     void replace(size_t begin, size_t end, const std::u32string &with) {
         text.replace(begin, end - begin, with);
@@ -329,7 +348,9 @@ private:
     }
     void deleteSurroundingTextImpl(int offset, unsigned int size) override {
         FCITX_ASSERT(anchor_ == caret_ && static_cast<int>(caret_) + offset >= 0) << offset;
-        replace(caret_ + offset, caret_ + offset + size, U"");
+        if (caret_ + offset >= sentence()) {
+            replace(caret_ + offset, caret_ + offset + size, U"");
+        }
     }
     void forwardKeyImpl(const ForwardKeyEvent &event) override {
         const auto sym = event.rawKey().sym();
@@ -337,10 +358,14 @@ private:
             given += event.rawKey().toString() + " ";
             caret_ += sym == FcitxKey_Right ? 1 : -1;
             anchor_ = caret_;
+        } else if (!event.isRelease() && sym == FcitxKey_BackSpace && caret_ > 0) {
+            given += "< ";
+            replace(caret_ - 1, caret_, U"");
         }
     }
     void updatePreeditImpl() override {}
     size_t anchor_ = 0, caret_ = 0;
+    std::pair<std::string, size_t> told_;
 };
 
 // Firefox with the module for GTK 3, and with the caret at the end of its text: it tells of
@@ -2293,6 +2318,27 @@ void setup(TestRunner &t) {
             (*app)->press(Key("Escape"));
         }));
     }
+    //     Twice, one right after the other: Control is down again before it was seen to be up.
+    t.steps.push_back(step([=] {
+        (*app)->text = "";
+        (*app)->given.clear();
+        (*app)->type("n e k o Return i n u Return");
+    }));
+    t.steps.push_back(arrive(150000));
+    t.steps.push_back(step([=] {
+        for (int i = 0; i < 2; ++i) {
+            (*app)->press(Key(FcitxKey_Control_L, KeyStates(), 37));
+            (*app)->press(Key(FcitxKey_BackSpace, KeyState::Ctrl, 22));
+            (*app)->press(Key(FcitxKey_Control_L, KeyState::Ctrl, 37), true);
+        }
+    }));
+    t.steps.push_back(arrive(300000));
+    t.steps.push_back(step([=] {
+        FCITX_ASSERT((*app)->given == "BackSpace BackSpace BackSpace BackSpace " && (*app)->lost == 0)
+            << (*app)->given << "|" << (*app)->composed;
+        (*app)->press(Key("Escape"));
+        (*app)->press(Key("Escape"));
+    }));
     // 36. Firefox tells of a caret where something is selected: what that is comes from
     //     the primary selection, and an arrow key shows whether it is still selected.
     const auto select = [=](const std::string &text, size_t behind, size_t length) {
@@ -2608,6 +2654,57 @@ void setup(TestRunner &t) {
             FCITX_ASSERT((*office)->text == U"次もひらがなの文。後のひらがなの文。" &&
                          (*office)->given == "Left ")
                 << aster::toU8((*office)->text) << " " << (*office)->given;
+        }));
+    }
+    //     It deletes within the sentence that the caret is in, which is the next one after a whole
+    //     sentence: that goes with BackSpaces, and so do two of them.
+    for (const bool two : {false, true}) {
+        const std::u32string written = two ? U"あ。いう。" : U"あい。";
+        t.steps.push_back(step([=] {
+            (*office)->text = U"前の文。後の文。";
+            (*office)->select(4, 4);
+            (*office)->press(Key("Shift_L"));
+            (*office)->given.clear();
+            for (const char c : std::string(two ? "a.iu." : "ai.")) {
+                (*office)->press(Key(std::string(1, c)));
+            }
+            (*office)->press(Key("F6"));
+            (*office)->press(Key("Return"));
+            FCITX_ASSERT((*office)->text == U"前の文。" + written + U"後の文。") << aster::toU8((*office)->text);
+            (*office)->press(Key("Control+BackSpace"));
+        }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            const std::string composed = (*office)->inputPanel().clientPreedit().toString();
+            FCITX_ASSERT((*office)->text == U"前の文。後の文。" && composed == aster::toU8(written) &&
+                         (*office)->given.size() == 2 * written.size())
+                << aster::toU8((*office)->text) << "|" << composed << "|" << (*office)->given;
+            (*office)->press(Key("Return"));
+            FCITX_ASSERT((*office)->text == U"前の文。" + written + U"後の文。") << aster::toU8((*office)->text);
+            //     And what was committed before it, of which it does not tell then.
+            for (const char *const name : {"o", "period", "F6", "Return", "Control+BackSpace"}) {
+                (*office)->press(Key(name));
+            }
+        }));
+        t.steps.push_back(arrive(200000));
+        t.steps.push_back(step([=] {
+            const std::string composed = (*office)->inputPanel().clientPreedit().toString();
+            FCITX_ASSERT((*office)->text == U"前の文。" + written + U"後の文。" && composed == "お。")
+                << aster::toU8((*office)->text) << "|" << composed;
+            (*office)->press(Key("Control+BackSpace"));
+        }));
+        t.steps.push_back(arrive(300000));
+        t.steps.push_back(step([=] {
+            FCITX_ASSERT((*office)->text == U"前の文。後の文。") << aster::toU8((*office)->text);
+            (*office)->press(Key("Escape"));
+            (*office)->press(Key("Escape"));
+            //     Nothing is selected where something was composed.
+            for (const char *const name : {"a", "Escape", "Alt+semicolon"}) {
+                (*office)->press(Key(name));
+            }
+            const std::string shown = (*office)->inputPanel().auxUp().toString();
+            FCITX_ASSERT(shown.starts_with("操作")) << shown;
+            (*office)->press(Key("Escape"));
         }));
     }
     //     How much is written is kept in a file while that is wanted (some seconds later,

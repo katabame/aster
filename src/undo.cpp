@@ -138,20 +138,25 @@ void Session::keepUndo(std::optional<Undo> undo) {
     }
 }
 
+// (What takes BackSpaces may have characters that take more or less than one.)
+bool Session::canErase(const std::string &shown) const {
+    return !host_.erasesWithKeys(shown) || takesOneKeyEach(toU32(shown));
+}
+
 // Whether the text is left of the caret for sure and can be taken back.
 bool Session::canTakeBack(const std::string &shown) const {
     const std::u32string text = toU32(shown);
     if (host_.terminal()) {
         return !text.empty() && row_.ends_with(text) && takesOneKeyEach(text);
     }
-    return host_.textBeforeCaret(text.size()) == shown;
+    return host_.textBeforeCaret(text.size()) == shown && canErase(shown);
 }
 
-// Takes it back and goes on with `then`: at once or, in a terminal, once the
-// BackSpaces are there. Keys typed meanwhile wait.
+// Takes it back and goes on with `then`: at once or, if it takes BackSpaces (in a terminal), once
+// those are there. Keys typed meanwhile wait.
 void Session::takeBack(const std::string &shown, std::function<void()> then) {
     const std::u32string text = toU32(shown);
-    if (!host_.terminal()) {
+    if (!host_.erasesWithKeys(shown)) {
         host_.deleteBeforeCaret(shown);
         noteDeleted(text);
         then();
@@ -159,7 +164,7 @@ void Session::takeBack(const std::string &shown, std::function<void()> then) {
     }
     const uint64_t id = newRequestId();
     settlingId_ = pendingId_ = id;
-    host_.settle({}, [this, id, text, then = std::move(then)](bool safe) {
+    host_.whenReleased([this, id, text, then = std::move(then)](bool safe) {
         if (settlingId_ != id) {
             return; // given up meanwhile
         }
@@ -212,13 +217,13 @@ Session::Told Session::toldOfCommit() {
     const std::u32string left = plain(*before);
     if (!behind.empty()) { // (the caret is within it)
         const std::u32string after = plain(host_.textAfterCaret());
-        const bool all = after.starts_with(behind);
-        if (left != shown || !(all || (!after.empty() && behind.starts_with(after)))) {
+        const bool all = after.starts_with(behind) && !host_.erasesWithKeys(undo_->shown);
+        if (left != shown || !(after.starts_with(behind) || (!after.empty() && behind.starts_with(after)))) {
             return Told::Nothing;
         }
         return all ? Told::All : Told::End;
     }
-    return left == shown                               ? Told::All
+    return left == shown                               ? canErase(undo_->shown) ? Told::All : Told::End
            : !left.empty() && shown.ends_with(left) ? Told::End
                                                        : Told::Nothing;
 }

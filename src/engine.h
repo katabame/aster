@@ -399,6 +399,8 @@ public:
     bool tellsNoMore() override;
     bool terminal() const override;
     bool backspace(size_t count) override;
+    bool erasesWithKeys(const std::string &text) override;
+    void whenReleased(std::function<void(bool)> then) override;
     bool canReplace() override { return surrounding() != nullptr; }
     void settle(const std::string &selected, std::function<void(bool)> then) override;
     void unsettle() override;
@@ -409,7 +411,7 @@ public:
     std::string selectedText() override;
     void deleteSelection() override;
     // Another application may be behind the same input context.
-    void enter() { likeFirefox_ = false; }
+    void enter() { likeFirefox_ = likeOffice_ = false; }
     // The application (or the user in it) may have changed the text.
     void forgetExpected() {
         told_.clear();
@@ -484,7 +486,7 @@ private:
 
     const fcitx::SurroundingText *surrounding(); // null: not known
     std::optional<Around> supposed();
-    void notePicked(const Around &now);
+    void notePicked(const Around &now, bool caret);
     std::optional<Around> aroundSelected();
     void deleteSurrounding(int offset, unsigned int size);
     // `insert` puts the text at the caret, which goes between the two.
@@ -497,6 +499,7 @@ private:
     bool waitsToPass();
     void showPreedit(const std::string &text);
     static std::u32string leftOf(const Around &around);
+    static bool isSentenceAt(const Around &now, const std::u32string &left, const std::u32string &right);
     static bool sameEnd(const std::u32string &a, const std::u32string &b);
     static bool samePlace(const Around &a, const Around &b);
     static Around paragraphOf(const Around &around);
@@ -514,7 +517,8 @@ private:
     bool toldLate(const Around &now) const;
     void askAgain();
     bool firefox() const;
-    bool libreOffice() const;
+    bool libreOffice() const; // with its module for GTK 3
+    bool tellsSentences() const;
     void press(const fcitx::Key &key);
     void keyIn(uint64_t microseconds);
     void noteReleased();
@@ -541,11 +545,12 @@ private:
     std::string probe_;    // the character put there to make it tell
     int extra_ = 0;        // and to delete, where that is not done anyway
     std::unique_ptr<fcitx::EventSourceTime> waitTimer_;
-    // settle(): waiting for the modifier keys to go up, then for the application
-    // to tell where the caret is after an arrow key.
-    enum class Settle { No, Keys, Arrow, Told };
+    // settle(): waiting for the modifier keys to go up (for no more than that: Released, in
+    // whenReleased), then for the application to tell where the caret is after an arrow key.
+    enum class Settle { No, Released, Keys, Arrow, Told };
     Settle settle_ = Settle::No;
     std::function<void(bool)> then_;
+    uint64_t heldBy_ = 0; // no longer than that
     Around before_; // what was told before that key
     Around place_;  // where the caret, or the selection, was
     bool supposed_ = false; // it did not tell of that selection
@@ -589,6 +594,7 @@ private:
     uint64_t dropped_ = 0;   // when that went without a commit
     std::u32string droppedText_; // what that was
     bool likeFirefox_ = false; // an application behind GNOME Shell that tells what Firefox does
+    bool likeOffice_ = false;  // or LibreOffice
     bool tells_ = false;     // it told of a commit before anything else was composed
     std::unique_ptr<fcitx::EventSourceTime> askTimer_;
     bool pressing_ = false; // a key that is on its way to the application

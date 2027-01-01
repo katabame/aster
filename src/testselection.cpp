@@ -3397,6 +3397,7 @@ void pasteTests() {
            "改行の多い文章です。次の段落も one two, three日本abc");
     expect("paste-paragraphs", join(U"改行の多い\n文章です。\n\n　次の段落\nです。\n・一つ\n目\n・二つ目\n- three\n4\n1. five\n10時に\n始まる\n", true),
            "改行の多い文章です。\n　次の段落です。\n・一つ目\n・二つ目\n- three 4\n1. five 10時に始まる");
+    expect("paste-join-cells", join(U"名前\t点数\n田中\t80\n山田\t95\n"), "名前 点数 田中 80 山田 95");
     expect("paste-join-none", join(U"") + join(U"\n \n") + join(U"\n\n", true) + join(U"一行"), "一行");
     expect("paste-quote", aster::toU8(aster::quoteLines(U"一\n\n二")), "> 一\n>\n> 二");
     auto u8 = [](const std::u32string &text) { return aster::toU8(text); };

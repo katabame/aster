@@ -3074,6 +3074,34 @@ void formerTests() {
         c.press(S::Space);
         expect("password-context", c.backend.submitted.back().condition.leftContext, "");
     }
+    // Where the application deletes within a sentence only: more than that goes with BackSpaces.
+    for (const bool slow : {false, true}) {
+        const std::string name = slow ? "-slow" : "";
+        Case c;
+        c.host.bySentence = true;
+        c.host.slow = slow;
+        c.start();
+        auto arrive = [&] {
+            if (slow) {
+                c.host.underway = false;
+                c.session->keyArrived();
+            }
+        };
+        c.write("kyouha.", {"今日は。"});
+        c.write("iitenki", {"良い天気"});
+        c.press(undo);
+        expect("sentence-within" + name, c.state() + std::to_string(c.host.backspaces), "今日は。|良い天気0");
+        c.press(undo);
+        arrive();
+        expect("sentence-beyond" + name, c.asked() + " " + c.host.committed + std::to_string(c.host.backspaces),
+               "きょうは。いいてんき 4");
+        c.answer({"今日は。いい天気😀。"});
+        c.press(S::Return);
+        expect("sentence-wants" + name, c.session->wantsKey(undo) ? "y" : "n", "y");
+        c.press(undo);
+        expect("sentence-emoji" + name, c.state() + (c.host.notified.empty() ? "" : " told"),
+               "今日は。いい天気😀。| told");
+    }
     // In a terminal.
     for (const bool slow : {false, true}) {
         const std::string name = slow ? "-slow" : "";

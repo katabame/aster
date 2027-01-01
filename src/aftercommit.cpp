@@ -644,7 +644,8 @@ void Session::viewAfterCommit(SessionView &view) const {
                    (view.aux.empty() ? "" : "  ") + view.aux;
     }
     if (fix_) {
-        const bool fixes = host_.terminal() ? canTakeBack(fix_->shown) : host_.canReplace();
+        const bool fixes = host_.terminal() ? canTakeBack(fix_->shown)
+                                            : host_.canReplace() && canErase(fix_->shown);
         view.aux = "もしかして: " + fix_->instead +
                    (fixes ? hint(KeyAction::FixCommit, " で直す）", "（") : "") +
                    (view.aux.empty() ? "" : "  ") + view.aux;
