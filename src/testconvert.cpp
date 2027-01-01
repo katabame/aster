@@ -496,6 +496,48 @@ void segmentTests() {
             expect("latin-chosen",
                    latin.apply("エーピーアイに", U"えーぴーあいに", data, &learned), "エーピーアイに");
         }
+        {
+            // A long reading that is typed: what its beginning became stays.
+            const aster::SegmentData data{&dictionary, &connection, &lattice, &user};
+            std::u32string reading;
+            std::string text;
+            for (int i = 0; i < 8; ++i) {
+                reading += U"がっこうによむ";
+                text += "学校に読む";
+            }
+            auto request = [](const std::u32string &kana) {
+                aster::ConversionRequest asked;
+                asked.kana = kana;
+                asked.length = kana.size();
+                asked.numCandidates = 1;
+                asked.condition.leftContext = "前の文。";
+                return asked;
+            };
+            auto shown = [](const aster::LongReadings::Front &front) {
+                return std::to_string(front.kana) + front.text;
+            };
+            aster::LongReadings known;
+            const std::u32string typed = reading.substr(0, 42);
+            expect("long-none", shown(known.frontOf(request(typed), data)), "0");
+            known.note(request(typed), {}, text.substr(0, text.size() / 8 * 6));
+            const auto front = known.frontOf(request(typed + U"が"), data);
+            const size_t words = front.kana / 7;
+            expect("long-front", std::to_string(front.kana > 0 && front.kana + 18 <= 42 ? 1 : 0) +
+                                     (aster::toU32(front.text) == aster::toU32(text).substr(0, words * 5 + (front.kana % 7 ? 3 : 0)) ? "y" : "n"),
+                   "1y");
+            const auto rest = aster::LongReadings::after(request(typed + U"が"), front);
+            expect("long-rest", aster::toU8(rest.kana) + "|" + rest.condition.leftContext,
+                   aster::toU8((typed + U"が").substr(front.kana)) + "|前の文。" + front.text);
+            // It stays the same with more keys, until there is much more.
+            known.note(request(typed + U"が"), front, front.text + "x");
+            expect("long-stays", shown(known.frontOf(request(reading.substr(0, 45)), data)), shown(front));
+            // Short ones, other ones and those that were changed at the beginning are converted as a whole.
+            expect("long-short", shown(known.frontOf(request(reading.substr(0, 40)), data)), "0");
+            auto other = request(typed + U"が");
+            other.condition.leftContext = "別の文。";
+            expect("long-other", shown(known.frontOf(other, data)), "0");
+            expect("long-changed", shown(known.frontOf(request(U"あ" + typed), data)), "0");
+        }
         expect("segments-misfit", cut("学校に", "がっこうにいく") + cut("", "あ") + cut("学校に行く", "がっこうにいく", false),
                "");
         }

@@ -245,6 +245,33 @@ void afterCommitTests() {
     }
 
     {
+        // A long sentence: only the first candidate is asked for with each key, and Space has what
+        // was seen before the others.
+        aster::SessionConfig config;
+        config.liveConversion = true;
+        config.enablePrediction = config.correctTypos = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        auto answer = [&](std::vector<std::string> candidates) {
+            auto result = resultFor(backend.submitted.back(), std::move(candidates));
+            session.onResult(result);
+        };
+        for (int i = 0; i < 20; ++i) {
+            typeKeys(session, "sito");
+        }
+        expect("long-live-short", std::to_string(backend.submitted.back().numCandidates), "6");
+        typeKeys(session, "ka");
+        expect("long-live", std::to_string(backend.submitted.back().numCandidates), "1");
+        answer({"人々か"});
+        session.processKey(Key::special(S::Space));
+        expect("long-live-space", std::to_string(backend.submitted.back().numCandidates), "6");
+        answer({"使徒か", "人々か"});
+        expect("long-live-first", host.view.candidates.at(0).text + " " + host.view.candidates.at(1).text,
+               "人々か 使徒か");
+    }
+
+    {
         // While typing: what was meant, if the keys were a slip.
         aster::SessionConfig config;
         config.liveConversion = true;

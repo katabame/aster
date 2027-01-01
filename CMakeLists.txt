@@ -184,6 +184,7 @@ add_library(aster-input STATIC
   src/grammar.cpp
   src/numberstyle.cpp
   src/latinnames.cpp
+  src/longreading.cpp
   src/ownnotation.cpp
   src/worldtime.cpp
   src/meanings.cpp

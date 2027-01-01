@@ -1462,6 +1462,11 @@ bool Session::onResult(ConversionResult &result) {
     // listed, the old form of the first candidate, and single kanji.
     elsewhere_ = learnedElsewhere(result);
     std::vector<std::string> merged = std::move(result.candidates);
+    if (std::string shown = std::exchange(liveBeforeConversion_, {});
+        !shown.empty() && result.length == result.kana.size() && !merged.empty()) {
+        std::erase(merged, shown);
+        merged.insert(merged.begin(), std::move(shown)); // what was seen comes first
+    }
     auto listed = [&merged](const std::string &text) {
         return std::find(merged.begin(), merged.end(), text) != merged.end();
     };
@@ -2260,7 +2265,8 @@ void Session::convertLive() {
     request.id = newRequestId();
     request.kana = liveNext_.reading;
     request.length = request.kana.size();
-    request.numCandidates = config_.numCandidates;
+    // (Of a long one only what comes first is looked for: that is fast enough for each key.)
+    request.numCandidates = request.kana.size() > kLongReading ? 1 : config_.numCandidates;
     request.condition = condition();
     request.useHistory = canLearn();
     liveId_ = request.id;
@@ -3615,6 +3621,11 @@ void Session::startConversion(size_t length, bool useModel) {
         return;
     }
     length = std::clamp<size_t>(length, 1, kana.size());
+    // (Of a long reading the live conversion may be another one than that of all of it at once.)
+    const Live *live = kana.size() > kLongReading && length == kana.size() ? liveShown() : nullptr;
+    liveBeforeConversion_ = live && !live->plain && !live->guessed && live->reading == kana
+                                ? live->text
+                                : std::string();
     composer_.setAlphaMode(false);
     shortcodeMode_ = false;
     clearPrediction();
@@ -5175,6 +5186,7 @@ void Session::clear() {
     correctionId_ = 0;
     slip_.reset();
     corrected_.clear();
+    liveBeforeConversion_.clear();
     meantId_ = 0;
     meantAsked_.clear();
     meant_ = {};

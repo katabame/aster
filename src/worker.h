@@ -5,6 +5,7 @@
 #include "kanjireadings.h"
 #include "lattice.h"
 #include "learnedwords.h"
+#include "longreading.h"
 #include "mixed.h"
 #include "names.h"
 #include "notation.h"
@@ -201,6 +202,7 @@ private:
     std::unique_ptr<LatticeConverter> lattice_;
     std::unique_ptr<WordList> english_;
     std::unique_ptr<EnglishNames> englishNames_;
+    LongReadings long_;
     bool findEnglish_ = true;
     bool findTokens_ = true;
     LearnedWords learned_;

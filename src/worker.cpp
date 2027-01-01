@@ -287,6 +287,7 @@ bool ConversionWorker::ensureModel() {
     names_.reset();
     towns_.reset();
     readings_.reset();
+    long_.clear();
     english_.reset();
     englishNames_.reset();
     findEnglish_ = options.findEnglish;
@@ -457,7 +458,13 @@ void ConversionWorker::run() {
         if (!cancelled()) {
             if (request->kind == RequestKind::Prediction) {
                 if (result.modelAvailable) {
-                    result.candidates = predict(*zenz_, *request, cancelled, data);
+                    const auto front = long_.frontOf(
+                        *request, {data.dictionary, data.connection, data.lattice, data.user});
+                    result.candidates =
+                        predict(*zenz_, LongReadings::after(*request, front), cancelled, data);
+                    for (auto &text : result.candidates) {
+                        text.insert(0, front.text);
+                    }
                 }
             } else if (request->kind == RequestKind::Next) {
                 if (result.modelAvailable) {
@@ -475,11 +482,23 @@ void ConversionWorker::run() {
                     constexpr float kNearly = 0.75f;
                     const size_t first = request->kana.find(kSegmentsSeparator);
                     const size_t second = request->kana.find(kSegmentsSeparator, first + 1);
-                    if (const auto other = rival(*zenz_, *request, request->kana.substr(0, first),
-                                                 request->kana.substr(first + 1, second - first - 1),
-                                                 cancelled, data);
+                    const std::u32string text =
+                        request->kana.substr(first + 1, second - first - 1);
+                    // (Of a long one only what comes after its front, which was looked at before.)
+                    ConversionRequest whole = *request;
+                    whole.kana.resize(first);
+                    whole.length = first;
+                    auto front = long_.frontOf(
+                        whole, {data.dictionary, data.connection, data.lattice, data.user});
+                    if (!text.starts_with(toU32(front.text))) {
+                        front = {};
+                    }
+                    const ConversionRequest rest = LongReadings::after(whole, front);
+                    if (const auto other = rival(*zenz_, rest, rest.kana,
+                                                 text.substr(toU32(front.text).size()), cancelled,
+                                                 data);
                         other && other->behind <= kNearly) {
-                        result.candidates.push_back(other->text);
+                        result.candidates.push_back(front.text + other->text);
                         result.learned = {toU8(other->word), toU8(other->instead)};
                     }
                 } else if (result.modelAvailable) {
@@ -608,12 +627,24 @@ void ConversionWorker::run() {
                 }
             } else {
                 // Without the model the lattice still converts.
+                const bool whole = request->length >= request->kana.size();
+                const auto front =
+                    whole && request->numCandidates == 1 && result.modelAvailable
+                        ? long_.frontOf(*request, {data.dictionary, data.connection, data.lattice,
+                                                   data.user})
+                        : LongReadings::Front();
+                const ConversionRequest rest = LongReadings::after(*request, front);
                 result.candidates =
-                    convert(result.modelAvailable ? zenz_.get() : nullptr, data, *request,
-                            cancelled);
-                const auto reading = std::u32string_view(request->kana).substr(0, request->length);
+                    convert(result.modelAvailable ? zenz_.get() : nullptr, data, rest, cancelled);
+                const auto reading = std::u32string_view(rest.kana).substr(0, rest.length);
                 dropOtherNumbers(result.candidates, reading);
                 applyNotation(result.candidates, reading, data);
+                for (auto &text : result.candidates) {
+                    text.insert(0, front.text);
+                }
+                if (whole && !result.candidates.empty() && !cancelled()) {
+                    long_.note(*request, front, result.candidates.front());
+                }
             }
         }
         if (zenz_ && zenz_->lost()) {

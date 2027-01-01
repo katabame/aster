@@ -61,6 +61,7 @@
 #include "respell.h"
 #include "restyle.h"
 #include "localbackend.h"
+#include "longreading.h"
 #include "userdictionary.h"
 #include "utf8.h"
 #include "zenz.h"
