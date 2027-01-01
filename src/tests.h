@@ -505,6 +505,7 @@ void rephraseVerbTests();
 void assistantTests();
 void assistTests();
 void proofreadTests();
+void fileTests();
 void restyleTests();
 void respellTests();
 void notationDataTests();

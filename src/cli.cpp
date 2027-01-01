@@ -11,6 +11,7 @@
 #include "evaluation.h"
 #include "http.h"
 #include "learntext.h"
+#include "lsp.h"
 #include "worker.h"
 #include "kanjireadings.h"
 #include "numberstyle.h"
@@ -23,6 +24,7 @@
 #include "respell.h"
 #include "restyle.h"
 #include "secret.h"
+#include "textlooker.h"
 #include "segments.h"
 #include "translation.h"
 #include "translator.h"
@@ -41,6 +43,7 @@
 #include <fstream>
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <cstdio>
 #include <mutex>
 #include <set>
@@ -423,6 +426,77 @@ int rewriteTexts(const aster::AssistantOptions &options, std::string instruction
 }
 
 // In English, with the model that does nothing else.
+// Looks over files, and tells what may be wrong as `file:line:column: what: now → then`.
+// 1: there is something, 2: a file cannot be read.
+int proofreadFiles(const std::vector<std::string> &files, const aster::TextLooker &looker,
+                   const std::string &ignoredPath, const std::vector<std::string> &ignore) {
+    aster::IgnoredFindings ignored;
+    ignored.setPath(ignoredPath);
+    ignored.refresh();
+    for (const auto &word : ignore) {
+        if (!ignored.add(aster::toU32(word))) {
+            std::cerr << "cannot write " << ignoredPath << "\n";
+            return 2;
+        }
+    }
+    if (files.empty()) {
+        if (ignore.empty()) {
+            std::cerr << "no files given\n";
+        }
+        return ignore.empty() ? 2 : 0;
+    }
+    if (!looker.look) {
+        std::cerr << looker.error << "\n";
+        return 2;
+    }
+#ifdef _WIN32
+    const bool shown = false;
+#else
+    const bool shown = isatty(STDERR_FILENO) != 0;
+#endif
+    aster::FileCheck check;
+    bool found = false, unreadable = false;
+    for (const auto &file : files) {
+        std::optional<std::string> bytes;
+        if (file == "-") {
+            bytes = std::string(std::istreambuf_iterator<char>(std::cin), {});
+        } else {
+            bytes = aster::fileContents(aster::pathFromUtf8(file));
+        }
+        const auto decoded = bytes ? aster::decodeText(*bytes) : std::nullopt;
+        if (!decoded) {
+            std::cerr << file << ": cannot be read (it must be UTF-8 or UTF-16)\n";
+            unreadable = true;
+            continue;
+        }
+        const std::u32string text = aster::toU32(*decoded);
+        const auto passages = aster::passagesOf(text, aster::fileKindOf(file));
+        const auto sentences = check.unknown(passages);
+        for (size_t i = 0; i < sentences.size(); ++i) {
+            if (shown) {
+                std::cerr << "\r" << file << ": " << i + 1 << "/" << sentences.size() << std::flush;
+            }
+            check.remember(sentences[i].text, looker.look(sentences[i].text, sentences[i].left));
+        }
+        if (shown) {
+            std::cerr << "\r\033[K" << std::flush;
+        }
+        size_t line = 1, begin = 0;
+        for (const auto &word : aster::FileCheck::together(
+                 check.findings(passages, ignored),
+                 aster::FileCheck::mixedIn(passages, looker.mixed, ignored))) {
+            for (size_t end = text.find(U'\n', begin); end < word.begin; end = text.find(U'\n', begin)) {
+                begin = end + 1;
+                ++line;
+            }
+            std::cout << file << ":" << line << ":" << word.begin - begin + 1 << ": "
+                      << aster::lineOf(word) << std::endl;
+            found = true;
+        }
+    }
+    return unreadable ? 2 : found ? 1 : 0;
+}
+
 int translateTexts(int threads, const std::vector<std::string> &texts) {
     aster::Translator translator;
     std::string error;
@@ -542,6 +616,10 @@ void usage() {
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
                  "  --forget READING TEXT  forget a learned text (also while Fcitx5 runs)\n"
+                 "  --proofread FILE...  tell what may be wrong in texts or Markdown files (- for the\n"
+                 "      standard input), as file:line:column: what: now → then\n"
+                 "  --ignore TEXT  never tell of TEXT in files and editors again\n"
+                 "  --lsp  serve an editor that speaks the Language Server Protocol\n"
                  "  --learn-from FILE...  find words to learn in texts you wrote (UTF-8): those\n"
                  "      that are converted to something else now; asks which to learn\n"
                  "  --text-words FILE...  the same for the settings window: only finds them\n"
@@ -753,8 +831,11 @@ int main(int argc, char **argv) {
     bool noRightContext = false;
     bool learn = false;
     bool learnFrom = false, showTextWords = false;
+    bool proofreads = false;
+    std::vector<std::string> ignoredWords;
     aster::LearnedWords::Choices chosen;
     std::string segmentsPath, preferred, numbers, latin;
+    bool servesEditor = false;
 #ifndef _WIN32
     bool asBackend = false;
 #endif
@@ -876,6 +957,11 @@ int main(int argc, char **argv) {
             const std::string reading = next();
             return forgetText(reading, next());
         }
+        else if (a == "--proofread") proofreads = true;
+        else if (a == "--ignore") ignoredWords.push_back(next());
+#ifndef _WIN32
+        else if (a == "--lsp") servesEditor = true; // (on Windows: aster-server.exe --lsp)
+#endif
         else if (a == "--learn-from") learnFrom = true;
         else if (a == "--text-words") showTextWords = true;
         else if (a == "--backup") {
@@ -917,6 +1003,35 @@ int main(int argc, char **argv) {
     }
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME
+    }
+    if (proofreads || servesEditor) {
+        options.dictionaryPath = dictionaryPath;
+        options.extrasPath = extrasPath;
+        const auto data = std::make_unique<aster::TextLookerData>();
+        data->load(options, userPath, findSourceData("ASTER_NOTATION", "notation.tsv"), preferred);
+        // (Next to the user's words. Without those nothing is remembered.)
+        const std::string ignored =
+            userPath.empty() ? std::string()
+                             : aster::toU8Path(aster::pathFromUtf8(userPath).parent_path() /
+                                               aster::kIgnoredFindings);
+#ifndef _WIN32
+        if (servesEditor) {
+            if (nice(5) == -1) {
+                // (As well as it may be: typing goes first.)
+            }
+            return aster::serveEditor(
+                data->looker(), ignored,
+                [](char *bytes, size_t size) {
+                    const ssize_t got = ::read(STDIN_FILENO, bytes, size);
+                    return static_cast<size_t>(std::max<ssize_t>(got, 0));
+                },
+                [](std::string_view bytes) {
+                    std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+                    std::fflush(stdout);
+                });
+        }
+#endif
+        return proofreadFiles(inputs, data->looker(), ignored, ignoredWords);
     }
 #ifndef _WIN32
     if (asBackend) {

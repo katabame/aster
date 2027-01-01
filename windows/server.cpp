@@ -12,6 +12,8 @@
 //   aster-server --learn-from FILE...  look for words to learn in texts of the
 //                            user's, for the settings window (textwords.h); no
 //                            running server is asked
+//   aster-server --lsp       serve an editor at the other end of the standard input and
+//                            output (lsp.h); no running server is asked
 //   aster-server --translator MODEL THREADS  put texts into English, for the
 //                            running server (translation.h)
 
@@ -21,8 +23,11 @@
 #include "history.h"
 #include "learntext.h"
 #include "localbackend.h"
+#include "lsp.h"
 #include "pipe.h"
 #include "resource.h"
+#include "romaji.h"
+#include "textlooker.h"
 #include "translation.h"
 #include "translator.h"
 #include "update.h"
@@ -157,6 +162,36 @@ int learnFromTexts(const std::vector<std::string> &files) {
                    written == line.size();
         });
     return finished ? 0 : 1;
+}
+
+// Marks what may be wrong in the files that are open in an editor.
+int serveEditorHere() {
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    const Settings settings = Settings::load();
+    ZenzOptions options = optionsOf(settings);
+    options.gpu = options.gpu && readGpuState(options.gpuState).kind == GpuState::Kind::Gpu;
+    options.gpuState.clear();
+    const std::string user = narrow(userDictionaryPath());
+    const auto data = std::make_unique<TextLookerData>();
+    data->load(options, user, findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
+               settings.get("Notation"));
+    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
+    return serveEditor(
+        data->looker(), toU8Path(pathFromUtf8(user).parent_path() / kIgnoredFindings),
+        [in](char *bytes, size_t size) -> size_t {
+            DWORD got = 0;
+            return ReadFile(in, bytes, static_cast<DWORD>(size), &got, nullptr) ? got : 0;
+        },
+        [out](std::string_view bytes) {
+            while (!bytes.empty()) {
+                DWORD written = 0;
+                if (!WriteFile(out, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
+                    written == 0) {
+                    return;
+                }
+                bytes.remove_prefix(written);
+            }
+        });
 }
 
 // The program at the other end of a pipe (empty: not known).
@@ -784,6 +819,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     }
     if (command == L"--learn-from") {
         return aster::win::learnFromTexts(files);
+    }
+    if (command == L"--lsp") {
+        return aster::win::serveEditorHere();
     }
     if (command == aster::win::widen(aster::kTranslatorOption) && files.size() == 2) {
         return aster::runTranslator(files[0], std::atoi(files[1].c_str()));

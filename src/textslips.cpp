@@ -100,8 +100,14 @@ std::vector<TextSlip> textSlips(std::u32string_view sentence, const std::vector<
     }
     auto isOdd = [&](size_t r) {
         const auto &here = found[r];
+        // (The kana behind Latin letters and digits may be anything: UTF-8 か UTF-16.)
+        const size_t at = r < textAt.size() ? textAt[r] : kNone;
+        const auto isLatin = [&](size_t place) {
+            return place < sentence.size() && sentence[place] < 0x80;
+        };
         if (here.others.empty() || !(isKana(r) || (isKana(r - 1) && begins[r])) ||
-            isOld(reading[r]) || isOld(reading[r - 1])) {
+            isOld(reading[r]) || isOld(reading[r - 1]) ||
+            (at != kNone && (isLatin(at) || isLatin(at + 1) || (at > 0 && isLatin(at - 1))))) {
             return false;
         }
         if (pairs[r]) {
@@ -246,7 +252,9 @@ std::vector<TextSlip> textSlips(std::u32string_view sentence, const std::vector<
         const auto ways = findWays(text, data, 1);
         // With some of the kana around it, so that one sees what is meant.
         size_t begin = edit.begin, end = edit.begin + edit.length;
-        for (size_t more = 0; more < 3 && begin > 0 && isHiragana(sentence[begin - 1]); ++more) {
+        for (size_t more = 0; more < 3 && begin > 0 && sentence[begin - 1] != U'ー' &&
+                              isHiragana(sentence[begin - 1]);
+             ++more) {
             --begin;
         }
         for (size_t more = 0; more < 3 && end < sentence.size() && isHiragana(sentence[end]); ++more) {

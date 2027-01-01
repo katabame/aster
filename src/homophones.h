@@ -27,6 +27,7 @@ struct Homophone {
     size_t length = 0;
     std::u32string instead;
     std::string reason = {}; // why, if it is no homophone (see grammar.h)
+    float likelier = 0.0f;   // by how much, to the model (natural logarithm), if it is one
     bool operator==(const Homophone &) const = default;
 };
 

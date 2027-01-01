@@ -3203,7 +3203,8 @@ void romajiTableTests() {
         std::mutex mutex;
         std::condition_variable arrived;
         std::optional<aster::ConversionResult> answer;
-        aster::LocalBackend backend(
+        std::optional<aster::LocalBackend> backend; // (it has the files open)
+        backend.emplace(
             [&](aster::ConversionResult r) {
                 std::lock_guard lock(mutex);
                 answer = std::move(r);
@@ -3212,7 +3213,7 @@ void romajiTableTests() {
             [](const std::string &) {});
         aster::ZenzOptions options;
         options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
-        backend.setOptions(options);
+        backend->setOptions(options);
         uint64_t number = 0;
         auto meant = [&](const std::shared_ptr<const aster::RomajiTable> &typed) {
             aster::TypedKeys keys = "kqgisiut"; // (kqgisitu)
@@ -3225,15 +3226,16 @@ void romajiTableTests() {
             std::unique_lock lock(mutex);
             answer.reset();
             lock.unlock();
-            backend.submit(std::move(request));
+            backend->submit(std::move(request));
             lock.lock();
             arrived.wait_for(lock, std::chrono::seconds(10), [&] { return answer.has_value(); });
             return !answer ? std::string("late") : answer->candidates.empty() ? "-" : answer->candidates[0];
         };
         expect("table-unknown", meant(added), "-");
-        backend.setRomajiTable(added);
+        backend->setRomajiTable(added);
         expect("table-meant", meant(added), "会議室");
         expect("table-another", meant(whole) + meant(nullptr), "--");
+        backend.reset();
         std::filesystem::remove_all(dir);
     }
 

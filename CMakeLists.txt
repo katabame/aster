@@ -179,6 +179,7 @@ add_library(aster-input STATIC
   src/slips.cpp
   src/towns.cpp
   src/chordfit.cpp
+  src/filecheck.cpp
   src/fill.cpp
   src/guide.cpp
   src/grammar.cpp
@@ -186,6 +187,7 @@ add_library(aster-input STATIC
   src/numberstyle.cpp
   src/latinnames.cpp
   src/longreading.cpp
+  src/lsp.cpp
   src/ownnotation.cpp
   src/worldtime.cpp
   src/meanings.cpp
@@ -273,6 +275,7 @@ if(NOT ASTER_TIP_ONLY)
     src/localbackend.cpp
     src/evaluation.cpp
     src/learntext.cpp
+    src/textlooker.cpp
   )
   target_link_libraries(aster-core PUBLIC aster-input ${ASTER_LLAMA_TARGET} Threads::Threads)
   if(ASTER_VULKAN)
@@ -318,7 +321,7 @@ if(NOT ASTER_TIP_ONLY)
   # Unit tests ---------------------------------------------------------------
   add_executable(aster-test src/test.cpp src/testinput.cpp src/testsession.cpp
     src/testselection.cpp src/testdata.cpp src/testsecret.cpp src/testupdate.cpp
-    src/testconvert.cpp)
+    src/testconvert.cpp src/testfiles.cpp)
   target_link_libraries(aster-test PRIVATE aster-core aster-testserver)
   target_compile_definitions(aster-test PRIVATE ASTER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME aster-test COMMAND aster-test)

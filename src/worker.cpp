@@ -1371,6 +1371,7 @@ std::vector<Homophone> ConversionWorker::proofread(Zenz &zenz, const ConversionR
     for (size_t i = 0; scores.size() == texts.size() && i < others.size(); ++i) {
         if (scores[i + 1] >= scores[0] + kLikelier) {
             likelier.push_back(others[i]);
+            likelier.back().likelier = scores[i + 1] - scores[0];
         }
     }
     add(std::move(likelier));

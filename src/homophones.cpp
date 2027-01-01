@@ -2,9 +2,11 @@
 
 #include "dictionary.h"
 #include "furigana.h"
+#include "lattice.h"
 #include "utf8.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace aster {
 
@@ -102,13 +104,16 @@ std::string withHomophonesOf(std::u32string_view text, std::u32string_view other
 
 std::vector<Homophone> homophonesOf(std::u32string_view text, std::u32string_view other,
                                     std::u32string_view reading, const SegmentData &data) {
-    // Rare words (精煉, 刳舟) are beyond the model: what it has there is a guess.
+    // Rare words (精煉, 刳舟) are beyond the model: what it has there is a guess. So are names:
+    // only the writer knows whether it is 伊東 or 伊藤.
     constexpr int kCommon = 7000;
     auto isCommon = [&](std::u32string_view word, std::u32string_view read) {
         const std::string text = toU8(word);
         const auto entries = data.dictionary->lookup(toU8(read), 2000);
         return std::any_of(entries.begin(), entries.end(), [&](const auto &entry) {
-            return entry.word == text && entry.cost < kCommon;
+            return entry.word == text && entry.cost < kCommon &&
+                   !(data.connection && data.connection->posName(std::atoi(entry.extra.data()))
+                                            .starts_with("名詞,固有名詞"));
         });
     };
     std::vector<Homophone> found;
