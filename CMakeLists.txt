@@ -182,6 +182,7 @@ add_library(aster-input STATIC
   src/guide.cpp
   src/grammar.cpp
   src/numberstyle.cpp
+  src/latinnames.cpp
   src/ownnotation.cpp
   src/worldtime.cpp
   src/meanings.cpp
@@ -527,7 +528,7 @@ if(NOT WIN32 AND NOT ASTER_TIP_ONLY)
   install(DIRECTORY docs DESTINATION ${CMAKE_INSTALL_DOCDIR})
   install(FILES data/emoji-shortcodes.tsv data/emoji-shortcodes-LICENSE.txt
                 data/mozc-extras.tsv data/mozc-extras-LICENSE.txt
-                data/notation.tsv data/english-names.tsv data/chords-standard.tsv
+                data/notation.tsv data/latin-names.tsv data/english-names.tsv data/chords-standard.tsv
                 data/usage-notes.tsv data/corrections.tsv
                 data/postal-codes.tsv data/towns.tsv data/postal-codes-LICENSE.txt
                 data/kanji-parts.tsv data/kanji-parts-LICENSE.txt

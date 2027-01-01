@@ -2211,7 +2211,9 @@ void AsterEngine::applyConfig() {
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation,
                           ownNotationPath(),
-                          parseNumberStyle(AsterNumberStyleToString(*config_.numberStyle)));
+                          parseNumberStyle(AsterNumberStyleToString(*config_.numberStyle)),
+                          resolveDataFile("", "ASTER_LATIN_NAMES", "latin-names.tsv"),
+                          parseLatinStyle(AsterLatinNamesToString(*config_.latinNames)));
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
     canTranslate();

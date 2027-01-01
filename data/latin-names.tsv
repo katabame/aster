@@ -1,0 +1,114 @@
+# Names that are said in katakana and mostly written in Latin letters: how they are read, and how
+# they are written (src/latinnames.h, setting LatinNames). Written by hand for Aster.
+# Only names that are no other word in katakana: not アマゾン (a river), アップル (a pie), ズーム,
+# スラック, エッジ, オフィス, ルビー, ジェイソン or クロード (somebody), and not those that are
+# mostly written in katakana (ウィキペディア, メルカリ). What is read letter by letter (API) needs no
+# line here, unless Mozc's dictionary has it as another name in katakana (オーエス, a company).
+
+# Services and companies
+ぎっとはぶ	GitHub
+ぎっとらぼ	GitLab
+びっとばけっと	Bitbucket
+ぐーぐる	Google
+じーめーる	Gmail
+ゆーちゅーぶ	YouTube
+ついったー	Twitter
+ふぇいすぶっく	Facebook
+いんすたぐらむ	Instagram
+てぃっくとっく	TikTok
+りんくといん	LinkedIn
+ぴんたれすと	Pinterest
+れでぃっと	Reddit
+でぃすこーど	Discord
+すかいぷ	Skype
+ねっとふりっくす	Netflix
+すぽてぃふぁい	Spotify
+のーしょん	Notion
+とれろ	Trello
+どろっぷぼっくす	Dropbox
+まいくろそふと	Microsoft
+えぬびでぃあ	NVIDIA
+くあるこむ	Qualcomm
+おーぷんえーあい	OpenAI
+あんそろぴっく	Anthropic
+ちゃっとじーぴーてぃー	ChatGPT
+くろーどこーど	Claude Code
+はぎんぐふぇいす	Hugging Face
+くらうどふれあ	Cloudflare
+ふぁいあべーす	Firebase
+あじゅーる	Azure
+へろく	Heroku
+ばーせる	Vercel
+ねっとりふぁい	Netlify
+ぺいぱる	PayPal
+ぺいぺい	PayPay
+
+# Systems and programs
+おーえす	OS
+りなっくす	Linux
+うぶんつ	Ubuntu
+ふぇどら	Fedora
+でびあん	Debian
+あーちりなっくす	Arch Linux
+うぃんどうず	Windows
+まっくおーえす	macOS
+まっくぶっく	MacBook
+くろーむぶっく	Chromebook
+あいふぉん	iPhone
+あいふぉーん	iPhone
+あいぱっど	iPad
+えあーぽっず	AirPods
+えあぽっず	AirPods
+あいくらうど	iCloud
+あいちゅーんず	iTunes
+ふぇいすたいむ	FaceTime
+ふぁいあふぉっくす	Firefox
+えくせる	Excel
+ぱわーぽいんと	PowerPoint
+あうとるっく	Outlook
+わんのーと	OneNote
+わんどらいぶ	OneDrive
+ふぉとしょっぷ	Photoshop
+わーどぷれす	WordPress
+いーまっくす	Emacs
+ゔぃむ	Vim
+ぶいえすこーど	VS Code
+びじゅあるすたじお	Visual Studio
+どっかー	Docker
+くばねてぃす	Kubernetes
+くーべねてぃす	Kubernetes
+えんじんえっくす	nginx
+もんごでぃーびー	MongoDB
+まいえすきゅーえる	MySQL
+ぽすとぐれすきゅーえる	PostgreSQL
+えすきゅーらいと	SQLite
+あんりあるえんじん	Unreal Engine
+
+# Languages and formats
+ぱいそん	Python
+じゃばすくりぷと	JavaScript
+たいぷすくりぷと	TypeScript
+ことりん	Kotlin
+はすける	Haskell
+のーどじぇいえす	Node.js
+やむる	YAML
+
+# Hardware and standards
+ぶるーとぅーす	Bluetooth
+わいふぁい	Wi-Fi
+あるでぃーの	Arduino
+あるどぅいーの	Arduino
+らでおん	Radeon
+じーふぉーす	GeForce
+らいぜん	Ryzen
+すれっどりっぱー	Threadripper
+
+# Games
+すてぃーむ	Steam
+ぷれいすてーしょん	PlayStation
+えっくすぼっくす	Xbox
+まいんくらふと	Minecraft
+ふぉーとないと	Fortnite
+ゔぁろらんと	VALORANT
+えーぺっくすれじぇんず	Apex Legends
+ろぶろっくす	Roblox

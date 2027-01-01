@@ -451,7 +451,7 @@ int translateTexts(int threads, const std::vector<std::string> &texts) {
 // Converts for the settings window, which tries settings out with it: messages as those of
 // aster-server on Windows (protocol.h), through standard input and output, until there are no more.
 int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
-               const std::string &numbers) {
+               const std::string &numbers, const std::string &latin) {
     std::mutex mutex;
     aster::LocalBackend backend(
         [&mutex](aster::ConversionResult result) {
@@ -468,7 +468,9 @@ int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
     backend.setUserDictionaryPath(defaultUserDictionaryPath());
     backend.setNotation(findSourceData("ASTER_NOTATION", "notation.tsv"), preferred,
                         userDataDirectory().empty() ? "" : userDataDirectory() + aster::kOwnNotation,
-                        aster::parseNumberStyle(numbers));
+                        aster::parseNumberStyle(numbers),
+                        findSourceData("ASTER_LATIN_NAMES", "latin-names.tsv"),
+                        aster::parseLatinStyle(latin));
     aster::protocol::FrameReader reader;
     char bytes[4096];
     for (ssize_t got = 0; (got = ::read(STDIN_FILENO, bytes, sizeof(bytes))) > 0;) {
@@ -553,6 +555,8 @@ void usage() {
                  "  --restore FILE   put them back: added to what is there, settings replaced\n"
                  "  --notation LIST  spellings to prefer (such as ください,できる; see data/notation.tsv)\n"
                  "  --numbers arabic|kanji  write 3人 or 三人\n"
+                 "  --latin abbreviations|all  write API for えーぴーあい (and Discord; see\n"
+                 "      data/latin-names.tsv)\n"
                  "  --add-word           add a word to the user dictionary\n"
                  "  --import-dictionary  add the words exported from Mozc, Google Japanese Input\n"
                  "                       or MS-IME to the user dictionary\n"
@@ -744,7 +748,7 @@ int main(int argc, char **argv) {
     bool learn = false;
     bool learnFrom = false, showTextWords = false;
     aster::LearnedWords::Choices chosen;
-    std::string segmentsPath, preferred, numbers;
+    std::string segmentsPath, preferred, numbers, latin;
 #ifndef _WIN32
     bool asBackend = false;
 #endif
@@ -843,6 +847,7 @@ int main(int argc, char **argv) {
         }
         else if (a == "--notation") preferred = next();
         else if (a == "--numbers") numbers = next();
+        else if (a == "--latin") latin = next();
 #ifndef _WIN32
         else if (a == "--backend") asBackend = true;
 #endif
@@ -906,7 +911,7 @@ int main(int argc, char **argv) {
         options.namesPath = names.loaded() ? findDataFile("ASTER_NAMES", "names.tsv") : "";
         options.englishPath = findDataFile("ASTER_ENGLISH", "english.txt");
         options.englishNamesPath = findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv");
-        return runBackend(options, preferred, numbers);
+        return runBackend(options, preferred, numbers, latin);
     }
 #endif
     aster::Dictionary dictionary;
@@ -932,6 +937,10 @@ int main(int argc, char **argv) {
         notation.prefer(preferred);
     }
     notation.setNumbers(aster::parseNumberStyle(numbers));
+    aster::LatinNames latinNames;
+    latinNames.setStyle(aster::parseLatinStyle(latin));
+    latinNames.load(findSourceData("ASTER_LATIN_NAMES", "latin-names.tsv"));
+    notation.setLatin(std::move(latinNames));
     if (const char *own = std::getenv("ASTER_OWN_NOTATION")) {
         notation.setOwn(aster::OwnNotation::load(own).value_or(aster::OwnNotation()));
     }

@@ -905,7 +905,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     start->click();
     expect("texts-arguments", read(data + "/arguments"),
            "-m\n" + QDir::homePath().toStdString() +
-               "/other.gguf\n-t\n4\n--notation\nください, できる\n--gpu\n--names\n--text-words\n"
+               "/other.gguf\n-t\n4\n--notation\nください, できる\n--gpu\n--names\n--latin\nall\n--text-words\n"
                "/a b.txt\n/c.txt\n");
     {
         // The field to try the settings in converts with the same files.
@@ -915,7 +915,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
         QKeyEvent pressed(QEvent::KeyPress, Qt::Key_K, Qt::NoModifier, QStringLiteral("k"));
         QCoreApplication::sendEvent(child<QWidget>(window, "trial"), &pressed);
         const std::string want = "--backend\n-m\n" + QDir::homePath().toStdString() +
-                                 "/other.gguf\n--notation\nください, できる\n--names\n";
+                                 "/other.gguf\n--notation\nください, できる\n--latin\nall\n--names\n";
         waitFor([&] { return read(data + "/arguments") == want; });
         expect("trial-arguments", read(data + "/arguments"), want);
         aster::TrialWidget::makeBackend = fake;

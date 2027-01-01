@@ -294,6 +294,15 @@ void LearnedWords::assign(std::shared_ptr<const Choices> chosen, const SegmentDa
     }
 }
 
+bool LearnedWords::chose(std::string_view reading, std::string_view text) const {
+    if (!chosen_) {
+        return false;
+    }
+    const auto last = std::find_if(chosen_->begin(), chosen_->end(),
+                                   [&](const Choice &one) { return one.reading == reading; });
+    return last != chosen_->end() && last->text == text;
+}
+
 const LearnedWords::Word *LearnedWords::find(std::u32string_view reading) const {
     const Word *word = nullptr;
     if (const auto recent = recent_.find(reading); recent != recent_.end()) {

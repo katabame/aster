@@ -152,6 +152,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | `WaveDash` | 無効 | 候補の全角のチルダ（～、U+FF5E）を波ダッシュ（〜、U+301C）にする（あ～ → あ〜）。`~` を打って入るのは、もともと 〜 です |
 | `FullWidthSpace` | 有効 | Space で全角の空白を入れる（[英文](input.md#英文を続けて打つ)のすぐ後では半角） |
 | `NumberStyle` | `keep` | 数の書き方。`keep`（変換結果のまま）、`arabic`（3人、20分前、500円）、`kanji`（三人、二十分前、五百円）。[くわしく](conversion.md#数の書き方) |
+| `LatinNames` | `all` | [略語と製品名](conversion.md#略語と製品名)を英字で先に出す。`all`（えーぴーあい → API、でぃすこーど → Discord）、`abbreviations`（略語だけ）、`none`（変えない） |
 | `AlnumWidth` | `keep` | 変換した数字と英字の幅。`keep`（変換結果のまま）、`half`（半角）、`full`（全角） |
 | `SpaceAroundAlnum` | 無効 | 日本語と英数字の間に半角の空白を入れる（第3回Linux入門 → 第 3 回 Linux 入門） |
 | `AutoCloseBrackets` | 無効 | [かっこを閉じる](#かっこを閉じる) |

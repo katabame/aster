@@ -110,6 +110,7 @@ constexpr Row kRows[] = {
     {{P::Style, K::Check, "FullWidthSpace", "Space で全角の空白を入れる", "true"}},
     {{P::Style, K::Choice, "AlnumWidth", "数字と英字の幅", "keep"}},
     {{P::Style, K::Choice, "NumberStyle", "数の書き方（三人、二十分前）", "keep"}},
+    {{P::Style, K::Choice, "LatinNames", "略語と製品名（えーぴーあい）", "all"}},
     {{P::Style, K::Check, "SpaceAroundAlnum", "日本語と英数字の間に空白を入れる（日本語と Linux）",
       "false"}},
     {{P::Style, K::Check, "AutoCloseBrackets", "かっこを閉じる（「 → 「」。カーソルは間に置く）",
@@ -202,6 +203,10 @@ constexpr SettingChoice kAlnumWidths[] = {
     {"keep", "変えない"}, {"half", "半角にそろえる"}, {"full", "全角にそろえる"}};
 constexpr SettingChoice kNumberStyles[] = {
     {"keep", "変えない"}, {"arabic", "算用数字にそろえる（3人）"}, {"kanji", "漢数字にそろえる（三人）"}};
+constexpr SettingChoice kLatinNames[] = {
+    {"all", "英字を先に出す（API、Discord）"},
+    {"abbreviations", "略語だけ英字を先に出す（API）"},
+    {"none", "変えない"}};
 constexpr SettingChoice kColorSchemes[] = {
     {"system", "Windows に合わせる"}, {"light", "ライト"}, {"dark", "ダーク"}};
 
@@ -275,6 +280,9 @@ std::span<const SettingChoice> choicesOf(const SettingField &field) {
     }
     if (key == "NumberStyle") {
         return kNumberStyles;
+    }
+    if (key == "LatinNames") {
+        return kLatinNames;
     }
     if (key == "AlnumWidth") {
         return kAlnumWidths;

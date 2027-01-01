@@ -445,6 +445,57 @@ void segmentTests() {
                    "よむ読む詠む3");
             expect("notation-misfit", written("見る", "よむに"), "見る");
         }
+        {
+            // Abbreviations and names, in Latin letters.
+            std::ofstream(dir / "latin.tsv", std::ios::binary)
+                << "あいびー\tアイビー\t3772\t1\t1\nえーぴーあい\tAPI\t5000\t1\t1\n"
+                   "おーじー\tオージー\t4310\t1\t1\nおーじー\tOG\t5359\t1\t1\n"
+                   "きー\tキー\t3000\t1\t1\nけいえい\t経営\t2000\t1\t1\n"
+                   "けいえい\tKA\t6000\t1\t1\nに\tに\t100\t3\t3\n";
+            aster::Dictionary words;
+            words.load(aster::toU8Path(dir / "latin.tsv"));
+            const aster::LatticeConverter wordLattice(words, connection);
+            aster::UserDictionary own;
+            own.assign("すてぃーむ\tスティーム\t名詞\n");
+            const aster::SegmentData data{&words, &connection, &wordLattice, &own};
+            aster::LatinNames latin;
+            latin.assign("# x\nでぃすこーど\tDiscord\r\nくろーど\tClaude\nすてぃーむ\tSteam\n"
+                         "だめ\t\n\tだめ\n");
+            auto written = [&](const std::string &text, const std::string &reading,
+                               const std::vector<std::string> &others = {}) {
+                return latin.apply(text, aster::toU32(reading), data, nullptr, others);
+            };
+            expect("latin-keep", written("エーピーアイに", "えーぴーあいに"), "エーピーアイに");
+            latin.setStyle(aster::parseLatinStyle("abbreviations"));
+            expect("latin-letters", written("エーピーアイキーに", "えーぴーあいきーに"), "APIキーに");
+            expect("latin-kana", written("えーぴーあいに", "えーぴーあいに"), "APIに");
+            expect("latin-words",
+                   written("オージーに", "おーじーに") + written("アイビーに", "あいびーに") +
+                       written("経営に", "けいえいに"),
+                   "オージーにアイビーに経営に");
+            // (What the model writes among the candidates.)
+            expect("latin-candidates",
+                   written("エルエルエムに", "えるえるえむに", {"LLMに"}) +
+                       written("エルエルエムに", "えるえるえむに", {"LLMSに"}) +
+                       written("えいえいおー", "えいえいおー", {"AAO"}),
+                   "LLMにエルエルエムにえいえいおー");
+            expect("latin-no-names", written("ディスコードに", "でぃすこーどに"), "ディスコードに");
+            latin.setStyle(aster::parseLatinStyle("all"));
+            expect("latin-names", written("ディスコードに", "でぃすこーどに"), "Discordに");
+            expect("latin-somebody", written("クロード・キーに", "くろーど・きーに"), "クロード・キーに");
+            expect("latin-user", written("スティームに", "すてぃーむに"), "スティームに");
+            std::vector<std::string> list = {"エーピーアイ", "えーぴーあい", "API"};
+            latin.applyTo(list, U"えーぴーあい", data);
+            expect("latin-list", list[0] + " " + list[1] + " " + std::to_string(list.size()),
+                   "API エーピーアイ 3");
+            aster::LearnedWords learned;
+            learned.assign(std::make_shared<const aster::LearnedWords::Choices>(
+                               aster::LearnedWords::Choices{{"おーじー", "オージー"},
+                                                            {"えーぴーあい", "エーピーアイ"}}),
+                           data, nullptr);
+            expect("latin-chosen",
+                   latin.apply("エーピーアイに", U"えーぴーあいに", data, &learned), "エーピーアイに");
+        }
         expect("segments-misfit", cut("学校に", "がっこうにいく") + cut("", "あ") + cut("学校に行く", "がっこうにいく", false),
                "");
         }

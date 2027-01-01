@@ -1,5 +1,6 @@
 #pragma once
 
+#include "latinnames.h"
 #include "numberstyle.h"
 #include "ownnotation.h"
 #include "segments.h"
@@ -47,6 +48,9 @@ public:
     // How numbers before what they count are written, last of all.
     void setNumbers(NumberStyle style) { numbers_ = style; }
     NumberStyle numbers() const { return numbers_; }
+    // Which words come first in Latin letters (before all the others, and only in conversions).
+    void setLatin(LatinNames latin) { latin_ = std::move(latin); }
+    const LatinNames &latin() const { return latin_; }
     // Whether there is anything to do.
     bool active() const {
         return active_ || !own_.empty() || numbers_ != NumberStyle::Keep;
@@ -72,6 +76,7 @@ private:
     bool active_ = false; // one of them is preferred
     OwnNotation own_;
     NumberStyle numbers_ = NumberStyle::Keep;
+    LatinNames latin_;
 };
 
 } // namespace aster

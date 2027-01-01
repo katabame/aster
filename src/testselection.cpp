@@ -2546,6 +2546,33 @@ void respellTests() {
 void notationDataTests() {
     aster::Notation notation;
     {
+        // What is read letter by letter, and the names that are written so.
+        for (const auto &[reading, letters] :
+             {std::pair{U"えーぴーあい", "API"}, {U"えいちてぃーえむえる", "HTML"}, {U"えっくす", ""},
+              {U"だぶりゅーだぶりゅーだぶりゅー", "WWW"}, {U"えいごえー", ""}, {U"しーでぃー", "CD"}}) {
+            expect("letters " + aster::toU8(reading), aster::lettersRead(reading), letters);
+        }
+        std::string wrong;
+        std::set<std::string> seen;
+        std::istringstream in(
+            aster::fileContents(ASTER_SOURCE_DIR "/data/latin-names.tsv").value_or(std::string()));
+        for (std::string line; std::getline(in, line);) {
+            const size_t tab = line.find('\t');
+            if (line.empty() || line[0] == '#') {
+                continue;
+            }
+            const std::u32string reading = aster::toU32(line.substr(0, tab));
+            const bool kana = std::all_of(reading.begin(), reading.end(), [](char32_t c) {
+                return (c >= U'ぁ' && c <= U'ゖ') || c == U'ー';
+            });
+            if (tab == std::string::npos || reading.size() < 3 || !kana ||
+                line.find('\t', tab + 1) != std::string::npos || !seen.insert(line.substr(0, tab)).second) {
+                wrong += line + "|";
+            }
+        }
+        expect("latin-data", wrong + (seen.size() > 80 ? "" : "few"), "");
+    }
+    {
         // Numbers with what they count.
         using aster::NumberStyle;
         auto as = [](std::u32string_view text, aster::OwnNotation::Words words, NumberStyle style,

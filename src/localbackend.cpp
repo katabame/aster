@@ -263,7 +263,8 @@ void LocalBackend::setBlockedPath(const std::string &path) {
 }
 
 void LocalBackend::setNotation(const std::string &path, const std::string &setting,
-                               const std::string &ownPath, NumberStyle numbers) {
+                               const std::string &ownPath, NumberStyle numbers,
+                               const std::string &latinPath, LatinStyle latin) {
     std::shared_ptr<Notation> notation;
     const auto own = OwnNotation::load(ownPath);
     {
@@ -272,7 +273,8 @@ void LocalBackend::setNotation(const std::string &path, const std::string &setti
             return; // (another program writes it: as it was, until the next time)
         }
         const std::string now = path + '\n' + setting + '\n' +
-                                std::to_string(static_cast<int>(numbers)) + '\n' + own->text();
+                                std::to_string(static_cast<int>(numbers)) + '\n' + latinPath +
+                                '\n' + std::to_string(static_cast<int>(latin)) + '\n' + own->text();
         if (now == notation_) {
             return;
         }
@@ -287,6 +289,12 @@ void LocalBackend::setNotation(const std::string &path, const std::string &setti
     notation->prefer(setting);
     notation->setOwn(*own);
     notation->setNumbers(numbers);
+    LatinNames names;
+    names.setStyle(latin);
+    if (latin == LatinStyle::All && !latinPath.empty() && !names.load(latinPath)) {
+        onError_("cannot read the names (latin-names.tsv)");
+    }
+    notation->setLatin(std::move(names));
     worker_.setNotation(std::move(notation));
 }
 

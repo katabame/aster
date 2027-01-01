@@ -58,6 +58,8 @@ public:
     // The word for this reading (hiragana). nullptr: none was learned, or
     // several (橋 and 箸): then the sentence tells better which one is meant.
     const Word *find(std::u32string_view reading) const;
+    // Whether just this was chosen the last time for the reading, whatever it is.
+    bool chose(std::string_view reading, std::string_view text) const;
 
     // `text`, a conversion of `reading`, with the words learned: with each of
     // them, and with all.

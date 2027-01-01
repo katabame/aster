@@ -127,6 +127,10 @@ int learnFromTexts(const std::vector<std::string> &files) {
     notation.load(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"));
     notation.prefer(settings.get("Notation"));
     notation.setNumbers(parseNumberStyle(settings.get("NumberStyle")));
+    LatinNames latin;
+    latin.setStyle(parseLatinStyle(settings.get("LatinNames", "all")));
+    latin.load(findDataFile(settings, "", "ASTER_LATIN_NAMES", "latin-names.tsv"));
+    notation.setLatin(std::move(latin));
     UserHistory history;
     history.load(narrow(historyPath()));
     HistoryChanges::find(narrow(historyPath())).apply(history);
@@ -294,7 +298,9 @@ private:
         backend_.setBlockedPath(narrow(blockedPath()));
         backend_.setNotation(findDataFile(settings, "", "ASTER_NOTATION", "notation.tsv"),
                              settings.get("Notation"), narrow(ownNotationPath()),
-                             parseNumberStyle(settings.get("NumberStyle")));
+                             parseNumberStyle(settings.get("NumberStyle")),
+                             findDataFile(settings, "", "ASTER_LATIN_NAMES", "latin-names.tsv"),
+                             parseLatinStyle(settings.get("LatinNames", "all")));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setKeepContexts(settings.getBool("UseContext", true));
         AssistantOptions assistant;

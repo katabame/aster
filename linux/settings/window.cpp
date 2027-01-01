@@ -833,6 +833,9 @@ void SettingsWindow::learnFromTexts() {
             arguments << QString::fromLatin1(option);
         }
     }
+    if (const std::string latin = confValue(settings, "LatinNames"); latin != "none") {
+        arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
+    }
     TextWordsDialog dialog(program, arguments << QStringLiteral("--text-words") << files, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -1399,6 +1402,9 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         }
         if (const std::string numbers = value("NumberStyle"); !numbers.empty() && numbers != "keep") {
             arguments << QStringLiteral("--numbers") << qs(numbers);
+        }
+        if (const std::string latin = value("LatinNames"); latin != "none") {
+            arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
         }
         if (value("EnableNames") == "true") {
             arguments << QStringLiteral("--names");

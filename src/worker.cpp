@@ -207,8 +207,9 @@ void ConversionWorker::preferLearned(std::vector<std::string> &candidates,
 void ConversionWorker::applyNotation(std::vector<std::string> &candidates,
                                      std::u32string_view reading, const ConversionData &data) {
     if (data.notation) {
-        data.notation->applyTo(candidates, reading,
-                               {data.dictionary, data.connection, data.lattice, data.user});
+        const SegmentData words{data.dictionary, data.connection, data.lattice, data.user};
+        data.notation->latin().applyTo(candidates, reading, words, data.learned);
+        data.notation->applyTo(candidates, reading, words);
     }
 }
 
