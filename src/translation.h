@@ -13,8 +13,20 @@
 
 namespace aster {
 
-// The file of the model, in the directory of the data.
-inline constexpr const char *kTranslatorFile = "cat-translate-0.8b.gguf";
+// The files of the models, in the directory of the data: of those that are there, the first is
+// used (the best one).
+struct TranslatorModel {
+    const char *file;
+    const char *name;
+    bool languages; // it knows others than Japanese and English (kLanguages)
+};
+inline constexpr TranslatorModel kTranslatorModels[] = {
+    {"plamo-3-translate-2b.gguf", "PLaMo 3 Translate 2B", true},
+    {"plamo-3-translate-0.8b.gguf", "PLaMo 3 Translate 0.8B", true},
+    {"cat-translate-0.8b.gguf", "CAT-Translate 0.8B", false},
+};
+// Whether that is a model that does (by the name of its file).
+bool knowsLanguages(std::string_view path);
 // Has aster-cli and aster-server do nothing but this, with the path of the model and the
 // number of threads (0: as many as fit).
 inline constexpr const char *kTranslatorOption = "--translator";
@@ -34,8 +46,10 @@ public:
     // From now on until cancel(), ask() answers.
     void allow();
     // On the caller's thread, for as long as it takes. `command`: the program and its
-    // arguments; another than before ends the one there is.
-    Answer ask(const std::vector<std::string> &command, const std::string &text);
+    // arguments; another than before ends the one there is. `language`: the code of the one that
+    // the text is to be put into (none: into English, or out of it).
+    Answer ask(const std::vector<std::string> &command, const std::string &text,
+               const std::string &language = {});
     // From any thread: the program ends if it runs, and so does ask().
     void cancel();
     // Ends the program (not while ask() runs).
@@ -56,7 +70,11 @@ private:
 
 // In that program: the next text (nullopt: there will be none), and the answer to it. False:
 // nobody waits for it.
-std::optional<std::string> nextToTranslate();
+struct ToTranslate {
+    std::string text;
+    std::string language;
+};
+std::optional<ToTranslate> nextToTranslate();
 bool answerTranslation(bool translated, std::string_view text);
 
 } // namespace aster

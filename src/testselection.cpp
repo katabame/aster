@@ -3764,18 +3764,20 @@ void honorificTests() {
 // The program that translates, as translatorTests() starts it: what it says depends on the text.
 int fakeTranslator() {
     int count = 0;
-    while (const auto text = aster::nextToTranslate()) {
+    while (const auto next = aster::nextToTranslate()) {
+        const std::string text = next->text;
         ++count;
-        if (*text == "ends") {
+        if (text == "ends") {
             return 1;
         }
-        if (*text == "slow") {
+        if (text == "slow") {
             std::this_thread::sleep_for(std::chrono::seconds(20));
         }
-        if (!aster::answerTranslation(*text != "fails", *text == "fails" ? "not this one" : *text + "=" + std::to_string(count))) {
+        if (!aster::answerTranslation(text != "fails", text == "fails" ? "not this one"
+                                                                     : text + "=" + next->language + std::to_string(count))) {
             return 1;
         }
-        if (*text == "last") {
+        if (text == "last") {
             return 0;
         }
     }
@@ -3789,9 +3791,9 @@ void translatorTests(const std::string &self) {
     using S = Key::Sym;
     using Clock = std::chrono::steady_clock;
     // What is translated of a text, and what stays.
-    auto parts = [](const std::string &text) {
+    auto parts = [](const std::string &text, const char *language = "") {
         std::string out;
-        for (const auto &part : aster::partsToTranslate(text)) {
+        for (const auto &part : aster::partsToTranslate(text, language)) {
             out += part.translated ? "[" + part.text + "]" : part.text;
         }
         return out;
@@ -3816,6 +3818,18 @@ void translatorTests(const std::string &self) {
     expect("translate-typed-japanese", aster::typedJapanese("はい。 `null` を\n返します。", "Yes. It returns null") + "|" +
                                            aster::typedJapanese("`x` です。", "It is `x`."),
            "はい。null を返します|`x` です。");
+    // Into other languages, or out of them: whatever has letters, with spaces where they have some.
+    expect("translate-others", parts("・会議は3時\nOK です\nmain.cpp\n12:30", "ko"),
+           "・[会議は3時]\n[OK です]\n[main.cpp]\n12:30");
+    expect("translate-from-others", parts("- 안녕하세요.\n12:30\nПривет!", "ja"), "- [안녕하세요.]\n12:30\n[Привет!]");
+    expect("translate-long-others", parts(all, "zh-hans") == "[" + sentence + sentence + "][" + sentence + sentence + "][" + sentence + "]" &&
+                                            parts(all, "fr") == parts(all, "en") ? "y" : parts(all, "zh-hans"), "y");
+    expect("translate-languages", *aster::languageAsked(aster::kToEnglish) + "," +
+                                      *aster::languageAsked(std::string(aster::kToLanguage) + "ko") + "," +
+                                      aster::languageAsked("直す").value_or("none"), ",ko,none");
+    expect("translate-models", std::string(aster::knowsLanguages("/x/plamo-3-translate-2b.gguf") ? "y" : "n") +
+                                   (aster::knowsLanguages("C:\\plamo-x\\cat-translate-0.8b.gguf") ? "y" : "n") +
+                                   (aster::knowsLanguages("") ? "y" : "n"), "ynn");
     expect("translate-uncut", parts(cut + "。後の文。"), "[" + cut + "。] [後の文。]");
     expect("translate-typed", aster::typedEnglish("\"I\u2019m sure.\"\n\n\"It\u2019s thread\u2011safe.\"", "確かです。"),
            "I'm sure. It's thread-safe.");
@@ -3834,10 +3848,12 @@ void translatorTests(const std::string &self) {
         expect("translator-kept", ask("日本", command), "日本=2");
         expect("translator-fails", ask("fails", command), "!not this one");
         expect("translator-goes-on", ask("b", command), "b=4");
+        translation.allow();
+        expect("translator-language", translation.ask(command, "c", "zh-hans").text, "c=zh-hans5");
         expect("translator-long", std::to_string(ask(std::string(300000, 'x'), command).size()), "300002");
-        expect("translator-last", ask("last", command), "last=6");
+        expect("translator-last", ask("last", command), "last=7");
         expect("translator-gone", ask("c", command), "c=1");
-        const std::string died = "!英訳するプログラムが途中で終わりました（メモリが足りないのかもしれません） (none)";
+        const std::string died = "!翻訳するプログラムが途中で終わりました（メモリが足りないのかもしれません） (none)";
         expect("translator-ends", ask("ends", command), died);
         expect("translator-again", ask("d", command), "d=1");
         std::vector<std::string> other = command;
@@ -3845,7 +3861,7 @@ void translatorTests(const std::string &self) {
         expect("translator-other", ask("e", other), "e=1");
         translation.end();
         expect("translator-ended", translation.running() ? "y" : "n", "n");
-        expect("translator-missing", ask("f", {self + "-is-not-there", "x"}), "!英訳するプログラムを起動できません (none)");
+        expect("translator-missing", ask("f", {self + "-is-not-there", "x"}), "!翻訳するプログラムを起動できません (none)");
         // Stopped from another thread, soon.
         translation.allow();
         const auto began = Clock::now();
@@ -3889,15 +3905,15 @@ void translatorTests(const std::string &self) {
             return answers.size() >= count ? answers[count - 1] : "nothing";
         };
         ask(1, aster::kToEnglish, "x");
-        expect("translator-backend-none", wait(1), "1:英訳のモデルがありません。Aster の設定画面で取得してください,");
+        expect("translator-backend-none", wait(1), "1:翻訳のモデルがありません。Aster の設定画面で取得してください,");
         aster::AssistantOptions options;
         options.translator = {self, aster::kTranslatorOption, "model", "0"};
         options.kept = std::chrono::milliseconds(300);
         backend.setAssistant(options);
         ask(2, aster::kToEnglish, "x");
         expect("translator-backend", wait(2), "2:x=1,");
-        ask(3, aster::kToEnglish, "y");
-        expect("translator-backend-kept", wait(3), "3:y=2,");
+        ask(3, std::string(aster::kToLanguage) + "ko", "y");
+        expect("translator-backend-kept", wait(3), "3:y=ko2,");
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         ask(4, aster::kToEnglish, "z");
         expect("translator-backend-ended", wait(4), "4:z=1,");
@@ -3988,6 +4004,63 @@ void translatorTests(const std::string &self) {
         expect("translate-commit", c.state() + std::to_string(c.backend.recorded.size()), "前。I read a book.|0");
         c.press(S::BackSpace, true);
         expect("translate-undone", c.state(), "前。|[I read a book.]");
+    }
+    {
+        // Into other languages: from the lists, where there is a model that knows them. The one
+        // that was chosen last is the one that is chosen first.
+        Case c([](Case &made) {
+            made.host.languages = true;
+            made.config.keymap.set(aster::KeyAction::TranslateTo, {*aster::parseKeyBinding("Alt+r")});
+        });
+        auto to = [&] {
+            const std::string text = aster::toU8(c.backend.submitted.back().kana);
+            const size_t colon = text.find(": "), end = text.find("\uEE01");
+            return colon == std::string::npos ? "none" : text.substr(colon + 2, end - colon - 2) + ":" + text.substr(end + 3);
+        };
+        c.type("honwoyomu");
+        c.press(S::Space);
+        c.answer({"本を読む", "翻を読む"});
+        c.alt(';');
+        c.choose("ほかの言語にする");
+        expect("translate-to-list", std::to_string(c.host.view.candidates.size()) + c.host.view.candidates.at(3).text + c.host.view.aux,
+               "15韓国語「本を読む」をどの言語にするか  [1/2]");
+        c.press(S::Escape);
+        expect("translate-to-back", c.host.view.aux, "変換中の「本を読む」を");
+        c.press(S::Return);
+        c.choose("韓国語");
+        expect("translate-to-asked", to() + c.host.view.aux, "ko:本を読む韓国語にしています…  Esc でやめる");
+        c.answer({"책을 읽는다"});
+        expect("translate-to", c.state() + c.host.view.candidates.at(0).comment, "前。|[책을 읽는다]韓国語");
+        c.press(S::Return);
+        expect("translate-to-commit", c.state() + std::to_string(c.backend.recorded.size()), "前。책을 읽는다|0");
+        c.host.selected = "こんにちは\n元気?";
+        c.alt('r');
+        expect("translate-to-again", std::to_string(c.host.view.selected) + c.host.view.aux,
+               "3「こんにちは⏎元気?」をどの言語にするか  [1/2]");
+        c.press(S::Return);
+        expect("translate-to-selected", to(), "ko:こんにちは\n元気?");
+        c.answer({"안녕하세요\n잘 지내?"});
+        expect("translate-to-shown", c.host.view.candidates.at(0).text + c.host.view.candidates.at(1).text, "안녕하세요잘 지내?");
+        c.press(S::Escape);
+        // (A text in such a language: into Japanese.)
+        c.host.selected = "안녕하세요";
+        c.alt('r');
+        c.choose("日本語");
+        expect("translate-to-japanese", to(), "ja:안녕하세요");
+        c.press(S::Escape);
+        // With the other model there is no such thing.
+        c.host.languages = false;
+        Key own = Key::character('r');
+        own.alt = true;
+        expect("translate-to-unknown", c.session->wantsKey(own) ? "y" : "n", "n");
+        c.host.selected.clear();
+        c.type("hon");
+        c.press(S::Space);
+        c.answer({"本"});
+        c.alt('r');
+        expect("translate-to-told", c.host.notified, "ほかの言語にするには、PLaMo 3 Translate が要ります。Aster の設定画面で取得してください");
+        c.alt(';');
+        expect("translate-to-not-offered", c.list().find("ほかの言語") == std::string::npos ? "y" : "n", "y");
     }
     for (const bool terminal : {false, true}) {
         // With nothing selected, what is left of the caret. In a terminal it is put in in one line.
@@ -4089,7 +4162,7 @@ void translatorTests(const std::string &self) {
         c.host.translates = false;
         c.type("a");
         c.alt('e');
-        expect("translate-no-model", c.state() + c.host.notified, "前。本を読む本を読む|あ/英訳のモデルがありません。Aster の設定画面で取得してください");
+        expect("translate-no-model", c.state() + c.host.notified, "前。本を読む本を読む|あ/翻訳のモデルがありません。Aster の設定画面で取得してください");
     }
     {
         // All segments, as they are now; from the list, the one that is chosen.

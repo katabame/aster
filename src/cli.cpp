@@ -499,12 +499,14 @@ int proofreadFiles(const std::vector<std::string> &files, const aster::TextLooke
     return unreadable ? 2 : found ? 1 : 0;
 }
 
-int translateTexts(int threads, const std::vector<std::string> &texts) {
+int translateTexts(int threads, const std::string &language, const std::vector<std::string> &texts) {
     aster::Translator translator;
-    std::string error;
-    const std::string model = findDataFile("ASTER_TRANSLATOR", aster::kTranslatorFile);
+    std::string error, model;
+    for (const auto &one : aster::kTranslatorModels) {
+        model = model.empty() ? findDataFile("ASTER_TRANSLATOR", one.file) : model;
+    }
     if (model.empty()) {
-        std::cerr << "no " << aster::kTranslatorFile << ": run aster-download-model --only translate\n";
+        std::cerr << "no model that translates: run aster-download-model --only translate\n";
         return 1;
     }
     if (!translator.load(model, threads, &error)) {
@@ -514,7 +516,7 @@ int translateTexts(int threads, const std::vector<std::string> &texts) {
     bool ok = true;
     for (const auto &text : texts) {
         const auto began = std::chrono::steady_clock::now();
-        const auto english = translator.translate(text);
+        const auto english = translator.translate(text, {}, language);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - began).count();
         ok = ok && english;
@@ -602,7 +604,8 @@ void usage() {
                  "      given texts (AssistantUrl; --assist-model NAME: as AssistantModel does):\n"
                  "      text, what differs, how long it took\n"
                  "  --translate  show the given texts in English, by the model that\n"
-                 "      aster-download-model --only translate fetches\n"
+                 "      aster-download-model --only translate fetches (--to CODE: in another\n"
+                 "      language, ko or zh-hans, with --only plamo)\n"
                  "  -W  show the words the given texts are read as, with their parts of speech\n"
                  "  -T  show the correction of keys typed with a slip (arigatuo), with the costs\n"
                  "      (-M: without the model)\n"
@@ -825,6 +828,7 @@ int main(int argc, char **argv) {
     aster::AssistantOptions assistant;
     std::string instruction;
     bool translates = false;
+    std::string language; // to put texts into
     bool showEnglish = false;
     bool chorded = false;
     std::shared_ptr<const aster::ChordTable> chordTable;
@@ -915,6 +919,7 @@ int main(int argc, char **argv) {
         }
         else if (a == "--assist-model") assistant.model = next();
         else if (a == "--translate") translates = true;
+        else if (a == "--to") language = next();
         else if (a == "-W") showWords = true;
         else if (a == "-T") showTypos = true;
         else if (a == "-E") showEnglish = true;
@@ -1001,7 +1006,7 @@ int main(int argc, char **argv) {
         return rewriteTexts(assistant, instruction, inputs);
     }
     if (translates) {
-        return translateTexts(options.threads, inputs);
+        return translateTexts(options.threads, language, inputs);
     }
     if (n <= 0) {
         n = evalPath.empty() ? 5 : aster::ConversionRequest().numCandidates; // as in the IME

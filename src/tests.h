@@ -175,7 +175,9 @@ struct FakeHost : aster::SessionHost {
         return clip;
     }
     bool translates = false;
+    bool languages = false;
     bool canTranslate() override { return translates; }
+    bool knowsLanguages() override { return languages; }
     bool opensSettings = false;
     int settingsOpened = 0;
     bool openSettings() override {

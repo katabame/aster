@@ -354,6 +354,7 @@ public:
         updates_.emplace(hwnd_, source_, [this] { return closeForUpdate(); });
         translator_.emplace(hwnd_);
         createControls();
+        translator_->fill();
         updates_->attach(font_, dpi_);
         load();
         loadWords();
@@ -630,15 +631,17 @@ private:
             L"送るのは、選択した文章と指示だけです。ほかのパソコンには送りません。",
             0, kLeft, y[kAssistant] + 10, kInner, 100, -1);
         add(kAssistant, L"STATIC",
-            L"英訳のモデル（CAT-Translate-0.8b）を取得すると、LLM がなくても、Alt+; の「英語にする」で、変換中の文や"
-            L"選択した文章を英語にできます。このパソコンの中だけで動き、文章はどこにも送りません。使っている間は、"
-            L"メモリを約 800 MB 使います。",
+            L"翻訳のモデルを取得すると、LLM がなくても、Alt+; の「英語にする」で、変換中の文や選択した文章を英語に"
+            L"できます。このパソコンの中だけで動き、文章はどこにも送りません。PLaMo は、訳が良く、中国語や韓国語などにも"
+            L"できますが、仕事で使うには登録が要ります。使っている間は、大きさの 1.5 倍ほどのメモリを使います。",
             0, kLeft, y[kAssistant] + 130, kInner, 60, -1);
-        add(kAssistant, L"BUTTON", L"取得する(&T)", WS_TABSTOP, kLeft, y[kAssistant] + 196, 120, 28,
+        add(kAssistant, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLeft, y[kAssistant] + 196, 300, 120,
+            kIdTranslatorModel);
+        add(kAssistant, L"BUTTON", L"取得する(&T)", WS_TABSTOP, kLeft + 310, y[kAssistant] + 195, 120, 28,
             kIdTranslator);
-        add(kAssistant, L"STATIC", L"", 0, kLeft + 134, y[kAssistant] + 201, kInner - 134, 40,
+        add(kAssistant, L"STATIC", L"", 0, kLeft, y[kAssistant] + 232, kInner, 40,
             kIdTranslatorStatus);
-        add(kAssistant, PROGRESS_CLASSW, L"", 0, kLeft, y[kAssistant] + 240, kInner, 14,
+        add(kAssistant, PROGRESS_CLASSW, L"", 0, kLeft, y[kAssistant] + 274, kInner, 14,
             kIdTranslatorProgress);
 
         // Colors.
@@ -2212,8 +2215,12 @@ private:
         const std::wstring installed =
             installDirectory(reinterpret_cast<const void *>(&chooseTextWords));
         what.data = [installed](const std::string &name) {
-            return narrow(name == kTranslatorFile ? translatorPath() // (fetched by the user)
-                                                  : installed + L"\\data\\" + widen(name));
+            for (const TranslatorModel &model : kTranslatorModels) { // (fetched by the user)
+                if (name == model.file) {
+                    return narrow(translatorPath(model.file));
+                }
+            }
+            return narrow(installed + L"\\data\\" + widen(name));
         };
         what.fetch = "Aster のインストーラをもう一度実行してください。";
         const Settings settings = Settings::load();
@@ -2729,6 +2736,11 @@ private:
         case kIdReleases:
         case kIdReleasePage: updates_->command(id, code); break;
         case kIdTranslator: translator_->press(); break;
+        case kIdTranslatorModel:
+            if (code == CBN_SELCHANGE) {
+                translator_->choose();
+            }
+            break;
         case kIdBackup: backUp(); break;
         case kIdRestore: restoreBackup(); break;
         case kIdOwnNotation: editOwnNotation(); break;

@@ -118,10 +118,59 @@ bool Session::translate() {
     return true;
 }
 
+// The text, if it may be put into another language, and there is a model that knows some.
+std::string Session::speakable(const std::string &text) const {
+    const std::u32string chars = toU32(text);
+    return !mayChange() || host_.sensitive() || chars.size() > kMaxSelection ||
+                   std::none_of(chars.begin(), chars.end(), isAnyLetter) || !host_.knowsLanguages()
+               ? std::string()
+               : text;
+}
+
+// Those to choose from, with their codes.
+std::vector<Rephrasing> Session::languages() const {
+    std::vector<Rephrasing> out;
+    for (const Language &one : kLanguages) {
+        out.push_back({one.name, one.code});
+    }
+    return out;
+}
+
+bool Session::openLanguages() {
+    const From from = from_;
+    std::string text = speakable(changing());
+    if (text.empty()) {
+        return false;
+    }
+    dismissAfterCommit();
+    from_ = from;
+    menu_ = Menu{};
+    menu_->text = std::move(text);
+    menu_->chosen = KeyAction::TranslateTo;
+    menu_->words = languages();
+    selectLanguage();
+    updateUI();
+    return true;
+}
+
+// The one that was chosen last is likely to be it again.
+void Session::selectLanguage() {
+    for (size_t i = 0; i < menu_->words.size(); ++i) {
+        if (menu_->words[i].word == language_) {
+            menu_->selected = i;
+        }
+    }
+}
+
+void Session::translateTo(const std::string &text, const Rephrasing &language) {
+    language_ = language.word;
+    askAssistant(text, {language.text + "にする", kToLanguage + language.word});
+}
+
 // Has what is converted in English: all of it, as its segments are now.
 void Session::translateCandidate(const Key &key) {
     if (!host_.canTranslate()) {
-        host_.notify("英訳のモデルがありません。Aster の設定画面で取得してください");
+        host_.notify("翻訳のモデルがありません。Aster の設定画面で取得してください");
         return;
     }
     if (!segments_.empty()) {
@@ -214,7 +263,10 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
     assist_ = Assist();
     assist_->text = text;
     assist_->name = command.name;
-    assist_->translates = command.instruction == kToEnglish;
+    if (languageAsked(command.instruction)) {
+        constexpr std::string_view kMade = "にする"; // (韓国語にする)
+        assist_->into = command.name.substr(0, command.name.size() - kMade.size());
+    }
     assist_->writes = command.instruction == kGoOn    ? Assist::Writes::More
                       : command.instruction == kReply ? Assist::Writes::Reply
                                                       : Assist::Writes::Nothing;
@@ -225,7 +277,7 @@ void Session::askAssistant(const std::string &text, const AssistantCommand &comm
     request.length = request.kana.size();
     request.useHistory = false;
     assistId_ = request.id;
-    if (assist_->translates && from_ == From::Candidate) {
+    if (!assist_->into.empty() && from_ == From::Candidate) {
         correctionId_ = 0; // superseded
         pendingId_ = request.id; // keys typed meanwhile wait: they are for what comes
     }
@@ -255,22 +307,23 @@ void Session::onAssisted(const ConversionResult &result) {
         replayQueuedKeys();
         return;
     }
-    const bool translates = assist_->translates;
+    const std::string into = assist_->into;
+    const bool translates = !into.empty();
     std::string told;
     if (!stillAfterCommit()) {
         // (Something else is selected by now: it is left alone.)
     } else if (result.kind != RequestKind::Assist) {
-        told = translates ? "英語にできません（変換サーバーが古い版です）"
+        told = translates ? "翻訳できません（変換サーバーが古い版です）"
                           : "LLM で書き換えられません（変換サーバーが古い版です）";
     } else if (result.candidates.empty() || result.candidates.front().empty()) {
         told = !result.learned.empty() ? result.learned.front()
-               : translates            ? "英訳が届きませんでした"
+               : translates            ? "訳した文が届きませんでした"
                                        : "LLM の答えが届きませんでした";
     } else if (result.candidates.front() == assist_->text) {
         told = "「" + assist_->name + "」で変わるところはありません";
     } else if (translates && from_ == From::Candidate) {
         assist_.reset();
-        offerChanged(result.candidates.front(), {}, true, "英語");
+        offerChanged(result.candidates.front(), {}, true, into.c_str());
         replayQueuedKeys();
         return;
     } else {
@@ -352,17 +405,14 @@ void Session::takeAssisted() {
                          "返信を入れました" + hint(KeyAction::UndoCommit, " で消せます）", "（"));
     } else if (changing() == done.text) { // (else something else is selected by now)
         replaceSelection(done.text, done.written,
-                         (!done.translates                         ? "書き換えました"
-                          : becomesJapanese(toU32(done.text)) ? "日本語にしました"
-                                                              : "英語にしました") + hintToUndo());
+                         (done.into.empty() ? "書き換えました" : done.into + "にしました") + hintToUndo());
     }
 }
 
 void Session::viewAssist(SessionView &view) const {
     const std::string stop = hint(KeyAction::Cancel, " でやめる");
     if (assist_->lines.empty()) {
-        view.aux = assist_->translates ? (becomesJapanese(toU32(assist_->text)) ? "日本語" : "英語") +
-                                             std::string("にしています…  ") + stop
+        view.aux = !assist_->into.empty() ? assist_->into + "にしています…  " + stop
                    : assist_->writes != Assist::Writes::Nothing
                        ? "LLM が" + assist_->name + "を書いています…  " + stop
                        : "LLM が書き換えています（" + assist_->name + "）…  " + stop;
@@ -382,12 +432,12 @@ void Session::viewAssist(SessionView &view) const {
     }
     if (!assist_->changes.empty()) {
         view.description = "変わるところ: " + assist_->changes;
-    } else if (assist_->translates || !assist_->received.empty()) {
+    } else if (!assist_->into.empty() || !assist_->received.empty()) {
         // (To be compared: a small model takes some things wrongly.)
         constexpr size_t kShown = 200;
-        std::u32string text = toU32(assist_->translates ? assist_->text : assist_->received);
+        std::u32string text = toU32(!assist_->into.empty() ? assist_->text : assist_->received);
         std::replace_if(text.begin(), text.end(), [](char32_t c) { return c < 0x20; }, U' ');
-        view.description = (assist_->translates ? "元の文章: " : "受け取った文章: ") + toU8(text.substr(0, kShown)) +
+        view.description = (!assist_->into.empty() ? "元の文章: " : "受け取った文章: ") + toU8(text.substr(0, kShown)) +
                            (text.size() > kShown ? "…" : "");
     }
 }

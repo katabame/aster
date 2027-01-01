@@ -167,12 +167,14 @@ void dataTests() {
     std::ofstream(program) << R"(#!/bin/sh
 if [ "$1" = --versions ]; then
     printf '%s\t%s\t%s\n' model 2 zenz-test.gguf dictionary 5 test-dictionary.tsv \
-        english 1 test-english.txt meanings 1 test-meanings.tsv names 3 test-names.tsv
+        english 1 test-english.txt meanings 1 test-meanings.tsv names 3 test-names.tsv \
+        translate 1 test-cat.gguf plamo 1 test-plamo.gguf plamo-2b 1 test-plamo-2b.gguf
     exit 0
 fi
 cd "$(dirname "$0")/../aster"
-echo "$2" >> asked
+echo "$2${3:+ $3}" >> asked
 case $2 in
+plamo) echo new > test-plamo.gguf; printf 'plamo\t1\n' >> data-version.txt ;;
 model) printf '### 10.5%%\r##### 42.0%%\r' >&2; echo new > zenz-test.gguf; printf 'model\t2\n' >> data-version.txt ;;
 dictionary) echo started > started; sleep 60 & echo $! > child; wait; echo new > test-dictionary.tsv ;;
 english) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
@@ -228,6 +230,31 @@ esac
     waitFor([&] { return !page->busy(); });
     QApplication::processEvents();
     expect("data-busy-server-later", message(), "取得しました。");
+
+    // The terms of PLaMo are to be agreed to, once.
+    std::filesystem::remove(data + "/asked");
+    for (const auto which : {QMessageBox::Cancel, QMessageBox::Ok}) {
+        std::string told;
+        withDialog([&, which](QDialog *dialog) {
+            auto *box = qobject_cast<QMessageBox *>(dialog);
+            told = box ? box->text().toStdString() : "no box";
+            if (box) {
+                box->button(which)->click();
+            } else {
+                dialog->reject();
+            }
+        });
+        child<QPushButton>(*page, "plamoFetch")->click();
+        expect("data-terms-told", told.find("仕事で使うとき") != std::string::npos ? "y" : told, "y");
+        waitFor([&] { return !page->busy(); });
+        QApplication::processEvents();
+        expect("data-terms", read(data + "/asked"), which == QMessageBox::Ok ? "plamo --accept-plamo-license\n" : "");
+    }
+    expect("data-terms-fetched", status("plamoStatus"), "あり（4 bytes）。最新です/取得し直す");
+    child<QPushButton>(*page, "plamoFetch")->click(); // (no question now: the test would stop)
+    waitFor([&] { return !page->busy(); });
+    QApplication::processEvents();
+    expect("data-terms-again", message(), "取得しました。");
 
     // Stopped: what was there stays, and nothing it started goes on.
     child<QPushButton>(*page, "dictionaryFetch")->click();

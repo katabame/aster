@@ -198,7 +198,9 @@ FCITX_CONFIGURATION(
     fcitx::KeyListOption reply{this, "Reply", keyActionDescription(KeyAction::Reply),
                                defaultKeys(KeyAction::Reply), keyConstrain()};
     fcitx::KeyListOption oneCharacter{this, "OneCharacter", keyActionDescription(KeyAction::OneCharacter),
-                                      defaultKeys(KeyAction::OneCharacter), keyConstrain()};);
+                                      defaultKeys(KeyAction::OneCharacter), keyConstrain()};
+    fcitx::KeyListOption translateTo{this, "TranslateTo", keyActionDescription(KeyAction::TranslateTo),
+                                     defaultKeys(KeyAction::TranslateTo), keyConstrain()};);
 
 FCITX_CONFIGURATION(
     AsterConfig,
@@ -381,6 +383,7 @@ public:
     bool openHandwriting() override;
     std::string clipboardText() override;
     bool canTranslate() override;
+    bool knowsLanguages() override;
     std::optional<std::string> textBeforeCaret(size_t length) override;
     void deleteBeforeCaret(const std::string &text) override;
     bool tellsNoMore() override;
@@ -620,6 +623,8 @@ public:
     std::string clipboardText(const fcitx::InputContext *ic);
     // Whether the model that translates is there (it may have been fetched just now).
     bool canTranslate();
+    bool knowsLanguages() const;
+    std::string translatorModel() const;
     // Those of an application, which stay where they are when they change.
     const SessionConfig &sessionConfig(const std::string &program);
     std::vector<std::string> lookupEmoji(const std::vector<std::string> &keys);

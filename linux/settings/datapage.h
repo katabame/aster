@@ -31,12 +31,14 @@ private:
         QString file;
         QString title;
         bool optional = false;
+        bool terms = false;
         bool wanted = false; // it is missing (and not optional), or there is a newer one
         QLabel *status = nullptr;
         QPushButton *fetch = nullptr;
     };
 
     void askVersions();
+    bool agrees(const QStringList &names);
     void fetch(QStringList names);
     void fetchNext();
     void tellFetching(bool again);

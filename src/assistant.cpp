@@ -306,11 +306,12 @@ void Assistant::cancel() {
     }
 }
 
-Assistant::Answer Assistant::translate(const AssistantOptions &options, const std::string &text) {
+Assistant::Answer Assistant::translate(const AssistantOptions &options, const std::string &text,
+                                       const std::string &language) {
     if (options.translator.empty()) {
-        return {"", "英訳のモデルがありません。Aster の設定画面で取得してください"};
+        return {"", "翻訳のモデルがありません。Aster の設定画面で取得してください"};
     }
-    auto [written, error] = translation_.ask(options.translator, text);
+    auto [written, error] = translation_.ask(options.translator, text, language);
     return {std::move(written), std::move(error)};
 }
 
@@ -329,7 +330,8 @@ void Assistant::run() {
         }
         const Job job = std::move(*job_);
         job_.reset();
-        const bool translates = job.instruction == kToEnglish;
+        const auto language = languageAsked(job.instruction);
+        const bool translates = language.has_value();
         const auto http = std::make_shared<Http>();
         if (translates) {
             translation_.allow();
@@ -339,7 +341,7 @@ void Assistant::run() {
         }
         const AssistantOptions options = options_;
         lock.unlock();
-        Answer answer = translates ? translate(options, job.text)
+        Answer answer = translates ? translate(options, job.text, *language)
                                    : rewrite(options, job.instruction, job.text, *http);
         lock.lock();
         if (!stop_) {

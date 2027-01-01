@@ -21,6 +21,23 @@ struct AssistantCommand {
 // What stands for an instruction where not a language model is asked, but the small one that
 // only translates (translation.h).
 inline constexpr const char *kToEnglish = "英語にする（Aster の翻訳モデル）";
+// The same into another language, where the model knows more: this, and the code of the language.
+inline constexpr const char *kToLanguage = "ほかの言語にする（Aster の翻訳モデル）: ";
+// Those to choose from (the ones that the makers of PLaMo 3 Translate have measured).
+struct Language {
+    const char *code;
+    const char *name;
+};
+inline constexpr Language kLanguages[] = {
+    {"en", "英語"},         {"zh-hans", "中国語（簡体字）"}, {"zh-hant", "中国語（繁体字）"},
+    {"ko", "韓国語"},       {"es", "スペイン語"},            {"fr", "フランス語"},
+    {"de", "ドイツ語"},     {"it", "イタリア語"},            {"nl", "オランダ語"},
+    {"ru", "ロシア語"},     {"vi", "ベトナム語"},            {"th", "タイ語"},
+    {"id", "インドネシア語"}, {"ar", "アラビア語"},          {"ja", "日本語"},
+};
+// What the model is to put a text into by this instruction: the code, or none for kToEnglish
+// (into English, or out of it). nullopt: it is another one, for a language model.
+std::optional<std::string> languageAsked(std::string_view instruction);
 // And where the model is to write a text of its own: what comes after the one given, or an answer
 // to it (with the points of the answer behind it, after U+EE01, if there are any).
 inline constexpr const char *kGoOn = "続きを書く（Aster）";

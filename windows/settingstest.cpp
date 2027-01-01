@@ -1543,6 +1543,30 @@ int wmain(int argc, wchar_t **argv) {
         waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
         tells("translator-removed", "まだ取得していません（3 MB）。");
         expect("translator-gone", there(), "n");
+        // Another one: its terms are to be agreed to first.
+        HWND models = GetDlgItem(run.window, kIdTranslatorModel);
+        expect("translator-models", std::to_string(SendMessageW(models, CB_GETCOUNT, 0, 0)) + "," +
+                                        std::to_string(SendMessageW(models, CB_GETCURSEL, 0, 0)), "3,0");
+        SendMessageW(models, CB_SETCURSEL, 2, 0);
+        SendMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdTranslatorModel, CBN_SELCHANGE), reinterpret_cast<LPARAM>(models));
+        if (argc > 1) {
+            capture(run.window, std::filesystem::path(argv[1]) / "settings-translators.bmp");
+        }
+        for (const int answer : {IDCANCEL, IDOK}) {
+            PostMessageW(run.window, WM_COMMAND, MAKEWPARAM(kIdTranslator, BN_CLICKED), 0);
+            HWND terms = run.dialog();
+            expect("translator-terms", terms ? "y" : "n", "y");
+            if (terms) {
+                if (argc > 1 && answer == IDOK) {
+                    capture(terms, std::filesystem::path(argv[1]) / "settings-translator-terms.bmp");
+                }
+                PostMessageW(terms, WM_COMMAND, answer, 0);
+            }
+            waitFor([&] { return IsWindowEnabled(run.window) ? run.window : nullptr; });
+            tells("translator-terms-" + std::to_string(answer),
+                  answer == IDOK ? "取得済みです（3 MB）。" : "まだ取得していません（3 MB）。");
+        }
+        std::filesystem::remove(model, gone);
         press(run.window, IDCANCEL);
         expect("translator-closes", run.ended() ? "y" : "n", "y");
         SetEnvironmentVariableW(L"ASTER_TRANSLATOR_SOURCE", nullptr);

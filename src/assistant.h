@@ -73,7 +73,8 @@ private:
         std::string text;
     };
     void run();
-    Answer translate(const AssistantOptions &options, const std::string &text);
+    Answer translate(const AssistantOptions &options, const std::string &text,
+                     const std::string &language);
 
     Callback onAnswer_;
     Translation translation_;

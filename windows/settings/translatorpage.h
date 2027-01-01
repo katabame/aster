@@ -12,9 +12,9 @@
 
 namespace aster::win {
 
-// The model that puts Japanese into English (translation.h) is large, and only for those who want
-// it: this fetches it when it is asked for, and takes it away again. Its controls are those of
-// ids.h, in the window.
+// The models that translate (translation.h) are large, and only for those who want them: this
+// fetches the one that is chosen when it is asked for, and takes it away again. Its controls are
+// those of ids.h, in the window.
 class TranslatorPage {
 public:
     explicit TranslatorPage(HWND window);
@@ -22,9 +22,11 @@ public:
     TranslatorPage(const TranslatorPage &) = delete;
     TranslatorPage &operator=(const TranslatorPage &) = delete;
 
+    void fill(); // the list, once it is there
     void show();
-    void press(); // the button
-    void tick();  // of kTranslatorTimer, which runs while it is fetched
+    void choose(); // another one in the list
+    void press();  // the button
+    void tick();   // of kTranslatorTimer, which runs while it is fetched
 
 private:
     enum class Stage {
@@ -44,7 +46,8 @@ private:
         uint64_t size = 0; // bytes
         std::string sha256;
     };
-    static Source source();
+    static Source sourceOf(size_t model);
+    bool agrees() const; // to the terms of the model that is chosen, if it has some
 
     HWND item(int id) const { return GetDlgItem(window_, id); }
     bool busy() const;
@@ -53,8 +56,9 @@ private:
     void end(Stage stage, unsigned long code = 0);
 
     const HWND window_;
-    const Source source_;
-    const std::wstring path_;
+    size_t model_ = 0; // the one that is chosen (of kModels)
+    Source source_;
+    std::wstring path_;
     std::unique_ptr<Http> http_; // (one that was cancelled answers nothing any more)
     mutable std::mutex mutex_;   // guards the four below
     Stage stage_ = Stage::Idle;

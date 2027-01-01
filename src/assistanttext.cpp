@@ -44,6 +44,13 @@ std::string_view trimmed(std::string_view text) {
 
 } // namespace
 
+std::optional<std::string> languageAsked(std::string_view instruction) {
+    constexpr std::string_view kBegins = kToLanguage;
+    return instruction == kToEnglish          ? std::optional(std::string())
+           : instruction.starts_with(kBegins) ? std::optional(std::string(instruction.substr(kBegins.size())))
+                                              : std::nullopt;
+}
+
 std::optional<std::string> assistantAddress(std::string_view url) {
     url = trimmed(url);
     std::string lower(url);

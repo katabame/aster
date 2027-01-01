@@ -98,8 +98,10 @@ std::wstring romajiTablePath(const std::string &name);
 std::wstring chordTablePath(const std::string &name);
 // What became of the GPU (gpustate.h), in localDirectory() ($ASTER_GPU_STATE).
 std::wstring gpuStatePath();
-// The model that translates (translation.h), if the user had it fetched.
+// The best of the models that translate (translation.h; empty: there is none), and where that of
+// this name is, or would be.
 std::wstring translatorPath();
+std::wstring translatorPath(const char *file);
 
 // The current user's SID as a string (S-1-5-21-...).
 std::wstring userSidString();

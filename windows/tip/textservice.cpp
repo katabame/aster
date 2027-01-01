@@ -8,6 +8,7 @@
 #include "numberstyle.h"
 #include "ownnotation.h"
 #include "sessionsettings.h"
+#include "translation.h"
 #include "utf8.h"
 
 #include <inputscope.h>
@@ -226,9 +227,8 @@ public:
     bool openSettings() override { return service_->openSettings(); }
     bool openHandwriting() override { return service_->openSettings(L"--handwriting"); }
     std::string clipboardText() override { return narrow(win::clipboardText()); }
-    bool canTranslate() override {
-        return GetFileAttributesW(translatorPath().c_str()) != INVALID_FILE_ATTRIBUTES;
-    }
+    bool canTranslate() override { return !translatorPath().empty(); }
+    bool knowsLanguages() override { return aster::knowsLanguages(narrow(translatorPath())); }
     bool learningPaused() const override { return service_->learningPaused(); }
     bool checksBeforeSend() const override { return service_->checksBeforeSend_; }
     bool learningDisabled() const override {

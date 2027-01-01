@@ -1,16 +1,18 @@
 #include "datapage.h"
 
-
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLocale>
+#include <QMessageBox>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <csignal>
 #include <unistd.h>
 
@@ -24,6 +26,7 @@ struct About {
     const char *name;
     QString title, text;
     bool optional = false; // (used only with a setting)
+    bool terms = false;    // those of PLaMo are to be agreed to
 };
 
 std::vector<About> abouts() {
@@ -37,10 +40,18 @@ std::vector<About> abouts() {
              QStringLiteral("人名、作品名、地名などの候補を増やします。「変換」のページで"
                             "「固有名詞の辞書を使う」を有効にしたときだけ使います。"),
              true},
-            {"translate", QStringLiteral("英訳のモデル"),
-             QStringLiteral("約 530 MB。取得すると、Alt+; の一覧の「英語にする」で、変換中の文や選択した文章を"
-                            "英語にできます。このパソコンの中だけで動き、使っている間はメモリを約 800 MB 使います。"),
-             true}};
+            {"translate", QStringLiteral("翻訳のモデル（CAT-Translate）"),
+             QStringLiteral("約 530 MB、MIT ライセンス。取得すると、Alt+; の一覧の「英語にする」で、変換中の文や選択した"
+                            "文章を英語にできます。このパソコンの中だけで動き、使っている間はメモリを約 800 MB 使います。"),
+             true},
+            {"plamo", QStringLiteral("翻訳のモデル（PLaMo 0.8B）"),
+             QStringLiteral("約 570 MB、利用条件あり（仕事で使うには登録が必要）。CAT-Translate より訳が良く、中国語や"
+                            "韓国語などにもできます。メモリは約 950 MB。Built with PLaMo。"),
+             true, true},
+            {"plamo-2b", QStringLiteral("翻訳のモデル（PLaMo 2B）"),
+             QStringLiteral("約 1.8 GB、利用条件あり（同上）。訳がいちばん良く、ヨーロッパの言語にも向きます。1 文に"
+                            "かかる時間は 0.8B の 3 倍、メモリは約 3 GB。Built with PLaMo。"),
+             true, true}};
 }
 
 // The versions noted by aster-download-model, by the names of the parts.
@@ -66,7 +77,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
       message_(new QLabel) {
     auto *layout = new QVBoxLayout(this);
     auto *intro = new QLabel(QStringLiteral(
-        "変換に使うデータです。パッケージには入っていないので、ここで取得します（英訳のモデルのほかは、すべてで約 210 MB）。"));
+        "変換に使うデータです。パッケージには入っていないので、ここで取得します（翻訳のモデルのほかは、すべてで約 210 MB）。"));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *grid = new QGridLayout;
@@ -78,6 +89,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
         part.name = QString::fromLatin1(about.name);
         part.title = about.title;
         part.optional = about.optional;
+        part.terms = about.terms;
         auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(about.title));
         auto *text = new QLabel(about.text);
         text->setWordWrap(true);
@@ -94,7 +106,18 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
         row += 3;
         parts_.push_back(std::move(part));
     }
-    layout->addLayout(grid);
+    // (What is told of fetching stays in sight below them.)
+    auto *inner = new QWidget;
+    auto *rows = new QVBoxLayout(inner);
+    rows->setContentsMargins(0, 0, 6, 0);
+    rows->addLayout(grid);
+    rows->addStretch(1);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(inner);
+    layout->addWidget(scroll, 1);
     auto *buttons = new QHBoxLayout;
     fetchAll_->setObjectName(QStringLiteral("fetchAll"));
     stop_->setObjectName(QStringLiteral("fetchStop"));
@@ -109,7 +132,6 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
     buttons->addStretch(1);
     layout->addLayout(buttons);
     layout->addWidget(message_);
-    layout->addStretch(1);
     connect(fetchAll_, &QPushButton::clicked, this, [this] {
         QStringList names;
         for (const auto &part : parts_) {
@@ -219,8 +241,36 @@ void DataPage::load() {
     }
 }
 
+// (Who has the model already has agreed.)
+bool DataPage::agrees(const QStringList &names) {
+    const bool asks = std::any_of(parts_.begin(), parts_.end(), [&](const Part &part) {
+        return part.terms && names.contains(part.name) &&
+               !QFileInfo::exists(directory_ + QLatin1Char('/') + part.file);
+    });
+    if (!asks) {
+        return true;
+    }
+    QMessageBox box(QMessageBox::Information, QStringLiteral("PLaMo 3 Translate の利用条件"),
+                    QStringLiteral(
+                        "<p>PLaMo 3 Translate は、株式会社 Preferred Networks が「PLaMo コミュニティライセンス」で公開しています。</p>"
+                        "<ul><li>個人の私的な利用と、学術などの非商用の利用は無料で、登録も要りません。</li>"
+                        "<li>仕事で使うとき（社内だけでも）は、先に<a href=\"https://forms.gle/mTL8tBLrMYXKNZD56\">登録</a>が"
+                        "必要です（無料）。前の事業年度の売上が、関係会社も含めて 10 億円を超えるなら、別の契約が要ります。</li>"
+                        "<li>18 歳未満の人は、保護者の同意が必要です。</li>"
+                        "<li>訳した文を、本や論文のような長い文章の大部分として公表するときは、PLaMo で訳したことを"
+                        "書きます。</li></ul>"
+                        "<p><a href=\"https://plamo.preferredai.jp/info/plamo-community-license-ja\">ライセンスの全文</a></p>"
+                        "<p>この条件に同意して、取得しますか？</p>"),
+                    QMessageBox::Ok | QMessageBox::Cancel, this);
+    box.setObjectName(QStringLiteral("plamoTerms"));
+    box.button(QMessageBox::Ok)->setText(QStringLiteral("同意して取得"));
+    box.button(QMessageBox::Cancel)->setText(QStringLiteral("やめる"));
+    box.setDefaultButton(QMessageBox::Cancel);
+    return box.exec() == QMessageBox::Ok;
+}
+
 void DataPage::fetch(QStringList names) {
-    if (busy() || !queue_.isEmpty() || names.isEmpty()) {
+    if (busy() || !queue_.isEmpty() || names.isEmpty() || !agrees(names)) {
         return;
     }
     queue_ = std::move(names);
@@ -233,7 +283,12 @@ void DataPage::fetchNext() {
     output_.clear();
     progress_->setRange(0, 0); // (how far it is is told for the model only)
     tellFetching(false);
-    process_.start(program_, {QStringLiteral("--only"), queue_.front()}, QIODevice::ReadOnly);
+    QStringList arguments = {QStringLiteral("--only"), queue_.front()};
+    if (std::any_of(parts_.begin(), parts_.end(),
+                    [this](const Part &part) { return part.terms && part.name == queue_.front(); })) {
+        arguments << QStringLiteral("--accept-plamo-license"); // (agrees)
+    }
+    process_.start(program_, arguments, QIODevice::ReadOnly);
     load();
 }
 

@@ -1673,6 +1673,8 @@ std::string FcitxHost::clipboardText() { return engine_->clipboardText(ic_); }
 
 bool FcitxHost::canTranslate() { return engine_->canTranslate(); }
 
+bool FcitxHost::knowsLanguages() { return engine_->knowsLanguages(); }
+
 bool FcitxHost::openSettings() {
     for (const char *program : {"aster-settings", "fcitx5-configtool"}) {
         if (inPath(program)) {
@@ -1966,6 +1968,7 @@ void AsterEngine::applyKeys() {
         {KeyAction::GoOn, &keys.goOn},
         {KeyAction::Reply, &keys.reply},
         {KeyAction::OneCharacter, &keys.oneCharacter},
+        {KeyAction::TranslateTo, &keys.translateTo},
     };
     static_assert(std::size(options) == kKeyActionCount);
     for (const auto &[action, option] : options) {
@@ -2449,13 +2452,26 @@ std::string AsterEngine::clipboardText(const fcitx::InputContext *ic) {
     return addon ? addon->call<fcitx::IClipboard::clipboard>(ic) : std::string();
 }
 
+// The best of the models that translate (empty: there is none).
+std::string AsterEngine::translatorModel() const {
+    for (const TranslatorModel &one : kTranslatorModels) {
+        std::error_code ec;
+        std::string path = resolveDataFile("", "ASTER_TRANSLATOR", one.file);
+        if (std::filesystem::is_regular_file(path, ec)) {
+            return path;
+        }
+    }
+    return {};
+}
+
+bool AsterEngine::knowsLanguages() const { return aster::knowsLanguages(translatorModel()); }
+
 bool AsterEngine::canTranslate() {
-    const std::string model = resolveDataFile("", "ASTER_TRANSLATOR", kTranslatorFile);
-    std::error_code ec;
+    const std::string model = translatorModel();
     AssistantOptions options;
     options.url = *config_.assistantUrl;
     options.model = *config_.assistantModel;
-    if (std::filesystem::is_regular_file(model, ec)) {
+    if (!model.empty()) {
         const char *program = std::getenv("ASTER_CLI"); // (for tests)
         options.translator = {program && *program ? program : "aster-cli", kTranslatorOption, model,
                               std::to_string(*config_.threads)};

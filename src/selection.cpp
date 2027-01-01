@@ -435,6 +435,9 @@ std::vector<KeyAction> Session::changesOfText() {
     if (candidate && !charactersOf(text).empty()) {
         actions.push_back(A::OneCharacter);
     }
+    if (!speakable(text).empty()) {
+        actions.push_back(A::TranslateTo);
+    }
     return actions;
 }
 
@@ -843,7 +846,8 @@ void Session::chooseFromMenu(size_t index) {
         showOperations();
         return;
     } else if (action == KeyAction::Rephrase || action == KeyAction::Rewrite ||
-               action == KeyAction::OneCharacter || action == KeyAction::Assist) {
+               action == KeyAction::OneCharacter || action == KeyAction::TranslateTo ||
+               action == KeyAction::Assist) {
         // (The list stays, with words or commands in it.)
         if (action == KeyAction::Rephrase) {
             menu_->words = rephrasings(menu_->text);
@@ -851,11 +855,16 @@ void Session::chooseFromMenu(size_t index) {
             menu_->words = rewritable(menu_->text);
         } else if (action == KeyAction::OneCharacter) {
             menu_->words = charactersOf(menu_->text);
+        } else if (action == KeyAction::TranslateTo) {
+            menu_->words = languages();
         } else {
             menu_->commands = config_.assistantCommands;
         }
         menu_->chosen = action;
         menu_->selected = 0;
+        if (action == KeyAction::TranslateTo) {
+            selectLanguage();
+        }
         if (!menu_->further()) {
             closeMenu(); // (what follows the text has changed, or the setting)
         }
@@ -868,6 +877,10 @@ void Session::chooseFromMenu(size_t index) {
     if (changing() != menu.text) {
         from_ = From::Selection;
         return; // (something else is selected by now)
+    }
+    if (menu.chosen == KeyAction::TranslateTo) {
+        translateTo(menu.text, menu.words[index]);
+        return;
     }
     if (!menu.words.empty()) {
         // (A number is in the width that it is chosen in.)
@@ -963,6 +976,13 @@ void Session::viewMenu(SessionView &view) const {
                                                          : "「" + cut(text) + "」の書き方" + page;
         return;
     }
+    if (menu_->chosen == KeyAction::TranslateTo) {
+        for (const auto &word : menu_->words) {
+            view.candidates.push_back({word.text, ""});
+        }
+        view.aux = "「" + inALine(menu_->text, kShown) + "」をどの言語にするか" + page;
+        return;
+    }
     if (menu_->chosen == KeyAction::Honorific) {
         constexpr size_t kSaid = 36; // characters of one in the list
         for (const auto &word : menu_->words) {
@@ -1017,6 +1037,7 @@ void Session::viewMenu(SessionView &view) const {
         case KeyAction::Honorific: name = "敬語にする"; break;
         case KeyAction::Translate: name = becomesJapanese(toU32(menu_->text)) ? "日本語にする" : "英語にする"; break;
         case KeyAction::OneCharacter: name = "1 字だけ入れる"; break;
+        case KeyAction::TranslateTo: name = "ほかの言語にする"; break;
         case KeyAction::Operations: name = "ほかの操作…"; break;
         default: name = "言い換え"; break;
         }

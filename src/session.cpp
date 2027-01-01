@@ -192,6 +192,7 @@ bool Session::wantsKey(const Key &key) const {
         (action == KeyAction::Assist && !self.assistable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::Translate && (!self.translatable(self.host_.selectedText()).empty() ||
                                             !self.translatable(self.leftText()).empty())) ||
+        (action == KeyAction::TranslateTo && !self.speakable(self.host_.selectedText()).empty()) ||
         (action == KeyAction::EditSelection && !self.changesOfText().empty()) ||
         (reconvertsLeft(key, action) &&
          ((self.canUndo() && !undo_->kana.empty()) || !self.leftOfCaret().text.empty() ||
@@ -886,6 +887,7 @@ bool Session::dispatchKey(const Key &key) {
         (action == KeyAction::LookUp && openLookUp()) ||
         (action == KeyAction::Honorific && askHonorifics()) ||
         (action == KeyAction::Assist && openAssistant()) ||
+        (action == KeyAction::TranslateTo && state == KeyState::Idle && openLanguages()) ||
         (action == KeyAction::Translate && state == KeyState::Idle &&
          (translate() || translateLeft())) ||
         (action == KeyAction::EditSelection && state == KeyState::Idle && openSelectionMenu()) ||
@@ -3600,6 +3602,13 @@ bool Session::handleConversionKey(const Key &key) {
     case A::Furigana: nextFurigana(); return true;
     case A::EditSelection: openCandidateMenu(); return true;
     case A::OneCharacter: openCharacters(); return true;
+    case A::TranslateTo:
+        from_ = From::Candidate;
+        if (!openLanguages()) {
+            from_ = From::Selection;
+            host_.notify("ほかの言語にするには、PLaMo 3 Translate が要ります。Aster の設定画面で取得してください");
+        }
+        return true;
     case A::Translate: translateCandidate(key); return true;
     case A::Cancel:
     case A::Backspace:

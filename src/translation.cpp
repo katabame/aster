@@ -102,15 +102,39 @@ std::optional<std::string> receive(std::intptr_t end) {
                                                                : std::nullopt;
 }
 
+// What comes before a text that is to be put into another language: its code, between two of
+// these. (No text has any.)
+constexpr char kLanguageMark = '\x01';
+
+std::optional<ToTranslate> withLanguage(std::optional<std::string> text) {
+    if (!text) {
+        return std::nullopt;
+    }
+    ToTranslate out;
+    if (const size_t end = text->find(kLanguageMark, 1); text->starts_with(kLanguageMark) && end != text->npos) {
+        out.language = text->substr(1, end - 1);
+        text->erase(0, end + 1);
+    }
+    out.text = std::move(*text);
+    return out;
+}
+
 } // namespace
+
+bool knowsLanguages(std::string_view path) {
+    const size_t name = path.find_last_of("/\\");
+    path.remove_prefix(name == std::string_view::npos ? 0 : name + 1);
+    return path.starts_with("plamo-");
+}
 
 void Translation::allow() {
     std::lock_guard lock(mutex_);
     cancelled_ = false;
 }
 
-Translation::Answer Translation::ask(const std::vector<std::string> &command,
-                                     const std::string &text) {
+Translation::Answer Translation::ask(const std::vector<std::string> &command, const std::string &text,
+                                     const std::string &language) {
+    const std::string sent = language.empty() ? text : kLanguageMark + language + kLanguageMark + text;
     for (bool fresh = false; !fresh;) {
         std::intptr_t to = -1, from = -1;
         {
@@ -123,14 +147,14 @@ Translation::Answer Translation::ask(const std::vector<std::string> &command,
             }
             fresh = process_ == 0;
             if (command.empty() || (fresh && !start(command))) {
-                return {"", "英訳するプログラムを起動できません"};
+                return {"", "翻訳するプログラムを起動できません"};
             }
             to = to_;
             from = from_;
         }
         // (cancel() ends the program meanwhile, but leaves these open.)
         std::optional<std::string> answer;
-        if (send(to, text)) {
+        if (send(to, sent)) {
             answer = receive(from);
         }
         if (answer && !answer->empty()) {
@@ -144,7 +168,7 @@ Translation::Answer Translation::ask(const std::vector<std::string> &command,
         }
         // (One that was there before may have ended since: then there is another try.)
     }
-    return {"", "英訳するプログラムが途中で終わりました（メモリが足りないのかもしれません）"};
+    return {"", "翻訳するプログラムが途中で終わりました（メモリが足りないのかもしれません）"};
 }
 
 void Translation::cancel() {
@@ -236,8 +260,8 @@ void Translation::drop() {
     command_.clear();
 }
 
-std::optional<std::string> nextToTranslate() {
-    return receive(numberOf(GetStdHandle(STD_INPUT_HANDLE)));
+std::optional<ToTranslate> nextToTranslate() {
+    return withLanguage(receive(numberOf(GetStdHandle(STD_INPUT_HANDLE))));
 }
 
 bool answerTranslation(bool translated, std::string_view text) {
@@ -303,7 +327,7 @@ void Translation::drop() {
     command_.clear();
 }
 
-std::optional<std::string> nextToTranslate() { return receive(STDIN_FILENO); }
+std::optional<ToTranslate> nextToTranslate() { return withLanguage(receive(STDIN_FILENO)); }
 
 bool answerTranslation(bool translated, std::string_view text) {
     return send(STDOUT_FILENO, (translated ? "+" : "-") + std::string(text));

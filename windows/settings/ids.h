@@ -96,6 +96,7 @@ enum SettingsControl : int {
     kIdTranslator,
     kIdTranslatorStatus,
     kIdTranslatorProgress,
+    kIdTranslatorModel,
     kIdNotationLearned,
     kIdNotationStyles,
     // The window of one word.

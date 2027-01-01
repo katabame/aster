@@ -28,6 +28,11 @@ inline bool isJapaneseLetter(char32_t c) {
            c == U'〆' || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
            (c >= 0x20000 && c <= 0x3FFFF);
 }
+// Those of any writing (roughly: what is no mark, sign or emoji).
+inline bool isAnyLetter(char32_t c) {
+    return isAsciiLetter(c) || isJapaneseLetter(c) || (c >= 0xC0 && c < 0x2000 && c != 0xD7 && c != 0xF7) ||
+           (c >= 0xAC00 && c < 0xD7B0) || (c >= 0xFB00 && c < 0xFE00) || (c >= 0xFE70 && c < 0xFEFF);
+}
 // Whether a space goes between the two (設定 SpaceAroundAlnum).
 inline bool wantSpace(char32_t left, char32_t right) {
     return (isAlnum(left) && isJapaneseLetter(right)) || (isJapaneseLetter(left) && isAlnum(right));

@@ -6,7 +6,7 @@ Aster のソースコードは [MIT License](../LICENSE) です。モデルと�
 
 ## 取得するデータ
 
-Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラには入っています（英訳のモデルだけは、どちらでも使う人が取得します）。
+Linux のパッケージには同梱せず、`aster-download-model` で取得します。Windows のインストーラには入っています（翻訳のモデルだけは、どちらでも使う人が取得します）。
 
 | データ | 出典 | ライセンス |
 |---|---|---|
@@ -18,7 +18,8 @@ Linux のパッケージには同梱せず、`aster-download-model` で取得し
 | 意味: 日本語 | 下の `wiktionary-meanings.tsv` | CC BY-SA 4.0 |
 | 意味: ウィクショナリーにない語 | [日本語 WordNet](https://github.com/bond-lab/wnja) 1.1（NICT） | `wordnet-LICENSE.txt` |
 | 固有名詞（`names.tsv`。`--only names` のときだけ取得します） | [Wikipedia 日本語版](https://ja.wikipedia.org/)の見出しと読み。[jawiki-kana-kanji-dict](https://github.com/tokuhirom/jawiki-kana-kanji-dict)（2026 年 12 月 21 日版）の SKK 辞書から | CC BY-SA 4.0（`names-LICENSE.txt`） |
-| 英訳のモデル（`cat-translate-0.8b.gguf`。`--only translate` のときだけ取得します） | サイバーエージェントの [CAT-Translate-0.8b](https://huggingface.co/cyberagent/CAT-Translate-0.8b)（sarashina2.2-0.5b を元にしたもの）を、[mmnga-o](https://huggingface.co/mmnga-o/CAT-Translate-0.8b-gguf) が GGUF の Q4_K_M に変換したもの（無改変） | MIT（`cat-translate-LICENSE.txt`） |
+| 翻訳のモデル（`cat-translate-0.8b.gguf`。`--only translate` のときだけ取得します） | サイバーエージェントの [CAT-Translate-0.8b](https://huggingface.co/cyberagent/CAT-Translate-0.8b)（sarashina2.2-0.5b を元にしたもの）を、[mmnga-o](https://huggingface.co/mmnga-o/CAT-Translate-0.8b-gguf) が GGUF の Q4_K_M に変換したもの（無改変） | MIT（`cat-translate-LICENSE.txt`） |
+| 翻訳のモデル（`plamo-3-translate-0.8b.gguf`、`plamo-3-translate-2b.gguf`。`--only plamo`、`--only plamo-2b` のときだけ、同意を尋ねてから取得します） | 株式会社 Preferred Networks の [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) と [2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF)（GGUF の Q4_K_M。無改変）。Built with PLaMo | [PLaMo コミュニティライセンス](https://plamo.preferredai.jp/info/plamo-community-license-ja)（`plamo-LICENSE.txt`）。個人の私的な利用と非商用の利用は無料。仕事で使うには[登録](https://forms.gle/mTL8tBLrMYXKNZD56)が必要 |
 
 日本語 WordNet の説明は、英語版 WordNet の定義の翻訳なので、表現が硬いことがあります。
 

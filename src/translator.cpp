@@ -45,7 +45,7 @@ bool isSpace(char32_t c) { return c == U' ' || c == U'　' || c == U'\t'; }
 
 } // namespace
 
-std::vector<TextPart> partsToTranslate(const std::string &text) {
+std::vector<TextPart> partsToTranslate(const std::string &text, std::string_view language) {
     std::vector<TextPart> parts;
     auto add = [&parts](std::u32string_view piece, bool translated) {
         if (piece.empty()) {
@@ -57,18 +57,21 @@ std::vector<TextPart> partsToTranslate(const std::string &text) {
             parts.push_back({toU8(piece), translated});
         }
     };
-    const bool english = becomesJapanese(toU32(text)); // (what it is in)
-    const size_t longest = english ? kLongEnglish : kLongPart;
     const std::u32string chars = toU32(text);
     const std::u32string_view all = chars;
+    const bool english = std::none_of(chars.begin(), chars.end(), isJapaneseLetter); // (or the like)
+    const size_t longest = english ? kLongEnglish : kLongPart;
+    // (From Japanese into English, a line that is in Latin letters stays; into any other language
+    // it may be a line to translate as well.)
+    const bool letters = english || (!language.empty() && language != "en");
+    // What sentences have between them there.
+    const bool spaces = language.empty() ? !english : !language.starts_with("zh") && language != "ja" && language != "th";
     for (size_t begin = 0; begin < all.size();) {
         const size_t end = std::min(all.find_first_of(U"\r\n", begin), all.size());
         std::u32string_view line = all.substr(begin, end - begin);
         begin = std::min(all.find_first_not_of(U"\r\n", end), all.size());
         const std::u32string_view ending = all.substr(end, begin - end);
-        if (!std::any_of(line.begin(), line.end(), [english](char32_t c) {
-                return english ? isAsciiLetter(c) : isJapaneseLetter(c);
-            })) {
+        if (!std::any_of(line.begin(), line.end(), letters ? isAnyLetter : isJapaneseLetter)) {
             add(line, false);
             add(ending, false);
             continue;
@@ -101,12 +104,12 @@ std::vector<TextPart> partsToTranslate(const std::string &text) {
                 }
                 cut = good == 0 ? line.size() : good;
             }
-            if (again && !english) {
-                add(U" ", false);
-            }
-            while (english && again && line.starts_with(U' ')) { // (Japanese has none)
+            while (again && cut > 1 && line.starts_with(U' ')) {
                 line.remove_prefix(1);
                 --cut;
+            }
+            if (again && spaces) { // (Japanese has none)
+                add(U" ", false);
             }
             add(line.substr(0, cut), true);
             line.remove_prefix(cut);
@@ -189,6 +192,15 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
     readyLlama(false);
     auto options = llama_model_default_params();
     options.n_gpu_layers = 0;
+    // (PLaMo 3 came after this llama.cpp: its pieces are found as those of PLaMo 2, but for what
+    // tokenizePlamo does before.)
+    llama_model_kv_override known[2] = {};
+    if (aster::knowsLanguages(path)) {
+        known[0].tag = LLAMA_KV_OVERRIDE_TYPE_STR;
+        std::snprintf(known[0].key, sizeof(known[0].key), "tokenizer.ggml.model");
+        std::snprintf(known[0].val_str, sizeof(known[0].val_str), "plamo2");
+        options.kv_overrides = known;
+    }
     model_ = llama_model_load_from_file(path.c_str(), options);
     if (!model_) {
         return fails("failed to load model: " + path);
@@ -205,9 +217,12 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
             bytes_[byte & 0xFF] = id;
         } else if ((kind & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_UNKNOWN |
                             LLAMA_TOKEN_ATTR_USER_DEFINED)) != 0) {
-            user_ = piece == "<|user|>" ? id : user_;
-            assistant_ = piece == "<|assistant|>" ? id : assistant_;
-            end_ = piece == "</s>" ? id : end_;
+            for (const auto &[name, at] :
+                 {std::pair{"<|user|>", &user_}, {"<|assistant|>", &assistant_}, {"</s>", &end_},
+                  {"<|plamo:bos|>", &begin_}, {"<|plamo:tag|>", &tag_}, {"<|plamo:key|>", &key_},
+                  {"<|plamo:val|>", &value_}, {"<|plamo:msg|>", &message_}}) {
+                *at = piece == name ? id : *at;
+            }
         } else if (!piece.empty()) {
             const float score = llama_vocab_get_score(vocab_, id);
             least = std::min(least, score);
@@ -216,7 +231,9 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
         }
     }
     unknown_ = least - 10.0f; // (as SentencePiece has it)
-    if (user_ < 0 || assistant_ < 0 || end_ < 0 ||
+    kind_ = tag_ >= 0 ? Kind::Plamo : Kind::Cat;
+    if ((kind_ == Kind::Cat ? user_ < 0 || assistant_ < 0 || end_ < 0
+                            : begin_ < 0 || key_ < 0 || value_ < 0 || message_ < 0) ||
         std::find(bytes_.begin(), bytes_.end(), -1) != bytes_.end()) {
         return fails("not a model for this: " + path);
     }
@@ -232,7 +249,40 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
     return context_ ? true : fails("failed to create llama context");
 }
 
+// (Four times the same character, and two spaces, are in no piece with what is beside them.)
+std::vector<int> Translator::tokenizePlamo(std::string_view text) const {
+    std::vector<int> tokens;
+    auto add = [&](std::string_view piece) {
+        if (piece.empty()) {
+            return;
+        }
+        std::vector<llama_token> found(piece.size() + 1);
+        const int count = llama_tokenize(vocab_, piece.data(), static_cast<int32_t>(piece.size()), found.data(),
+                                         static_cast<int32_t>(found.size()), false, false);
+        tokens.insert(tokens.end(), found.begin(), found.begin() + std::max(count, 0));
+    };
+    size_t begin = 0;
+    for (size_t i = 0; i < text.size();) {
+        const std::string_view one = text.substr(i, lengthAt(text, i));
+        size_t end = i + one.size(), times = 1;
+        for (; text.substr(end, one.size()) == one; end += one.size()) {
+            ++times;
+        }
+        if ((times >= 4 && one != "\n") || (times >= 2 && one == " ")) {
+            add(text.substr(begin, i - begin));
+            add(text.substr(i, end - i));
+            begin = end;
+        }
+        i = end;
+    }
+    add(text.substr(begin));
+    return tokens;
+}
+
 std::vector<int> Translator::tokenize(std::string_view given) const {
+    if (kind_ == Kind::Plamo) {
+        return tokenizePlamo(given);
+    }
     std::string text;
     for (const char c : given) {
         text += c == ' ' ? std::string(kSpace) : std::string(1, c);
@@ -278,15 +328,18 @@ std::vector<int> Translator::tokenize(std::string_view given) const {
 }
 
 std::optional<std::string> Translator::translate(const std::string &text,
-                                                 const std::function<bool()> &cancelled) {
+                                                 const std::function<bool()> &cancelled,
+                                                 const std::string &asked) {
     std::string out;
-    const bool japanese = becomesJapanese(toU32(text));
-    for (const TextPart &part : partsToTranslate(text)) {
+    const std::u32string chars = toU32(text);
+    const bool japanese = std::any_of(chars.begin(), chars.end(), isJapaneseLetter);
+    const std::string language = kind_ == Kind::Plamo && !asked.empty() ? asked : japanese ? "en" : "ja";
+    for (const TextPart &part : partsToTranslate(text, language)) {
         if (!part.translated) {
             out += part.text;
             continue;
         }
-        const auto written = translatePart(part.text, japanese, cancelled);
+        const auto written = translatePart(part.text, language, cancelled);
         if (!written || written->empty()) {
             return std::nullopt;
         }
@@ -305,11 +358,11 @@ int runTranslator(const std::string &path, int threads) {
     while (const auto text = nextToTranslate()) {
         if (!loaded) {
             answerTranslation(false, missingInProcessor()
-                                         ? "このパソコンの CPU では、英訳のモデルを使えません"
-                                         : "英訳のモデルを読み込めません。取得し直してください");
+                                         ? "このパソコンの CPU では、翻訳のモデルを使えません"
+                                         : "翻訳のモデルを読み込めません。取得し直してください");
             return 1;
         }
-        const auto written = translator.translate(*text);
+        const auto written = translator.translate(text->text, {}, text->language);
         if (!answerTranslation(written.has_value(), written.value_or("うまく訳せませんでした"))) {
             break;
         }
@@ -317,16 +370,45 @@ int runTranslator(const std::string &path, int threads) {
     return 0;
 }
 
-std::optional<std::string> Translator::translatePart(const std::string &text, bool japanese,
+// What the model is given, as it was taught to be asked.
+std::vector<int> Translator::prompt(const std::string &text, const std::string &language) const {
+    std::vector<int> tokens;
+    auto add = [&](std::string_view piece) {
+        const std::vector<int> more = tokenize(piece);
+        tokens.insert(tokens.end(), more.begin(), more.end());
+    };
+    if (kind_ == Kind::Cat) {
+        tokens.push_back(user_);
+        add((language == "ja" ? kToJapaneseAsked : kToEnglishAsked) + text);
+        tokens.push_back(end_);
+        tokens.push_back(assistant_);
+        return tokens;
+    }
+    tokens = {begin_, tag_};
+    add("dataset");
+    tokens.push_back(message_);
+    add("translation");
+    tokens.push_back(tag_);
+    add("input");
+    tokens.push_back(message_);
+    add(text);
+    tokens.push_back(tag_);
+    add("output");
+    tokens.push_back(key_);
+    add("lang");
+    tokens.push_back(value_);
+    add(language);
+    tokens.push_back(message_);
+    return tokens;
+}
+
+std::optional<std::string> Translator::translatePart(const std::string &text, const std::string &language,
                                                      const std::function<bool()> &cancelled) {
-    std::vector<int> tokens = {user_};
-    const std::vector<int> asked = tokenize((japanese ? kToJapaneseAsked : kToEnglishAsked) + text);
-    tokens.insert(tokens.end(), asked.begin(), asked.end());
-    tokens.push_back(end_);
-    tokens.push_back(assistant_);
+    std::vector<int> tokens = prompt(text, language);
+    const size_t asked = tokens.size();
     // (One that goes round in circles is to end some time.)
-    const size_t most = std::min<size_t>(3 * asked.size() + 32, kContext);
-    if (tokens.size() + asked.size() > kContext) {
+    const size_t most = std::min<size_t>(3 * asked + 32, kContext);
+    if (2 * asked > kContext) {
         return std::nullopt;
     }
     llama_memory_clear(llama_get_memory(context_), false);
@@ -347,8 +429,10 @@ std::optional<std::string> Translator::translatePart(const std::string &text, bo
         const float *scores = llama_get_logits_ith(context_, -1);
         const int next = static_cast<int>(
             std::max_element(scores, scores + llama_vocab_n_tokens(vocab_)) - scores);
-        if (next == end_ || llama_vocab_is_eog(vocab_, next)) {
-            return japanese ? typedJapanese(out, text) : typedEnglish(out, text);
+        if (next == end_ || next == tag_ || next == begin_ || llama_vocab_is_eog(vocab_, next)) {
+            return language == "ja"   ? typedJapanese(out, text)
+                   : language == "en" ? typedEnglish(out, text)
+                                      : tidyAnswer(out, text);
         }
         if (const auto byte = std::find(bytes_.begin(), bytes_.end(), next); byte != bytes_.end()) {
             out += static_cast<char>(byte - bytes_.begin());

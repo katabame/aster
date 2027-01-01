@@ -226,6 +226,8 @@ public:
     virtual std::string clipboardText() { return {}; }
     // Whether there is a model that translates (RequestKind::Assist with kToEnglish).
     virtual bool canTranslate() { return false; }
+    // Whether that model knows other languages as well (kLanguages).
+    virtual bool knowsLanguages() { return false; }
     // Opens the window of the settings. False: there is none.
     virtual bool openSettings() { return false; }
     // Opens the window to find kanji by writing them.
@@ -1016,6 +1018,11 @@ private:
     void viewAssist(SessionView &view) const;
     // The same, with the model that only translates.
     std::string translatable(const std::string &text) const;
+    std::string speakable(const std::string &text) const;
+    std::vector<Rephrasing> languages() const;
+    bool openLanguages();
+    void selectLanguage();
+    void translateTo(const std::string &text, const Rephrasing &language);
     bool translate();
     void translateCandidate(const Key &key);
 
@@ -1326,6 +1333,7 @@ private:
                                : actions.size() + recent.size();
         }
     };
+    std::string language_;      // chosen last (its code)
     std::optional<Menu> menu_; // what to do with a selected text (or what to put in), being chosen
     // What text that is, or that a language model or the backend was asked about:
     enum class From {
@@ -1343,7 +1351,8 @@ private:
         std::vector<std::string> lines; // the same, to be shown
         std::string changes; // what differs, if that can be told
         size_t page = 0;     // of the lines
-        bool translates = false; // (in English)
+        std::string into;    // the language that it is put into, by the model for that (none: it is
+                             // asked of a language model)
         enum class Writes { Nothing, More, Reply };
         Writes writes = Writes::Nothing; // a text of its own: what comes next, or an answer
         std::string received;            // that it is an answer to

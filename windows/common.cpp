@@ -354,8 +354,18 @@ std::wstring gpuStatePath() {
     return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);
 }
 
+std::wstring translatorPath(const char *file) {
+    return userFile(L"ASTER_TRANSLATOR", widen(file).c_str(), localDirectory);
+}
+
 std::wstring translatorPath() {
-    return userFile(L"ASTER_TRANSLATOR", widen(kTranslatorFile).c_str(), localDirectory);
+    for (const TranslatorModel &one : kTranslatorModels) {
+        if (std::wstring path = translatorPath(one.file);
+            GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return path;
+        }
+    }
+    return {};
 }
 
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }

@@ -663,13 +663,13 @@ void serverTests(const std::wstring &server) {
             // In English: another program does that, once there is a model. (This is none: it says so.)
             ask(backend, 50, toU32(kToEnglish));
             expect("server-translate-none", results.waitFor(50, result, 30) &&
-                                                join(result.learned).starts_with("英訳のモデルがありません"),
+                                                join(result.learned).starts_with("翻訳のモデルがありません"),
                    join(result.learned));
             std::ofstream(translator, std::ios::binary) << "no model";
             backend.preload();
             ask(backend, 51, toU32(kToEnglish));
             expect("server-translate", results.waitFor(51, result, 60) && result.candidates.empty() &&
-                                           join(result.learned) == "英訳のモデルを読み込めません。取得し直してください",
+                                           join(result.learned) == "翻訳のモデルを読み込めません。取得し直してください",
                    join(result.candidates) + join(result.learned));
             std::error_code error;
             std::filesystem::remove(translator, error);

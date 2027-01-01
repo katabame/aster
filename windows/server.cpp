@@ -346,10 +346,10 @@ private:
         AssistantOptions assistant;
         assistant.url = settings.get("AssistantUrl");
         assistant.model = settings.get("AssistantModel");
-        if (GetFileAttributesW(translatorPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (const std::wstring model = translatorPath(); !model.empty()) {
             const auto directory = moduleDirectory(reinterpret_cast<const void *>(&findDataFile));
             assistant.translator = {narrow(directory + L"\\aster-server.exe"), kTranslatorOption,
-                                    narrow(translatorPath()),
+                                    narrow(model),
                                     std::to_string(settings.getInt("Threads", 0, 0, 64))};
         }
         backend_.setAssistant(assistant);

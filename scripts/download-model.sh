@@ -18,12 +18,18 @@
 #   cat-translate-0.8b.gguf  model that puts Japanese into English (MIT, by
 #                         CyberAgent; see cat-translate-LICENSE.txt); only with
 #                         --only translate
+#   plamo-3-translate-0.8b.gguf, plamo-3-translate-2b.gguf  models that
+#                         translate better, and between more languages (PLaMo
+#                         Community License, by Preferred Networks; see
+#                         plamo-LICENSE.txt); only with --only plamo or
+#                         --only plamo-2b
 #
 # What was fetched is written to data-version.txt there.
 #
 # Usage: aster-download-model [--only PART[,PART...]] [--versions]
 #   --only PART...   only these: model, dictionary, english, meanings, names,
-#                    translate
+#                    translate, plamo, plamo-2b
+#   --accept-plamo-license  do not ask whether you agree to the terms of PLaMo
 #   --no-dictionary  the same as --only model
 #   --versions       only prints what there is to fetch: the name of each part,
 #                    its version and its file, with tabs between them
@@ -42,6 +48,10 @@ names_sha256=f1c7c776748d97fdc70a02f643f37cf511c9b8797fb1f5a29e8612726727146c
 translate_rev=c770a1944b55223ccbe766c770882c30c9866445
 translate_sha256=4218077dd3189e2037b8535c1135d9365c4231861ae7d88a56dc5538468a1bc2
 translate_license_rev=b555f93ef67846b6ed2773e0d2f16ceb0d30adb9
+plamo_rev=437115d67f543bcf630eac1cdc0735f8cdee4b2e
+plamo_sha256=70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6
+plamo_2b_rev=784723518cc5a92bdca184a79b4b9934c9543b2d
+plamo_2b_sha256=1ffd9073afcc70e35ccc942428aa2b73d7aa2b9ea779bf504b775369e0276c13
 
 versions() {
     printf '%s\t%s\t%s\n' \
@@ -50,10 +60,13 @@ versions() {
         english "$wordfreq_rev-1" english.txt \
         meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv \
         names "$names_rev-1" names.tsv \
-        translate "$translate_rev" cat-translate-0.8b.gguf
+        translate "$translate_rev" cat-translate-0.8b.gguf \
+        plamo "$plamo_rev" plamo-3-translate-0.8b.gguf \
+        plamo-2b "$plamo_2b_rev" plamo-3-translate-2b.gguf
 }
 
 parts=model,dictionary,english,meanings
+agreed=false
 while [ $# -gt 0 ]; do
     case $1 in
     --no-dictionary) parts=model ;;
@@ -62,15 +75,16 @@ while [ $# -gt 0 ]; do
         parts=$2
         shift
         ;;
+    --accept-plamo-license) agreed=true ;;
     --versions) versions; exit 0 ;;
-    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 for part in $(echo "$parts" | tr , ' '); do
     case $part in
-    model | dictionary | english | meanings | names | translate) ;;
+    model | dictionary | english | meanings | names | translate | plamo | plamo-2b) ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
     esac
 done
@@ -78,6 +92,33 @@ wants() {
     case ,$parts, in *",$1,"*) return 0 ;; esac
     return 1
 }
+
+# The terms of PLaMo are to be agreed to first. (The settings window has asked already.)
+if { wants plamo || wants plamo-2b; } && [ "$agreed" != true ]; then
+    cat >&2 << 'END'
+PLaMo 3 Translate は、株式会社 Preferred Networks が「PLaMo コミュニティライセンス」で公開しています。
+
+- 個人の私的な利用と、学術などの非商用の利用は無料で、登録も要りません。
+- 仕事で使うとき（社内だけでも）は、先に登録が必要です（無料）。前の事業年度の売上が、関係会社も
+  含めて 10 億円を超えるなら、別の契約が要ります。
+- 18 歳未満の人は、保護者の同意が必要です。
+- 訳した文を、本や論文のような長い文章の大部分として公表するときは、PLaMo で訳したことを書きます。
+
+全文: https://plamo.preferredai.jp/info/plamo-community-license-ja
+登録: https://forms.gle/mTL8tBLrMYXKNZD56
+
+END
+    if [ ! -t 0 ]; then
+        echo "この条件に同意するなら、--accept-plamo-license を付けて実行してください。" >&2
+        exit 2
+    fi
+    printf 'この条件に同意して、取得しますか？ [y/N] ' >&2
+    read -r answer
+    case $answer in
+    y | Y | yes) ;;
+    *) exit 2 ;;
+    esac
+fi
 
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/aster"
 mkdir -p "$dest"
@@ -342,4 +383,34 @@ mv "$work/translate.gguf" "$dest/cat-translate-0.8b.gguf"
 } > "$dest/cat-translate-LICENSE.txt"
 fetched translate
 echo "saved: $dest/cat-translate-0.8b.gguf"
+fi
+
+# The models that translate better, and into more languages.
+fetch_plamo() { # part, size, revision, SHA-256
+    hub="https://huggingface.co/pfnet/plamo-3-translate-$2-GGUF/resolve/$3"
+    file="plamo-3-translate-$2.gguf"
+    echo "Downloading PLaMo 3 Translate $2..."
+    get "$work/plamo-ja" "$hub/LICENSE/ja"
+    get "$work/plamo-en" "$hub/LICENSE/en"
+    get "$work/$file" "$hub/plamo-3-translate-$2-Q4_K_M.gguf" --progress-bar
+    if command -v sha256sum > /dev/null; then
+        echo "$4  $work/$file" | sha256sum -c > /dev/null
+    fi
+    mv "$work/$file" "$dest/$file"
+    {
+        echo "$file: PLaMo 3 Translate by Preferred Networks, Inc. (Built with PLaMo),"
+        echo "https://huggingface.co/pfnet/plamo-3-translate-$2-GGUF (revision $3)."
+        echo
+        cat "$work/plamo-ja"
+        echo
+        cat "$work/plamo-en"
+    } > "$dest/plamo-LICENSE.txt"
+    fetched "$1"
+    echo "saved: $dest/$file"
+}
+if wants plamo; then
+    fetch_plamo plamo 0.8b "$plamo_rev" "$plamo_sha256"
+fi
+if wants plamo-2b; then
+    fetch_plamo plamo-2b 2b "$plamo_2b_rev" "$plamo_2b_sha256"
 fi

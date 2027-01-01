@@ -113,11 +113,13 @@ std::vector<Finding> diagnose(const Installed &what) {
             out.push_back({Kind::Bad, name, "使う設定ですが、データがありません", what.fetch});
         }
     }
-    if (const auto size = sizeAt(what.data(kTranslatorFile)); size > 0) {
-        const bool whole = size >= kSmallest;
-        out.push_back({whole ? Kind::Good : Kind::Bad, "英訳のモデル",
-                       whole ? sizeOf(size) : "ファイルが壊れています",
-                       whole ? "" : "取得し直してください。"});
+    for (const TranslatorModel &model : kTranslatorModels) {
+        if (const auto size = sizeAt(what.data(model.file)); size > 0) {
+            const bool whole = size >= kSmallest;
+            out.push_back({whole ? Kind::Good : Kind::Bad, std::string("翻訳のモデル（") + model.name + "）",
+                           whole ? sizeOf(size) : "ファイルが壊れています",
+                           whole ? "" : "取得し直してください。"});
+        }
     }
     if (isOn(what, "UseGpu")) {
         const GpuState state = readGpuState(what.gpuState);

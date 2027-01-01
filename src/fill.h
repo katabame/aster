@@ -76,6 +76,7 @@ private:
     std::string clipboardText() override { return host_.clipboardText(); }
     bool runsLines() const override { return host_.runsLines(); }
     bool canTranslate() override { return host_.canTranslate(); }
+    bool knowsLanguages() override { return host_.knowsLanguages(); }
     bool turnsOn(const Key &key) const override { return host_.turnsOn(key); }
     std::optional<std::string> profile() const override { return host_.profile(); }
     std::string program() const override { return host_.program(); }
