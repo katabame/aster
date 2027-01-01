@@ -49,6 +49,7 @@ struct MixedData {
     const EnglishNames *names = nullptr;  // may be null
     bool english = true; // look for English words
     bool tokens = false; // and for tokens; numbers keep their symbols (3.14)
+    std::shared_ptr<const RomajiTable> table = {}; // (that of the keys: bestMixed sets it)
 };
 
 struct MixedReading {

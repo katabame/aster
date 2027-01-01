@@ -11,8 +11,10 @@ namespace aster {
 namespace {
 
 constexpr char32_t kChordsSeparator = 0xEE08; // before the chords of a request
+constexpr char32_t kTableSeparator = 0xEE09;  // at the beginning: which table, in three numbers
 constexpr char32_t kFirstNumber = 0xE000;     // a number, in them
 constexpr char32_t kLastNumber = 0xE7FF;
+constexpr unsigned kNumberBits = 11;
 
 bool isNumber(char32_t c) { return c >= kFirstNumber && c <= kLastNumber; }
 
@@ -35,11 +37,26 @@ std::u32string TypedKeys::request() const {
             }
         }
     }
+    if (tableId != 0) { // (servers before 0.31 know no other: they make nothing of this)
+        std::u32string which(1, kTableSeparator);
+        for (unsigned bits = 0; bits < 32; bits += kNumberBits) {
+            which += kFirstNumber + ((tableId >> bits) & (kLastNumber - kFirstNumber));
+        }
+        out.insert(0, which);
+    }
     return out;
 }
 
 TypedKeys TypedKeys::ofRequest(std::u32string_view text) {
     TypedKeys out;
+    if (text.starts_with(kTableSeparator)) {
+        text.remove_prefix(1);
+        for (unsigned bits = 0; bits < 32 && !text.empty() && isNumber(text.front());
+             bits += kNumberBits) {
+            out.tableId |= static_cast<std::uint32_t>(text.front() - kFirstNumber) << bits;
+            text.remove_prefix(1);
+        }
+    }
     const size_t end = std::min(text.find(kChordsSeparator), text.size());
     std::u32string keys(text.substr(0, end));
     if (const size_t at = keys.find(kSegmentsSeparator); at != std::u32string::npos) {

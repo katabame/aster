@@ -569,6 +569,12 @@ private:
     void convertTyped();
     // The words that stay as they are typed: English ones, and tokens
     // (tokens.h).
+    // Whether English is looked for among the keys. (Not with a table like AZIK, in which most
+    // words are kana that Japanese has as well.)
+    bool findsEnglish() const {
+        return config_.correctEnglish &&
+               !(config_.romajiTable && config_.romajiTable->standsAlone());
+    }
     bool mayTypeWords() const;
     bool mayHaveWords(std::u32string_view kana) const;
     bool requestEnglish();

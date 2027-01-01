@@ -85,6 +85,8 @@ public:
     void setUserDictionary(std::shared_ptr<const UserDictionary> user);
     // The ways to write words the user prefers, from the next request on.
     void setNotation(std::shared_ptr<const Notation> notation);
+    // The romaji table that keys are typed with (null: the standard one), from the next request on.
+    void setRomajiTable(std::shared_ptr<const RomajiTable> table);
     // What the user chose before, the latest first, from the next request on:
     // the words in it are used in other sentences (null: nothing).
     using Choices = LearnedWords::Choices;
@@ -185,6 +187,7 @@ private:
     uint64_t optionsGeneration_ = 0;
     std::shared_ptr<const UserDictionary> user_;
     std::shared_ptr<const Notation> notation_;
+    std::shared_ptr<const RomajiTable> romaji_;
     std::shared_ptr<const Choices> choices_;
     std::atomic<uint64_t> latestId_{0};
 

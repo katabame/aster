@@ -62,6 +62,10 @@ public:
     // file (see Dictionaries); read again whenever a file changes.
     void setUserDictionaryPath(const std::string &path);
     // Which of the latter are used only in some programs.
+    // The romaji table of the settings (null: the standard one).
+    void setRomajiTable(std::shared_ptr<const RomajiTable> table) {
+        worker_.setRomajiTable(std::move(table));
+    }
     void setAppDictionaries(const std::string &list);
     // Whether the text before a choice is kept with it.
     void setKeepContexts(bool keep);

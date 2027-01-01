@@ -451,7 +451,8 @@ int translateTexts(int threads, const std::vector<std::string> &texts) {
 // Converts for the settings window, which tries settings out with it: messages as those of
 // aster-server on Windows (protocol.h), through standard input and output, until there are no more.
 int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
-               const std::string &numbers, const std::string &latin) {
+               const std::string &numbers, const std::string &latin,
+               std::shared_ptr<const aster::RomajiTable> table) {
     std::mutex mutex;
     aster::LocalBackend backend(
         [&mutex](aster::ConversionResult result) {
@@ -471,6 +472,7 @@ int runBackend(const aster::ZenzOptions &options, const std::string &preferred,
                         aster::parseNumberStyle(numbers),
                         findSourceData("ASTER_LATIN_NAMES", "latin-names.tsv"),
                         aster::parseLatinStyle(latin));
+    backend.setRomajiTable(std::move(table));
     aster::protocol::FrameReader reader;
     char bytes[4096];
     for (ssize_t got = 0; (got = ::read(STDIN_FILENO, bytes, sizeof(bytes))) > 0;) {
@@ -534,6 +536,7 @@ void usage() {
                  "  --chords  -T and -E of chords: the keys pressed together, in the order they went\n"
                  "      down, with a space after each chord (\"g i t h u b on ihsa ta\")\n"
                  "  --chord-table FILE  the same with a table of chords (see data/chords-standard.tsv)\n"
+                 "  --table FILE  -T, -E and -r with another romaji table (see data/romaji-azik.tsv)\n"
                  "  --names  use names.tsv, too (as EnableNames does)\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
@@ -745,6 +748,8 @@ int main(int argc, char **argv) {
     bool showEnglish = false;
     bool chorded = false;
     std::shared_ptr<const aster::ChordTable> chordTable;
+    std::shared_ptr<const aster::RomajiTable> romajiTable;
+    bool keepRepeats = false;
     bool noRightContext = false;
     bool learn = false;
     bool learnFrom = false, showTextWords = false;
@@ -840,6 +845,15 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
+        else if (a == "--keep-repeats") keepRepeats = true; // (before --table)
+        else if (a == "--table") {
+            const std::string file = next();
+            romajiTable = aster::RomajiTable::load(file, keepRepeats);
+            if (!romajiTable) {
+                std::cerr << "no rules in " << file << "\n";
+                return 1;
+            }
+        }
         else if (a == "--segments") segmentsPath = next();
         else if (a == "--names") {
             if (!names.load(findDataFile("ASTER_NAMES", "names.tsv"))) {
@@ -912,7 +926,7 @@ int main(int argc, char **argv) {
         options.namesPath = names.loaded() ? findDataFile("ASTER_NAMES", "names.tsv") : "";
         options.englishPath = findDataFile("ASTER_ENGLISH", "english.txt");
         options.englishNamesPath = findSourceData("ASTER_ENGLISH_NAMES", "english-names.tsv");
-        return runBackend(options, preferred, numbers, latin);
+        return runBackend(options, preferred, numbers, latin, romajiTable);
     }
 #endif
     aster::Dictionary dictionary;
@@ -1020,6 +1034,7 @@ int main(int argc, char **argv) {
     auto typedBy = [&](const std::string &input) {
         aster::TypedKeys typed;
         typed.chorded = chorded;
+        typed.table = romajiTable;
         if (!chorded) {
             typed.keys = input;
             return typed;
@@ -1100,7 +1115,7 @@ int main(int argc, char **argv) {
                                 std::chrono::steady_clock::now() - t0).count();
             const auto fixes = aster::likelyFixes(typed, lattice, words, 1, -8000);
             const auto best = fixes.empty() ? std::nullopt : std::optional(fixes.front());
-            std::cout << input << "\t" << aster::toU8(aster::readingOf(typed.keys)) << "\t"
+            std::cout << input << "\t" << aster::toU8(aster::readingOf(typed.keys, romajiTable)) << "\t"
                       << (chosen ? aster::toU8(*chosen) : "-");
             if (best) {
                 std::cout << "\t" << aster::toU8(best->reading) << "\t" << best->typedCost << "\t"
@@ -1124,6 +1139,7 @@ int main(int argc, char **argv) {
             std::string reading = input;
             if (romaji) {
                 aster::Composer c;
+                c.setTable(romajiTable);
                 for (char ch : input) c.insert(ch);
                 reading = aster::toU8(c.kana());
             }
@@ -1196,6 +1212,7 @@ int main(int argc, char **argv) {
         std::string reading = input;
         if (romaji) {
             aster::Composer c;
+            c.setTable(romajiTable);
             for (char ch : input) c.insert(ch);
             reading = aster::toU8(c.kana());
         }

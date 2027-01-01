@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -65,6 +66,9 @@ public:
     std::string keysForText(std::u32string_view kana) const;
     // Whether it has only its own rules.
     bool standsAlone() const { return !implicitRules_; }
+    // Tells one that was read from a file from others (0: the standard one): both ends that read
+    // the same keys must have the same.
+    std::uint32_t id() const { return id_; }
 
     // Feeds one character. Returns the newly determined kana.
     std::u32string feed(std::string &pending, char c) const;
@@ -90,6 +94,8 @@ private:
     // A doubled consonant is っ and n before a consonant is ん (a table that
     // stands on its own says so itself).
     bool implicitRules_ = true;
+    std::uint32_t id_ = 0;
+    void identify();
     std::string kept_; // consonants kept when repeated (see standardKeepingRepeats)
 };
 

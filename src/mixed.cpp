@@ -342,7 +342,7 @@ std::optional<int> costOf(const std::string &word, const MixedData &data, bool l
     const std::string_view vowels = "aiueo";
     const size_t whole = last && word.find('\'') == std::string::npos ? word.find_last_of(vowels) + 1
                                                                       : word.size();
-    if (!inRun && !mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole)))) {
+    if (!inRun && !mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole), data.table))) {
         more += 2000;
     }
     return costOfRank(*rank) + more;
@@ -382,8 +382,7 @@ std::vector<bool> numberSymbolsIn(std::string_view typed) {
 }
 
 // The places where the keys stop making natural kana.
-std::vector<size_t> breaksIn(std::string_view typed) {
-    const RomajiTable &table = RomajiTable::standard();
+std::vector<size_t> breaksIn(std::string_view typed, const RomajiTable &table) {
     std::vector<size_t> out;
     std::u32string run; // the kana before, natural so far
     for (size_t i = 0; i < typed.size();) {
@@ -484,8 +483,10 @@ bool mayHaveEnglish(std::u32string_view reading) {
     return !isNatural(kana);
 }
 
-std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &data,
+std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &given,
                                       const std::function<bool()> &cancelled) {
+    MixedData data = given;
+    data.table = keys.table;
     const std::string &typed = keys.keys; // in romaji
     const PressedKeys asPressed(typed, keys.chords);
     const std::string &pressed = asPressed.keys();
@@ -497,7 +498,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
         !data.connection || !data.lattice || !data.lattice->available() || (!english && !tokens)) {
         return std::nullopt;
     }
-    const RomajiTable &table = RomajiTable::standard();
+    const RomajiTable &table = data.table ? *data.table : RomajiTable::standard();
     const Connection &connection = *data.connection;
     const int noun = connection.posId("名詞,一般,*,*,*,*,*");
     int verbal = connection.posId("名詞,サ変接続,*,*,*,*,*"); // (pushする)
@@ -532,7 +533,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
         const size_t begin = *asPressed.pressedAt(chord.begin);
         const size_t count = chord.pressed.size();
         loneN[begin + count] = chord.pressed == "n";
-        if (isAtOnce(chord) && isNatural(readingOf(chord.romaji))) {
+        if (isAtOnce(chord) && isNatural(readingOf(chord.romaji, data.table))) {
             for (size_t i = begin; i < begin + count; ++i) {
                 atOnce[i + 1] = kAtOnce / static_cast<int>(count);
             }
@@ -674,7 +675,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
             const bool alone = (key == 0 || before == ' ') && (last || spaced);
             auto cost = length < 2 ? std::nullopt : costOf(word, data, typing && last);
             // (What may be kana as well is a word if nothing is joined to it.)
-            auto inRun = inWord(end) && !mayHaveEnglish(readingOf(word))
+            auto inRun = inWord(end) && !mayHaveEnglish(readingOf(word, data.table))
                              ? std::nullopt
                              : costOf(word, data, last, true);
             if (!inRun && before == ' ' && (spaced || last) &&
@@ -685,7 +686,7 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                 const size_t whole = spaced || word.find('\'') != std::string::npos
                                          ? length
                                          : word.find_last_of("aiueo") + 1;
-                if (mayHaveEnglish(readingOf(word.substr(0, whole)))) {
+                if (mayHaveEnglish(readingOf(word.substr(0, whole), data.table))) {
                     inRun = kUnknownWord + kUnknownLetter * static_cast<int>(length);
                 }
             }
@@ -693,15 +694,15 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
                 cost = cost.value_or(length < 2 && !inRun ? kInfinity : kUnknownWord);
                 inRun = std::min(inRun.value_or(kUnknownWord), *cost);
             } else if (!cost && length == 2 && alone && (spaced || !typing) &&
-                       mayHaveEnglish(readingOf(word))) {
+                       mayHaveEnglish(readingOf(word, data.table))) {
                 cost = inRun; // (is: いs)
             }
             if (cost && length <= 3 && isDigit(static_cast<unsigned char>(before)) &&
-                mayHaveEnglish(readingOf(word))) {
+                mayHaveEnglish(readingOf(word, data.table))) {
                 *cost -= 5000; // a unit (5km, but not 5man)
             }
             std::string meant;
-            if (!cost && !inRun && !typing && !capital && mayHaveEnglish(readingOf(word))) {
+            if (!cost && !inRun && !typing && !capital && mayHaveEnglish(readingOf(word, data.table))) {
                 if (auto found = meantBy(word, data)) {
                     meant = std::move(found->first);
                     cost = found->second;
@@ -868,14 +869,14 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &da
     TypedKeys kanaKeys = keys;
     kanaKeys.keys.resize(whole);
     kanaKeys.chords = chordsIn(kanaKeys.keys, keys.chords);
-    const auto breaks = breaksIn(kanaKeys.keys);
+    const auto breaks = breaksIn(kanaKeys.keys, table);
     if (!breaks.empty() && breaks.back() - breaks.front() <= 4) {
         const size_t first = breaks.front() > 3 ? breaks.front() - 3 : 0;
         std::unordered_set<std::u32string> seen;
         const int rest = costOfRest(std::string_view(typed).substr(whole), table).value_or(0);
         forEachSlip(kanaKeys, first, std::min(whole, breaks.back() + 4),
                     [&](const std::string &slipped, TypoFix::Kind) {
-                        std::u32string reading = readingOf(slipped, nullptr, data.tokens);
+                        std::u32string reading = readingOf(slipped, data.table, data.tokens);
                         if (whole < n) {
                             reading = unfinished(reading);
                         }
@@ -902,6 +903,19 @@ std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData 
     if (!found || (cancelled && cancelled()) || (found->slip && *found->slip < found->cost + kMargin)) {
         return std::nullopt;
     }
+    if (typed.table && typed.table->standsAlone()) {
+        // In a table like AZIK nearly all keys make kana: where these are natural, they are meant
+        // unless they make much worse words. (Of 3,242 sentences with marks in them none has a
+        // token then; 21 had without this.)
+        constexpr int kWorse = 6500;
+        const std::u32string kana = readingOf(typed.keys, typed.table, data.tokens);
+        if (!mayHaveEnglish(kana)) {
+            const auto paths = data.lattice->convert(kana, 1, 0, data.user);
+            if (paths.empty() || paths.front().cost < found->cost + kWorse) {
+                return std::nullopt;
+            }
+        }
+    }
     return found;
 }
 
@@ -917,7 +931,7 @@ std::optional<std::string> misspelledWord(const TypedKeys &typed, const MixedDat
     if (!meant) {
         return std::nullopt;
     }
-    const auto paths = data.lattice->convert(readingOf(typed.keys), 1, 0, data.user);
+    const auto paths = data.lattice->convert(readingOf(typed.keys, typed.table), 1, 0, data.user);
     if (!paths.empty() && paths.front().cost < meant->second + kMargin) {
         return std::nullopt;
     }
@@ -944,7 +958,7 @@ std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &da
     typed.complete.reset();
     // The sentence that it would be the end of.
     int sentence = kInfinity;
-    const std::u32string kana = readingOf(typed.keys, nullptr, true);
+    const std::u32string kana = readingOf(typed.keys, typed.table, true);
     if (std::none_of(kana.begin(), kana.end(), isAsciiLetter)) {
         if (const auto paths = data.lattice->convert(kana, 1, 0, data.user); !paths.empty()) {
             sentence = paths.front().cost;

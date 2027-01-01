@@ -301,6 +301,11 @@ private:
                              parseNumberStyle(settings.get("NumberStyle")),
                              findDataFile(settings, "", "ASTER_LATIN_NAMES", "latin-names.tsv"),
                              parseLatinStyle(settings.get("LatinNames", "all")));
+        const std::string table = settings.get("RomajiTable");
+        backend_.setRomajiTable(table.empty()
+                                    ? nullptr
+                                    : RomajiTable::load(narrow(romajiTablePath(table)),
+                                                        settings.getBool("KeepRepeatedLetters", false)));
         backend_.setAppDictionaries(settings.get("AppDictionaries"));
         backend_.setKeepContexts(settings.getBool("UseContext", true));
         AssistantOptions assistant;

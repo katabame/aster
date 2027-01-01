@@ -1,12 +1,16 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace aster {
+
+class RomajiTable;
 
 // A chord (chord.h) among the keys that were typed.
 struct TypedChord {
@@ -36,6 +40,10 @@ struct TypedKeys {
     // While more is being typed: how many of the keys make whole kana. Those
     // after them are the beginning of one.
     std::optional<size_t> complete;
+    // The romaji table they were typed with (0: the standard one), and the one itself where they
+    // are read again (null: the standard one).
+    std::uint32_t tableId = 0;
+    std::shared_ptr<const RomajiTable> table;
 
     // As a request has them (RequestKind::English and Correction).
     std::u32string request() const;

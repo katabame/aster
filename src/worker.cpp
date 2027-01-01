@@ -9,6 +9,7 @@
 #include "reading.h"
 #include "respell.h"
 #include "restyle.h"
+#include "romaji.h"
 #include "segments.h"
 #include "typo.h"
 #include "utf8.h"
@@ -162,6 +163,11 @@ void ConversionWorker::setUserDictionary(std::shared_ptr<const UserDictionary> u
 void ConversionWorker::setNotation(std::shared_ptr<const Notation> notation) {
     std::lock_guard lock(mutex_);
     notation_ = std::move(notation);
+}
+
+void ConversionWorker::setRomajiTable(std::shared_ptr<const RomajiTable> table) {
+    std::lock_guard lock(mutex_);
+    romaji_ = std::move(table);
 }
 
 void ConversionWorker::setChoices(std::shared_ptr<const Choices> choices) {
@@ -367,6 +373,7 @@ void ConversionWorker::run() {
         std::optional<ConversionRequest> request;
         std::shared_ptr<const UserDictionary> user;
         std::shared_ptr<const Notation> notation;
+        std::shared_ptr<const RomajiTable> romaji;
         std::shared_ptr<const Choices> choices;
         bool doPreload = false;
         std::deque<ConversionRequest> suggesting;
@@ -382,6 +389,7 @@ void ConversionWorker::run() {
             suggesting.swap(suggesting_);
             user = user_;
             notation = notation_;
+            romaji = romaji_;
             choices = choices_;
             doPreload = preloadRequested_;
             preloadRequested_ = false;
@@ -401,7 +409,9 @@ void ConversionWorker::run() {
         }
 
         if (request->kind == RequestKind::Prediction || request->kind == RequestKind::Next ||
-            request->kind == RequestKind::Review) {
+            request->kind == RequestKind::Review ||
+            (request->kind == RequestKind::Correction && // (while more is typed)
+             request->kana.find(kSegmentsSeparator) != std::u32string::npos)) {
             // Wait briefly: while the user keeps typing, each key supersedes
             // the previous prediction and nothing needs to be computed.
             std::unique_lock lock(mutex_);
@@ -425,7 +435,17 @@ void ConversionWorker::run() {
         data.towns = towns_.get();
         const MixedData mixed{data.dictionary, data.connection, data.lattice,
                               data.user,       english_.get(),  englishNames_.get(),
-                              findEnglish_,    findTokens_};
+                              findEnglish_ && !(romaji && romaji->standsAlone()), findTokens_};
+        // The keys that were typed, with their table. nullopt: that is another one than here (the
+        // settings have just changed, and not everyone has read them).
+        auto typed = [&]() -> std::optional<TypedKeys> {
+            TypedKeys keys = TypedKeys::ofRequest(request->kana);
+            if (keys.tableId != (romaji ? romaji->id() : 0)) {
+                return std::nullopt;
+            }
+            keys.table = romaji;
+            return keys;
+        };
         // (What was chosen says nothing about whether a text is right: Review.)
         if (request->useHistory && (request->kind == RequestKind::Conversion ||
                                     request->kind == RequestKind::Correction ||
@@ -504,14 +524,14 @@ void ConversionWorker::run() {
                     result.learned.push_back(std::to_string(respelled.changed));
                 }
             } else if (request->kind == RequestKind::Period) {
-                if (const auto name = nameBeforePeriod(TypedKeys::ofRequest(request->kana),
-                                                       mixed, cancelled)) {
+                const auto keys = typed();
+                if (const auto name =
+                        keys ? nameBeforePeriod(*keys, mixed, cancelled) : std::nullopt) {
                     result.candidates.push_back(*name);
                 }
             } else if (request->kind == RequestKind::English) {
-                const auto found =
-                    findEnglish(TypedKeys::ofRequest(request->kana), mixed, cancelled);
-                if (found) {
+                const auto keys = typed();
+                if (const auto found = keys ? findEnglish(*keys, mixed, cancelled) : std::nullopt) {
                     result.kana = found->reading;
                     result.length = found->length;
                     for (const auto &word : found->words) {
@@ -552,9 +572,10 @@ void ConversionWorker::run() {
                     result.candidates.push_back(toU8(reading));
                 }
             } else if (request->kind == RequestKind::Correction) {
+                const auto keys = typed();
                 const auto reading =
-                    data.lattice && data.dictionary
-                        ? correctTypo(TypedKeys::ofRequest(request->kana), *data.dictionary,
+                    keys && data.lattice && data.dictionary
+                        ? correctTypo(*keys, *data.dictionary,
                                       *data.lattice, data.user, cancelled,
                                       result.modelAvailable
                                           ? TypedScores([&](const std::vector<std::string> &readings,
@@ -564,8 +585,8 @@ void ConversionWorker::run() {
                                             })
                                           : TypedScores())
                         : std::nullopt;
-                if (const auto word = !reading && findEnglish_
-                                          ? misspelledWord(TypedKeys::ofRequest(request->kana), mixed)
+                if (const auto word = !reading && keys && !keys->complete && mixed.english
+                                          ? misspelledWord(*keys, mixed)
                                           : std::nullopt) {
                     result.kana = toU32(*word);
                     result.length = result.kana.size();

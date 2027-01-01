@@ -72,7 +72,7 @@ bool typesLetter(const Key &key) {
 
 // Whether what is composed comes after English and a space (or begins with these).
 bool Session::goesOn() const {
-    return config_.correctEnglish &&
+    return findsEnglish() &&
            (lead_ > 0 || (run_.words > 0 && (run_.spaced || typed_.starts_with(' '))));
 }
 
@@ -241,7 +241,7 @@ void Session::resumeTyping(std::string keys, std::string written) {
 
 // Whether a word that was typed can begin English.
 bool Session::canLead(const std::string &keys) const {
-    return config_.correctEnglish && !config_.romajiTable && !config_.kanaInput &&
+    return findsEnglish() && !config_.kanaInput &&
            !config_.thumbShift && !host_.sensitive() && hasLetter(keys) &&
            keys.find(' ') == std::string::npos && isAsciiText(toU32(keys)) &&
            keys.find_last_not_of(kMarks) != std::string::npos;
@@ -434,7 +434,7 @@ Session::Run Session::runBefore() {
 
 // Whether a space goes in as one between words of English, with nothing composed.
 bool Session::followsEnglish() {
-    return config_.correctEnglish && (run_.words > 0 || runBefore().words > 0);
+    return findsEnglish() && (run_.words > 0 || runBefore().words > 0);
 }
 
 } // namespace aster

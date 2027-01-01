@@ -1395,7 +1395,7 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
             }
         }
     };
-    settings.arguments = [value] {
+    settings.arguments = [this, value] {
         QStringList arguments = chosenFiles(value);
         if (const std::string preferred = value("Notation"); !preferred.empty()) {
             arguments << QStringLiteral("--notation") << qs(preferred);
@@ -1408,6 +1408,12 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         }
         if (value("EnableNames") == "true") {
             arguments << QStringLiteral("--names");
+        }
+        if (const std::string name = value("RomajiTable"); !name.empty()) {
+            if (value("KeepRepeatedLetters") == "true") {
+                arguments << QStringLiteral("--keep-repeats");
+            }
+            arguments << QStringLiteral("--table") << qs(romajiPath(name));
         }
         return arguments;
     };

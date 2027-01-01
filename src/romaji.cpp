@@ -174,9 +174,27 @@ std::shared_ptr<const RomajiTable> RomajiTable::load(const std::string &path,
     if (table && keepRepeats) {
         auto keeping = std::make_shared<RomajiTable>(*table);
         keeping->keepRepeats();
+        keeping->identify();
         return keeping;
     }
     return table;
+}
+
+void RomajiTable::identify() {
+    std::uint32_t hash = 2166136261U; // (FNV-1a)
+    auto add = [&hash](std::string_view text) {
+        for (const char c : text) {
+            hash = (hash ^ static_cast<unsigned char>(c)) * 16777619U;
+        }
+        hash = (hash ^ 0xFFU) * 16777619U;
+    };
+    for (const RomajiRule &rule : rules()) { // (in the order of their keys)
+        add(rule.keys);
+        add(rule.kana);
+        add(rule.next);
+    }
+    add(kept_);
+    id_ = std::max(hash, 1U);
 }
 
 void RomajiTable::keepRepeats() {
@@ -233,10 +251,12 @@ std::shared_ptr<const RomajiTable> RomajiTable::parse(std::string_view text) {
             for (auto &[keys, rule] : own.rules_) {
                 table->add(keys, std::move(rule.kana), std::move(rule.next));
             }
+            table->identify();
             return table;
         }
     }
     own.implicitRules_ = false;
+    own.identify();
     return std::make_shared<RomajiTable>(std::move(own));
 }
 

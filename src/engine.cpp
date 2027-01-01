@@ -2214,6 +2214,7 @@ void AsterEngine::applyConfig() {
                           parseNumberStyle(AsterNumberStyleToString(*config_.numberStyle)),
                           resolveDataFile("", "ASTER_LATIN_NAMES", "latin-names.tsv"),
                           parseLatinStyle(AsterLatinNamesToString(*config_.latinNames)));
+    backend_->setRomajiTable(sessionConfig_.romajiTable);
     backend_->setAppDictionaries(*config_.appDictionaries);
     backend_->setKeepContexts(*config_.useContext);
     canTranslate();

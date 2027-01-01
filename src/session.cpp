@@ -256,7 +256,9 @@ bool Session::typeKey(const Key &key) {
 bool Session::isChordKey(const Key &key) const {
     // Letters that make romaji. (While something is waited for, it is not known
     // whether they will: insertChord.)
-    return config_.chordInput && !config_.thumbShift && !config_.kanaInput && !config_.romajiTable &&
+    // (The table has the syllables that chords make only if it goes on from the standard one.)
+    return config_.chordInput && !config_.thumbShift && !config_.kanaInput &&
+           (!config_.romajiTable || !config_.romajiTable->standsAlone()) &&
            key.sym == Key::Sym::Char && !key.shift && !hasModifier(key) && key.ch >= 'a' &&
            key.ch <= 'z' && (pendingId_ != 0 || !typesLetters());
 }
@@ -1299,6 +1301,14 @@ bool Session::onResult(ConversionResult &result) {
             return true;
         }
     }
+    if (config_.romajiTable && result.kind == RequestKind::English &&
+        std::any_of(result.kana.begin(), result.kana.end(),
+                    [](char32_t c) { return c >= 0x80 && c < 0x100; })) {
+        // A server before 0.31 reads the keys by the standard table (and the mark for another one
+        // as letters): there are no words that it could tell of.
+        result.candidates.clear();
+        result.learned.clear();
+    }
     if (readingId_ != 0 && result.id == readingId_) {
         onReading(result);
         return true;
@@ -1701,7 +1711,7 @@ bool Session::requestSlip() {
 
 // Asks whether the keys typed were a slip (arigatuo).
 void Session::requestTypo() {
-    if (!config_.correctTypos || config_.kanaInput || config_.romajiTable ||
+    if (!config_.correctTypos || config_.kanaInput ||
         mode_ != Mode::Conversion || pendingId_ != 0 || correctionId_ != 0 || typed_.empty() ||
         !corrected_.empty() || !keyShiftTyped_.empty() || !englishTyped_.empty() ||
         !learned_.empty() || !segments_.empty() || goesOn()) {
@@ -1857,7 +1867,7 @@ void Session::insertComputed(std::vector<std::string> &candidates, const std::u3
         return at;
     };
     // Units and names are typed in letters that romaji may take for kana (5mi).
-    const bool typed = !typed_.empty() && !config_.romajiTable && kanaTyped() == reading;
+    const bool typed = !typed_.empty() && kanaTyped() == reading;
     auto fromKeys = [&](const auto &candidatesFor) {
         auto found = candidatesFor(typed ? typed_ : toU8(reading));
         return found.empty() && typed ? candidatesFor(pressedKeys()) : found; // (5in in chords: 5ni)
@@ -2893,7 +2903,7 @@ void Session::forgetEmoji() {
 
 void Session::beginTyping() {
     if (isEmpty()) {
-        if (run_.words == 0 && config_.correctEnglish) {
+        if (run_.words == 0 && findsEnglish()) {
             run_ = runBefore();
         }
         typed_.clear();
@@ -3031,12 +3041,12 @@ std::shared_ptr<const RomajiTable> Session::romajiTable() const {
                                  : nullptr;
 }
 
-// Whether the keys typed make the reading, with the standard table too (what
+// Whether the keys typed make the reading, with the table as it is in its file, too (what
 // corrects them knows no other): not with ／ for the key of ・.
 bool Session::typedMakes(const std::u32string &kana) const {
     return kanaTyped() == kana &&
-           (!config_.symbolTable || config_.romajiTable ||
-            readingOf(composedKeys(), nullptr, config_.keepTyped) == kana);
+           (!config_.symbolTable ||
+            readingOf(composedKeys(), config_.romajiTable, config_.keepTyped) == kana);
 }
 
 std::u32string Session::kanaOfKeys(std::string_view keys) const {
@@ -3067,17 +3077,19 @@ void Session::tryCorrectKeyShift() {
     if (goesOn()) {
         return; // (the keys are looked at as those of English)
     }
-    if (config_.correctEnglish && letters && !typedEdited_ && !config_.kanaInput &&
-        !config_.thumbShift && !config_.romajiTable && !composer_.alphaMode() &&
+    if (findsEnglish() && letters && !typedEdited_ && !config_.kanaInput &&
+        !config_.thumbShift && !composer_.alphaMode() &&
         kanaTyped() == composer_.kana() && !isNaturalReading(composer_.kana())) {
         if (const auto rank = host_.englishRank(pressed); rank && *rank < kMaxEnglishRank) {
             englishTyped_ = pressed;
             return; // (not a key shift)
         }
     }
-    if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput || config_.romajiTable ||
+    // (In a table like AZIK most keys make kana, whatever they are.)
+    if (!config_.correctKeyShift || config_.chordInput || config_.kanaInput ||
+        (config_.romajiTable && config_.romajiTable->standsAlone()) ||
         typed_.empty() || composer_.alphaMode() || hasRepeats() ||
-        (config_.correctEnglish && isShortEnglish(pressed))) {
+        (findsEnglish() && isShortEnglish(pressed))) {
         return;
     }
     // The keys typed must still make the whole composition (no editing since).
@@ -3088,7 +3100,7 @@ void Session::tryCorrectKeyShift() {
         isWholeToken(typed_, [this](const std::string &word) { return host_.englishRank(word); })) {
         return; // npmjs.com
     }
-    if (auto corrected = correctKeyShift(typed_)) {
+    if (auto corrected = correctKeyShift(typed_, config_.romajiTable)) {
         composer_.clear();
         composer_.insertLiteral(*corrected);
         keyShiftTyped_ = typed_;
@@ -3108,8 +3120,8 @@ void Session::convertTyped() {
 // Whether the keys that made the composition are known, for the English words
 // and the tokens among them.
 bool Session::mayTypeWords() const {
-    return (config_.correctEnglish || config_.keepTyped) && !config_.kanaInput &&
-           !config_.thumbShift && !config_.romajiTable && !typed_.empty() &&
+    return (findsEnglish() || config_.keepTyped) && !config_.kanaInput &&
+           !config_.thumbShift && !typed_.empty() &&
            !composer_.alphaMode() &&
            (goesOn() || std::none_of(typed_.begin(), typed_.end(), isCapital)) &&
            kanaTyped() == composer_.kana();
@@ -3121,12 +3133,16 @@ bool Session::mayHaveWords(std::u32string_view kana) const {
         return true;
     }
     const PressedKeys pressed(typed_, chords_);
-    return (config_.correctEnglish || mayHaveToken(pressed.keys())) &&
+    if (config_.romajiTable && config_.romajiTable->standsAlone()) {
+        return config_.keepTyped && mayHaveToken(pressed.keys()); // (.cpp is kana in AZIK)
+    }
+    return (findsEnglish() || mayHaveToken(pressed.keys())) &&
            (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(pressed)));
 }
 
 TypedKeys Session::typedKeys() const {
     TypedKeys out = typed_;
+    out.tableId = config_.romajiTable ? config_.romajiTable->id() : 0;
     out.chorded = config_.chordInput;
     out.chords = chordsIn(typed_, chords_);
     return out;

@@ -116,8 +116,9 @@ bool isNaturalReading(std::u32string_view reading) {
     return true;
 }
 
-std::optional<std::u32string> correctKeyShift(std::string_view typed) {
-    if (typed.empty() || isCleanReading(readingOf(typed))) {
+std::optional<std::u32string> correctKeyShift(std::string_view typed,
+                                              const std::shared_ptr<const RomajiTable> &table) {
+    if (typed.empty() || isCleanReading(readingOf(typed, table))) {
         return std::nullopt;
     }
     std::optional<std::u32string> found;
@@ -126,7 +127,7 @@ std::optional<std::u32string> correctKeyShift(std::string_view typed) {
         if (!shifted) {
             continue;
         }
-        auto reading = readingOf(*shifted);
+        auto reading = readingOf(*shifted, table);
         if (isCleanReading(reading)) {
             if (found) {
                 return std::nullopt; // either way: no telling

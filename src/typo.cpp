@@ -181,12 +181,14 @@ std::vector<TypoFix> typoFixes(const TypedKeys &typed) {
     std::vector<TypoFix> out;
     const std::string &own = typed.keys;
     if (own.size() < kMinKeys || own.size() > kMaxKeys ||
-        !std::all_of(own.begin(), own.end(), [](char c) { return isLetter(c) || c == '-'; })) {
+        !std::all_of(own.begin(), own.end(), [&](char c) {
+            return isLetter(c) || c == '-' || (typed.table && typed.table->accepts(c));
+        })) {
         return out;
     }
-    std::unordered_set<std::u32string> seen{readingOf(own)};
+    std::unordered_set<std::u32string> seen{readingOf(own, typed.table)};
     forEachSlip(typed, 0, own.size(), [&](const std::string &keys, TypoFix::Kind kind) {
-        std::u32string reading = readingOf(keys);
+        std::u32string reading = readingOf(keys, typed.table);
         if (isCleanReading(reading) && seen.insert(reading).second) {
             out.push_back({std::move(reading), kind});
         }
@@ -241,14 +243,16 @@ std::vector<TypoCorrection> likelyFixes(const TypedKeys &typed, const LatticeCon
     std::vector<TypoCorrection> out;
     const std::string &own = typed.keys;
     if (own.size() < kMinKeys || own.size() > kMostKeys ||
-        !std::all_of(own.begin(), own.end(), mayBeTyped)) {
+        !std::all_of(own.begin(), own.end(), [&](char c) {
+            return mayBeTyped(c) || (typed.table && typed.table->accepts(c)); // (; is っ in AZIK)
+        })) {
         return out;
     }
     // Where what follows is read by itself.
     struct Cut {
         size_t key = 0, kana = 0;
     };
-    const RomajiTable &table = RomajiTable::standard();
+    const RomajiTable &table = typed.table ? *typed.table : RomajiTable::standard();
     std::vector<Cut> cuts = {{}};
     Reader all(table);
     for (size_t i = 0; i < own.size(); ++i) {
@@ -264,7 +268,7 @@ std::vector<TypoCorrection> likelyFixes(const TypedKeys &typed, const LatticeCon
         cuts.push_back({own.size(), kana.size()});
     }
     const auto paths = lattice.convert(kana, 1, 0, user);
-    if (paths.empty() || kana != readingOf(own)) {
+    if (paths.empty() || kana != readingOf(own, typed.table)) {
         return out;
     }
     const auto &words = paths.front().words;
@@ -402,7 +406,7 @@ std::optional<TypoCorrection> bestTypoFix(const TypedKeys &typed, const LatticeC
         const auto paths = lattice.convert(reading, 1, 0, user);
         return paths.empty() ? std::nullopt : std::optional<int>(paths.front().cost);
     };
-    const auto own = cost(readingOf(typed.keys));
+    const auto own = cost(readingOf(typed.keys, typed.table));
     if (!own) {
         return std::nullopt;
     }
@@ -423,7 +427,7 @@ std::optional<std::u32string> correctTypo(const TypedKeys &typed, const Dictiona
                                           const UserDictionary *user,
                                           const std::function<bool()> &cancelled,
                                           const TypedScores &scores) {
-    const std::u32string kana = readingOf(typed.keys);
+    const std::u32string kana = readingOf(typed.keys, typed.table);
     const std::string own = toU8(kana);
     if (!dictionary.lookup(own, 1).empty() || (user && !user->lookup(own).empty())) {
         return std::nullopt; // a word

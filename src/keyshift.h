@@ -24,7 +24,8 @@ bool isCleanReading(std::u32string_view reading);
 
 // The reading `typed` was meant to be when it was typed one key off: when
 // its own reading is not clean and exactly one direction gives a clean one.
-std::optional<std::u32string> correctKeyShift(std::string_view typed);
+std::optional<std::u32string>
+correctKeyShift(std::string_view typed, const std::shared_ptr<const RomajiTable> &table = nullptr);
 
 // A clean reading that Japanese could be typed as: no small kana where none
 // goes (てぇ: the, ぽぷぁ: popula), no ゔ, no っ before a vowel or at the end.

@@ -3171,17 +3171,144 @@ void romajiTableTests() {
     expect("azik-colon", type(azik, "ra:men"), "らーめん");
     expect("azik-wait", type(azik, "lwa"), "ゎ");
 
+    // Which one it is: both ends read the same keys by it.
+    {
+        const auto same = aster::RomajiTable::parse("wtt\tっ\twt\nvu\tヴ\nkq\tかい\n");
+        const auto other = aster::RomajiTable::parse("wtt\tっ\twt\nvu\tヴ\nkq\tかう\n");
+        auto id = [](const std::shared_ptr<const aster::RomajiTable> &table) { return table->id(); };
+        expect("table-id", std::string(id(same) == id(added) ? "y" : "n") + (id(other) == id(added) ? "y" : "n") +
+                               (id(whole) == id(azik) ? "y" : "n") + std::to_string(aster::RomajiTable::standard().id()),
+               "ynn0");
+        aster::TypedKeys keys = "kqma";
+        keys.tableId = id(added);
+        keys.complete = 2;
+        keys.chorded = true;
+        keys.chords = {{2, "ma", "am", 12}};
+        const auto back = aster::TypedKeys::ofRequest(keys.request());
+        expect("table-request", back.keys + std::to_string(back.complete.value_or(9)) +
+                                    (back.tableId == keys.tableId ? "y" : "n") +
+                                    (back.chords == keys.chords ? "y" : "n"), "kqma2yy");
+        keys.tableId = 0;
+        expect("table-request-standard", keys.request().front() == U'k' ? "y" : "n", "y");
+    }
+    {
+        // What was meant, with the table and without it.
+        const auto dir = std::filesystem::temp_directory_path() / "aster-test-table";
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "dictionary.tsv", std::ios::binary)
+            << "かいぎ\t会議\t3000\t1\t1\nかいぎしつ\t会議室\t3000\t1\t1\n";
+        std::ofstream(dir / "mozc-connection.txt", std::ios::binary) << "2\n0\n0\n0\n500\n";
+        std::ofstream(dir / "mozc-pos.txt", std::ios::binary)
+            << "0 BOS/EOS,*,*,*,*,*,*\n1 名詞,一般,*,*,*,*,*\n1 記号,一般,*,*,*,*,*\n";
+        std::mutex mutex;
+        std::condition_variable arrived;
+        std::optional<aster::ConversionResult> answer;
+        aster::LocalBackend backend(
+            [&](aster::ConversionResult r) {
+                std::lock_guard lock(mutex);
+                answer = std::move(r);
+                arrived.notify_all();
+            },
+            [](const std::string &) {});
+        aster::ZenzOptions options;
+        options.dictionaryPath = aster::toU8Path(dir / "dictionary.tsv");
+        backend.setOptions(options);
+        uint64_t number = 0;
+        auto meant = [&](const std::shared_ptr<const aster::RomajiTable> &typed) {
+            aster::TypedKeys keys = "kqgisiut"; // (kqgisitu)
+            keys.tableId = typed ? typed->id() : 0;
+            aster::ConversionRequest request;
+            request.id = ++number;
+            request.kind = aster::RequestKind::Correction;
+            request.kana = keys.request();
+            request.length = request.kana.size();
+            std::unique_lock lock(mutex);
+            answer.reset();
+            lock.unlock();
+            backend.submit(std::move(request));
+            lock.lock();
+            arrived.wait_for(lock, std::chrono::seconds(10), [&] { return answer.has_value(); });
+            return !answer ? std::string("late") : answer->candidates.empty() ? "-" : answer->candidates[0];
+        };
+        expect("table-unknown", meant(added), "-");
+        backend.setRomajiTable(added);
+        expect("table-meant", meant(added), "会議室");
+        expect("table-another", meant(whole) + meant(nullptr), "--");
+        std::filesystem::remove_all(dir);
+    }
+
     using aster::Key;
     using S = Key::Sym;
+    {
+        // English words with a table that goes on from the standard one.
+        aster::SessionConfig config;
+        config.romajiTable = added;
+        config.enablePrediction = false;
+        FakeBackend backend;
+        FakeHost host;
+        aster::Session session(backend, host, config);
+        for (char ch : std::string("kqsyagithub")) session.processKey(Key::character(ch));
+        session.processKey(Key::special(S::Space));
+        const auto asked = backend.submitted.back();
+        const auto keys = aster::TypedKeys::ofRequest(asked.kana);
+        expect("table-english", std::to_string(static_cast<int>(asked.kind)) + keys.keys +
+                                    (keys.tableId == added->id() ? "y" : "n"),
+               std::to_string(static_cast<int>(aster::RequestKind::English)) + "kqsyagithuby");
+        // A server before 0.31 read all of it by the standard table.
+        auto old = resultFor(asked, {"github"}, {"GitHub"});
+        old.kana = U"\u00EE\u0080\u0089kqsyagithub";
+        session.onResult(old);
+        expect("table-english-old-server",
+               std::to_string(static_cast<int>(backend.submitted.back().kind)) +
+                   aster::toU8(backend.submitted.back().kana), "0かいしゃぎてゅb");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        for (char ch : std::string("kqsyagithub")) session.processKey(Key::character(ch));
+        session.processKey(Key::special(S::Space));
+        auto found = resultFor(backend.submitted.back(), {"github"}, {"GitHub"});
+        found.kana = U"かいしゃgithub";
+        found.length = keys.keys.size();
+        session.onResult(found);
+        expect("table-english-found", aster::toU8(backend.submitted.back().kana), "かいしゃgithub");
+        // AZIK reads most of them as kana: there only what is no word is told from it.
+        config.romajiTable = azik;
+        aster::Session other(backend, host, config);
+        for (char ch : std::string("kqxagithub")) other.processKey(Key::character(ch));
+        other.processKey(Key::special(S::Space));
+        expect("table-azik-english", std::to_string(static_cast<int>(backend.submitted.back().kind)), "0");
+        other.processKey(Key::special(S::Escape));
+        other.processKey(Key::special(S::Escape));
+        for (char ch : std::string("main.cppwohiraku")) other.processKey(Key::character(ch));
+        other.processKey(Key::special(S::Space));
+        expect("table-azik-token", std::to_string(static_cast<int>(backend.submitted.back().kind)) +
+                                       aster::toU8(backend.submitted.back().kana).substr(12),
+               std::to_string(static_cast<int>(aster::RequestKind::English)) + "main.cppwohiraku");
+    }
+    {
+        // Chords make the syllables of the standard table.
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.chordInput = true;
+        for (const auto &[table, want] : {std::pair(added, "か"), std::pair(azik, "あk")}) {
+            config.romajiTable = table;
+            FakeBackend backend;
+            FakeHost host;
+            aster::Session session(backend, host, config);
+            session.processKey(Key::character('a'));
+            session.processKey(Key::character('k'));
+            session.releaseKey(Key::character('a'));
+            expect(std::string("table-chord-") + want, host.view.preeditText(), want);
+        }
+    }
     aster::SessionConfig config;
     config.romajiTable = azik;
-    config.chordInput = true; // only with the standard table
+    config.chordInput = true; // (AZIK has no chords)
     FakeBackend backend;
     FakeHost host;
     aster::Session session(backend, host, config);
     for (char ch : std::string("ra:mq")) session.processKey(Key::character(ch));
     expect("azik-session", host.view.preeditText(), "らーまい");
-    // The correction of shifted hands is for the standard table.
+    // The correction of shifted hands is for tables like the standard one.
     session.processKey(Key::special(S::Escape));
     for (char ch : std::string("lupijs")) session.processKey(Key::character(ch));
     const std::string typed = host.view.preeditText();
