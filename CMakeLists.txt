@@ -432,7 +432,7 @@ if(ASTER_BUILD_WINDOWS)
 
     # Talks to a running aster-server through the pipe.
     add_executable(aster-win-test windows/test.cpp)
-    target_link_libraries(aster-win-test PRIVATE aster-win aster-testserver)
+    target_link_libraries(aster-win-test PRIVATE aster-win aster-testserver gdi32)
     add_test(NAME aster-win-test
              COMMAND aster-win-test $<TARGET_FILE:aster-server>)
 

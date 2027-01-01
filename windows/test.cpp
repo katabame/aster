@@ -34,9 +34,11 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace aster;
 using namespace aster::win;
@@ -910,18 +912,84 @@ std::string pdfWith(const std::string &text) {
            std::to_string(where) + "\n%%EOF\n";
 }
 
+// A PDF with these lines as Windows makes them, with its own printer for that (which writes to the
+// file without asking). False: there is no such printer, or it takes too long.
+bool printPdf(const std::filesystem::path &path, const std::vector<std::wstring> &lines) {
+    enum { Printing, Printed, Failed };
+    auto state = std::make_shared<std::atomic<int>>(Printing);
+    std::thread([path, lines, state] { // (by itself: whatever it asks, nobody is there to answer)
+        bool done = false;
+        if (HDC printer = CreateDCW(L"WINSPOOL", L"Microsoft Print to PDF", nullptr, nullptr)) {
+            DOCINFOW job{};
+            job.cbSize = sizeof(job);
+            job.lpszDocName = L"Aster";
+            job.lpszOutput = path.c_str();
+            if (StartDocW(printer, &job) > 0) {
+                StartPage(printer);
+                const int height = GetDeviceCaps(printer, LOGPIXELSY) / 6; // 12 points
+                HFONT font = CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET, 0, 0, 0, 0,
+                                         L"MS Gothic");
+                HGDIOBJ old = SelectObject(printer, font);
+                for (size_t i = 0; i < lines.size(); ++i) {
+                    TextOutW(printer, height * 4, static_cast<int>(i + 2) * height * 3 / 2, lines[i].c_str(),
+                             static_cast<int>(lines[i].size()));
+                }
+                SelectObject(printer, old);
+                DeleteObject(font);
+                EndPage(printer);
+                done = EndDoc(printer) > 0;
+            }
+            DeleteDC(printer);
+        }
+        *state = done ? Printed : Failed;
+    }).detach();
+    for (int i = 0; i < 200 && *state != Failed; ++i) { // (the file is written after that)
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        Sleep(100);
+        if (*state == Printed && !ec && size > 0 && std::filesystem::file_size(path, ec) == size &&
+            std::ofstream(path, std::ios::binary | std::ios::app)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What the filter of Windows makes of a PDF. (It is another program's, and not on every Windows:
 // this only tells.)
 void tellPdf() {
-    const auto path = std::filesystem::temp_directory_path() / L"aster-test.pdf";
-    std::ofstream(path, std::ios::binary) << pdfWith("Hello from Aster");
+    auto value = [](const std::wstring &key) {
+        wchar_t found[300] = L"-";
+        DWORD size = sizeof(found);
+        RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     nullptr, found, &size);
+        return std::wstring(found);
+    };
+    const std::wstring handler = value(L".pdf\\PersistentHandler");
+    const std::wstring filter =
+        value(L"CLSID\\" + handler + L"\\PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}");
+    std::cout << "note pdf filter: " << narrow(handler) << " " << narrow(filter) << " "
+              << narrow(value(L"CLSID\\" + filter + L"\\InprocServer32")) << "\n";
     const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-    std::cout << "note pdf: " << aster::documentText(path).value_or("(cannot be read)\n") << std::flush;
+    auto tell = [](const char *which, const std::filesystem::path &path) {
+        std::string text = aster::documentText(path).value_or("(cannot be read)");
+        std::replace(text.begin(), text.end(), '\n', '/');
+        std::cout << "note pdf, " << which << ": " << text << "\n" << std::flush;
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    };
+    const auto directory = std::filesystem::temp_directory_path();
+    std::ofstream(directory / L"aster-test.pdf", std::ios::binary) << pdfWith("Hello from Aster");
+    tell("made here", directory / L"aster-test.pdf");
+    const auto printed = directory / L"aster-test-printed.pdf";
+    if (!underWine() && printPdf(printed, {L"今日はいい天気ですね。資料を送りましたので、", L"確認をお願いします。"})) {
+        tell("printed by Windows", printed);
+    } else {
+        std::cout << "note pdf, printed by Windows: (no printer)\n";
+    }
     if (initialized) {
         CoUninitialize();
     }
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
 }
 
 int main() {

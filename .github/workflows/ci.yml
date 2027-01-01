@@ -282,7 +282,12 @@ jobs:
       # (Alone: its server converts with the model on every processor.)
       - name: Test the conversion server
         if: ${{ !cancelled() }}
-        run: ctest --test-dir ${{ matrix.build }} -R aster-win-test --output-on-failure
+        run: |
+          failed=0
+          ctest --test-dir ${{ matrix.build }} -R aster-win-test --output-on-failure || failed=1
+          # (What it only tells, which is not seen when all is well.)
+          grep -a '^note' ${{ matrix.build }}/Testing/Temporary/LastTest.log || true
+          exit $failed
 
       # The update check over WinHTTP (informational: the GitHub API limits
       # requests per IP, which runners share).
