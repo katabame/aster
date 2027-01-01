@@ -424,8 +424,8 @@ GNOME（Wayland）では、アプリと Fcitx5 の間に GNOME Shell が入る�
 | ディストリビューション | コマンド |
 |---|---|
 | Fedora | `sudo dnf downgrade fcitx5-aster` |
-| Ubuntu | `sudo apt install fcitx5-aster=0.29.0`（ある版は `apt list -a fcitx5-aster` で分かります） |
-| Arch Linux | `sudo pacman -U https://aster.kataba.me/arch/x86_64/fcitx5-aster-0.29.0-1-x86_64.pkg.tar.zst` |
+| Ubuntu | `sudo apt install fcitx5-aster=0.30.0`（ある版は `apt list -a fcitx5-aster` で分かります） |
+| Arch Linux | `sudo pacman -U https://aster.kataba.me/arch/x86_64/fcitx5-aster-0.30.0-1-x86_64.pkg.tar.zst` |
 
 ### ダウンロードして入れる
 
