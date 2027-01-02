@@ -354,7 +354,8 @@ std::optional<int> costOf(const std::string &word, const MixedData &data, bool l
                                                                       : word.size();
     if (!inRun && !mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole), data.table))) {
         more += kNatural;
-        if (!last && word.size() >= kLeastHidden && *rank < kHiddenRank) {
+        // (れいのあれ: nobody says are among Japanese.)
+        if (!last && word.size() >= kLeastHidden && *rank < kHiddenRank && word != "are") {
             more -= hidden;
         }
     }

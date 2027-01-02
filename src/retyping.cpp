@@ -108,6 +108,7 @@ void Session::onWords(const ConversionResult &result) {
     if (wordsFor_ == KeyAction::DeleteWord) {
         composer_.eraseTo(before);
         trimTyped();
+        leaveLead();
         if (isEmpty()) {
             clear();
         }

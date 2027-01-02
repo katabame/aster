@@ -132,7 +132,7 @@ ConversionResult Session::ofTyped(ConversionResult result, std::string_view keys
         words = result.candidates.size(); // (nothing is known of what follows)
         result.learned.resize(words);
         complete = std::max(complete, lead_);
-        result.kana = toU32(before) + kanaOfKeys(keys.substr(lead_, complete - lead_));
+        result.kana = toU32(before) + kanaOfKeys(keys.substr(std::min(lead_, keys.size()), complete - lead_));
         result.length = before.size() + complete - lead_;
     }
     for (auto *list : {&result.candidates, &result.learned}) {
@@ -308,7 +308,9 @@ void Session::leaveLead() {
         clear();
         return;
     }
-    if (lead_ == 0 || typed_.size() > lead_) {
+    // (Once the caret was in it, it is text: the keys are only those that were typed since.)
+    if (lead_ == 0 || typed_.size() > lead_ || kanaTyped() != composer_.kana() ||
+        composer_.displayCursor() < composer_.displayText().size()) {
         return;
     }
     lead_ = 0;

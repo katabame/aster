@@ -82,9 +82,11 @@ Session::Direct Session::commandOf(const Key &key) {
     return key.ch == '!' ? Direct::Line : Direct::Word;
 }
 
-// Whether the key belongs to a command, or begins one: it is for the application.
-bool Session::goesDirect(const Key &key) const {
-    if (composing() || pendingId_ != 0 || host_.pressing() || proof_ || menu_ || assist_ ||
+// Whether the key belongs to a command, or begins one: it is for the application. `ahead`: it was
+// pressed before the keys that are down and have yet to type something.
+bool Session::goesDirect(const Key &key, bool ahead) const {
+    const bool composes = ahead ? !isEmpty() || mode_ == Mode::Conversion || fill_ : composing();
+    if (composes || pendingId_ != 0 || host_.pressing() || proof_ || menu_ || assist_ ||
         nextSelected_ >= 0 || hasModifier(key) || (key.sym != Key::Sym::Char && key.sym != Key::Sym::Space)) {
         return false; // (a key that is on its way there may be Enter)
     }
@@ -150,7 +152,7 @@ void Session::noteLine(char key) {
 
 // A space after such a mark: both go in as they were typed, and nothing is converted.
 bool Session::commitLineMark() {
-    if (!atLine_ || typedEdited_ || !isLineMark(typed_) ||
+    if (!atLine_ || typedEdited_ || !isLineMark(typed_) || kanaTyped() != composer_.kana() ||
         composer_.displayCursor() < composer_.displayText().size()) {
         return false;
     }

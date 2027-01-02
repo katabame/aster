@@ -275,6 +275,37 @@ void afterCommitTests() {
         session.processKey(Key::special(S::Space));
         answer({"人", "使徒"});
         expect("live-first-only-then", host.view.candidates.at(0).text, "人");
+        // With words of English in it, too. One alone comes first by itself, and in the width of letters.
+        host.words.assign("the\ngithub\n");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        config.alnumWidth = aster::SessionConfig::AlnumWidth::Full;
+        auto words = [&](const std::string &kana, size_t length) {
+            auto result = resultFor(backend.submitted.back(), {"github"}, {"GitHub"});
+            result.kana = aster::toU32(kana);
+            result.length = length;
+            session.onResult(result);
+        };
+        typeKeys(session, "githubni");
+        words("githubに", 8);
+        answer({"githubに"});
+        session.processKey(Key::special(S::Space));
+        words("githubに", 8);
+        answer({"github似", "githubに"});
+        expect("live-first-words", candidateTexts(host.view).substr(0, candidateTexts(host.view).find("似")),
+               "githubに,ＧｉｔＨｕｂに,github");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "github");
+        words("github", 6);
+        answer({"ギテュb"});
+        expect("live-word", host.view.preeditText(), "github");
+        session.processKey(Key::special(S::Space));
+        words("github", 6);
+        answer({"ギテュb"});
+        expect("live-first-word", candidateTexts(host.view).substr(0, 14), "github,GitHub,");
+        config.alnumWidth = aster::SessionConfig::AlnumWidth::Keep;
+        host.words.assign("");
         session.processKey(Key::special(S::Escape));
         session.processKey(Key::special(S::Escape));
         for (int i = 0; i < 20; ++i) {
@@ -579,6 +610,71 @@ void afterCommitTests() {
             chord("ki");
             expect("fill-chords", other.view.preeditText(), "たき様⏎〔日〕の件、〔名前〕様へ");
         }
+        // So are the keys that are down when the answer comes, typed ahead by then: of a chord, of a
+        // layout, and a thumb key. They go on in the next blank, and behind the phrase.
+        for (const auto &[name, both, wanted] : {std::tuple{"chord", "ka", "か"}, {"layout", "ka", "ほ"}, {"thumb", ">h", "み"}}) {
+            const std::string kind = name, keys = both, kana = wanted;
+            aster::SessionConfig own = config;
+            own.chordInput = kind == "chord";
+            own.thumbShift = kind == "thumb";
+            if (kind == "layout") {
+                aster::setKanaLayout(aster::KanaLayout::parse("[配列]\n名称=試し\n\n[ローマ字シフト無し]\n無\n無\n"
+                                                              "の,無,無,無,無,無,無,い\n\n<k>\n無\n無\nほ\n"), own);
+            }
+            FakeBackend asked;
+            FakeHost other;
+            aster::Session there(asked, other, own);
+            uint32_t now = 1000;
+            auto press = [&](char ch, bool down) {
+                Key key = ch == '>' ? Key::special(own.thumbRight.sym) : Key::character(ch);
+                key.code = ch == '>' ? 92 : ch == 'k' ? 37 : ch == 'h' ? 35 : 30;
+                key.time = now += 10;
+                down ? there.processKey(key) : there.releaseKey(key);
+            };
+            auto ahead = [&](const std::string &text) { // one key before the answer, one after it
+                for (const S sym : {S::Space, S::Return, S::Return}) there.processKey(Key::special(sym));
+                now += 200;
+                press(keys[0], true);
+                auto result = resultFor(asked.submitted.back(), {text});
+                there.onResult(result);
+                press(keys[1], true);
+                press(keys[0], false);
+                press(keys[1], false);
+                now += 200;
+            };
+            press('a', true);
+            press('a', false);
+            ahead(phrase);
+            expect("fill-down-" + kind, other.committed + "|" + other.view.preeditText(),
+                   "|〔名前〕様⏎" + kana + "の件、〔名前〕様へ");
+            ahead("火");
+            expect("fill-down-after-" + kind, other.committed + "|" + other.view.preeditText(),
+                   "様\n火の件、様へ|" + kana);
+            there.reset();
+            expect("fill-down-over-" + kind, there.composing() ? "y" : "n", "n");
+            if (kind != "thumb") continue;
+            // Typed over the candidate, a key goes into the blank. The thumb key belongs to it, and not
+            // to a digit that chose the candidate.
+            for (const char typed : {'h', '1'}) {
+                other.committed.clear();
+                now += 200;
+                press('k', true);
+                press('k', false);
+                there.processKey(Key::special(S::Space));
+                auto result = resultFor(asked.submitted.back(), {phrase, "例"});
+                there.onResult(result);
+                now += 200;
+                Key over = Key::character(typed);
+                over.code = typed == 'h' ? 35 : 2;
+                over.time = now += 10;
+                there.processKey(over);
+                press('>', true);
+                press('>', false);
+                expect(std::string("fill-thumb-over-") + typed, other.view.preeditText(),
+                       typed == 'h' ? "み様⏎〔日〕の件、〔名前〕様へ" : "〔名前〕様⏎〔日〕の件、〔名前〕様へ");
+                there.reset();
+            }
+        }
         // Shown as the settings have letters and digits in it.
         for (const bool wide : {false, true}) {
             aster::SessionConfig own = config;
@@ -596,6 +692,63 @@ void afterCommitTests() {
                    wide ? "〔名前〕様のＵＲＬは〔ID〕です名前  [1/2]  Enter で次へ"
                         : "〔名前〕様の URL は〔ID〕です名前  [1/2]  Enter で次へ");
         }
+        // Chosen for the beginning of what was typed, it goes in with the rest, and once.
+        host.committed.clear();
+        typeKeys(session, "reito");
+        session.processKey(Key::special(S::Space));
+        answer({"例と"});
+        session.processKey(Key::special(S::Left, true));
+        answer({"{?名前}様"});
+        session.processKey(enter);
+        expect("fill-part", state(), "|〔名前〕様と|変換中…");
+        answer({"と"});
+        session.processKey(enter);
+        typeKeys(session, "ka");
+        session.processKey(enter);
+        session.processKey(enter);
+        expect("fill-part-done", host.committed, "か様と");
+        // And after something that is in already: Escape leaves that alone.
+        for (const bool cancels : {false, true}) {
+            host.committed.clear();
+            typeKeys(session, "torei");
+            session.processKey(Key::special(S::Space));
+            answer({"と例"});
+            for (int i = 0; i < 2; ++i) {
+                session.processKey(Key::special(S::Left, true));
+                answer({"都"});
+            }
+            session.processKey(enter);
+            answer({"{?名前}様"});
+            session.processKey(enter);
+            expect("fill-rest", state().substr(0, state().rfind('|')), "都|〔名前〕様");
+            if (cancels) {
+                session.processKey(Key::special(S::Escape));
+                expect("fill-rest-escape", state().substr(0, state().rfind('|')), "都|れい");
+                answer({"例"});
+                session.processKey(enter);
+            } else {
+                typeKeys(session, "ka");
+                session.processKey(enter);
+                session.processKey(enter);
+            }
+            expect("fill-rest-done", host.committed, cancels ? "都例" : "都か様");
+        }
+        // In the input mode there is, and that goes on afterwards.
+        host.committed.clear();
+        type("rei", phrase);
+        session.setKanaMode(aster::KanaMode::Katakana);
+        session.processKey(enter);
+        typeKeys(session, "ka");
+        expect("fill-mode", host.view.preeditText(), "カ様⏎〔日〕の件、〔名前〕様へ");
+        session.setKanaMode(aster::KanaMode::HalfKatakana);
+        session.processKey(enter);
+        session.processKey(enter);
+        typeKeys(session, "ga");
+        session.processKey(enter);
+        session.processKey(enter);
+        expect("fill-mode-done", host.committed, "ｶ様\nｶﾞの件、ｶ様へ");
+        expect("fill-mode-after", session.kanaMode() == aster::KanaMode::HalfKatakana ? "y" : "n", "y");
+        session.setKanaMode(aster::KanaMode::Hiragana);
         // One that is not to be filled in.
         expect("fill-none", std::to_string(aster::Fill::piecesOf("〔x〕", {"{date}"}).size()), "0");
         expect("fill-unnamed", std::to_string(aster::Fill::piecesOf("a〔〕b〔〕", {"a{?}b{?}"}).size()), "4");
@@ -656,6 +809,61 @@ void afterCommitTests() {
             press(S::Escape);
         }
         expect("fill-choice-left", state(), "|||");
+        // Keys that were typed ahead choose as well: of the conversion, and of that in a blank.
+        for (const bool digit : {false, true}) {
+            auto choose = [&] {
+                if (digit) {
+                    session.processKey(Key::character('3'));
+                } else {
+                    for (const S sym : {S::Space, S::Space, S::Return}) press(sym);
+                }
+                typeKeys(session, "a");
+            };
+            auto answer = [&](const std::string &text) {
+                auto result = resultFor(backend.submitted.back(), {text});
+                session.onResult(result);
+            };
+            const std::string name = digit ? "-digit" : "";
+            host.committed.clear();
+            typeKeys(session, "rei");
+            for (const S sym : {S::Space, S::Return, S::Return}) press(sym);
+            choose();
+            answer(phrase);
+            expect("fill-choice-ahead" + name, state(), "田中御中へ、御中|あ||");
+            session.reset();
+            host.committed.clear();
+            type("rei", phrase);
+            press(S::Return);
+            typeKeys(session, "ka");
+            for (const S sym : {S::Space, S::Return, S::Return}) press(sym);
+            choose();
+            answer("課");
+            expect("fill-choice-ahead-blank" + name, state(), "課御中へ、御中|あ||");
+            session.reset();
+            host.committed.clear();
+        }
+        {
+            // A space after the keys of a chord that are still down is for what these type.
+            aster::SessionConfig own = config;
+            own.chordInput = true;
+            FakeBackend asked;
+            FakeHost other;
+            aster::Session there(asked, other, own);
+            auto letter = [&](char ch, bool down) {
+                down ? there.processKey(Key::character(ch)) : there.releaseKey(Key::character(ch));
+            };
+            letter('a', true);
+            letter('a', false);
+            there.processKey(Key::special(S::Space));
+            auto result = resultFor(asked.submitted.back(), {phrase});
+            there.onResult(result);
+            there.processKey(Key::special(S::Return));
+            there.processKey(Key::special(S::Return));
+            letter('k', true);
+            letter('a', true);
+            there.processKey(Key::special(S::Space));
+            expect("fill-choice-chord", other.view.preeditText() + aster::toU8(asked.submitted.back().kana), "田中かへ、様か");
+        }
         // The clipboard is read once the phrase goes in, and not before.
         host.clip = "二行の\n文章\n";
         type("rei", "「{clipboard}」{?日}");
@@ -2277,6 +2485,27 @@ void addWordTests() {
         session.processKey(marks);
         session.processKey(Key::special(Key::Sym::Return));
         expect("toggle-committed", host.committed, "きょう、");
+        // In the middle of a conversion: what was typed is shown in that way after it, though the
+        // names in it were looked for already.
+        host.committed.clear();
+        auto answers = [&] {
+            for (size_t seen = 0; seen != backend.submitted.size();) {
+                seen = backend.submitted.size();
+                const bool converts = backend.submitted.back().kind == aster::RequestKind::Conversion;
+                auto next = resultFor(backend.submitted.back(), converts ? std::vector<std::string>{"江＠ん"} : std::vector<std::string>{});
+                session.onResult(next);
+            }
+        };
+        typeKeys(session, "e@ns\\");
+        answers();
+        session.processKey(Key::special(S::Space));
+        answers();
+        session.processKey(live);
+        session.processKey(Key::special(S::BackSpace));
+        answers();
+        expect("toggle-converting", host.view.preeditText(), "江＠ん");
+        session.processKey(live);
+        session.abandon();
         std::string codes;
         for (unsigned code = 0; code < 16; ++code) {
             const auto what = aster::Switched::from(code);

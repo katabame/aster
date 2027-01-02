@@ -636,7 +636,10 @@ void settlingTests() {
             if (gives) {
                 e.session.processKey(escape);
             } else {
+                typeKeys(e.session, "ka"); // (nothing is selected that this would replace)
                 e.answer({});
+                expect("settle-left-typed", e.state(), "東京||か");
+                e.session.abandon();
             }
             expect(std::string("settle-left-stays") + (gives ? "-escape" : ""),
                    e.waits() + e.state() + std::to_string(e.host.unsettled), "-東京||1");
@@ -3188,6 +3191,42 @@ void candidateChangesTests() {
         d.press(S::Return);
         expect("candidate-looked-up", d.state() + d.recorded(), "前。本| ほん=本;");
     }
+    // Of one segment: a key that is pressed meanwhile is for what comes, and Escape leaves the
+    // segment as it is. (Only the other candidates of a segment are not waited for.)
+    for (const std::string what : {"英語", "ほかの言語", "文体", "敬語"}) {
+        for (const S sym : {S::Return, S::Escape, S::Left}) {
+            Case c([](Case &made) {
+                made.host.translates = made.host.languages = true;
+            });
+            c.convert("kyouhahareda", {"今日は晴れだ"});
+            c.press(S::Left);
+            c.answer({"今日は", "晴れだ"}, {"きょうは", "はれだ"});
+            c.answer({"晴れだ"});
+            c.edit();
+            c.choose(what);
+            if (what == "ほかの言語") {
+                c.choose("英語");
+            }
+            const auto request = c.backend.submitted.back();
+            c.press(sym);
+            const std::string name = "candidate-segment-" + what + (sym == S::Return ? "-enter" : sym == S::Left ? "-left" : "-escape");
+            expect(name + "-waits", c.state() + (c.session->busy() ? "y" : "n"),
+                   sym == S::Escape ? "前。|今日は/[晴れだ] n" : "前。|今日は/[晴れだ] y");
+            auto result = what == "文体"   ? resultFor(request, {"晴れです"}, {"polite", "1", "0"})
+                          : what == "敬語" ? resultFor(request, {"晴れです"}, {"ていねい"})
+                                           : resultFor(request, {"It is sunny"});
+            c.session->onResult(result);
+            if (what == "敬語" && sym == S::Return) {
+                c.press(S::Return); // (that one chose it from the list)
+            }
+            const std::string made = what == "文体" || what == "敬語" ? "晴れです" : "It is sunny";
+            // (Another way to say it is chosen from a list: ← closes that, and chooses none.)
+            expect(name, c.state(),
+                   sym == S::Return   ? "前。今日は" + made + "| "
+                   : sym == S::Escape ? "前。|今日は/[晴れだ] "
+                                      : "前。|[今日は]" + (what == "敬語" ? "晴れだ" : made) + "/ ");
+        }
+    }
     {
         // There is nothing to make of it: what else can be done.
         Case c;
@@ -3517,7 +3556,7 @@ void pasteTests() {
                "前。二行の\n文章だ。/です・ます や だ・である で終わる文が見つかりません");
         c.open();
         c.key('6');
-        expect("paste-assist", c.list() + c.host.view.aux, "直す,LLM で書き換える: 二行の\n文章です。");
+        expect("paste-assist", c.list() + c.host.view.aux, "直す,LLM で書き換える: 二行の⏎文章です。");
         c.press(S::Escape);
         expect("paste-assist-back", std::to_string(c.host.view.candidates.size()) + std::to_string(c.host.view.selected), "65");
         c.press(S::Return);

@@ -417,16 +417,20 @@ public:
     // already took the composition text).
     void abandon();
     // Until it is another one: with the input method turned on, or as an application wants it.
-    KanaMode kanaMode() const { return kanaMode_; }
+    KanaMode kanaMode() const;
     void setKanaMode(KanaMode mode);
     // The caret went elsewhere (focus moved): the last commit cannot be taken
     // back any more, and the thumb keys held may go up unseen.
     void forgetCommit() {
+        thumbs_.clear();
+        clearLayoutKeys();
+        forgetText();
+    }
+    // The same where the keys that are down stay so: from one blank of a phrase to another.
+    void forgetText() {
         undo_.reset();
         forgetRow();
         added_.reset();
-        thumbs_.clear();
-        clearLayoutKeys();
         afterCommit_ = false;
         pieces_.clear();
         direct_ = Direct::No;
@@ -454,8 +458,8 @@ public:
     // A key that another session has made of what was pressed (a chord, a kana of a thumb key),
     // as if it had been typed ahead.
     void takeOver(const Key &key);
-    // The keys of a chord that are down there.
-    void takeOver(Chord chord) { chord_ = std::move(chord); }
+    // The keys that are down there and have yet to type something, and its input mode.
+    void takeOver(Session &other);
     // Whether something is offered after a commit (nothing is composed), which goes when the
     // caret does.
     bool offering() const {
@@ -481,6 +485,8 @@ public:
                layoutKeys_.pending() || fill_;
     }
     bool busy() const;
+    // Whether keys are down that have yet to type something.
+    bool pressesKeys() const { return chord_.pending() || layoutKeys_.pending(); }
     // Whether there is nothing that a key could be for: nothing is typed, chosen or waited for.
     bool isIdle() const {
         return !composing() && !menu_ && !proof_ && !assist_ && queuedKeys_.empty() && !busy();
@@ -510,6 +516,11 @@ private:
     void clearLayoutKeys() {
         layoutKeys_.clear();
         layoutDown_.clear();
+    }
+    void forgetKeysDown() {
+        chord_.clear();
+        thumbs_.clear();
+        clearLayoutKeys();
     }
     size_t closedBrackets(const std::string &text);
     size_t closedWithin(const std::string &text);
@@ -631,7 +642,8 @@ private:
     bool handleInputKey(const Key &key);
     bool handleConversionKey(const Key &key);
 
-    void startConversion(size_t length, bool useModel = true);
+    // `seen`: what the live conversion showed before that (null: it is there still).
+    void startConversion(size_t length, bool useModel = true, const Live *seen = nullptr);
     void selectVariant(int variant);
     void selectAlpha(bool fullWidth);
     void forgetSelected();
@@ -693,6 +705,7 @@ private:
     std::u32string converted() const;
     void beginCandidates(const std::u32string &reading, bool whole);
     bool requestSegments(bool last);
+    void goOnToRest();
     void onSegments(const ConversionResult &result);
     void stopConverting(bool left);
     void clearSegments();
@@ -901,7 +914,7 @@ private:
     Place place();
     bool typesOther(const Key &key) const;
     Direct commandOf(const Key &key);
-    bool goesDirect(const Key &key) const;
+    bool goesDirect(const Key &key, bool ahead = false) const;
     void notePassed(const Key &key);
     void noteLine(char key);
     bool commitLineMark();
@@ -922,6 +935,7 @@ private:
 
     // Phrases with parts to be typed (fill.h): 〔名前〕様. True: it is being filled in now,
     // and not committed. `undo`: what takes the commit back.
+    static bool hasBlanks(const std::string &stored);
     bool startFill(const std::string &display, std::optional<Undo> &undo);
     void commitFilled(const std::string &text);
     void fillKey(const Key &key);
@@ -1207,6 +1221,7 @@ private:
     uint64_t wordsId_ = 0; // request for the words of what is typed,
     KeyAction wordsFor_ = KeyAction::WordLeft; // to do this
     uint64_t segmentsId_ = 0; // request for the segments
+    uint64_t activeId_ = 0;   // the last one for the candidates of one of them
     bool segmentsLast_ = false; // to start at the last of them
     uint64_t freshId_ = 0;    // request for a segment other than the active one
     size_t fresh_ = 0;        // which one

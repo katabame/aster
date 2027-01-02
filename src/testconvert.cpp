@@ -519,6 +519,12 @@ void segmentTests() {
                        written("エルエルエムに", "えるえるえむに", {"LLMSに"}) +
                        written("えいえいおー", "えいえいおー", {"AAO"}),
                    "LLMにエルエルエムにえいえいおー");
+            // (The dictionary has no HTTP, and while typing there are no other candidates.)
+            expect("latin-not-wise",
+                   written("叡智ティーティーピーに", "えいちてぃーてぃーぴーに") +
+                       written("英知ティーティーPSに", "えいちてぃーてぃーぴーえすに") +
+                       written("叡智の人に", "えいちのひとに"),
+                   "HTTPにHTTPSに叡智の人に");
             expect("latin-no-names", written("ディスコードに", "でぃすこーどに"), "ディスコードに");
             latin.setStyle(aster::parseLatinStyle("all"));
             expect("latin-names", written("ディスコードに", "でぃすこーどに"), "Discordに");
@@ -2369,6 +2375,16 @@ void englishTests() {
                                     host.view.candidates.at(3).comment, "ラインrain英単語");
         session.processKey(Key::special(S::Return));
         expect("hidden-commit", host.committed, "ライン");
+        // Where it is a word of Japanese as well, which may be written in many ways, it is the last.
+        host.words.assign("the\nkai\n");
+        typeKeys(session, "kai");
+        session.processKey(Key::special(S::Space));
+        none = resultFor(backend.submitted.back(), {});
+        session.onResult(none);
+        result = resultFor(backend.submitted.back(), {"回", "会", "階", "貝", "かい"});
+        session.onResult(result);
+        expect("hidden-last", candidateTexts(host.view).substr(0, std::string("回,会,階,貝,かい,kai,").size()), "回,会,階,貝,かい,kai,");
+        session.processKey(Key::special(S::Return));
         typeKeys(session, "karada"); // (no word in it: nothing is asked)
         session.processKey(Key::special(S::Space));
         expect("hidden-not-asked", backend.submitted.back().kind == aster::RequestKind::Conversion ? "y" : "n", "y");
@@ -2501,7 +2517,7 @@ void englishRunTests() {
             bool wide = false;
         };
         // What was committed and what is composed. ("^" takes back the commit, "\b" and "\e" are
-        // BackSpace and Escape, "_" is the second candidate.) The answers come at once, or only
+        // BackSpace and Escape, "<" is ←, "_" is the second candidate.) The answers come at once, or only
         // when the next key would be typed after all others: the same has to come out.
         auto type = [&](const App &app, const std::string &keys) {
             std::string both;
@@ -2539,7 +2555,7 @@ void englishRunTests() {
                                     result.learned.push_back(word.written);
                                 }
                             }
-                        } else {
+                        } else if (request.kind != aster::RequestKind::Words) { // (they are not known)
                             result.candidates = {aster::toU8(request.kana.substr(0, request.length))};
                         }
                         session.onResult(result);
@@ -2554,6 +2570,8 @@ void englishRunTests() {
                     Key key = c == '\n'   ? Key::special(S::Return)
                               : c == '\b' ? Key::special(S::BackSpace)
                               : c == '\x1b' ? Key::special(S::Escape)
+                              : c == '<'  ? Key::special(S::Left)
+                              : c == '{'  ? Key::special(S::Left, true)
                               : c == '_'  ? Key::character('2')
                               : c == '^'  ? Key::special(S::BackSpace)
                               : c == ' '  ? Key::special(S::Space)
@@ -2615,6 +2633,19 @@ void englishRunTests() {
                 expect(name + "-back-part", type(app, "push kyo\b"), "|pushき");
                 expect(name + "-back-part-on", type(app, "push kyo\bwo\n"), "pushきを|");
                 expect(name + "-escape", type(app, "push it now \x1b"), "push it |");
+                // Ctrl+BackSpace deletes by the word, into the one that the space ended, too.
+                expect(name + "-back-words", type(app, "Don't it^"), "|Don't ");
+                expect(name + "-back-words-on", type(app, "Don't it^^"), "|Don'");
+                // The caret goes into it: only what is left of that goes.
+                expect(name + "-left-back", type(app, "push it<\b"), "|push t");
+                expect(name + "-left-back-kana", type(app, "push kyou<\b\n"), "pushきう|");
+                expect(name + "-left-typed-back", type(app, "push it<a\b\n"), "push it|");
+                expect(name + "-back-words-typed-back", type(app, "push kyou^ka\b\n"), "push|");
+                // What is typed after a conversion was taken back has no word of English before it,
+                // once that is committed.
+                expect(name + "-part", type(app, "m7 sa \b4 {\n\x1b "), "m7さ|4");
+                expect(name + "-part-on", type(app, "m7 sa \b4 {\n\x1b ka\n"), "m7さ4か|");
+                expect(name + "-left-back-all", type(app, "push it<\b\b\b\b\b\b\n"), "t|");
             }
         }
         App app;
@@ -3111,7 +3142,8 @@ void tokenTests() {
                                          "の\tの\t100\t2\t2",       "で\tで\t100\t2\t2",
                                          "する\tする\t1000\t5\t5",   "からだ\t体\t3000\t1\t1",
                                          "しお\t塩\t3000\t1\t1",     "まいん\tマイン\t6000\t1\t1",
-                                         "こむ\t込む\t3000\t1\t1",   "すごい\t凄い\t3000\t1\t1"};
+                                         "こむ\t込む\t3000\t1\t1",   "すごい\t凄い\t3000\t1\t1",
+                                         "あれ\tあれ\t6000\t1\t1"};
         std::sort(rows.begin(), rows.end());
         {
             std::ofstream out(path, std::ios::binary);
@@ -3144,6 +3176,9 @@ void tokenTests() {
                 expect("hidden-japanese", found("kyouhakaradawo"), "-");
                 expect("hidden-alone", found("menu"), "menu"); // (めぬ is no word; からだ is one)
                 expect("hidden-alone-japanese", found("karada"), "-");
+                hidden.assign("the\nare\nnas\nape\n");
+                expect("hidden-are", found("kyounoare") + found("kyounoape"), "-きょうのape"); // (あれ)
+                hidden.assign("the\nname\nmenu\nhonda\n");
                 all.hidden = false;
                 expect("hidden-off", found("kyouhakaradawo"), "-");
                 auto rank = [&](const std::string &word) { return hidden.rank(word); };

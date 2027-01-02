@@ -39,7 +39,12 @@ public:
     enum class Done { No, Commit, Cancel };
     Done processKey(const Key &key);
     Done takeOver(const Key &key); // (Session::takeOver)
-    void takeOver(Chord chord) { inner_->takeOver(std::move(chord)); }
+    // The keys that are down, and the input mode: of the session around it when it begins, and
+    // back when it is over.
+    void takeOver(Session &outer) { inner_->takeOver(outer); }
+    void giveBack(Session &outer) { outer.takeOver(*inner_); }
+    KanaMode kanaMode() const { return inner_->kanaMode(); }
+    void setKanaMode(KanaMode mode) { inner_->setKanaMode(mode); }
     // The same of a key that goes up, of an answer and of a click.
     Done releaseKey(const Key &key);
     Done onResult(ConversionResult &result, bool &taken);

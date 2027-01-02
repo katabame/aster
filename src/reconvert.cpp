@@ -13,6 +13,8 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <deque>
+#include <utility>
 
 namespace aster {
 
@@ -214,7 +216,11 @@ void Session::onReading(const ConversionResult &result) {
     if (!same) {
         // (nothing)
     } else if (reading.empty()) {
+        std::deque<Key> typed = std::exchange(queuedKeys_, {});
         leaveText("読みが分かりません");
+        if (text.left) { // (nothing is selected that these would replace)
+            queuedKeys_ = std::move(typed);
+        }
     } else if (!text.left) {
         convertAgain(text.text, reading, false);
     } else {

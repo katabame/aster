@@ -809,6 +809,69 @@ void directTests() {
         expect("direct-ahead", host.committed + "|" + forwarded + "|" + host.view.preeditText(),
                "日本語|\n/me |あ");
     }
+    // And so with a layout and with thumb keys, where these keys are kana otherwise.
+    for (const bool thumbs : {false, true}) {
+        FakeBackend backend;
+        FakeHost host;
+        host.isTerminal = host.commands = true;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.thumbShift = thumbs;
+        if (!thumbs) {
+            aster::setKanaLayout(aster::KanaLayout::parse("[配列]\n名称=試し\n\n[ローマ字シフト無し]\n無\n無,無,た,無\n"
+                                                          "の,無,無,無\n無,無,ひ,無,無,無,め\n"), config);
+        }
+        aster::Session session(backend, host, config);
+        host.passed = [&](const Key &key) { session.keyPassed(key); };
+        uint32_t now = 1000;
+        auto press = [&](const std::string &keys, size_t held) { // the last ones stay down
+            for (size_t i = 0; i < keys.size(); ++i) {
+                Key key = Key::character(keys[i]);
+                key.code = keys[i] == 'a' ? 30 : keys[i] == 'm' ? 50 : keys[i] == 'e' ? 18 : 53;
+                key.time = now += 100;
+                session.processKey(key);
+                if (i + held < keys.size()) {
+                    session.releaseKey(key);
+                }
+            }
+        };
+        press("a", 0);
+        for (const S sym : {S::Space, S::Return, S::Return}) session.processKey(Key::special(sym));
+        press("/me", 1);
+        auto result = resultFor(backend.submitted.back(), {"卯"});
+        session.onResult(result);
+        std::string forwarded;
+        for (const Key &key : host.forwarded) forwarded += key.sym == S::Return ? '\n' : key.ch;
+        expect(thumbs ? "direct-ahead-thumb" : "direct-ahead-layout",
+               host.committed + "|" + forwarded + "|" + host.view.preeditText(), "卯|\n/me|");
+    }
+    // And so where the keys after the sign are a chord that is still down.
+    {
+        FakeBackend backend;
+        FakeHost host;
+        host.isTerminal = host.commands = true;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.chordInput = true;
+        aster::Session session(backend, host, config);
+        host.passed = [&](const Key &key) { session.keyPassed(key); };
+        auto press = [&](const std::string &keys, bool down) {
+            for (const char c : keys) {
+                down ? session.processKey(Key::character(c)) : session.releaseKey(Key::character(c));
+            }
+        };
+        press("ka", true);
+        press("ka", false);
+        for (const S sym : {S::Space, S::Return, S::Return}) session.processKey(Key::special(sym));
+        press("/me", true);
+        auto result = resultFor(backend.submitted.back(), {"可"});
+        session.onResult(result);
+        press("me", false);
+        std::string forwarded;
+        for (const Key &key : host.forwarded) forwarded += key.sym == S::Return ? '\n' : key.ch;
+        expect("direct-ahead-chord", host.committed + "|" + forwarded + "|" + host.view.preeditText(),
+               "可|\n/me|");
+    }
 
     // In another way to type kana the keys of these signs are kana (but for ・ on that of /).
     {
@@ -885,6 +948,28 @@ void directTests() {
         expect(name + "-year", type(app, "2026. ").substr(0, 1), "|");
         app.keeps = false;
         expect(name + "-off", type(app, "- ").substr(0, 1), "|");
+    }
+    {
+        // Nor is it one where it is the end of something: with kana on the keys only the last one is
+        // known as it was typed (9か-).
+        FakeBackend backend;
+        FakeHost host;
+        aster::SessionConfig config;
+        config.enablePrediction = false;
+        config.thumbShift = true;
+        aster::Session session(backend, host, config);
+        uint32_t now = 1000;
+        for (const auto &[ch, code] : {std::pair{'9', 10u}, {'w', 17u}, {'-', 12u}}) {
+            Key key = Key::character(ch);
+            key.code = code;
+            key.time = now += 200;
+            session.processKey(key);
+            session.releaseKey(key);
+        }
+        const std::string typed = host.view.preeditText();
+        session.processKey(Key::special(S::Space));
+        const std::string asked = backend.submitted.empty() ? "" : aster::toU8(backend.submitted.back().kana);
+        expect("line-mark-thumb", typed + "|" + host.committed + "|" + asked, "9かー||9かー");
     }
 }
 
@@ -1107,6 +1192,19 @@ void bracketTests() {
     expect("bracket-over", type("[a$]"), "「あ」||");
     expect("bracket-nested", type("[(a$)]"), "「(あ)」||");
     expect("bracket-alone", type("]"), "||」");
+    {
+        // What is selected before the one that is there makes way for what is typed.
+        FakeBackend backend;
+        Host host;
+        aster::Session session(backend, host, config);
+        typeKeys(session, "[a");
+        session.processKey(Key::special(S::Return));
+        host.tells = true;
+        host.selected = "あ";
+        typeKeys(session, "]");
+        expect("bracket-selected", host.committed + "|" + host.after + "|" + host.view.preeditText(),
+               "「あ|」|」");
+    }
     // Typed together with what is within, it is there only once too.
     expect("bracket-over-together", type("[a]$"), "「あ」||");
     expect("bracket-over-next", type("[a]$i"), "「あ」||い");

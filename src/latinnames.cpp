@@ -8,6 +8,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 
 namespace aster {
@@ -91,7 +92,18 @@ std::optional<std::string> abbreviation(std::u32string_view reading, std::u32str
     if (word < latin && (found || word < kUsual)) {
         return std::nullopt;
     }
-    // (叡智ティーエムエル for えいちてぃーえむえる: no one means that.)
+    // (叡智ティーエムエル for えいちてぃーえむえる: no one means that. 叡智ティーティーピー neither,
+    // though the dictionary has no HTTP.)
+    constexpr std::u32string_view kWisdom[] = {U"叡智", U"英知", U"英智", U"叡知"};
+    if (!found && letters.size() >= 4 && letters.front() == 'H' &&
+        std::any_of(std::begin(kWisdom), std::end(kWisdom), [&](std::u32string_view word) {
+            return text.starts_with(word) && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(word.size()),
+                                                         text.end(), [](char32_t c) {
+                                                             return (c >= 0x30A1 && c <= 0x30FC) || (c >= U'A' && c <= U'Z');
+                                                         });
+        })) {
+        return letters;
+    }
     if (!isAllKana(text) &&
         !(found && letters.size() >= 4 && std::any_of(text.begin(), text.end(), isKana))) {
         return std::nullopt;

@@ -6,6 +6,7 @@
 #include "utf8.h"
 
 #include <algorithm>
+#include <deque>
 #include <utility>
 
 namespace aster {
@@ -94,7 +95,8 @@ const std::string &Fill::textIn(const Blank &blank) const {
 }
 
 bool Fill::choosing() const {
-    return !blanks_[at_].touched && choices().size() > 1 && view_.preedit.empty() && !inner_->busy();
+    return !blanks_[at_].touched && choices().size() > 1 && view_.preedit.empty() && !inner_->busy() &&
+           !inner_->pressesKeys();
 }
 
 std::string Fill::textOf(size_t begin, size_t end, bool shown) const {
@@ -193,7 +195,7 @@ void Fill::show() {
 
 void Fill::go(size_t to) {
     at_ = to;
-    inner_->forgetCommit();
+    inner_->forgetText();
     show();
 }
 
@@ -231,7 +233,7 @@ Fill::Done Fill::take(const Key &key) {
         }
         text.pop_back();
         value() = toU8(text);
-        inner_->forgetCommit();
+        inner_->forgetText();
         show();
         return Done::No;
     }
@@ -276,8 +278,17 @@ Fill::Done Fill::takeGiven() {
         if (const Done done = take(key); done != Done::No) {
             return done;
         }
-        if (given_.empty()) {
-            inner_->keyArrived();
+        if (!given_.empty()) {
+            continue;
+        }
+        // (One by one: in the next blank they may choose what is in it.)
+        const std::deque<Key> ahead = inner_->takeQueuedKeys();
+        inner_->keyArrived();
+        for (auto next = ahead.begin(); next != ahead.end();) {
+            if (const Done done = takeOver(*next++); done != Done::No) {
+                given_.insert(given_.end(), next, ahead.end());
+                return done;
+            }
         }
     }
     return Done::No;
@@ -305,6 +316,13 @@ Fill::Done Fill::processKey(const Key &key) {
 }
 
 Fill::Done Fill::takeOver(const Key &key) {
+    if (choosing() && !key.modifier && key.kana == 0) {
+        // (Of a key of a layout, what is on it: 2 is 2.)
+        const Key pressed = key.output && key.pressed.size() == 1 ? Key::character(key.pressed[0]) : key;
+        if (const auto done = choose(pressed)) {
+            return *done;
+        }
+    }
     inner_->takeOver(key);
     return takeGiven();
 }
