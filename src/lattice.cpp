@@ -92,7 +92,10 @@ std::string stampOf(const std::string &path) {
         return {};
     }
     const auto time = std::filesystem::last_write_time(file, ec);
-    return ec ? std::string() : std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+    // (The count is of 128 bits in some libraries, which to_string does not take.)
+    return ec ? std::string()
+              : std::to_string(size) + " " +
+                    std::to_string(static_cast<long long>(time.time_since_epoch().count()));
 }
 
 } // namespace
