@@ -1388,6 +1388,7 @@ void nameTests() {
             // One that the costs speak against counts as the texts of the lattice do.
             aster::ConversionData far = data;
             far.ranking.nameCost = 30000.0f;
+            far.ranking.latticeFall = far.ranking.latticeLeast = 0.0f;
             std::vector<float> ranks;
             for (const float weight : {0.0f, 0.5f}) {
                 far.ranking.latticeWeight = weight;

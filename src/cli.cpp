@@ -675,6 +675,8 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
     const std::string name = setting.substr(0, equals);
     const float value = std::strtof(setting.c_str() + equals + 1, nullptr);
     if (name == "latticeWeight") ranking.latticeWeight = value;
+    else if (name == "latticeFall") ranking.latticeFall = value;
+    else if (name == "latticeLeast") ranking.latticeLeast = value;
     else if (name == "latticeCap") ranking.latticeCap = value;
     else if (name == "latticePaths") ranking.latticePaths = static_cast<int>(value);
     else if (name == "misfitPenalty") ranking.misfitPenalty = value;

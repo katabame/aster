@@ -106,7 +106,7 @@ class LatticePrior {
 public:
     LatticePrior() = default;
     LatticePrior(const ConversionData &data, std::u32string_view reading, size_t boundary = 0)
-        : ranking_(data.ranking) {
+        : ranking_(data.ranking), weight_(ranking_.weightFor(reading.size())) {
         paths_ = data.lattice->convert(reading, static_cast<size_t>(ranking_.latticePaths),
                                        boundary, data.user);
         for (size_t i = 0; i < paths_.size(); ++i) {
@@ -127,12 +127,13 @@ public:
             return 0.0f;
         }
         const auto found = behind_.find(text);
-        return ranking_.latticeWeight *
+        return weight_ *
                (found == behind_.end() ? ranking_.latticeCap : found->second);
     }
 
 private:
     Ranking ranking_;
+    float weight_ = 0.0f;
     std::vector<LatticePath> paths_;
     std::unordered_map<std::string, float> behind_;
 };
@@ -798,7 +799,7 @@ ConversionWorker::withNames(Zenz &zenz, const ConversionData &data, const std::u
             const float asName = std::min(lead, ranking.nameAtMost) + ranking.nameWeight * inside -
                                  static_cast<float>(std::log(sum));
             const float asText =
-                inside - ranking.latticeWeight * std::clamp(-lead, 0.0f, ranking.latticeCap);
+                inside - ranking.weightFor(reading.size()) * std::clamp(-lead, 0.0f, ranking.latticeCap);
             named.push_back({i, (written[i].fits ? rank - best.logProb : 0.0f) + scores[i] - inside +
                                     std::max(asName, asText)});
         }

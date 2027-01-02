@@ -20,6 +20,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -35,8 +36,11 @@ namespace aster {
 struct Ranking {
     // How much Mozc's cost of a conversion counts (Mozc's costs are about 500
     // a nat), and how far behind the lattice's best a conversion can be:
-    // those the lattice did not find count as that far.
-    float latticeWeight = 0.4f;
+    // those the lattice did not find count as that far. The longer the reading the less it
+    // counts: a word alone is as likely as it is common, in a sentence zenz knows better.
+    float latticeWeight = 0.7f;
+    float latticeFall = 0.04f; // less with each kana
+    float latticeLeast = 0.15f;
     float latticeCap = 24.0f;
     // Conversions asked of the lattice, to know the cost of what zenz writes,
     // and how many of them zenz scores (which takes much longer).
@@ -50,6 +54,10 @@ struct Ranking {
     float nameCost = 7650.0f;
     float nameAtMost = -0.3f;
     float nameWeight = 0.3f;
+
+    float weightFor(size_t kana) const {
+        return std::max(latticeLeast, latticeWeight - latticeFall * static_cast<float>(kana));
+    }
 };
 
 // What conversion uses besides the model; each may be null.
