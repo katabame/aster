@@ -298,6 +298,8 @@ void Zenz::unload() {
     gpuName_.clear();
     prompt_.clear();
     answers_.clear();
+    quickReading_.clear();
+    quickTokens_.clear();
     pieces_.clear();
 }
 
@@ -634,6 +636,152 @@ Zenz::Answers &Zenz::answersFor(const std::string &prompt, const std::string &re
     return answers_.front();
 }
 
+namespace {
+
+// What the model may write for a reading: text that fits it.
+class Allowed {
+public:
+    explicit Allowed(std::u32string reading)
+        : reading_(std::move(reading)),
+          // Emoji are offered apart from the conversions: only those the user typed
+          // (by a shortcode) belong in the output.
+          emojiTyped_(std::any_of(reading_.begin(), reading_.end(), isEmoji)),
+          restoreSpaces_(reading_.find(U' ') != std::u32string::npos &&
+                         reading_.find(U'　') == std::u32string::npos) {}
+
+    // Whether it may begin like this (the last character may not be whole yet).
+    bool begins(const std::string &partial) const {
+        const auto state = checkUtf8(partial);
+        if (state == Utf8State::Invalid) {
+            return false;
+        }
+        // A partial character that can only become an emoji (F0 9F ...).
+        if (char32_t lo, hi; !emojiTyped_ && state == Utf8State::IncompleteTail &&
+                             incompleteTailRange(partial, &lo, &hi) && isEmoji(lo) && isEmoji(hi)) {
+            return false;
+        }
+        const auto partial32 = toU32(partial);
+        return std::none_of(partial32.begin(), partial32.end(),
+                            [this](char32_t c) {
+                                return isEmoji(c) && reading_.find(c) == std::u32string::npos;
+                            }) &&
+               alignsWithReading(partial32, reading_, false);
+    }
+    bool isWhole(const std::string &text) const {
+        const auto u32 = toU32(text);
+        const bool hasTag = std::any_of(u32.begin(), u32.end(),
+                                        [](char32_t c) { return c >= 0xEE00 && c <= 0xEEFF; });
+        return !text.empty() && !hasTag && checkUtf8(text) == Utf8State::Valid &&
+               alignsWithReading(u32, reading_, true);
+    }
+    // zenz sees spaces as U+3000: gives back what was typed.
+    std::string asTyped(const std::string &text) const {
+        if (!restoreSpaces_) {
+            return text;
+        }
+        std::u32string fixed = toU32(text);
+        std::replace(fixed.begin(), fixed.end(), U'　', U' ');
+        return toU8(fixed);
+    }
+
+private:
+    std::u32string reading_;
+    bool emojiTyped_, restoreSpaces_;
+};
+
+int mostTokens(size_t kana) { return std::max(8, static_cast<int>(kana) * 2 + 4); }
+
+} // namespace
+
+std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
+                                                const ZenzCondition &condition,
+                                                const std::function<bool()> &cancelled) {
+    std::lock_guard lock(mutex_);
+    if (!ctx_ || lost_ || reading.empty()) {
+        return {};
+    }
+    const Rest after(pool_);
+    const std::vector<int> prompt = tokenize(promptFor(reading, condition), true);
+    const std::u32string kana = toU32(reading);
+    const Allowed allowed(kana);
+    const int most = mostTokens(kana.size());
+    const int promptLength = static_cast<int>(prompt.size());
+    if (promptLength + most >= options_.nCtx || !readPrompt(prompt)) {
+        return {};
+    }
+    auto *mem = llama_get_memory(ctx_);
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    llama_memory_seq_rm(mem, 1, -1, -1);
+    llama_memory_seq_cp(mem, 0, 1, -1, -1);
+
+    // The draft: what was written last, if that was for about the same.
+    std::vector<int> draft;
+    const size_t same = static_cast<size_t>(
+        std::mismatch(kana.begin(), kana.end(), quickReading_.begin(), quickReading_.end()).first -
+        kana.begin());
+    if (same >= 2 && same + 3 >= quickReading_.size()) {
+        draft = quickTokens_;
+        draft.resize(std::min(draft.size(), static_cast<size_t>(most)));
+    }
+    auto read = [&](const std::vector<int> &tokens, int at) {
+        std::vector<int> positions(tokens.size());
+        std::iota(positions.begin(), positions.end(), promptLength + at);
+        return decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 1),
+                           std::vector<bool>(tokens.size(), true));
+    };
+    if (!draft.empty() && !read(draft, 0)) {
+        keepPrompt();
+        return {};
+    }
+
+    std::vector<ZenzCandidate> found;
+    std::vector<int> written;
+    std::string text;
+    float logProb = 0.0f;
+    size_t kept = draft.size(); // as much of the draft as may still be what is written
+    const float *logits = promptLogits_.data();
+    while (logits && static_cast<int>(written.size()) < most && !(cancelled && cancelled())) {
+        const float largestOne = largest(logits, nVocab);
+        const float logSum =
+            largestOne + static_cast<float>(std::log(sumOfAll(logits, nVocab, largestOne)));
+        Likeliest likeliest(logits, nVocab);
+        int next = -1;
+        for (int i = 0; i < std::min(Likeliest::kMost, nVocab) && next < 0 && found.empty(); ++i) {
+            const int token = likeliest[i];
+            if (llama_vocab_is_eog(vocab_, token) || token == llama_vocab_eos(vocab_)) {
+                if (allowed.isWhole(text)) {
+                    found.push_back({allowed.asTyped(text), logProb + logits[token] - logSum});
+                }
+            } else if (!llama_vocab_is_control(vocab_, token) &&
+                       allowed.begins(text + pieces_[static_cast<size_t>(token)])) {
+                next = token;
+                logProb += logits[token] - logSum;
+            }
+        }
+        if (next < 0) {
+            break;
+        }
+        const size_t at = written.size();
+        written.push_back(next);
+        text += pieces_[static_cast<size_t>(next)];
+        if (at < kept && draft[at] == next) {
+            logits = llama_get_logits_ith(ctx_, static_cast<int>(at));
+            continue;
+        }
+        if (at < kept) { // (from here on it is another text)
+            llama_memory_seq_rm(mem, 1, promptLength + static_cast<int>(at), -1);
+            kept = at;
+        }
+        logits = read({next}, static_cast<int>(at)) ? llama_get_logits_ith(ctx_, 0) : nullptr;
+    }
+    keepPrompt();
+    if (!found.empty()) {
+        quickReading_ = kana;
+        quickTokens_ = std::move(written);
+    }
+    return found;
+}
+
 std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                                          const ZenzCondition &condition,
                                          int maxCandidates,
@@ -657,16 +805,8 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     const std::vector<int> promptTokens = tokenize(prompt, true);
 
     const std::u32string readingKana = toU32(reading);
-    const int readingLength = static_cast<int>(readingKana.size());
-    const bool restoreSpaces = readingKana.find(U' ') != std::u32string::npos &&
-                               readingKana.find(U'　') == std::u32string::npos;
-    const int maxNewTokens = std::max(8, readingLength * 2 + 4);
-    // Emoji are offered apart from the conversions: only those the user typed
-    // (by a shortcode) belong in the output.
-    const bool emojiTyped = std::any_of(readingKana.begin(), readingKana.end(), isEmoji);
-    auto strayEmoji = [&readingKana](char32_t c) {
-        return isEmoji(c) && readingKana.find(c) == std::u32string::npos;
-    };
+    const Allowed allowed(readingKana);
+    const int maxNewTokens = mostTokens(readingKana.size());
     const int beamWidth = std::max(options_.beamWidth, 1);
     if (static_cast<int>(promptTokens.size()) + maxNewTokens >= options_.nCtx) {
         return results;
@@ -726,20 +866,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                 if (llama_vocab_is_control(vocab_, token)) {
                     continue;
                 }
-                const std::string partial = beams[b].text + pieces_[static_cast<size_t>(token)];
-                const auto state = checkUtf8(partial);
-                if (state == Utf8State::Invalid) {
-                    continue;
-                }
-                // A partial character that can only become an emoji (F0 9F ...).
-                if (char32_t lo, hi; !emojiTyped && state == Utf8State::IncompleteTail &&
-                                     incompleteTailRange(partial, &lo, &hi) && isEmoji(lo) &&
-                                     isEmoji(hi)) {
-                    continue;
-                }
-                const auto partial32 = toU32(partial);
-                if (std::any_of(partial32.begin(), partial32.end(), strayEmoji) ||
-                    !alignsWithReading(partial32, readingKana, false)) {
+                if (!allowed.begins(beams[b].text + pieces_[static_cast<size_t>(token)])) {
                     continue;
                 }
                 expansions.push_back({b, token, lp});
@@ -763,21 +890,8 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             }
             const Beam &parent = beams[e.parent];
             if (e.token == eos || llama_vocab_is_eog(vocab_, e.token)) {
-                std::string text = parent.text;
-                const auto u32 = toU32(text);
-                const bool hasTag = std::any_of(u32.begin(), u32.end(), [](char32_t c) {
-                    return c >= 0xEE00 && c <= 0xEEFF;
-                });
-                if (!text.empty() && !hasTag && checkUtf8(text) == Utf8State::Valid &&
-                    alignsWithReading(u32, readingKana, true) &&
-                    seen.insert(text).second) {
-                    if (restoreSpaces) {
-                        // zenz sees spaces as U+3000; give back what was typed.
-                        std::u32string fixed = u32;
-                        std::replace(fixed.begin(), fixed.end(), U'　', U' ');
-                        text = toU8(fixed);
-                    }
-                    results.push_back({text, e.logProb});
+                if (allowed.isWhole(parent.text) && seen.insert(parent.text).second) {
+                    results.push_back({allowed.asTyped(parent.text), e.logProb});
                     std::sort(results.begin(), results.end(),
                               [](const ZenzCandidate &a, const ZenzCandidate &c) {
                                   return a.logProb > c.logProb;

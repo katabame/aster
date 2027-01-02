@@ -95,8 +95,9 @@ enum class RequestKind {
                 // before 0.31.0 answer with a conversion)
 };
 
-// A conversion of a longer reading, all of it, for which only one candidate is asked is a live one:
-// its beginning may stay as it was converted before (longreading.h).
+// A conversion of all of the reading for which only one candidate is asked is a live one: it is
+// looked for quickly (Zenz::convertQuickly), and the beginning of one that is longer than this may
+// stay as it was converted before (longreading.h).
 constexpr size_t kLongReading = 40; // kana
 
 struct ConversionRequest {

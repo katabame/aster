@@ -832,7 +832,12 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
     const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
     const Dictionary *dictionary = data.dictionary;
     const KanjiReadings *readings = data.readings;
-    std::vector<ZenzCandidate> ranked = zenz.convert(reading, condition, numCandidates, cancelled);
+    // (For one that is shown while typing, its own first choice will do: with what the lattice
+    // finds, the best of them is as often right as with more of its own.)
+    std::vector<ZenzCandidate> ranked =
+        numCandidates == 1 && data.lattice
+            ? zenz.convertQuickly(reading, condition, cancelled)
+            : zenz.convert(reading, condition, numCandidates, cancelled);
     LatticePrior prior;
     if (!(cancelled && cancelled())) {
         // The small model does not know every word (e.g. おうと → 嘔吐) and

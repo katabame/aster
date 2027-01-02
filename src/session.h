@@ -1456,7 +1456,8 @@ private:
     // Live conversion: the composition converted while typing.
     uint64_t liveId_ = 0; // running request for it (the English words come first)
     Live liveNext_;       // what that is for
-    std::string liveBeforeConversion_; // what it showed for a long reading, when Space was pressed
+    std::string liveBeforeConversion_; // what it showed when Space was pressed
+    uint64_t liveBeforeId_ = 0;        // the conversion that this is for
     Live live_;           // the latest
     Live liveWords_;      // the words of what was typed last (it may not be converted yet)
     Live liveBefore_;     // that of less, for when the end of the latest becomes other kana

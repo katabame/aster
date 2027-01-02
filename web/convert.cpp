@@ -8,6 +8,7 @@
 #include "worker.h"
 #include "zenz.h"
 
+#include <algorithm>
 #include <emscripten.h>
 
 #include <memory>
@@ -64,10 +65,10 @@ EMSCRIPTEN_KEEPALIVE int aster_convert(const char *data, int size) {
     // computed here, and this is what Space asks for next, which is then known.)
     if (request.kind == RequestKind::Conversion || request.kind == RequestKind::Prediction) {
         ConversionRequest whole = request;
+        whole.numCandidates = std::max(whole.numCandidates, kCandidates);
         if (request.kind == RequestKind::Prediction) {
             whole.kind = RequestKind::Conversion;
             whole.length = whole.kana.size();
-            whole.numCandidates = kCandidates;
         }
         result.result.candidates = ConversionWorker::convert(zenz.get(), known, whole);
         dropOtherNumbers(result.result.candidates,

@@ -82,6 +82,13 @@ public:
                                        int maxCandidates,
                                        const std::function<bool()> &cancelled = {});
 
+    // The most likely conversion alone, or none: each token is the likeliest that fits, and no
+    // other way is tried. What it found for the reading before, a kana or so shorter, is read
+    // at once and kept as far as it still is the likeliest: for what is shown with each key.
+    std::vector<ZenzCandidate> convertQuickly(const std::string &reading,
+                                              const ZenzCondition &condition,
+                                              const std::function<bool()> &cancelled = {});
+
     // Log probability of each candidate (followed by the end of output) as the
     // conversion of `reading`. Used to rank dictionary words alongside the
     // model's own results. `characters`: where to put that of each character
@@ -199,6 +206,9 @@ private:
     };
     std::deque<Answers> answers_; // the latest first
     Answers &answersFor(const std::string &prompt, const std::string &reading);
+    // What convertQuickly wrote last, and for what.
+    std::u32string quickReading_;
+    std::vector<int> quickTokens_;
     int cpus_ = 1;
     int threads_ = 1; // on a computer that does nothing else
     ggml_threadpool *pool_ = nullptr; // these threads, if llama.cpp does not keep them itself

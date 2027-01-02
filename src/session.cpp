@@ -1485,7 +1485,7 @@ bool Session::onResult(ConversionResult &result) {
     elsewhere_ = learnedElsewhere(result);
     std::vector<std::string> merged = std::move(result.candidates);
     if (std::string shown = std::exchange(liveBeforeConversion_, {});
-        !shown.empty() && result.length == result.kana.size() && !merged.empty()) {
+        !shown.empty() && result.id == liveBeforeId_ && !merged.empty()) {
         std::erase(merged, shown);
         merged.insert(merged.begin(), std::move(shown)); // what was seen comes first
     }
@@ -2292,8 +2292,7 @@ void Session::convertLive() {
     request.id = newRequestId();
     request.kana = liveNext_.reading;
     request.length = request.kana.size();
-    // (Of a long one only what comes first is looked for: that is fast enough for each key.)
-    request.numCandidates = request.kana.size() > kLongReading ? 1 : config_.numCandidates;
+    request.numCandidates = 1; // (only what comes first is looked for: with each key)
     request.condition = condition();
     request.useHistory = canLearn();
     liveId_ = request.id;
@@ -3656,8 +3655,8 @@ void Session::startConversion(size_t length, bool useModel) {
         return;
     }
     length = std::clamp<size_t>(length, 1, kana.size());
-    // (Of a long reading the live conversion may be another one than that of all of it at once.)
-    const Live *live = kana.size() > kLongReading && length == kana.size() ? liveShown() : nullptr;
+    // (The live conversion may be another one than the first of those that are looked for now.)
+    const Live *live = length == kana.size() ? liveShown() : nullptr;
     liveBeforeConversion_ = live && !live->plain && !live->guessed && live->reading == kana
                                 ? live->text
                                 : std::string();
@@ -3681,7 +3680,10 @@ void Session::startConversion(size_t length, bool useModel) {
         request.condition = condition();
         request.useHistory = canLearn();
         pendingId_ = request.id;
+        liveBeforeId_ = request.id;
         submit(std::move(request));
+    } else {
+        liveBeforeConversion_.clear();
     }
     updateUI();
 }

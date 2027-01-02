@@ -257,10 +257,30 @@ void afterCommitTests() {
             auto result = resultFor(backend.submitted.back(), std::move(candidates));
             session.onResult(result);
         };
+        typeKeys(session, "sito");
+        expect("live-one", std::to_string(backend.submitted.back().numCandidates), "1");
+        answer({"使途"});
+        session.processKey(Key::special(S::Space));
+        expect("live-space", std::to_string(backend.submitted.back().numCandidates), "6");
+        answer({"人", "使徒", "使途"}); // (what was seen stays first)
+        expect("live-first", host.view.candidates.at(0).text + " " + host.view.candidates.at(1).text + " " +
+                                 host.view.candidates.at(2).text, "使途 人 使徒");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
+        typeKeys(session, "sito");
+        answer({"使途"});
+        session.processKey(Key::special(S::F7)); // (this asks for nothing, and what is asked for next is another)
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Left));
+        session.processKey(Key::special(S::Space));
+        answer({"人", "使徒"});
+        expect("live-first-only-then", host.view.candidates.at(0).text, "人");
+        session.processKey(Key::special(S::Escape));
+        session.processKey(Key::special(S::Escape));
         for (int i = 0; i < 20; ++i) {
             typeKeys(session, "sito");
         }
-        expect("long-live-short", std::to_string(backend.submitted.back().numCandidates), "6");
+        expect("long-live-short", std::to_string(backend.submitted.back().numCandidates), "1");
         typeKeys(session, "ka");
         expect("long-live", std::to_string(backend.submitted.back().numCandidates), "1");
         answer({"人々か"});

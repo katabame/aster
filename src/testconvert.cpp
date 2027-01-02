@@ -127,6 +127,30 @@ void modelTests() {
                "い");
     }
     {
+        // The first choice alone, typed kana by kana: what was written for the kana before changes
+        // nothing, wherever it goes on or is another sentence.
+        aster::Zenz typed;
+        typed.load(options);
+        const std::u32string all = U"きょうはいいてんきなのでさんぽにいきます";
+        auto one = [](const std::vector<aster::ZenzCandidate> &found) {
+            return std::to_string(found.size()) + (found.empty() ? "" : found.front().text);
+        };
+        std::string last;
+        for (size_t n = 2; n <= all.size(); ++n) {
+            last = one(typed.convertQuickly(aster::toU8(all.substr(0, n)), {}));
+            expect("model-quick-one " + std::to_string(n), last.substr(0, 1), "1");
+        }
+        expect("model-quick", last, "1今日はいい天気なので散歩に行きます");
+        expect("model-quick-again", one(typed.convertQuickly(aster::toU8(all), {})), last);
+        expect("model-quick-shorter", one(typed.convertQuickly("きょうはいいてんき", {})), "1今日はいい天気");
+        expect("model-quick-other", one(typed.convertQuickly("しゅくだいをわすれた", {})), "1宿題を忘れた");
+        expect("model-quick-stopped", one(typed.convertQuickly("しゅくだいをわすれたの", {}, [] { return true; })), "0");
+        expect("model-quick-after", one(typed.convertQuickly("しゅくだいをわすれた", {})), "1宿題を忘れた");
+        const auto six = typed.convert("しゅくだいをわすれた", {}, 6); // (all of them still, for Space)
+        expect("model-quick-not-kept", std::to_string(six.size()), "6");
+        expect("model-quick-nothing", one(typed.convertQuickly("", {})), "0");
+    }
+    {
         // What is kept of the questions before (the prompt as far as it is the same, and the
         // answers) changes no answer, not by a bit; nor does a question that was given up.
         aster::Zenz kept;
