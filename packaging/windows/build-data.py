@@ -82,8 +82,8 @@ WORDNET_FILES = {
     "wordnet-license.txt": f"raw/{WORDNET_REV}/docs/license.txt", # (LICENSE is a link to it)
 }
 
-NAMES_REV = "v2026.12.21.215743"
-NAMES_SHA256 = "f1c7c776748d97fdc70a02f643f37cf511c9b8797fb1f5a29e8612726727146c"
+NAMES_REV = "v2027.01.01.211526"
+NAMES_SHA256 = "1d6994e3ffbe44ebe7a76ee64e02e56c07bb33035343ebb78acd343db3717457"
 NAMES = "https://github.com/tokuhirom/jawiki-kana-kanji-dict"
 NAMES_FILES = {"names-skk.txt": f"releases/download/{NAMES_REV}/SKK-JISYO.jawiki"}
 
