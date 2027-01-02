@@ -605,7 +605,7 @@ private:
                !(config_.romajiTable && config_.romajiTable->standsAlone());
     }
     bool mayTypeWords() const;
-    bool mayHaveWords(std::u32string_view kana) const;
+    bool mayHaveWords(std::u32string_view kana, bool typing = false) const;
     bool requestEnglish();
     void onEnglish(ConversionResult &result);
     std::u32string readingWithWords(const ConversionResult &result, std::string_view keys) const;
@@ -1223,6 +1223,7 @@ private:
     uint64_t wordId_ = 0; // request whether a space follows a word of English (endWord)
     std::string keyShiftTyped_; // the keys, when the reading was corrected
     std::string englishTyped_;  // the keys, when they were an English word
+    std::string englishToo_;    // and when they are one, but rather kana (for the next conversion)
     uint64_t englishId_ = 0;    // request for the English words in what was typed
     // Those words, and how they are usually written (github: GitHub). When there
     // are any, it was for them that the reading was corrected.

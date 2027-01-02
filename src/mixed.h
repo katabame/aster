@@ -50,6 +50,7 @@ struct MixedData {
     bool english = true; // look for English words
     bool tokens = false; // and for tokens; numbers keep their symbols (3.14)
     std::shared_ptr<const RomajiTable> table = {}; // (that of the keys: bestMixed sets it)
+    bool hidden = true; // English words also where their kana are natural (menu: めぬ)
 };
 
 struct MixedReading {
@@ -67,6 +68,12 @@ struct MixedReading {
 // Whether there may be English words in what `typed` makes: letters are left,
 // or kana that Japanese does not have next to each other (へっぉ).
 bool mayHaveEnglish(std::u32string_view reading);
+
+// Whether there may be one all the same, which makes kana that Japanese does have (menu: めぬ).
+// `rank`: that of a word in the list of English words. `typing`: it is asked with each key, for
+// words that something was typed after.
+bool mayHideWord(std::string_view keys, bool typing,
+                 const std::function<std::optional<size_t>(const std::string &)> &rank);
 
 // Whether that is one of the words of two letters, which are in no list (is).
 bool isShortEnglish(std::string_view word);

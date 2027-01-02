@@ -118,7 +118,8 @@ bool isNaturalReading(std::u32string_view reading) {
 
 std::optional<std::u32string> correctKeyShift(std::string_view typed,
                                               const std::shared_ptr<const RomajiTable> &table) {
-    if (typed.empty() || isCleanReading(readingOf(typed, table))) {
+    constexpr size_t kLeast = 4; // (fewer are a name as well: erp is no うぇお)
+    if (typed.size() < kLeast || isCleanReading(readingOf(typed, table))) {
         return std::nullopt;
     }
     std::optional<std::u32string> found;

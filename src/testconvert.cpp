@@ -2350,6 +2350,30 @@ void englishTests() {
         return before;
     };
     {
+        // A word that is kana as well: it is asked for, and where it is rather kana, it comes after the
+        // likeliest of these.
+        aster::SessionConfig config;
+        config.enablePrediction = config.correctTypos = false;
+        FakeBackend backend;
+        FakeHost host;
+        host.words.assign("the\nrain\n");
+        aster::Session session(backend, host, config);
+        typeKeys(session, "rain");
+        session.processKey(Key::special(S::Space));
+        expect("hidden-asked", backend.submitted.back().kind == aster::RequestKind::English ? "y" : "n", "y");
+        auto none = resultFor(backend.submitted.back(), {});
+        session.onResult(none);
+        auto result = resultFor(backend.submitted.back(), {"ライン", "来院", "雷韻", "らいん"});
+        session.onResult(result);
+        expect("hidden-fourth", host.view.candidates.at(0).text + host.view.candidates.at(3).text +
+                                    host.view.candidates.at(3).comment, "ラインrain英単語");
+        session.processKey(Key::special(S::Return));
+        expect("hidden-commit", host.committed, "ライン");
+        typeKeys(session, "karada"); // (no word in it: nothing is asked)
+        session.processKey(Key::special(S::Space));
+        expect("hidden-not-asked", backend.submitted.back().kind == aster::RequestKind::Conversion ? "y" : "n", "y");
+    }
+    {
         FakeBackend backend;
         FakeHost host;
         host.words.assign("the\nhello\nmade\n");
@@ -3102,6 +3126,34 @@ void tokenTests() {
             aster::EnglishNames names;
             names.assign("github\tGitHub\n");
             aster::MixedData data{&dictionary, &connection, &lattice, nullptr, &words, &names, true, true};
+            {
+                // Words that are kana as well, which are no words of Japanese (なめ).
+                aster::WordList hidden;
+                hidden.assign("the\nname\nmenu\nhonda\n");
+                aster::MixedData all = data;
+                all.words = &hidden;
+                auto found = [&](const std::string &keys, std::optional<size_t> complete = {}) {
+                    aster::TypedKeys typed(keys);
+                    typed.complete = complete;
+                    const auto read = aster::findEnglish(typed, all);
+                    return read ? aster::toU8(read->reading) : std::string("-");
+                };
+                expect("hidden-word", found("kyounomenuha"), "きょうのmenuは");
+                expect("hidden-typing", found("kyounomenu", 10), "-"); // (めぬm… may follow)
+                expect("hidden-typing-on", found("kyounomenuha", 12), "きょうのmenuは");
+                expect("hidden-japanese", found("kyouhakaradawo"), "-");
+                expect("hidden-alone", found("menu"), "menu"); // (めぬ is no word; からだ is one)
+                expect("hidden-alone-japanese", found("karada"), "-");
+                all.hidden = false;
+                expect("hidden-off", found("kyouhakaradawo"), "-");
+                auto rank = [&](const std::string &word) { return hidden.rank(word); };
+                std::string may;
+                for (const char *keys : {"kyounomenuha", "kyounomenu", "kyouha", "openaino", "xmenu", "name"}) {
+                    may += aster::mayHideWord(keys, false, rank) ? "y" : "n";
+                    may += aster::mayHideWord(keys, true, rank) ? "y" : "n";
+                }
+                expect("hidden-may", may, "yyynnnyynnyn");
+            }
             auto read = [&](const char *keys) {
                 const auto found = aster::findEnglish(keys, data);
                 std::string got = found ? aster::toU8(found->reading) + "/" : "-";

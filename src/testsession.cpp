@@ -1518,6 +1518,7 @@ void sessionTests() {
                opt32(aster::correctKeyShift("lupijsooyrmlofrdimr")), "きょうはいいてんきですね");
         expect("keyshift-correct-left-hand", opt32(aster::correctKeyShift("jurrw")), "きって");
         expect("keyshift-typed-right", opt32(aster::correctKeyShift("kyouha")), "(none)");
+        expect("keyshift-few", opt32(aster::correctKeyShift("erp")), "(none)"); // (a name: ERP)
         expect("keyshift-hopeless", opt32(aster::correctKeyShift("xqzqx")), "(none)");
 
         // The session corrects the reading before converting.

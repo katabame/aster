@@ -47,6 +47,15 @@ constexpr int kAfterWord = 2000;
 constexpr int kAfterWords = 4000;
 constexpr int kNothingElse = 8000;
 constexpr int kBeforeSpace = 2500;
+// A word whose kana are natural (menu: めぬ) costs more than one that leaves letters, but is meant
+// more often than what the words of Japanese cost would have it (め and ぬ are short): so much less
+// then, and in little text, where such words are found by chance, less of that.
+constexpr int kNatural = 2000;
+constexpr int kHidden = 4000, kHiddenInLittle = 3000;
+constexpr int kHiddenAlone = 6000;        // all there is, and its kana are no word of Japanese
+constexpr size_t kLittle = 12;            // kana
+constexpr size_t kLeastHidden = 3;        // letters
+constexpr size_t kHiddenRank = 30000;
 constexpr size_t kNameRank = 2000;    // of a name in the list of words
 constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
 constexpr size_t kLeastMisspelled = 5; // letters of a word that a mistake is looked for in
@@ -310,8 +319,9 @@ int costOfRank(size_t rank) {
 }
 
 // What an English word costs: the rarer, the more. `last`: more is typed after it, and it
-// may be the beginning of a word (githu). `inRun`: after a space that follows another one.
-std::optional<int> costOf(const std::string &word, const MixedData &data, bool last,
+// may be the beginning of a word (githu). `hidden`: how much less it is if its kana are natural.
+// `inRun`: after a space that follows another one.
+std::optional<int> costOf(const std::string &word, const MixedData &data, bool last, int hidden,
                           bool inRun = false) {
     if (const auto rank = inRun ? shortRank(word) : std::nullopt) {
         return costOfRank(*rank);
@@ -343,7 +353,10 @@ std::optional<int> costOf(const std::string &word, const MixedData &data, bool l
     const size_t whole = last && word.find('\'') == std::string::npos ? word.find_last_of(vowels) + 1
                                                                       : word.size();
     if (!inRun && !mayHaveEnglish(readingOf(std::string_view(word).substr(0, whole), data.table))) {
-        more += 2000;
+        more += kNatural;
+        if (!last && word.size() >= kLeastHidden && *rank < kHiddenRank) {
+            more -= hidden;
+        }
     }
     return costOfRank(*rank) + more;
 }
@@ -515,6 +528,15 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &gi
     const bool typing = keys.complete.has_value();
     const size_t whole = std::min(keys.complete.value_or(n), n);
     const Places places(typed, asPressed);
+    const int hidden = !data.hidden ? 0
+                       : readingOf(typed, data.table, data.tokens).size() < kLittle ? kHiddenInLittle
+                                                                                    : kHidden;
+    const bool isNoKana =
+        hidden > 0 && !typing && data.dictionary->lookup(toU8(readingOf(typed, data.table)), 1).empty();
+    // (A name with a dot in it is for the tokens: main.cpp.)
+    auto besideDot = [&](size_t begin, size_t end) {
+        return (begin > 0 && pressed[begin - 1] == '.') || (end + 1 < pressed.size() && pressed[end] == '.');
+    };
     const std::vector<bool> ofNumber =
         data.tokens ? numberSymbolsIn(pressed) : std::vector<bool>(pressed.size(), false);
     auto inNumber = [&](size_t key) {
@@ -673,11 +695,15 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &gi
             const std::string word = lower.substr(key, length);
             const bool spaced = !last && pressed[end] == ' ';
             const bool alone = (key == 0 || before == ' ') && (last || spaced);
-            auto cost = length < 2 ? std::nullopt : costOf(word, data, typing && last);
+            auto cost = length < 2 ? std::nullopt
+                                   : costOf(word, data, typing && last,
+                                            besideDot(key, end) || before == ' ' ? 0
+                                            : key == 0 && last && isNoKana     ? kHiddenAlone
+                                                                                : hidden);
             // (What may be kana as well is a word if nothing is joined to it.)
             auto inRun = inWord(end) && !mayHaveEnglish(readingOf(word, data.table))
                              ? std::nullopt
-                             : costOf(word, data, last, true);
+                             : costOf(word, data, last, hidden, true);
             if (!inRun && before == ' ' && (spaced || last) &&
                 std::none_of(pressed.begin() + static_cast<std::ptrdiff_t>(key),
                              pressed.begin() + static_cast<std::ptrdiff_t>(end), isCapital)) {
@@ -894,6 +920,35 @@ std::optional<MixedReading> bestMixed(const TypedKeys &keys, const MixedData &gi
     return found;
 }
 
+bool mayHideWord(std::string_view keys, bool typing,
+                 const std::function<std::optional<size_t>(const std::string &)> &rank) {
+    // (Names of the list of names that english.txt does not have.)
+    static constexpr std::string_view kNames[] = {
+        "asana",  "deno",     "firebase", "heroku", "jira",     "kanban", "kibana", "monorepo",
+        "npu",    "onenote",  "openai",   "rebase", "repo",     "sudo",   "supabase", "uefi",
+        "zenn"};
+    const size_t least = typing ? kLeastHidden + 1 : kLeastHidden;
+    const auto ends = [](char c) { return std::string_view("aiueon").find(c) != std::string_view::npos; };
+    for (size_t begin = 0; begin < keys.size(); ++begin) {
+        if (!isLetter(keys[begin]) || (begin > 0 && isLetter(keys[begin - 1]) && !ends(keys[begin - 1]))) {
+            continue; // (not where a kana begins)
+        }
+        for (size_t end = begin + 1; end <= keys.size() && end - begin <= kMaxLetters && isLetter(keys[end - 1]);
+             ++end) {
+            if (end - begin < least || !ends(keys[end - 1]) || (typing && end == keys.size())) {
+                continue;
+            }
+            const std::string word(keys.substr(begin, end - begin));
+            if ((rank(word).value_or(kHiddenRank) < kHiddenRank ||
+                 std::find(std::begin(kNames), std::end(kNames), word) != std::end(kNames)) &&
+                !mayHaveEnglish(readingOf(word))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool isShortEnglish(std::string_view word) { return word.size() == 2 && shortRank(word); }
 
 std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData &data,
@@ -902,6 +957,15 @@ std::optional<MixedReading> findEnglish(const TypedKeys &typed, const MixedData 
     constexpr int kMargin = -7000;
     if (!found || (cancelled && cancelled()) || (found->slip && *found->slip < found->cost + kMargin)) {
         return std::nullopt;
+    }
+    if (typed.complete && !showsToken(typed.keys)) {
+        // While it is typed, a word may yet become Japanese (honda, and then na: 本棚): one that
+        // is kana as well has to have something after it.
+        const auto &last = found->words.back().typed;
+        if (found->reading.ends_with(toU32(last)) && !isCapital(last.front()) &&
+            !mayHaveEnglish(readingOf(typed.keys.substr(0, *typed.complete), typed.table, data.tokens))) {
+            return std::nullopt;
+        }
     }
     if (typed.table && typed.table->standsAlone()) {
         // In a table like AZIK nearly all keys make kana: where these are natural, they are meant
@@ -950,8 +1014,10 @@ bool isMisspelled(std::string_view typed, std::string_view written) {
            std::all_of(letters.begin(), letters.end(), isLetter) && mistakeIn(typed, letters);
 }
 
-std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &data,
+std::optional<std::string> nameBeforePeriod(TypedKeys typed, const MixedData &given,
                                             const std::function<bool()> &cancelled) {
+    MixedData data = given;
+    data.hidden = false; // (main. may go on)
     if (!data.tokens || !data.lattice || !typed.keys.ends_with('.')) {
         return std::nullopt;
     }

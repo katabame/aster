@@ -1521,6 +1521,13 @@ bool Session::onResult(ConversionResult &result) {
             noMeaning_.insert(text);
         }
     }
+    if (const std::string word = std::exchange(englishToo_, {});
+        !word.empty() && result.length == result.kana.size() && englishTyped_.empty() && !listed(word)) {
+        // What makes kana as well (rain, らいん): after the likeliest of these.
+        merged.insert(merged.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(3, merged.size())), word);
+        candidateComments_[word] = "英単語";
+        verbatim_.insert(word);
+    }
     insertComputed(merged, result.kana.substr(0, result.length),
                    result.length == result.kana.size());
     if (config_.enablePostalCode && result.length == result.kana.size()) {
@@ -2187,7 +2194,7 @@ bool Session::requestLive() {
     const std::string &pending = composer_.pending();
     const bool doubled = !pending.empty() && kana.back() == U'っ';
     const bool english =
-        mayHaveWords(std::u32string_view(kana).substr(0, kana.size() - (doubled ? 1 : 0))) &&
+        mayHaveWords(std::u32string_view(kana).substr(0, kana.size() - (doubled ? 1 : 0)), true) &&
         mayTypeWords() && typed_.ends_with(pending);
     if (!english && !isLive()) {
         clearLive();
@@ -3099,6 +3106,7 @@ bool Session::hasRepeats() const {
 void Session::tryCorrectKeyShift() {
     keyShiftTyped_.clear();
     englishTyped_.clear();
+    englishToo_.clear();
     // An English word typed with kana on (hello: へっぉ): offered as typed.
     constexpr size_t kMaxEnglishRank = 20000;
     const std::string pressed = pressedKeys();
@@ -3115,6 +3123,14 @@ void Session::tryCorrectKeyShift() {
         if (const auto rank = host_.englishRank(pressed); rank && *rank < kMaxEnglishRank) {
             englishTyped_ = pressed;
             return; // (not a key shift)
+        } else if (rank) {
+            return; // (a rare one, neither: it is looked for with the others)
+        }
+    } else if (findsEnglish() && letters && pressed.size() >= 3 && !typedEdited_ && !config_.kanaInput &&
+               !config_.thumbShift && !composer_.alphaMode() && kanaTyped() == composer_.kana()) {
+        constexpr size_t kMaxKanaRank = 20000;
+        if (const auto rank = host_.englishRank(pressed); rank && *rank < kMaxKanaRank) {
+            englishToo_ = pressed;
         }
     }
     // (In a table like AZIK most keys make kana, whatever they are.)
@@ -3160,7 +3176,7 @@ bool Session::mayTypeWords() const {
 }
 
 // Whether there may be some, for the kana that the keys make.
-bool Session::mayHaveWords(std::u32string_view kana) const {
+bool Session::mayHaveWords(std::u32string_view kana, bool typing) const {
     if (goesOn()) {
         return true;
     }
@@ -3169,7 +3185,10 @@ bool Session::mayHaveWords(std::u32string_view kana) const {
         return config_.keepTyped && mayHaveToken(pressed.keys()); // (.cpp is kana in AZIK)
     }
     return (findsEnglish() || mayHaveToken(pressed.keys())) &&
-           (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(pressed)));
+           (mayHaveEnglish(kana) || (config_.keepTyped && showsToken(pressed)) ||
+            (findsEnglish() && mayHideWord(pressed.keys(), typing, [this](const std::string &word) {
+                 return host_.englishRank(word);
+             })));
 }
 
 TypedKeys Session::typedKeys() const {
@@ -5283,6 +5302,7 @@ void Session::clear() {
     shortcodeMode_ = false;
     emoji_.clear();
     typed_.clear();
+    englishToo_.clear();
     lead_ = 0;
     leadWritten_.clear();
     spaceTyped_.reset();
