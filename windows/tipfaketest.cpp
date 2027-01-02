@@ -325,26 +325,33 @@ void pump(DWORD ms) {
 // Until nothing happens any more.
 void settle() {
     // (Where other programs take the processor, the threads of the text service and of the server get
-    // on later, too. That is seen by how long this one sleeps, and then it waits for longer.)
-    static double usual = 1000.0;
-    static ULONGLONG busy = 0;
-    const ULONGLONG start = GetTickCount64();
-    for (int quiet = 0; quiet < (GetTickCount64() < busy ? 40 : 3);) {
-        if (GetTickCount64() - start > 10000) {
+    // on later, too. That is seen by how long this one sleeps, and then nothing is to happen for
+    // 40 ms. Not for so many times: on Windows each may be 15 ms, whether it is busy or not.)
+    using Clock = std::chrono::steady_clock;
+    static Clock::duration usual = std::chrono::seconds(1);
+    static Clock::time_point busy;
+    const auto start = Clock::now();
+    auto last = start; // when something happened
+    for (int quiet = 0; quiet < 3 || (last < busy && Clock::now() - last < std::chrono::milliseconds(40));) {
+        if (Clock::now() - start > std::chrono::seconds(10)) {
             check("something happens again and again", false);
             return;
         }
         const unsigned before = server->received;
         const bool any = handleMessages();
-        const auto slept = std::chrono::steady_clock::now();
+        const auto slept = Clock::now();
         Sleep(1);
-        const double ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - slept).count();
-        usual = std::min(usual, ms);
-        if (ms > 2.0 * usual + 2.0) {
-            busy = GetTickCount64() + 2000;
+        const auto now = Clock::now();
+        usual = std::min(usual, now - slept);
+        if (now - slept > 2 * usual + std::chrono::milliseconds(2)) {
+            busy = now + std::chrono::seconds(2);
         }
-        quiet = !any && server->received == before && server->done == before ? quiet + 1 : 0;
+        if (any || server->received != before || server->done != before) {
+            quiet = 0;
+            last = now;
+        } else {
+            ++quiet;
+        }
     }
 }
 
