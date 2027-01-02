@@ -102,7 +102,7 @@ ZenzOptions optionsOf(const Settings &settings) {
             findDataFile(settings, "", "ASTER_ENGLISH_NAMES", "english-names.tsv");
     }
     options.townsPath = findDataFile(settings, "", "ASTER_TOWNS", "towns.tsv");
-    if (settings.getBool("EnableNames", false)) {
+    if (settings.getBool("EnableNames", true)) {
         options.namesPath = findDataFile(settings, "", "ASTER_NAMES", "names.tsv");
     }
     options.threads = settings.getInt("Threads", 0, 0, 64);

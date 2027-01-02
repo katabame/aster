@@ -54,7 +54,6 @@ EnableEmoji=false
 | [迷った同音語](conversion.md#迷った同音語): 打っている間に、もう一方の同音語を知らせる | `HintHomophones` |
 | [送る前の確認](conversion.md#送る前の確認): チャットの Enter の前に、誤変換を知らせる | `CheckBeforeSend` |
 | [誤変換の指摘](conversion.md#誤変換の指摘): 同音の誤変換らしい語を知らせる | `CheckHomophones` |
-| [固有名詞の辞書](dictionary.md#固有名詞の辞書): Wikipedia の見出しにある名前も使う | `EnableNames` |
 | [登録の提案](dictionary.md#登録の提案): 何度も続けて打った語の登録をすすめる | `SuggestWords` |
 | [LLM で書き換える](conversion.md#llm-で書き換える): このパソコンで動く LLM に、選択した文章を直させる | `AssistantUrl` |
 | [英語にする](conversion.md#英語にする): 打った文や選択した文章を、このパソコンの中で英語に訳す | （設定はなく、モデルを取得すると使える） |
@@ -199,7 +198,7 @@ GPU で読み込めないときや、正しく変換できないときは CPU �
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `EnableLearning` | 有効 | 選んだ候補を[学習する](dictionary.md#学習のしくみ) |
-| `EnableNames` | 無効 | 人名・作品名・地名などの[固有名詞の辞書](dictionary.md#固有名詞の辞書)を使う（Linux では、先にデータを取得する） |
+| `EnableNames` | 有効 | 人名・作品名・地名などの[固有名詞の辞書](dictionary.md#固有名詞の辞書)を使う |
 | `SuggestWords` | 無効 | 何度も続けて確定した名詞の組を、[ユーザー辞書に登録するようすすめる](dictionary.md#登録の提案) |
 | `CheckBeforeSend` | 空 | Enter で送る前に、誤変換を[調べる](conversion.md#送る前の確認)アプリ（例: `discord, slack`）。`terminal` は端末すべて |
 | `NoLearningApps` | 空 | 学習しないアプリ（例: `keepassxc, foot`）。学習した候補も表示しない |
@@ -331,10 +330,10 @@ foot, WindowsTerminal.exe = LiveConversion=false, FullWidthSpace=false; WINWORD.
 
 ## モデルと辞書の取得
 
-Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 180 MB。ほかに、固有名詞の辞書は約 29 MB、翻訳のモデルは 530 MB〜1.8 GB）。
+Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 210 MB。ほかに、翻訳のモデルは 530 MB〜1.8 GB）。
 
 - 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞、翻訳のモデルのそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
-- [固有名詞の辞書](dictionary.md#固有名詞の辞書)と[翻訳のモデル](conversion.md#英語にする)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。それぞれの「取得」か、`aster-download-model --only names`（翻訳は `--only translate`、`--only plamo`、`--only plamo-2b`）で取得します
+- [翻訳のモデル](conversion.md#英語にする)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。それぞれの「取得」か、`aster-download-model --only translate`（または `--only plamo`、`--only plamo-2b`）で取得します
 - 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`、`translate`、`plamo`、`plamo-2b`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
 - 取得先が混んでいるときや、途中で切れたときは、少し待ってやり直します（1 つのファイルにつき 4 回まで、長くて 3 分半ほど）。それでも取得できなければ、今あるデータを残して終わります
 - モデルがないまま使い始めると、一度だけ通知で知らせます

@@ -58,9 +58,7 @@ constexpr Row kRows[] = {
     {{P::Input, K::Check, "EnableEmojiShortcodes", "絵文字コードを使う（:+1: や :smile:）", "true"}},
 
     {{P::Conversion, K::Check, "UseContext", "カーソルの前の文章を変換に使う", "true"}},
-    {{P::Conversion, K::Check, "EnableNames", "固有名詞の辞書を使う（人名、作品名、地名など）", "false"},
-     On::Both,
-     "固有名詞の辞書を使う（人名、作品名、地名など。先に「Aster の設定」の「データ」で取得します）"},
+    {{P::Conversion, K::Check, "EnableNames", "固有名詞の辞書を使う（人名、作品名、地名など）", "true"}},
     {{P::Conversion, K::Check, "LiveConversion", "ライブ変換（入力しながら変換する）", "false"}},
     {{P::Conversion, K::Check, "CommitOnPeriod", "ライブ変換中に 。！？ を打つと確定する", "false"}},
     {{P::Conversion, K::Check, "EnablePrediction", "入力中に予測候補を出す", "true"}},

@@ -374,7 +374,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     fields_[P::Conversion]->tell("EnableNames", [this, data] {
         const bool there = QFile::exists(data + QStringLiteral("/names.tsv")) ||
                            !namedPath("names.tsv").empty();
-        return there || confValue(readFile(paths_.settings).value_or(""), "EnableNames") != "True"
+        return there || confValue(readFile(paths_.settings).value_or(""), "EnableNames") == "False"
                    ? QString()
                    : QStringLiteral("名前のデータがまだありません。「データ」のページで「固有名詞」を取得してください。");
     });
@@ -951,10 +951,11 @@ void SettingsWindow::learnFromTexts(bool folder) {
             arguments << QString::fromLatin1(option) << qs(value);
         }
     }
-    for (const auto &[key, option] : {std::pair("UseGpu", "--gpu"), std::pair("EnableNames", "--names")}) {
-        if (confValue(settings, key) == "True") {
-            arguments << QString::fromLatin1(option);
-        }
+    if (confValue(settings, "UseGpu") == "True") {
+        arguments << QStringLiteral("--gpu");
+    }
+    if (confValue(settings, "EnableNames") != "False") {
+        arguments << QStringLiteral("--names");
     }
     if (const std::string latin = confValue(settings, "LatinNames"); latin != "none") {
         arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
@@ -1604,7 +1605,7 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         if (const std::string latin = value("LatinNames"); latin != "none") {
             arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
         }
-        if (value("EnableNames") == "true") {
+        if (value("EnableNames") != "false") {
             arguments << QStringLiteral("--names");
         }
         if (const std::string name = value("RomajiTable"); !name.empty()) {

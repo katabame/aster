@@ -37,9 +37,7 @@ std::vector<About> abouts() {
             {"english", QStringLiteral("英単語"), QStringLiteral("英単語の補完に使います。")},
             {"meanings", QStringLiteral("意味"), QStringLiteral("選んだ候補の意味の表示に使います。")},
             {"names", QStringLiteral("固有名詞"),
-             QStringLiteral("人名、作品名、地名などの候補を増やします。「変換」のページで"
-                            "「固有名詞の辞書を使う」を有効にしたときだけ使います。"),
-             true},
+             QStringLiteral("人名、作品名、地名などの候補を増やします。")},
             {"translate", QStringLiteral("翻訳のモデル（CAT-Translate）"),
              QStringLiteral("約 530 MB、MIT ライセンス。取得すると、Alt+; の一覧の「英語にする」で、変換中の文や選択した"
                             "文章を英語にできます。このパソコンの中だけで動き、使っている間はメモリを約 800 MB 使います。"),

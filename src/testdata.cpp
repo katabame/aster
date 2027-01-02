@@ -1064,21 +1064,24 @@ void longHistoryTests() {
         };
         expect("diagnosis-nothing", bad(),
                "変換モデル=ありません 単語辞書=ありません 単語のつながり=ありません 品詞の名前=ありません "
-               "英単語=ありません 意味=ありません 記号と絵文字=ありません ");
+               "英単語=ありません 意味=ありません 記号と絵文字=ありません 固有名詞=ありません（なくても変換できます） ");
         for (const char *name : {"dictionary.tsv", "mozc-connection.txt", "mozc-pos.txt", "english.txt",
                                  "meanings.tsv", "mozc-extras.tsv"}) {
             std::ofstream(root / "data" / name) << "x";
         }
         std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << "<html>";
-        expect("diagnosis-broken", bad(), "変換モデル=ファイルが壊れています ");
+        expect("diagnosis-broken", bad(), "変換モデル=ファイルが壊れています 固有名詞=ありません（なくても変換できます） ");
         std::ofstream(root / "data" / "zenz-v3.2-small.gguf") << std::string(2'400'000, 'x');
         std::ofstream(root / "history.tsv", std::ios::binary) << "ひみつ\t秘密\n";
-        expect("diagnosis-good", bad(), "");
-        settings = {{"EnableNames", "True"}, {"SyncFolder", home + "/共有"}, {"ChordTable", "none.txt"},
+        expect("diagnosis-good", bad(), "固有名詞=ありません（なくても変換できます） ");
+        std::ofstream(root / "data" / "names.tsv") << "x";
+        expect("diagnosis-names", bad(), "");
+        fs::remove(root / "data" / "names.tsv");
+        settings = {{"SyncFolder", home + "/共有"}, {"ChordTable", "none.txt"},
                     {"LiveConversion", "True"}, {"EnableLearning", "True"}, {"BeamWidth", "x"},
                     {"OffApps", "私のアプリ"}};
         expect("diagnosis-settings", bad(),
-               "固有名詞=使う設定ですが、データがありません " + aster::settingLabel("ChordTable") +
+               "固有名詞=ありません（なくても変換できます） " + aster::settingLabel("ChordTable") +
                    "=読み込めません 共有するフォルダー=見つかりません 設定 BeamWidth=値に誤りがあります ");
         const auto findings = aster::diagnose(what);
         const std::string report = aster::reportOf(findings, what);

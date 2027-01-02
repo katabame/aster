@@ -83,7 +83,7 @@ Intel・AMD では、AVX2 に対応した CPU（Intel Haswell / AMD Excavator �
 
    設定画面も入ります（Qt 6 を使います）。[ファイルをダウンロードして入れる](docs/settings.md#ダウンロードして入れる)こともできます。
 
-2. モデルと辞書（約 180 MB）を取得し、Fcitx5 を再起動します。
+2. モデルと辞書（約 210 MB）を取得し、Fcitx5 を再起動します。
 
    ```sh
    aster-download-model
@@ -127,7 +127,7 @@ Intel・AMD では AVX2 に対応した CPU（Intel Haswell / AMD Excavator 以�
 - **Windows**: スタートメニューの「Aster の設定」か、タスクバーの「あ」を右クリックして「設定...」
 - **Linux**: アプリの一覧の「Aster の設定」（`aster-settings`）
 
-ライブ変換、続きの予測、誤変換の指摘、固有名詞の辞書、GPU での変換などは、最初は無効です。[既定で無効の機能](docs/settings.md#既定で無効の機能) から選べます。
+ライブ変換、続きの予測、誤変換の指摘、GPU での変換などは、最初は無効です。[既定で無効の機能](docs/settings.md#既定で無効の機能) から選べます。
 
 ## くわしい説明
 

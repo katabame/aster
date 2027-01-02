@@ -1886,41 +1886,29 @@ void AsterEngine::notifyUpdate(const update::Release &release) {
 
 void AsterEngine::notifyMissing() {
     const bool window = inPath("aster-settings");
-    struct Missing {
-        bool &is;
-        const char *state; // the file that says that it was told
-        const char *title, *fetch, *command;
-    };
-    for (const auto &missing :
-         {Missing{modelMissing_, "model-notified", "Aster の変換モデルがありません",
-                  "設定画面の「データ」で取得すると、変換の精度が上がります。",
-                  "端末で aster-download-model を実行し、Fcitx5 を再起動してください。"},
-          Missing{namesMissing_, "names-notified", "Aster の固有名詞の辞書がありません",
-                  "設定画面の「データ」で取得すると、名前の変換に使います。",
-                  "端末で aster-download-model --only names を実行し、Fcitx5 を再起動してください。"}}) {
-        const std::string statePath = statePathOf(missing.state);
-        std::error_code ec;
-        if (!std::exchange(missing.is, false) || // (at most once while this runs)
-            statePath.empty() || std::filesystem::exists(statePath, ec)) {
-            continue;
-        }
-        auto *addon = notifications();
-        if (!addon) {
-            return;
-        }
-        addon->call<fcitx::INotifications::sendNotification>(
-            "Aster", 0, "fcitx-aster", missing.title, window ? missing.fetch : missing.command,
-            window ? std::vector<std::string>{"open", "設定画面を開く"} : std::vector<std::string>{},
-            -1,
-            [](const std::string &action) {
-                if (action == "open") {
-                    fcitx::startProcess({"aster-settings", "--data"});
-                }
-            },
-            nullptr);
-        std::filesystem::create_directories(std::filesystem::path(statePath).parent_path(), ec);
-        std::ofstream(statePath) << "told\n";
+    const std::string statePath = statePathOf("model-notified");
+    std::error_code ec;
+    if (!std::exchange(modelMissing_, false) || // (at most once while this runs)
+        statePath.empty() || std::filesystem::exists(statePath, ec)) {
+        return;
     }
+    auto *addon = notifications();
+    if (!addon) {
+        return;
+    }
+    addon->call<fcitx::INotifications::sendNotification>(
+        "Aster", 0, "fcitx-aster", "Aster の変換モデルがありません",
+        window ? "設定画面の「データ」で取得すると、変換の精度が上がります。"
+               : "端末で aster-download-model を実行し、Fcitx5 を再起動してください。",
+        window ? std::vector<std::string>{"open", "設定画面を開く"} : std::vector<std::string>{}, -1,
+        [](const std::string &action) {
+            if (action == "open") {
+                fcitx::startProcess({"aster-settings", "--data"});
+            }
+        },
+        nullptr);
+    std::filesystem::create_directories(std::filesystem::path(statePath).parent_path(), ec);
+    std::ofstream(statePath) << "told\n";
 }
 
 void AsterEngine::notifyUnknownSettings() {
@@ -2350,11 +2338,7 @@ void AsterEngine::applyConfig() {
     options.townsPath = townsPath;
     if (*config_.enableNames) {
         options.namesPath = resolveDataFile("", "ASTER_NAMES", "names.tsv");
-    } else if (const auto told = statePathOf("names-notified"); !told.empty()) {
-        std::error_code ec;
-        std::filesystem::remove(told, ec); // (to be told again when they are turned on)
-    }
-    namesMissing_ = *config_.enableNames && options.namesPath.empty();
+    } // (Without them all goes on as it did: nobody is told. The settings window does, and fetches them.)
     options.threads = *config_.threads;
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
@@ -2507,7 +2491,7 @@ void AsterEngine::activate(const fcitx::InputMethodEntry &, fcitx::InputContextE
     }
     ic->statusArea().addAction(fcitx::StatusGroup::InputMethod, &kanaAction_);
     showKanaMode(state(ic)->session.kanaMode(), ic);
-    if (modelMissing_ || namesMissing_) {
+    if (modelMissing_) {
         notifyMissing();
     }
     if (loadChords()) {

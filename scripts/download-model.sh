@@ -13,8 +13,7 @@
 #                         wordnet-LICENSE.txt)
 #   names.tsv             names of people, works, places and so on, from the
 #                         titles of the Japanese Wikipedia (see
-#                         names-LICENSE.txt); only with --only names, and used
-#                         only with the setting EnableNames
+#                         names-LICENSE.txt)
 #   cat-translate-0.8b.gguf  model that puts Japanese into English (MIT, by
 #                         CyberAgent; see cat-translate-LICENSE.txt); only with
 #                         --only translate
@@ -65,7 +64,7 @@ versions() {
         plamo-2b "$plamo_2b_rev" plamo-3-translate-2b.gguf
 }
 
-parts=model,dictionary,english,meanings
+parts=model,dictionary,english,meanings,names
 agreed=false
 while [ $# -gt 0 ]; do
     case $1 in
@@ -77,7 +76,7 @@ while [ $# -gt 0 ]; do
         ;;
     --accept-plamo-license) agreed=true ;;
     --versions) versions; exit 0 ;;
-    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -361,7 +360,6 @@ mv "$work/names.tsv" "$dest/names.tsv"
 } > "$dest/names-LICENSE.txt"
 fetched names
 echo "saved: $dest/names.tsv ($(wc -l < "$dest/names.tsv") names)"
-echo "used only with EnableNames=True (Fcitx5: the settings of Aster)"
 fi
 
 # The model that puts Japanese into English, for the entry of that name in the list of Alt+;.

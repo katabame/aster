@@ -288,7 +288,7 @@ esac
     page.reset();
     expect("data-closed", read(data + "/test-dictionary.tsv"), "old");
 
-    // The names are fetched only when they are asked for, but kept up to date.
+    // The names are wanted as the others are, and kept up to date.
     std::string optional;
     for (const char *version : {"", "2", "3"}) {
         std::ofstream versions(data + "/data-version.txt");
@@ -306,7 +306,7 @@ esac
                     (child<QPushButton>(*page, "fetchAll")->isEnabled() ? "+ " : "- ");
     }
     expect("data-optional", optional,
-           "なし/取得- あり（3 bytes）。新しいものがあります/更新+ あり（3 bytes）。最新です/取得し直す- ");
+           "なし/取得+ あり（3 bytes）。新しいものがあります/更新+ あり（3 bytes）。最新です/取得し直す- ");
 
     qputenv("PATH", QByteArray::fromStdString(dir));
     page = std::make_unique<aster::DataPage>(QString::fromStdString(data), [] {});

@@ -110,7 +110,7 @@ std::vector<Finding> diagnose(const Installed &what) {
                            std::string_view(file) == "mozc-extras.tsv" ? "Aster を入れ直してください。"
                                                                        : what.fetch});
         } else if (isOn(what, "EnableNames")) {
-            out.push_back({Kind::Bad, name, "使う設定ですが、データがありません", what.fetch});
+            out.push_back({Kind::Notice, name, "ありません（なくても変換できます）", what.fetch});
         }
     }
     for (const TranslatorModel &model : kTranslatorModels) {
