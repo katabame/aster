@@ -149,6 +149,25 @@ void modelTests() {
         const auto six = typed.convert("しゅくだいをわすれた", {}, 6); // (all of them still, for Space)
         expect("model-quick-not-kept", std::to_string(six.size()), "6");
         expect("model-quick-nothing", one(typed.convertQuickly("", {})), "0");
+        // It also tells how likely other texts are at most, wherever they go another way, with a
+        // draft or without one: no less than they are. (But for how numbers are rounded, which is
+        // a few tenths where llama.cpp takes four tokens together.)
+        constexpr float kRounded = 1.0f;
+        const std::vector<std::string> others = {"宿題を忘れた", "宿題をわすれた", "宿代を忘れた", "しゅくだいをわすれた",
+                                                 "宿題を忘れたの", "宿題"};
+        for (const char *before : {"しゅくだいをわすれ", "ねこ"}) {
+            typed.convertQuickly(before, {});
+            std::vector<float> atMost;
+            typed.convertQuickly("しゅくだいをわすれた", {}, {}, others, &atMost);
+            const auto are = typed.score("しゅくだいをわすれた", {}, others);
+            bool less = atMost.size() == others.size();
+            for (size_t i = 0; less && i < others.size(); ++i) {
+                less = atMost[i] <= 0.0f && are[i] <= atMost[i] + kRounded;
+            }
+            expect(std::string("model-quick-at-most ") + before, less ? "y" : "n", "y");
+            expect(std::string("model-quick-its-own ") + before,
+                   less && std::abs(are[0] - atMost[0]) < kRounded && atMost[2] < -1.0f ? "y" : "n", "y");
+        }
     }
     {
         // What is kept of the questions before (the prompt as far as it is the same, and the
@@ -170,6 +189,21 @@ void modelTests() {
         // (With the second text, there are more than 64 tokens.)
         const std::string near = "あしたの会議で使うので、", far = "昨日の打ち合わせで決まったとおり、"
                                                                 "来週の月曜日までに見積もりをまとめます。";
+        // (So it is while something is typed after much other text.)
+        {
+            const std::u32string all = U"きょうはいいてんきなのでさんぽにいきます";
+            aster::ZenzCondition after;
+            after.leftContext = far;
+            for (size_t n = 9; n <= all.size(); n += 3) {
+                const std::string reading = aster::toU8(all.substr(0, n));
+                aster::Zenz fresh;
+                fresh.load(options);
+                expect("model-again-typed " + std::to_string(n),
+                       show(kept.convertQuickly(reading, after), 1), show(fresh.convertQuickly(reading, after), 1));
+                expect("model-again-typed-six " + std::to_string(n), show(kept.convert(reading, after, 6), 1),
+                       show(fresh.convert(reading, after, 6), 1));
+            }
+        }
         aster::ZenzCondition both;
         both.leftContext = far;
         both.rightContext = "よろしくお願いいたします。ご不明な点がありましたら、ご連絡ください。";

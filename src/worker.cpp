@@ -415,16 +415,14 @@ void ConversionWorker::run() {
             continue;
         }
 
-        if (request->kind == RequestKind::Prediction || request->kind == RequestKind::Next ||
-            request->kind == RequestKind::Review ||
+        if (request->kind == RequestKind::Next || request->kind == RequestKind::Review ||
             (request->kind == RequestKind::Correction && // (while more is typed)
              request->kana.find(kSegmentsSeparator) != std::u32string::npos)) {
-            // Wait briefly: while the user keeps typing, each key supersedes
-            // the previous prediction and nothing needs to be computed. (Most of the time until
-            // the predictions of a text are there, so those wait for less.)
-            const std::chrono::milliseconds pause(request->kind == RequestKind::Prediction ? 20 : 60);
+            // Wait briefly: while the user keeps typing, each key supersedes the one before and
+            // nothing needs to be computed. (Not for the predictions of a text, which are looked
+            // at while it is typed: to compute them is hardly more work, as the next key stops it.)
             std::unique_lock lock(mutex_);
-            if (cv_.wait_for(lock, pause,
+            if (cv_.wait_for(lock, std::chrono::milliseconds(60),
                              [this] { return stop_ || pending_.has_value(); })) {
                 continue;
             }
@@ -838,50 +836,84 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
     const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
     const Dictionary *dictionary = data.dictionary;
     const KanjiReadings *readings = data.readings;
+    const std::u32string reading32 = toU32(reading);
+    // The small model does not know every word (e.g. おうと → 嘔吐) and sometimes goes astray, so
+    // the lattice's conversions and the dictionary words of the reading join the race.
+    const LatticePrior prior = data.lattice ? LatticePrior(data, reading32) : LatticePrior();
+    const auto &paths = prior.paths();
+    std::vector<std::string> fromLattice, fromDictionary;
+    for (size_t i = 0; i < std::min(paths.size(), static_cast<size_t>(data.ranking.scoredPaths)); ++i) {
+        fromLattice.push_back(paths[i].text());
+    }
+    if (dictionary) {
+        for (auto &entry : dictionary->lookup(reading, 4 * kMaxDictionaryWords)) {
+            fromDictionary.push_back(std::move(entry.word));
+        }
+    }
     // (For one that is shown while typing, its own first choice will do: with what the lattice
     // finds, the best of them is as often right as with more of its own.)
+    const bool quickly = numCandidates == 1 && data.lattice;
+    std::vector<std::string> others;
+    std::vector<float> atMost;
+    if (quickly) {
+        others = fromLattice;
+        others.insert(others.end(), fromDictionary.begin(), fromDictionary.end());
+    }
     std::vector<ZenzCandidate> ranked =
-        numCandidates == 1 && data.lattice
-            ? zenz.convertQuickly(reading, condition, cancelled)
-            : zenz.convert(reading, condition, numCandidates, cancelled);
-    LatticePrior prior;
+        quickly ? zenz.convertQuickly(reading, condition, cancelled, others, &atMost)
+                : zenz.convert(reading, condition, numCandidates, cancelled);
+    // What is taken off how likely zenz finds a text.
+    auto behind = [&](const std::string &text) {
+        float all = prior.penalty(text);
+        // The model sometimes writes more than the reading says (返還可 for
+        // へんかん): such results go down, unless the model is very sure.
+        if (readings && !readings->empty() &&
+            std::none_of(paths.begin(), paths.end(), [&text](const LatticePath &p) {
+                return p.hasUserWord() && p.text() == text; // the user says how it reads
+            }) &&
+            !readings->explains(toU32(text), reading32, dictionary)) {
+            all += data.ranking.misfitPenalty;
+        }
+        return all;
+    };
     if (!(cancelled && cancelled())) {
-        // The small model does not know every word (e.g. おうと → 嘔吐) and
-        // sometimes goes astray, so the lattice's conversions and the
-        // dictionary words of the reading join the race, scored by zenz.
         std::vector<std::string> words;
-        auto addWord = [&ranked, &words](std::string word) {
+        auto addWord = [&ranked, &words](const std::string &word) {
             const bool known = std::any_of(ranked.begin(), ranked.end(), [&](const auto &c) {
                 return c.text == word;
             });
             if (!known && std::find(words.begin(), words.end(), word) == words.end()) {
-                words.push_back(std::move(word));
+                words.push_back(word);
             }
         };
-        if (data.lattice) {
-            prior = LatticePrior(data, toU32(reading));
-            const auto &paths = prior.paths();
-            // Scoring takes time: the lattice's conversions join only when
-            // zenz missed its best one (else its costs just re-rank).
-            const size_t scored =
-                std::min(paths.size(), static_cast<size_t>(data.ranking.scoredPaths));
-            const std::string best = paths.empty() ? std::string() : paths.front().text();
-            if (std::none_of(ranked.begin(), ranked.end(),
-                             [&best](const auto &c) { return c.text == best; })) {
-                for (size_t i = 0; i < scored; ++i) {
-                    addWord(paths[i].text());
-                }
-            }
+        // Scoring takes time: the lattice's conversions join only when
+        // zenz missed its best one (else its costs just re-rank).
+        if (!fromLattice.empty() &&
+            std::none_of(ranked.begin(), ranked.end(),
+                         [&](const auto &c) { return c.text == fromLattice.front(); })) {
+            std::for_each(fromLattice.begin(), fromLattice.end(), addWord);
         }
-        if (dictionary) {
-            // The same word may be there with several parts of speech.
-            const size_t before = words.size();
-            for (auto &entry : dictionary->lookup(reading, 4 * kMaxDictionaryWords)) {
-                if (words.size() - before >= kMaxDictionaryWords) {
-                    break;
-                }
-                addWord(std::move(entry.word));
+        // (The same word may be there with several parts of speech.)
+        const size_t before = words.size();
+        for (const auto &word : fromDictionary) {
+            if (words.size() - before >= kMaxDictionaryWords) {
+                break;
             }
+            addWord(word);
+        }
+        if (quickly && !ranked.empty()) {
+            // Only the best is shown: those that cannot be that are not scored.
+            constexpr float kRounding = 0.01f;
+            const float best = ranked.front().logProb - behind(ranked.front().text) - kRounding;
+            std::erase_if(words, [&](const std::string &word) {
+                const auto at = std::find(others.begin(), others.end(), word) - others.begin();
+                const float most = atMost[static_cast<size_t>(at)];
+                if (most - prior.penalty(word) >= best) {
+                    return false;
+                }
+                ranked.push_back({word, most});
+                return true;
+            });
         }
         const auto scores = zenz.score(reading, condition, words, cancelled);
         for (size_t i = 0; i < words.size(); ++i) {
@@ -892,27 +924,11 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
     }
     const std::vector<ZenzCandidate> asZenz = ranked;
     for (auto &c : ranked) {
-        c.logProb -= prior.penalty(c.text);
-    }
-    const auto &paths = prior.paths();
-    if (readings && !readings->empty()) {
-        // The model sometimes writes more than the reading says (返還可 for
-        // へんかん): such results go down, unless the model is very sure.
-        const std::u32string reading32 = toU32(reading);
-        for (auto &c : ranked) {
-            if (std::any_of(paths.begin(), paths.end(), [&c](const LatticePath &p) {
-                    return p.hasUserWord() && p.text() == c.text;
-                })) {
-                continue; // the user says how it reads
-            }
-            if (!readings->explains(toU32(c.text), reading32, dictionary)) {
-                c.logProb -= data.ranking.misfitPenalty;
-            }
-        }
+        c.logProb -= behind(c.text);
     }
     if (data.names && !ranked.empty()) {
         const auto best = std::min_element(ranked.begin(), ranked.end(), likelier);
-        addCandidates(ranked, withNames(zenz, data, toU32(reading), condition,
+        addCandidates(ranked, withNames(zenz, data, reading32, condition,
                                         asZenz[static_cast<size_t>(best - ranked.begin())],
                                         best->logProb, std::u32string::npos, cancelled));
     }

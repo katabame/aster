@@ -87,9 +87,13 @@ public:
     // The most likely conversion alone, or none: each token is the likeliest that fits, and no
     // other way is tried. What it found for the reading before, a kana or so shorter, is read
     // at once and kept as far as it still is the likeliest: for what is shown with each key.
+    // `atMost`: where to put what score() would say of each of `others` at most, which costs
+    // nothing here (0: nothing is known).
     std::vector<ZenzCandidate> convertQuickly(const std::string &reading,
                                               const ZenzCondition &condition,
-                                              const std::function<bool()> &cancelled = {});
+                                              const std::function<bool()> &cancelled = {},
+                                              const std::vector<std::string> &others = {},
+                                              std::vector<float> *atMost = nullptr);
 
     // Log probability of each candidate (followed by the end of output) as the
     // conversion of `reading`. Used to rank dictionary words alongside the
@@ -166,14 +170,20 @@ private:
     // Has the model read the prompt: it is in sequence 0 of the KV cache then, alone, and
     // promptLogits_ say what comes next. What is there already is not read again where that
     // changes nothing: the same question always gets the same answer. `on`: it goes on from
-    // what was read last. False: that failed.
-    bool readPrompt(const std::vector<int> &prompt, bool on = false);
+    // what was read last. `draft`: what may come after it, which is read along with it, into
+    // sequence 1, if that changes nothing either; `drafted` is where it begins in the last batch
+    // then (else -1). False: that failed.
+    bool readPrompt(const std::vector<int> &prompt, bool on = false,
+                    const std::vector<int> &draft = {}, int *drafted = nullptr);
     // Drops all that was written after the prompt.
     void keepPrompt();
+    // `shared`: as many of the first tokens belong to sequence 1, too.
     bool decodeBatch(const std::vector<int> &tokens,
                      const std::vector<int> &positions,
                      const std::vector<int> &seqIds,
-                     const std::vector<bool> &wantLogits);
+                     const std::vector<bool> &wantLogits, size_t shared = 0);
+    // The logarithm of the probability that the output ends here.
+    float logEnd(const float *logits) const;
 
     ZenzOptions options_;
     bool rightContext_ = true; // the model takes U+EE07
@@ -183,8 +193,10 @@ private:
     // What each token stands for, in bytes: a part of a character, some of them.
     std::vector<std::string> pieces_;
     std::vector<std::pair<int, char32_t>> kana_; // the tokens that are one kana (hiragana here)
+    std::vector<int> ends_;                      // those that end the output
     int nSeq_ = 0;
     bool onGpu_ = false;
+    bool alike_ = false; // it does not matter how many tokens are computed at once (see readPrompt)
     bool lost_ = false;
     std::vector<int> prompt_; // what the model has read (empty: nothing)
     bool asWhole_ = false;    // it is there as if it had been read at once

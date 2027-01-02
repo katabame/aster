@@ -388,6 +388,28 @@ bool Zenz::loadOnGpu(std::string *why) {
     return true;
 }
 
+namespace {
+
+// llama.cpp computes the attention of so many tokens at once in another way (GGML_FA_TILE_Q).
+constexpr size_t kOtherwise = 64;
+
+// Whether the numbers are the same however many tokens, fewer than that, are computed at once:
+// not where llama.cpp has the weights in another order, to take four tokens together (repack.cpp:
+// all of zenz on ARM, and the types Q4_0 and Q4_K on x86-64).
+bool isAlike([[maybe_unused]] const llama_model *model) {
+#if defined(__x86_64__) || defined(_M_X64)
+    char type[16] = {};
+    llama_model_meta_val_str(model, "general.file_type", type, sizeof(type));
+    const int of = std::atoi(type);
+    return of == LLAMA_FTYPE_MOSTLY_Q5_K_M || of == LLAMA_FTYPE_MOSTLY_Q5_K_S ||
+           of == LLAMA_FTYPE_MOSTLY_Q6_K;
+#else
+    return false;
+#endif
+}
+
+} // namespace
+
 bool Zenz::loadOn(bool gpu, std::string *error) {
     const ZenzOptions &options = options_;
     auto mparams = llama_model_default_params();
@@ -455,6 +477,13 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
                                               static_cast<int32_t>(sizeof(piece)), 0, false);
         pieces_[t].assign(piece, static_cast<size_t>(std::max(size, 0)));
     }
+    ends_.clear();
+    for (llama_token t = 0; t < llama_vocab_n_tokens(vocab_); ++t) {
+        if (t == llama_vocab_eos(vocab_) || llama_vocab_is_eog(vocab_, t)) {
+            ends_.push_back(t);
+        }
+    }
+    alike_ = !gpu && isAlike(model_);
     kana_.clear();
     for (size_t t = 0; t < pieces_.size(); ++t) {
         const std::u32string kana =
@@ -535,18 +564,19 @@ std::vector<int> Zenz::tokenize(const std::string &text, bool addSpecial) const 
 bool Zenz::decodeBatch(const std::vector<int> &tokens,
                        const std::vector<int> &positions,
                        const std::vector<int> &seqIds,
-                       const std::vector<bool> &wantLogits) {
+                       const std::vector<bool> &wantLogits, size_t shared) {
     // llama_decode aborts the process (GGML_ASSERT) on a batch larger than
     // n_batch, which is n_ctx here.
     if (tokens.empty() || static_cast<int>(tokens.size()) > options_.nCtx) {
         return false;
     }
-    llama_batch batch = llama_batch_init(static_cast<int32_t>(tokens.size()), 0, 1);
+    llama_batch batch = llama_batch_init(static_cast<int32_t>(tokens.size()), 0, 2);
     for (size_t i = 0; i < tokens.size(); ++i) {
         batch.token[i] = tokens[i];
         batch.pos[i] = positions[i];
-        batch.n_seq_id[i] = 1;
+        batch.n_seq_id[i] = i < shared ? 2 : 1;
         batch.seq_id[i][0] = seqIds[i];
+        batch.seq_id[i][1] = 1;
         batch.logits[i] = wantLogits[i];
     }
     batch.n_tokens = static_cast<int32_t>(tokens.size());
@@ -568,7 +598,11 @@ bool Zenz::decodeBatch(const std::vector<int> &tokens,
     return ret == 0;
 }
 
-bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
+bool Zenz::readPrompt(const std::vector<int> &prompt, bool on, const std::vector<int> &draft,
+                      int *drafted) {
+    if (drafted) {
+        *drafted = -1;
+    }
     if (prompt.empty()) {
         return false;
     }
@@ -576,17 +610,19 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
         return true;
     }
     // How a number is rounded depends on what is computed with it, and that is enough to
-    // change which of two candidates comes first. llama.cpp takes four tokens at a time from
-    // the first on, and those that are left one by one (repack.cpp: so it is for zenz on ARM,
-    // and on x86-64 for models of the type Q4_K). From 64 tokens at once on, it computes in
-    // another way altogether (GGML_FA_TILE_Q). A GPU does for any other number of them.
-    constexpr size_t kTogether = 4, kOtherwise = 64;
+    // change which of two candidates comes first. So a prompt is always read in the same parts,
+    // each short enough to be computed in the one way, and what is there already is kept up to
+    // where four tokens were taken together (isAlike: up to where it differs). A GPU rounds in
+    // another way for any other number of them, and reads it as a whole.
+    constexpr size_t kTogether = 4, kPart = kOtherwise - kTogether;
+    const size_t part = onGpu_ ? prompt.size() : kPart;
     const auto differs =
         std::mismatch(prompt.begin(), prompt.end(), prompt_.begin(), prompt_.end()).first;
     size_t same = std::min(static_cast<size_t>(differs - prompt.begin()),
                            prompt.size() - 1); // (what comes after the last one is asked for)
     if (!on) {
-        same = prompt.size() < kOtherwise ? std::min(same, sure_) / kTogether * kTogether : 0;
+        same = onGpu_ ? 0 : std::min(same, sure_);
+        same = alike_ ? same : same / kTogether * kTogether;
     }
     auto *mem = llama_get_memory(ctx_);
     // (Without its data, which takes as long as a token: nothing looks at it.)
@@ -596,14 +632,35 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
         llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(same), -1);
     }
     prompt_.clear();
-    const std::vector<int> tokens(prompt.begin() + static_cast<std::ptrdiff_t>(same), prompt.end());
-    std::vector<int> positions(tokens.size());
-    std::iota(positions.begin(), positions.end(), static_cast<int>(same));
-    std::vector<bool> logits(tokens.size(), false);
-    logits.back() = true;
     const float *next = nullptr;
-    if (decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 0), logits)) {
-        next = llama_get_logits_ith(ctx_, static_cast<int>(tokens.size()) - 1);
+    for (size_t at = same; at < prompt.size();) {
+        const size_t end = std::min(prompt.size(), at + part);
+        std::vector<int> tokens(prompt.begin() + static_cast<std::ptrdiff_t>(at),
+                                prompt.begin() + static_cast<std::ptrdiff_t>(end));
+        std::vector<int> sequences(tokens.size(), 0);
+        std::vector<bool> logits(tokens.size(), false);
+        logits.back() = end == prompt.size();
+        const size_t own = tokens.size();
+        const bool along = drafted && alike_ && !onGpu_ && !draft.empty() && end == prompt.size() &&
+                           own + draft.size() < kOtherwise;
+        if (along) {
+            llama_memory_seq_rm(mem, 1, -1, -1);
+            if (at > 0) {
+                llama_memory_seq_cp(mem, 0, 1, -1, -1);
+            }
+            tokens.insert(tokens.end(), draft.begin(), draft.end());
+            sequences.resize(tokens.size(), 1);
+            logits.resize(tokens.size(), true);
+            *drafted = static_cast<int>(own);
+        }
+        std::vector<int> positions(tokens.size());
+        std::iota(positions.begin(), positions.end(), static_cast<int>(at));
+        if (!decodeBatch(tokens, positions, sequences, logits, along ? own : 0)) {
+            llama_memory_clear(mem, false);
+            return false;
+        }
+        next = end == prompt.size() ? llama_get_logits_ith(ctx_, static_cast<int>(own) - 1) : nullptr;
+        at = end;
     }
     if (!next) {
         llama_memory_clear(mem, false);
@@ -611,13 +668,27 @@ bool Zenz::readPrompt(const std::vector<int> &prompt, bool on) {
     }
     promptLogits_.assign(next, next + llama_vocab_n_tokens(vocab_));
     prompt_ = prompt;
-    asWhole_ = !on;
-    if (on) {
+    asWhole_ = !on || alike_;
+    if (alike_) {
+        sure_ = prompt.size();
+    } else if (on) {
         sure_ = std::min(sure_, same);
     } else {
-        sure_ = onGpu_ || prompt.size() >= kOtherwise ? 0 : prompt.size() / kTogether * kTogether;
+        sure_ = onGpu_ ? 0 : prompt.size() / kTogether * kTogether;
     }
     return true;
+}
+
+// The model ends its output with an end-of-generation token that is not always the EOS token
+// (zenz-v3 writes token 3): the end counts with all of them.
+float Zenz::logEnd(const float *logits) const {
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    const float most = largest(logits, nVocab);
+    double end = 0.0;
+    for (const int t : ends_) {
+        end += std::exp(static_cast<double>(logits[t] - most));
+    }
+    return static_cast<float>(std::log(end / sumOfAll(logits, nVocab, most)));
 }
 
 void Zenz::keepPrompt() { llama_memory_seq_keep(llama_get_memory(ctx_), 0); }
@@ -695,8 +766,13 @@ int mostTokens(size_t kana) { return std::max(8, static_cast<int>(kana) * 2 + 4)
 
 std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
                                                 const ZenzCondition &condition,
-                                                const std::function<bool()> &cancelled) {
+                                                const std::function<bool()> &cancelled,
+                                                const std::vector<std::string> &others,
+                                                std::vector<float> *atMost) {
     std::lock_guard lock(mutex_);
+    if (atMost) {
+        atMost->assign(others.size(), 0.0f);
+    }
     if (!ctx_ || lost_ || reading.empty()) {
         return {};
     }
@@ -706,13 +782,9 @@ std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
     const Allowed allowed(kana);
     const int most = mostTokens(kana.size());
     const int promptLength = static_cast<int>(prompt.size());
-    if (promptLength + most >= options_.nCtx || !readPrompt(prompt)) {
+    if (promptLength + most >= options_.nCtx) {
         return {};
     }
-    auto *mem = llama_get_memory(ctx_);
-    const int nVocab = llama_vocab_n_tokens(vocab_);
-    llama_memory_seq_rm(mem, 1, -1, -1);
-    llama_memory_seq_cp(mem, 0, 1, -1, -1);
 
     // The draft: what was written last, if that was for about the same.
     std::vector<int> draft;
@@ -729,11 +801,28 @@ std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
         return decodeBatch(tokens, positions, std::vector<int>(tokens.size(), 1),
                            std::vector<bool>(tokens.size(), true));
     };
-    if (!draft.empty() && !read(draft, 0)) {
-        keepPrompt();
+    int drafted = -1; // where it is in what was read last
+    if (!readPrompt(prompt, false, draft, &drafted)) {
         return {};
     }
+    auto *mem = llama_get_memory(ctx_);
+    const int nVocab = llama_vocab_n_tokens(vocab_);
+    if (drafted < 0) {
+        llama_memory_seq_rm(mem, 1, -1, -1);
+        llama_memory_seq_cp(mem, 0, 1, -1, -1);
+        if (!draft.empty() && !read(draft, 0)) {
+            keepPrompt();
+            return {};
+        }
+        drafted = 0;
+    }
 
+    // The others that begin with what is written. Once one of them goes another way, it is no
+    // likelier than all up to there.
+    std::vector<std::pair<size_t, std::vector<int>>> along;
+    for (size_t i = 0; atMost && i < others.size(); ++i) {
+        along.emplace_back(i, tokenize(others[i], false));
+    }
     std::vector<ZenzCandidate> found;
     std::vector<int> written;
     std::string text;
@@ -746,6 +835,7 @@ std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
             largestOne + static_cast<float>(std::log(sumOfAll(logits, nVocab, largestOne)));
         Likeliest likeliest(logits, nVocab);
         int next = -1;
+        const float before = logProb;
         for (int i = 0; i < std::min(Likeliest::kMost, nVocab) && next < 0 && found.empty(); ++i) {
             const int token = likeliest[i];
             if (llama_vocab_is_eog(vocab_, token) || token == llama_vocab_eos(vocab_)) {
@@ -758,14 +848,22 @@ std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
                 logProb += logits[token] - logSum;
             }
         }
+        const size_t at = written.size();
+        std::erase_if(along, [&](const auto &other) {
+            const auto &[i, tokens] = other;
+            if (at < tokens.size() && tokens[at] == next) {
+                return false;
+            }
+            (*atMost)[i] = before + (at < tokens.size() ? logits[tokens[at]] - logSum : logEnd(logits));
+            return true;
+        });
         if (next < 0) {
             break;
         }
-        const size_t at = written.size();
         written.push_back(next);
         text += pieces_[static_cast<size_t>(next)];
         if (at < kept && draft[at] == next) {
-            logits = llama_get_logits_ith(ctx_, static_cast<int>(at));
+            logits = llama_get_logits_ith(ctx_, drafted + static_cast<int>(at));
             continue;
         }
         if (at < kept) { // (from here on it is another text)
@@ -1193,30 +1291,10 @@ std::vector<float> Zenz::scoreAfter(const std::string &reading, bool openReading
         return scores;
     }
     const int nVocab = llama_vocab_n_tokens(vocab_);
-    // The model ends its output with an end-of-generation token that is not
-    // always the EOS token (zenz-v3 writes token 3): the end counts with all
-    // of them, as in convert().
-    std::vector<llama_token> ends;
-    const llama_token eos = llama_vocab_eos(vocab_);
-    for (llama_token t = 0; t < nVocab; ++t) {
-        if (t == eos || llama_vocab_is_eog(vocab_, t)) {
-            ends.push_back(t);
-        }
-    }
-
     if (!readPrompt(prompt)) {
         return scores;
     }
     auto *mem = llama_get_memory(ctx_);
-    // log P(the output ends here)
-    auto logEnd = [nVocab, &ends](const float *logits) {
-        const float most = largest(logits, nVocab);
-        double end = 0.0;
-        for (llama_token t : ends) {
-            end += std::exp(static_cast<double>(logits[t] - most));
-        }
-        return static_cast<float>(std::log(end / sumOfAll(logits, nVocab, most)));
-    };
     // Evaluate candidates in groups, one KV sequence each (copied from the
     // prompt in sequence 0). A group's tokens share the KV cache with the
     // prompt (the cache is unified), so they must fit in what it leaves.
