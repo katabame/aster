@@ -6,7 +6,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <queue>
 #include <unordered_set>
@@ -51,21 +55,130 @@ constexpr int kUnknownKanaCost = 10000;
 constexpr int kPassThroughCost = 1000;
 // Paths the N-best search may look at before it gives up.
 constexpr size_t kMaxPops = 20000;
+constexpr int kMaxPos = 10000; // parts of speech
 constexpr int kInfinity = std::numeric_limits<int>::max() / 2;
 
 } // namespace
 
-bool Connection::load(const std::string &connectionPath, const std::string &posPath) {
-    const std::string connection = readFile(connectionPath);
+namespace {
+
+// What is before the costs in the file that they are kept in. (Numbers as this computer has them:
+// the file stays on it.)
+struct CacheHead {
+    char magic[8] = {'a', 's', 't', 'e', 'r', 'c', 'c', '1'};
+    int32_t size = 0;
+    int32_t one = 1;     // (in the other order on another kind of computer)
+    uint64_t check = 0;  // of the costs,
+    char stamp[40] = {}; // and the text that they are from
+};
+static_assert(sizeof(CacheHead) == 64);
+
+uint64_t checkOf(const char *data, size_t size) {
+    uint64_t sum = size;
+    for (size_t at = 0; at < size; at += sizeof(uint64_t)) {
+        uint64_t word = 0;
+        std::memcpy(&word, data + at, std::min(size - at, sizeof word));
+        sum = (sum ^ word) * 0x9E3779B97F4A7C15u;
+        sum ^= sum >> 29;
+    }
+    return sum;
+}
+
+std::string stampOf(const std::string &path) {
+    std::error_code ec;
+    const auto file = pathFromUtf8(path);
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec) {
+        return {};
+    }
+    const auto time = std::filesystem::last_write_time(file, ec);
+    return ec ? std::string() : std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+}
+
+} // namespace
+
+bool Connection::load(const std::string &connectionPath, const std::string &posPath,
+                      const std::string &cachePath) {
+    size_ = 0;
     const std::string pos = readFile(posPath);
-    return !connection.empty() && !pos.empty() && assign(connection, pos);
+    if (pos.empty()) {
+        return false;
+    }
+    std::string stamp = cachePath.empty() ? std::string() : stampOf(connectionPath);
+    stamp = stamp.size() < sizeof(CacheHead::stamp) ? stamp : std::string();
+    if (!stamp.empty() && mapCosts(cachePath, stamp)) {
+        assignPos(pos);
+        return true;
+    }
+    if (!assign(readFile(connectionPath), pos)) {
+        return false;
+    }
+    if (stamp.empty()) {
+        return true;
+    }
+    // (If it cannot be kept, they stay where they are.)
+    CacheHead head;
+    const char *costs = reinterpret_cast<const char *>(own_.data());
+    const size_t bytes = own_.size() * sizeof(int16_t);
+    head.size = size_;
+    head.check = checkOf(costs, bytes);
+    std::copy(stamp.begin(), stamp.end(), head.stamp);
+    const auto target = pathFromUtf8(cachePath);
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    const auto tmp = pathFromUtf8(
+        cachePath + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp");
+    bool written = false;
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(&head), sizeof head);
+        out.write(costs, static_cast<std::streamsize>(bytes));
+        out.close();
+        written = !out.fail();
+    }
+    if (!written || !replaceFile(tmp, target)) {
+        std::filesystem::remove(tmp, ec);
+        return true;
+    }
+    mapCosts(cachePath, stamp);
+    return true;
+}
+
+// Takes the costs from the file they are kept in, if it is whole and of this text.
+bool Connection::mapCosts(const std::string &path, std::string_view stamp) {
+    auto file = std::make_shared<Dictionary>();
+    CacheHead head;
+    if (!file->load(path) || file->bytes().size() < sizeof head) {
+        return false;
+    }
+    const std::string_view bytes = file->bytes();
+    std::memcpy(&head, bytes.data(), sizeof head);
+    const CacheHead wanted;
+    const size_t size = head.size > 0 && head.size <= kMaxPos ? static_cast<size_t>(head.size) : 0;
+    const std::string_view costs = bytes.substr(sizeof head);
+    if (!std::equal(std::begin(head.magic), std::end(head.magic), std::begin(wanted.magic)) ||
+        head.one != wanted.one || size == 0 || costs.size() != size * size * sizeof(int16_t) ||
+        std::string_view(head.stamp, sizeof head.stamp - 1).substr(0, stamp.size()) != stamp ||
+        head.stamp[stamp.size()] != '\0' || head.check != checkOf(costs.data(), costs.size())) {
+        return false;
+    }
+    mapped_ = std::move(file);
+    costs_ = reinterpret_cast<const int16_t *>(costs.data()); // (a page begins 64 bytes before)
+    size_ = static_cast<int>(size);
+    std::vector<int16_t>().swap(own_);
+    return true;
 }
 
 bool Connection::assign(std::string_view connection, std::string_view pos) {
     size_ = 0;
-    costs_.clear();
-    pos_.clear();
-    names_.clear();
+    if (pos.empty() || !assignCosts(connection)) {
+        return false;
+    }
+    assignPos(pos);
+    return true;
+}
+
+bool Connection::assignCosts(std::string_view connection) {
     const char *p = connection.data();
     const char *end = p + connection.size();
     auto nextNumber = [&p, end](int &value) {
@@ -80,7 +193,7 @@ bool Connection::assign(std::string_view connection, std::string_view pos) {
         return true;
     };
     int size = 0;
-    if (!nextNumber(size) || size <= 0 || size > 10000) {
+    if (!nextNumber(size) || size <= 0 || size > kMaxPos) {
         return false;
     }
     std::vector<int16_t> costs(static_cast<size_t>(size) * size);
@@ -91,6 +204,16 @@ bool Connection::assign(std::string_view connection, std::string_view pos) {
         }
         c = static_cast<int16_t>(std::clamp(value, 0, 32767));
     }
+    own_ = std::move(costs);
+    mapped_.reset();
+    costs_ = own_.data();
+    size_ = size;
+    return true;
+}
+
+void Connection::assignPos(std::string_view pos) {
+    pos_.clear();
+    names_.clear();
     size_t pos0 = 0;
     while (pos0 < pos.size()) {
         size_t lineEnd = pos.find('\n', pos0);
@@ -109,14 +232,11 @@ bool Connection::assign(std::string_view connection, std::string_view pos) {
             continue;
         }
         pos_.emplace(std::string(line.substr(space + 1)), id);
-        if (id >= 0 && id < size) {
+        if (id >= 0 && id < size_) {
             names_.resize(std::max(names_.size(), static_cast<size_t>(id) + 1));
             names_[static_cast<size_t>(id)] = line.substr(space + 1);
         }
     }
-    size_ = size;
-    costs_ = std::move(costs);
-    return true;
 }
 
 int Connection::cost(int rid, int lid) const {

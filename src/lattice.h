@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,21 +18,37 @@ class UserDictionary;
 // (mozc-pos.txt: "<id> <name>" lines).
 class Connection {
 public:
-    bool load(const std::string &connectionPath, const std::string &posPath);
+    Connection() = default;
+    Connection(const Connection &) = delete;
+    Connection &operator=(const Connection &) = delete;
+
+    // `cachePath`: optional, a file to keep the costs in as numbers, 14 MB, which every process maps
+    // instead of reading the text and holding them in memory of its own. It is made here, and anew
+    // whenever the text is another one.
+    bool load(const std::string &connectionPath, const std::string &posPath,
+              const std::string &cachePath = {});
     // Loads from memory (for tests).
     bool assign(std::string_view connection, std::string_view pos);
     bool loaded() const { return size_ > 0; }
 
     // Cost of a word with left id `lid` after one with right id `rid`.
     int cost(int rid, int lid) const;
+    // Whether the costs are those of the file they are kept in (for tests).
+    bool mapped() const { return mapped_ != nullptr; }
     // Id of a part of speech by its name (e.g. "名詞,一般,*,*,*,*,*"), or -1.
     int posId(std::string_view name) const;
     // And back (empty: none).
     const std::string &posName(int id) const;
 
 private:
+    bool assignCosts(std::string_view connection);
+    void assignPos(std::string_view pos);
+    bool mapCosts(const std::string &path, std::string_view stamp);
+
     int size_ = 0;
-    std::vector<int16_t> costs_;
+    const int16_t *costs_ = nullptr; // of one of these:
+    std::vector<int16_t> own_;
+    std::shared_ptr<const Dictionary> mapped_;
     std::unordered_map<std::string, int> pos_;
     std::vector<std::string> names_; // by id
 };

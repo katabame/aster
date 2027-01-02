@@ -284,7 +284,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | 固有名詞 | `names.tsv` | `$ASTER_NAMES` |
 | 翻訳のモデル | `plamo-3-translate-2b.gguf`、`plamo-3-translate-0.8b.gguf`、`cat-translate-0.8b.gguf`（先にあるものから使う） | `$ASTER_TRANSLATOR` |
 
-Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
+Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。品詞のつながりの表は、速く読めるように `mozc-connection.bin`（Linux は `~/.cache/aster/`、Windows は `%LOCALAPPDATA%\Aster\`、約 14 MB）にも書きます。消しても、次に使うときに作り直します。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
 
 ## アプリごとの設定
 

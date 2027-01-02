@@ -2815,6 +2815,9 @@ int main() {
     {
         std::ofstream dict(tmp / "dictionary.tsv");
         dict << "おうと\t嘔吐\t4872\n";
+        // (Costs, which are then kept as numbers below $XDG_CACHE_HOME.)
+        std::ofstream(tmp / "mozc-connection.txt") << "1\n0\n";
+        std::ofstream(tmp / "mozc-pos.txt") << "0 BOS/EOS,*,*,*,*,*,*\n";
     }
     setenv("ASTER_DICTIONARY", (tmp / "dictionary.tsv").c_str(), 1);
     // English words and meanings, found in $XDG_DATA_HOME/aster.
@@ -2843,6 +2846,7 @@ int main() {
     }
     setenv("XDG_CONFIG_HOME", tmp.c_str(), 1);
     setenv("XDG_DATA_HOME", tmp.c_str(), 1);
+    setenv("XDG_CACHE_HOME", (tmp / "cache").c_str(), 1);
     setenv("HOME", tmp.c_str(), 1); // for ~/ in the settings
     // In the place of the settings window.
     {

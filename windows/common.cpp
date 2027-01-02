@@ -355,6 +355,10 @@ std::wstring gpuStatePath() {
     return userFile(L"ASTER_GPU_STATE", L"gpu-state.txt", localDirectory);
 }
 
+std::wstring connectionCachePath() {
+    return userFile(L"ASTER_CONNECTION_CACHE", L"mozc-connection.bin", localDirectory);
+}
+
 backup::Paths backupPaths() {
     const std::string dictionary = narrow(userDictionaryPath());
     return {"windows", narrow(Settings::path()), dictionary, narrow(historyPath()), narrow(blockedPath()),

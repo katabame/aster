@@ -1495,6 +1495,39 @@ void sessionTests() {
                "3000 1000");
         expect("connection-pos", std::to_string(connection.posId("名詞,数,*,*,*,*,*")), "4");
         expect("connection-pos-missing", std::to_string(connection.posId("動詞")), "-1");
+        {
+            // Kept as numbers in a file, which is made anew for another text, or if it is damaged.
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / "aster-test-connection";
+            fs::remove_all(dir);
+            fs::create_directories(dir);
+            const auto text = dir / "c.txt", names = dir / "p.txt", cache = dir / "cache" / "c.bin";
+            auto write = [](const fs::path &to, const std::string &what) { std::ofstream(to, std::ios::binary) << what; };
+            auto read = [&](const fs::path &to) {
+                aster::Connection one;
+                const bool loaded = one.load(aster::toU8Path(text), aster::toU8Path(names), aster::toU8Path(to));
+                return std::string(loaded ? "y" : "n") + (one.mapped() ? "m" : "-") + std::to_string(one.cost(1, 4)) +
+                       "," + std::to_string(one.posId("名詞,数,*,*,*,*,*"));
+            };
+            write(text, connectionText);
+            write(names, pos);
+            expect("connection-cache-none", read({}), "y-3000,4");
+            expect("connection-cache-made", read(cache), "ym3000,4");
+            expect("connection-cache-used", read(cache), "ym3000,4");
+            std::string bytes = aster::fileContents(cache).value_or("");
+            bytes[bytes.size() - 1] ^= 1;
+            write(cache, bytes);
+            expect("connection-cache-damaged", read(cache), "ym3000,4");
+            write(cache, bytes.substr(0, 70));
+            expect("connection-cache-cut", read(cache), "ym3000,4");
+            std::string other = connectionText;
+            other.replace(other.find("3000", other.find("3000") + 1), 4, "21000");
+            write(text, other);
+            expect("connection-cache-other", read(cache), "ym21000,4");
+            expect("connection-cache-nowhere", read(text / "x.bin"), "y-21000,4");
+            expect("connection-cache-left", std::to_string(std::distance(fs::directory_iterator(dir / "cache"), fs::directory_iterator())), "1");
+            fs::remove_all(dir);
+        }
 
         struct Row {
             std::string reading, word;

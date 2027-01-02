@@ -1771,6 +1771,15 @@ std::string statePathOf(const char *name) {
     return {};
 }
 
+// Of what can be made again at any time.
+std::string cachePathOf(const char *name) {
+    if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
+        return std::string(xdg) + "/aster/" + name;
+    }
+    const char *home = std::getenv("HOME");
+    return home ? std::string(home) + "/.cache/aster/" + name : std::string();
+}
+
 std::string ownNotationPath() { return statePathOf(kOwnNotation); }
 
 std::string updateStatePath() { return statePathOf("update-notified"); }
@@ -2355,6 +2364,7 @@ void AsterEngine::applyConfig() {
         std::error_code ec;
         std::filesystem::remove(state, ec); // (chosen again, it is tried again)
     }
+    options.connectionCache = cachePathOf("mozc-connection.bin");
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
                     stampOf(options.englishPath) + stampOf(options.englishNamesPath) +
                     stampOf(options.namesPath) + stampOf(options.townsPath);

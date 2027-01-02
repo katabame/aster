@@ -100,6 +100,7 @@ std::wstring romajiTablePath(const std::string &name);
 std::wstring chordTablePath(const std::string &name);
 // What became of the GPU (gpustate.h), in localDirectory() ($ASTER_GPU_STATE).
 std::wstring gpuStatePath();
+std::wstring connectionCachePath(); // (Connection::load)
 // What a backup is made of.
 backup::Paths backupPaths();
 // The best of the models that translate (translation.h; empty: there is none), and where that of

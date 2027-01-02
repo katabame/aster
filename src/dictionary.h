@@ -45,6 +45,9 @@ public:
     void forEach(const std::function<void(std::string_view reading, std::string_view word,
                                           std::string_view rest)> &each) const;
 
+    // The whole file, as it is (empty: none is loaded). Other files can be mapped with this, too.
+    std::string_view bytes() const { return {data_, size_}; }
+
 private:
     void unload();
     // Start of the line containing offset `pos`.

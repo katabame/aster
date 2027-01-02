@@ -84,6 +84,7 @@ ZenzOptions optionsOf(const Settings &settings) {
     ZenzOptions options;
     options.gpu = settings.getBool("UseGpu", false);
     options.gpuState = narrow(gpuStatePath());
+    options.connectionCache = narrow(connectionCachePath());
     for (const char *name : kModelFileNames) {
         options.modelPath = findDataFile(settings, "ModelPath", "ASTER_MODEL", name);
         if (!options.modelPath.empty()) {

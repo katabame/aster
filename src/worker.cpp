@@ -348,7 +348,7 @@ bool ConversionWorker::ensureModel() {
         const auto dir = pathFromUtf8(options.dictionaryPath).parent_path();
         auto connection = std::make_unique<Connection>();
         if (connection->load(toU8Path(dir / "mozc-connection.txt"),
-                             toU8Path(dir / "mozc-pos.txt"))) {
+                             toU8Path(dir / "mozc-pos.txt"), options.connectionCache)) {
             connection_ = std::move(connection);
             auto lattice = std::make_unique<LatticeConverter>(*dictionary_, *connection_);
             if (lattice->available()) {
