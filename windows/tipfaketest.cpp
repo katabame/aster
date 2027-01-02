@@ -15,6 +15,7 @@
 #include "usage.h"
 #include "utf8.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -323,15 +324,26 @@ void pump(DWORD ms) {
 
 // Until nothing happens any more.
 void settle() {
+    // (Where other programs take the processor, the threads of the text service and of the server get
+    // on later, too. That is seen by how long this one sleeps, and then it waits for longer.)
+    static double usual = 1000.0;
+    static ULONGLONG busy = 0;
     const ULONGLONG start = GetTickCount64();
-    for (int quiet = 0; quiet < 3;) {
+    for (int quiet = 0; quiet < (GetTickCount64() < busy ? 40 : 3);) {
         if (GetTickCount64() - start > 10000) {
             check("something happens again and again", false);
             return;
         }
         const unsigned before = server->received;
         const bool any = handleMessages();
+        const auto slept = std::chrono::steady_clock::now();
         Sleep(1);
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - slept).count();
+        usual = std::min(usual, ms);
+        if (ms > 2.0 * usual + 2.0) {
+            busy = GetTickCount64() + 2000;
+        }
         quiet = !any && server->received == before && server->done == before ? quiet + 1 : 0;
     }
 }
@@ -613,6 +625,11 @@ std::string kanjiFor(const char32_t *kana) { return toU8(converted(kana)); }
 
 // The text of the field, with nothing composed any more.
 void expect(const std::string &name, const Field &field, const std::string &want) {
+    // (Where other programs take the processor, something may still be on its way after settle().)
+    for (int tries = 0; tries < 200 && (field.shown() != want || field.composing() != "-"); ++tries) {
+        Sleep(5);
+        settle();
+    }
     check(name, field.shown() == want && field.composing() == "-",
           field.shown() + "', composing '" + field.composing());
 }

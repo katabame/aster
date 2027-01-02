@@ -45,6 +45,11 @@ struct ReadingPlan {
 // plan, but for the last token before they differ.
 ReadingPlan planReading(const std::vector<std::vector<int>> &texts, const std::vector<int> &read);
 
+// How likely texts are between what is on their left and on their right (LanguageModel::score).
+using TextScorer = std::function<std::vector<float>(
+    const std::string &left, const std::vector<std::string> &texts, const std::string &right,
+    const std::function<bool()> &cancelled)>;
+
 class LanguageModel {
 public:
     LanguageModel() = default;
@@ -60,6 +65,8 @@ public:
     // known (they are too long, or it was stopped).
     std::vector<float> score(const std::string &left, const std::vector<std::string> &texts,
                              const std::string &right, const std::function<bool()> &cancelled = {});
+    // The same as a function, for as long as this is there.
+    TextScorer scorer();
 
     // (For tests.)
     std::vector<int> tokenize(std::string_view text) const { return pieces_.cut(text); }

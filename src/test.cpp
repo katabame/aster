@@ -302,6 +302,7 @@ int main(int argc, char **argv) {
     gpuStateTests();
     modelTests();
     languageModelTests();
+    meantTests();
     historyContextTests();
     backupTests();
     autoBackupTests();

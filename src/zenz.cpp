@@ -690,15 +690,15 @@ float Zenz::logEnd(const float *logits) const {
 
 void Zenz::keepPrompt() { llama_memory_seq_keep(llama_get_memory(ctx_), 0); }
 
-Zenz::Answers &Zenz::answersFor(const std::string &prompt, const std::string &reading) {
+Zenz::Answers &Zenz::answersFor(const std::string &prompt, const std::string &reading, int beams) {
     constexpr size_t kLatest = 16;
     const auto known = std::find_if(answers_.begin(), answers_.end(), [&](const Answers &a) {
-        return a.prompt == prompt && a.reading == reading;
+        return a.prompt == prompt && a.reading == reading && a.beams == beams;
     });
     if (known != answers_.end()) {
         std::rotate(answers_.begin(), known, known + 1);
     } else {
-        answers_.push_front({prompt, reading, 0, {}, {}});
+        answers_.push_front({prompt, reading, beams, 0, {}, {}});
         answers_.resize(std::min(answers_.size(), kLatest));
     }
     return answers_.front();
@@ -890,7 +890,9 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
 
     const std::string prompt = promptFor(reading, condition);
     const auto most = static_cast<size_t>(maxCandidates);
-    Answers &known = answersFor(prompt, reading);
+    const int widest = std::max(options_.beamWidth, 1);
+    const int beamWidth = beams > 0 ? std::min(beams, widest) : widest;
+    Answers &known = answersFor(prompt, reading, beamWidth < widest ? beamWidth : 0);
     // (There are no more than those that were found, if it was asked for more.)
     if (known.asked >= most || known.candidates.size() < known.asked) {
         results = known.candidates;
@@ -902,8 +904,6 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     const std::u32string readingKana = toU32(reading);
     const Allowed allowed(readingKana);
     const int maxNewTokens = mostTokens(readingKana.size());
-    const int widest = std::max(options_.beamWidth, 1);
-    const int beamWidth = beams > 0 ? std::min(beams, widest) : widest;
     if (static_cast<int>(promptTokens.size()) + maxNewTokens >= options_.nCtx) {
         return results;
     }
@@ -1044,7 +1044,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     }
 
     keepPrompt();
-    if (finished && beamWidth == widest) { // (else a search for the same may find others)
+    if (finished) {
         known.asked = most;
         known.candidates = results;
     }
@@ -1313,7 +1313,10 @@ std::vector<float> Zenz::scoreAfter(const std::string &reading, bool openReading
         int used = 0;
         while (end < candidates.size() && static_cast<int>(end - start) < maxGroup) {
             const int size = static_cast<int>(allTokens[end].size());
-            if (size > 0 && size < room && used + size > room) {
+            // (Nor so many together that they are computed in another way than what convertQuickly
+            // found, or than alone.)
+            if (size > 0 && size < room && used > 0 &&
+                (used + size > room || (!onGpu_ && used + size >= static_cast<int>(kOtherwise)))) {
                 break; // the next group
             }
             if (size > 0 && size < room) {

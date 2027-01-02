@@ -1351,10 +1351,7 @@ int main(int argc, char **argv) {
             std::cerr << error << "\n";
             return 1;
         }
-        data.languageModel = [&languageModel](const std::string &left, const std::vector<std::string> &texts,
-                                              const std::string &right, const std::function<bool()> &stopped) {
-            return languageModel.score(left, texts, right, stopped);
-        };
+        data.languageModel = languageModel.scorer();
     }
     aster::Towns towns;
     if (const std::string path = findSourceData("ASTER_TOWNS", "towns.tsv");

@@ -163,6 +163,14 @@ int learnFromTexts(const std::vector<std::string> &files) {
     data.names = !options.namesPath.empty() && names.load(options.namesPath) ? &names : nullptr;
     Towns towns;
     data.towns = !options.townsPath.empty() && towns.load(options.townsPath) ? &towns : nullptr;
+    LanguageModel languageModel;
+    if (std::string error; !options.languageModelPath.empty()) {
+        if (languageModel.load(options.languageModelPath, options.threads, &error)) {
+            data.languageModel = languageModel.scorer();
+        } else {
+            log(kLogName, error);
+        }
+    }
     SeenDocuments seen;
     seen.load(seenDocumentsPath(narrow(historyPath())));
     CoInitializeEx(nullptr, COINIT_MULTITHREADED); // (for PDF: pdftext.cpp)

@@ -37,8 +37,10 @@ constexpr size_t kLatticeOnlyPaths = 6;
 constexpr float kNamesLeast = -6.0f;
 constexpr size_t kNamePlaces = 3, kNamesAtPlace = 5;
 // How many ways a predicted reading is followed at once: with 2 as many predictions are right as
-// with 6.
-constexpr int kGuessBeams = 2;
+// with 6, as long as no more than four of them are wanted.
+constexpr int kGuessBeams = 2, kGuessed = 4;
+// How much Mozc's costs count where there is no model.
+constexpr float kCostsAlone = 0.4f;
 
 NameData nameDataOf(const ConversionData &data) {
     return {data.names, data.dictionary, data.connection, data.lattice, data.user};
@@ -449,12 +451,7 @@ void ConversionWorker::run() {
                             user.get(), connection_.get(), notation.get()};
         data.names = names_.get();
         data.towns = towns_.get();
-        if (languageModel_) {
-            data.languageModel = [this](const std::string &left, const std::vector<std::string> &texts,
-                                        const std::string &right, const std::function<bool()> &stopped) {
-                return languageModel_->score(left, texts, right, stopped);
-            };
-        }
+        data.languageModel = languageModel_ ? languageModel_->scorer() : TextScorer();
         const MixedData mixed{data.dictionary, data.connection, data.lattice,
                               data.user,       english_.get(),  englishNames_.get(),
                               findEnglish_ && !(romaji && romaji->standsAlone()), findTokens_};
@@ -1040,7 +1037,12 @@ std::vector<std::string> ConversionWorker::convert(Zenz *zenz, const ConversionD
                 preferTowns(candidates, reading, request.condition.leftContext, data);
             }
             if (boundary == 0 && data.learned) {
-                const LatticePrior costs(data, reading);
+                // (How much more a word may cost to be taken does not depend on how long the
+                // reading is: there is nothing here to weigh the costs against.)
+                ConversionData alone = data;
+                alone.ranking.latticeWeight = kCostsAlone;
+                alone.ranking.latticeFall = alone.ranking.latticeLeast = 0.0f;
+                const LatticePrior costs(alone, reading);
                 preferLearned(candidates, reading, data, [&](const std::vector<std::string> &texts) {
                     std::vector<float> scores;
                     for (const auto &text : texts) {
@@ -1219,7 +1221,8 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
     };
     std::vector<std::string> predicted;
     if (!extension.empty()) {
-        predicted = convert(reading + extension, limit, limit, kGuessBeams);
+        // (Who wants more of them than usual is to get them.)
+        predicted = convert(reading + extension, limit, limit, limit > kGuessed ? 0 : kGuessBeams);
     }
     // (Of as many as a conversion asks for: zenz keeps them for Space, which comes next.)
     const std::vector<std::string> exact =
@@ -1348,7 +1351,14 @@ ConversionWorker::rival(Zenz &zenz, const ConversionRequest &request, const std:
         std::u32string with = text;
         texts.push_back(toU8(with.replace(word.begin, word.length, word.instead)));
     }
-    const auto scores = zenz.score(toU8(reading), request.condition, texts, cancelled);
+    auto scores = zenz.score(toU8(reading), request.condition, texts, cancelled);
+    if (data.languageModel) { // (it may be why this one came first)
+        const auto said = data.languageModel(request.condition.leftContext, texts,
+                                             request.condition.rightContext, cancelled);
+        for (size_t i = 0; i < said.size(); ++i) {
+            scores[i] += data.ranking.modelWeight * said[i];
+        }
+    }
     const auto best = std::max_element(scores.begin() + 1, scores.end());
     if (!std::isfinite(scores[0]) || !std::isfinite(*best)) {
         return std::nullopt;

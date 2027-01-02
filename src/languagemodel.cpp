@@ -19,19 +19,25 @@ namespace {
 
 constexpr int kMostTexts = 8;
 constexpr int kContext = 512;       // tokens
-constexpr int kBatch = 256;         // at once,
+constexpr int kBatch = 60;          // at once: from 64 on llama.cpp computes in another way
+                                    // (GGML_FA_TILE_Q), and the same question would get another
+                                    // answer, depending on what was read before;
 constexpr size_t kAsked = 32;       // and those of which what comes next is asked for (each
                                     // takes as much memory as there are pieces)
 constexpr size_t kLeft = 60, kRight = 40; // characters
 
-// As most text has it: letters, digits and signs in half width.
-char32_t usual(char32_t c) {
-    return c >= U'！' && c <= U'～' ? c - 0xFEE0 : c == U'　' ? U' ' : c;
-}
-
+// As most text has it: letters, digits and signs in half width, and lines that end with \n. (Some
+// applications on Windows have \r\n, or only \r.)
 std::string usual(std::u32string_view text) {
-    std::u32string out(text);
-    std::transform(out.begin(), out.end(), out.begin(), [](char32_t c) { return usual(c); });
+    std::u32string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char32_t c = text[i];
+        if (c == U'\r') {
+            out += i + 1 < text.size() && text[i + 1] == U'\n' ? U"" : U"\n";
+        } else {
+            out += c >= U'！' && c <= U'～' ? c - 0xFEE0 : c == U'　' ? U' ' : c;
+        }
+    }
     return toU8(out);
 }
 
@@ -188,6 +194,13 @@ bool LanguageModel::load(const std::string &path, int threads, std::string *erro
     }
     pool_ = keepThreads(context_, threads_);
     return true;
+}
+
+TextScorer LanguageModel::scorer() {
+    return [this](const std::string &left, const std::vector<std::string> &texts,
+                  const std::string &right, const std::function<bool()> &cancelled) {
+        return score(left, texts, right, cancelled);
+    };
 }
 
 std::vector<float> LanguageModel::score(const std::string &left, const std::vector<std::string> &texts,

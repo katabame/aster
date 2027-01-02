@@ -68,11 +68,6 @@ struct Ranking {
     }
 };
 
-// How likely texts are between what is on their left and on their right (LanguageModel::score).
-using TextScorer = std::function<std::vector<float>(
-    const std::string &left, const std::vector<std::string> &texts, const std::string &right,
-    const std::function<bool()> &cancelled)>;
-
 // What conversion uses besides the model; each may be null.
 struct ConversionData {
     const Dictionary *dictionary = nullptr;

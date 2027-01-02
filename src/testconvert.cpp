@@ -241,6 +241,16 @@ void modelTests() {
                 expect("model-again-characters", characters == first ? "y" : "n", "y");
             }
         }
+        {
+            // What was found in a wide search is not what a narrow one finds, whichever was first.
+            aster::Zenz fresh;
+            fresh.load(options);
+            const std::string narrow = show(fresh.convert("だいいちじせかいたいせん", {}, 4, {}, 2), 1);
+            kept.convert("だいいちじせかいたいせん", {}, 6);
+            expect("model-again-narrow", show(kept.convert("だいいちじせかいたいせん", {}, 4, {}, 2), 1), narrow);
+            expect("model-again-wide", show(kept.convert("だいいちじせかいたいせん", {}, 6), 1),
+                   show(fresh.convert("だいいちじせかいたいせん", {}, 6), 1));
+        }
         // It is kept: there is no time to find it again. Not once the model is another.
         auto atOnce = [&](int most) {
             return kept.convert("しり", {}, most, [] { return true; }).size();
@@ -422,7 +432,22 @@ void languageModelTests() {
     expect("language-model-best", best("", {"機会が止まる", "機械が止まる", "奇怪が止まる"}), "機械が止まる");
     expect("language-model-left", best("川にかかる", {"箸を渡る", "橋を渡る", "端を渡る"}), "橋を渡る");
     expect("language-model-right", best("", {"箸", "橋", "端"}, "でご飯を食べる"), "箸");
-    // What it has read before changes nothing (but for how the last digits are rounded).
+    // (The end of a line is that, however an application writes it.)
+    std::string lines;
+    for (const char *left : {"古くなった。\n", "古くなった。\r\n", "古くなった。\r"}) {
+        const auto scores = model.score(left, {"機会が止まる", "機械が止まる"}, "");
+        lines += scores.size() == 2 ? std::to_string(std::lround((scores[1] - scores[0]) * 10.0f)) + " " : "- ";
+    }
+    expect("language-model-lines", lines.substr(0, lines.size() / 3) == lines.substr(lines.size() / 3, lines.size() / 3) &&
+                                           lines.substr(0, lines.size() / 3) == lines.substr(lines.size() / 3 * 2)
+                                       ? "y" : lines, "y");
+    // What it has read before changes nothing. (On ARM llama.cpp takes four tokens together, and
+    // those at the end alone: there the last digits are rounded in another way.)
+#if defined(__x86_64__) || defined(_M_X64)
+    constexpr float kRounded = 0.001f;
+#else
+    constexpr float kRounded = 1.0f;
+#endif
     const std::vector<std::string> texts = {"今日は医者に行く", "今日は石屋に行く", "今日は医者にいく"};
     const auto after = model.score("川にかかる", texts, "");
     aster::LanguageModel fresh;
@@ -430,7 +455,7 @@ void languageModelTests() {
     const auto first = fresh.score("川にかかる", texts, "");
     bool near = after.size() == 3 && first.size() == 3;
     for (size_t i = 0; near && i < 3; ++i) {
-        near = std::abs((after[i] - after[0]) - (first[i] - first[0])) < 1.0f;
+        near = std::abs((after[i] - after[0]) - (first[i] - first[0])) < kRounded;
     }
     expect("language-model-again", near ? "y" : "n", "y");
     // (Full width is not another text.)
@@ -442,6 +467,54 @@ void languageModelTests() {
     expect("language-model-stopped", std::to_string(model.score("", texts, "", [] { return true; }).size()), "0");
     expect("language-model-goes-on", best("", {"機会が止まる", "機械が止まる"}), "機械が止まる");
     expect("language-model-one", std::to_string(model.score("", {"一つ"}, "").size()), "0");
+}
+
+// The same with the model of $ASTER_MODEL: what depends on both.
+void meantTests() {
+    const char *model = std::getenv("ASTER_MODEL"), *words = std::getenv("ASTER_DICTIONARY");
+    if (!model || !*model || !words || !*words) {
+        return;
+    }
+    aster::ZenzOptions options;
+    options.modelPath = model;
+    aster::Zenz zenz;
+    aster::Dictionary dictionary;
+    aster::Connection connection;
+    const auto dir = aster::pathFromUtf8(words).parent_path();
+    if (!zenz.load(options) || !dictionary.load(words) ||
+        !connection.load(aster::toU8Path(dir / "mozc-connection.txt"), aster::toU8Path(dir / "mozc-pos.txt"))) {
+        return;
+    }
+    const aster::LatticeConverter lattice(dictionary, connection);
+    aster::ConversionData data{&dictionary, nullptr, &lattice, nullptr, &connection};
+    aster::ConversionRequest request;
+    request.numCandidates = 6;
+    // Another homophone that is as likely: not where the language model has said which is meant.
+    std::string behind;
+    for (const float says : {0.0f, 20.0f}) {
+        data.languageModel = [says](const std::string &, const std::vector<std::string> &texts,
+                                    const std::string &, const std::function<bool()> &) {
+            std::vector<float> out(texts.size(), -says);
+            for (size_t i = 0; i < texts.size(); ++i) {
+                out[i] = texts[i] == "機械が止まる" ? 0.0f : -says;
+            }
+            return out;
+        };
+        const auto other = aster::ConversionWorker::rival(zenz, request, U"きかいがとまる", U"機械が止まる", {}, data);
+        behind += !other ? "none " : other->behind < 5.0f ? "near " : "far ";
+    }
+    expect("meant-rival", behind, "near far ");
+    data.languageModel = {};
+    // As many predictions as are wanted.
+    request.kind = aster::RequestKind::Prediction;
+    request.kana = U"どのようなこうぞ";
+    request.length = request.kana.size();
+    std::vector<size_t> sizes;
+    for (const int wanted : {4, 9}) {
+        request.numCandidates = wanted;
+        sizes.push_back(aster::ConversionWorker::predict(zenz, request, {}, data).size());
+    }
+    expect("predictions-more", sizes[0] <= 4 && sizes[1] >= 6 ? "y" : std::to_string(sizes[1]), "y");
 }
 
 void segmentTests() {

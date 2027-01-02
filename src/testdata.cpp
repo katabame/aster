@@ -2869,6 +2869,26 @@ void learnedWordTests() {
                 });
             expect("learned-not-scored", candidates[0] + candidates[2], "公園の資料講演の資料");
         }
+        {
+            // Without the model, Mozc's costs tell: as much as ever, however long the reading is.
+            const auto before = chosen;
+            chosen = {{"けい", "渓"}, {"さいとう", "再登"}};
+            assign();
+            std::string places;
+            for (const auto kana : {U"けい", U"しりょうのけい", U"さいとう", U"しりょうのけっかはさいとう"}) {
+                aster::ConversionRequest alone;
+                alone.kana = kana;
+                alone.length = alone.kana.size();
+                const auto list = aster::ConversionWorker::convert(nullptr, with, alone);
+                const auto at = std::find_if(list.begin(), list.end(), [](const std::string &text) {
+                    return text.ends_with("渓") || text.ends_with("再登");
+                });
+                places += std::to_string(at - list.begin()) + " ";
+            }
+            expect("learned-costs-alone", places, "0 0 1 1 ");
+            chosen = before;
+            assign();
+        }
         // Without the model the costs of the words tell.
         aster::ConversionRequest request;
         request.kana = U"こうえんのしりょう";

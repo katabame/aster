@@ -215,12 +215,13 @@ private:
     struct Answers {
         std::string prompt;
         std::string reading; // (as it was typed: the prompt does not tell all of it)
+        int beams = 0;       // (0: as many as the options have: with fewer it finds others)
         size_t asked = 0;    // for so many candidates (0: for none)
         std::vector<ZenzCandidate> candidates;
         std::deque<Scores> scores; // the latest first
     };
     std::deque<Answers> answers_; // the latest first
-    Answers &answersFor(const std::string &prompt, const std::string &reading);
+    Answers &answersFor(const std::string &prompt, const std::string &reading, int beams = 0);
     // What convertQuickly wrote last, and for what.
     std::u32string quickReading_;
     std::vector<int> quickTokens_;

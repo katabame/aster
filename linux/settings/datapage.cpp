@@ -79,7 +79,7 @@ DataPage::DataPage(const QString &directory, std::function<void()> changed, QWid
       message_(new QLabel) {
     auto *layout = new QVBoxLayout(this);
     auto *intro = new QLabel(QStringLiteral(
-        "変換に使うデータです。パッケージには入っていないので、ここで取得します（翻訳のモデルのほかは、すべてで約 210 MB）。"));
+        "変換に使うデータです。パッケージには入っていないので、ここで取得します（言語モデルと翻訳のモデルのほかは、すべてで約 210 MB）。"));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto *grid = new QGridLayout;
