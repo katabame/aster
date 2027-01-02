@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aster - 手元で動く日本語入力</title>
-<meta name="description" content="前後の文章を読んで変換する日本語入力。変換はすべて手元のパソコンの中で行います。Windows と Linux で、無料で使えます。">
+<title>Aster - 軽くて正確な日本語入力</title>
+<meta name="description" content="前後の文章を読んで、合う字を選ぶ日本語入力。すべて手元のパソコンの中で動き、入力した内容を外に送りません。Windows と Linux で、無料で使えます。">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Aster">
-<meta property="og:title" content="Aster - 手元で動く日本語入力">
-<meta property="og:description" content="前後の文章を読んで変換する日本語入力。変換はすべて手元のパソコンの中で行います。Windows と Linux で、無料で使えます。">
+<meta property="og:title" content="Aster - 軽くて正確な日本語入力">
+<meta property="og:description" content="前後の文章を読んで、合う字を選ぶ日本語入力。すべて手元のパソコンの中で動き、入力した内容を外に送りません。Windows と Linux で、無料で使えます。">
 <meta property="og:url" content="https://aster.kataba.me/">
 <meta property="og:image" content="https://aster.kataba.me/preview.png">
 <meta property="og:image:width" content="1200">
@@ -17,41 +17,48 @@
 <meta name="theme-color" content="#2b1458">
 <link rel="icon" href="fcitx-aster.svg" type="image/svg+xml">
 <!-- packaging/test-repository.sh runs the commands in the three <pre id> below, and
-     packaging/build-repository.sh puts in the version. Nothing is loaded from elsewhere. -->
+     packaging/build-repository.sh puts in the version. Nothing is loaded from elsewhere.
+     How the numbers were measured, and with which version, is in CLAUDE.md. -->
 <style>
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f9f6ff, #1a1030); --ink: light-dark(#21182f, #efeaf6);
   --soft: light-dark(#5d5370, #b9aecb); --line: light-dark(#d6c8f0, #463766);
   --code: light-dark(#ede5fc, #281a47); --link: light-dark(#5a31b0, #c3a9ff);
+  --tint: light-dark(#f0e9fd, #21153d); --mark: light-dark(#dccdfb, #4b3580);
+  --bar: light-dark(#5a31b0, #a985f5); --track: light-dark(#dfd2f8, #382a5c); --rest: light-dark(#8c8299, #8f85a1);
   --night: #2b1458; --petal: #d2bfff; --violet: #5a31b0;
 }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--ink); overflow-x: clip; line-height: 1.8;
   font-family: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
-h1, h2, h3 { line-height: 1.35; margin: 0; text-wrap: balance; }
+h1, h2, h3 { line-height: 1.35; margin: 0; text-wrap: balance; word-break: auto-phrase; }
 h1 span { display: inline-block; }
+h1 span:first-child { display: block; }
 h2 { font-size: clamp(1.7rem, 3.4vw, 2.4rem); }
 h3 { font-size: 1.2rem; }
 p { margin: .7rem 0; }
 a { color: var(--link); }
-a:focus-visible, button:focus-visible { outline: 3px solid light-dark(var(--violet), var(--petal)); outline-offset: 3px; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid light-dark(var(--violet), var(--petal)); outline-offset: 3px; }
 :is(.top, .here, footer) a:focus-visible { outline-color: var(--petal); }
 code, kbd, pre { font-family: "Cascadia Mono", Consolas, "SF Mono", "Noto Sans Mono CJK JP", monospace; }
 .band { padding: clamp(3rem, 7vw, 6rem) max(5vw, 20px, calc(50vw - 580px)); }
+.tint { background: var(--tint); }
+.lead { max-width: 42rem; margin-top: 1rem; font-size: 1.06rem; color: var(--soft); word-break: auto-phrase; }
+.note { color: var(--soft); font-size: .93rem; }
 
 /* The first screen, dark in both themes. */
 .top { position: relative; overflow: hidden; background: var(--night); color: #fff; padding-block: 1.4rem clamp(3rem, 6vw, 5rem); }
 .top a { color: inherit; }
 .top a:not(.go):hover { color: var(--petal); }
 .flower { position: absolute; width: max(70vw, 860px); right: max(-22vw, -330px); top: 50%; translate: 0 -50%; }
-nav { position: relative; display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; align-items: center; }
+nav { position: relative; display: flex; flex-wrap: wrap; gap: 0 1.6rem; align-items: center; }
 nav b { font-size: 1.45rem; margin-right: 1rem; }
 nav a { text-decoration: none; padding: .5rem 0; }
 .first { position: relative; display: grid; grid-template-columns: 1.08fr 1fr; gap: 3rem; align-items: center; min-height: min(620px, 74vh); }
 h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
-.first p { max-width: 30rem; font-size: 1.08rem; color: #e9e0fb; }
+.first p { max-width: 31rem; font-size: 1.08rem; color: #e9e0fb; word-break: auto-phrase; }
 .buttons { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 1.8rem; }
 .go { display: inline-block; padding: .8rem 1.5rem; border-radius: .6rem; font-weight: 700; text-decoration: none; background: light-dark(var(--violet), var(--petal)); color: light-dark(#fff, var(--night)); }
 .go:hover { background: light-dark(#6f45c9, #e6dbff); }
@@ -73,6 +80,41 @@ h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
 .demo li.on { background: light-dark(#e4daf6, #4d3f6e); color: light-dark(#1f1f1f, #fff); }
 .demo li.on span { color: light-dark(#5d5370, #d9cfe8); }
 
+/* The same reading, written in two ways; and how many sentences are right at once. */
+.right { display: grid; grid-template-columns: 1.1fr 1fr; gap: 3rem 5rem; margin-top: 2.6rem; }
+.pairs { list-style: none; margin: 0; padding: 0; }
+.pairs li { padding: .85rem 0 1rem; border-top: 1px solid var(--line); }
+.pairs li:last-child { border-bottom: 1px solid var(--line); }
+.pairs span { display: block; color: var(--soft); font-size: .95rem; }
+.pairs strong { font-size: 1.28rem; line-height: 1.6; }
+.pairs b { padding: .06em .16em; margin: 0 .05em; border-radius: .22em; background: var(--mark); }
+.pairs span b { font-weight: 400; color: var(--ink); }
+.bars { width: 100%; border-collapse: collapse; display: block; }
+.bars caption { display: block; text-align: left; font-weight: 700; font-size: 1.1rem; line-height: 1.5; text-wrap: balance; word-break: auto-phrase; }
+.bars :is(tbody, tr) { display: block; }
+.bars tr { margin-top: 1.3rem; }
+.bars th { display: block; padding: 0; text-align: left; font-weight: 400; }
+.bars td { display: grid; grid-template-columns: 1fr 4.4rem; gap: .9rem; align-items: center; padding: 0; font-size: 1.35rem; font-weight: 700; line-height: 1.4; }
+.bars td i { display: block; height: 20px; border-radius: 0 4px 4px 0; background: linear-gradient(var(--fill, var(--bar)) 0 0) 0 / calc(var(--of) * 1%) no-repeat, var(--track); }
+.bars .rest { --fill: var(--rest); }
+.bars .rest td { font-weight: 400; }
+
+/* From one key to the next, to scale. */
+.lane { margin: 2.8rem 0 0; }
+.lane figcaption { font-weight: 700; font-size: 1.1rem; }
+.lane div { display: grid; grid-template-columns: auto 1fr auto; align-items: center; margin-top: 1.1rem; }
+.lane kbd { display: grid; place-items: center; width: 3.2rem; height: 3.2rem; font-size: 1.25rem; border-width: 2px; border-bottom-width: 5px; border-radius: .6rem; background: var(--bg); }
+.lane i { height: 20px; background: linear-gradient(var(--bar) 0 0) 0 / calc(var(--of) * 1%) no-repeat, var(--track); }
+.lane p { display: flex; justify-content: space-between; gap: 1rem; margin: .6rem 3.2rem 0; }
+.lane p span + span { color: var(--soft); text-align: right; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem 2.6rem; margin: 3rem 0 0; }
+.facts div { border-top: 2px solid var(--line); padding-top: 1rem; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; }
+.facts dd:first-of-type { font-size: 1.7rem; font-weight: 700; line-height: 1.4; }
+.facts dd + dd { margin-top: .4rem; }
+.how { margin-top: 2.2rem; }
+
 .does { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.2rem 2.6rem; margin-top: 2.8rem; }
 .does div { display: flex; flex-direction: column; }
 .does p { margin: .5rem 0 0; color: var(--soft); }
@@ -81,17 +123,33 @@ h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); }
 .does dd { margin: 0; font-weight: 700; }
 .does dd + dt { margin-top: .5rem; }
 .does code { font-size: .95em; overflow-wrap: anywhere; }
+.all { margin: 1.8rem 0 0; }
+.all div { display: grid; grid-template-columns: 11rem 1fr; gap: .2rem 2rem; padding: 1rem 0; border-top: 1px solid var(--line); }
+.all div:last-child { border-bottom: 1px solid var(--line); }
+.all dt { font-weight: 700; }
+.all dd { margin: 0; word-break: auto-phrase; }
+.more { margin-top: clamp(3rem, 6vw, 5rem); }
 
 .here { background: var(--violet); color: #fff; display: grid; grid-template-columns: 1fr 1.1fr; gap: 1rem 4rem; align-items: center; padding-block: clamp(2.6rem, 5vw, 4.2rem); }
 .here a { color: inherit; }
 .here p { margin: 0; }
+.here p + p { margin-top: .7rem; }
+
+.moves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.4rem 2.6rem; margin-top: 2.4rem; }
+.moves p { color: var(--soft); }
+.asked { margin-top: clamp(3rem, 6vw, 5rem); }
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { padding: 1rem 0; font-weight: 700; cursor: pointer; }
+summary:hover { color: var(--link); }
+details p { margin: 0 0 1.2rem 1.1rem; max-width: 46rem; color: var(--soft); }
+.asked h3 { font-size: 1.5rem; margin-bottom: 1.2rem; }
 
 .install { display: grid; grid-template-columns: 1fr 1.45fr; gap: 3.5rem 5rem; align-items: start; }
 .install h3 { margin-top: 2rem; }
 .install ol { padding-left: 1.4rem; }
 .install li { margin: .5rem 0; }
 .install .go { margin: 1.4rem 0 .4rem; }
-.note { color: var(--soft); font-size: .93rem; }
 .copy { position: relative; margin: .7rem 0; }
 .copy button { position: absolute; top: .45rem; right: .45rem; font: inherit; font-size: .85rem; padding: .2rem .8rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--bg); color: var(--link); cursor: pointer; }
 .copy button:hover { border-color: currentColor; }
@@ -109,13 +167,21 @@ footer code { overflow-wrap: anywhere; }
   .first { grid-template-columns: 1fr; gap: 2.4rem; padding-top: 2.6rem; }
   .flower { width: 820px; right: 50%; translate: 50% 0; top: auto; bottom: -390px; }
   .demo { justify-self: center; }
-  .does { grid-template-columns: repeat(2, 1fr); }
-  .here, .install { grid-template-columns: 1fr; }
+  :is(.does, .facts) { grid-template-columns: repeat(2, 1fr); }
+  .here, .install, .right, .moves { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
   .does { grid-template-columns: 1fr; gap: 2.4rem; }
   .does dl { min-height: 0; }
   .demo { font-size: 1.1rem; }
+  nav { gap: 0 1.1rem; }
+  nav b { margin-right: .3rem; }
+  nav a:last-child { display: none; }
+  .go { padding: .75rem 1.1rem; }
+  .facts { gap: 1.6rem 1.4rem; }
+  .facts dd:first-of-type { font-size: 1.4rem; }
+  .all div { grid-template-columns: 1fr; }
+  .lane p { margin-inline: 0; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
@@ -175,14 +241,16 @@ footer code { overflow-wrap: anywhere; }
 </svg>
 <nav>
 <b>Aster</b>
-<a href="#windows">Windows</a>
-<a href="#linux">Linux</a>
+<a href="#accuracy">正確さ</a>
+<a href="#light">軽さ</a>
+<a href="#features">機能</a>
+<a href="#install">入れる</a>
 <a href="https://github.com/katabame/aster">GitHub</a>
 </nav>
 <div class="first">
 <div>
-<h1><span>前後の文章を</span><span>読んで変換する</span><span>日本語入力</span></h1>
-<p>ニューラルかな漢字変換 Zenzai を、手元のパソコンの中で動かします。Windows と Linux で、無料で使えます。</p>
+<h1><span>軽くて、正確。</span><span>文章を読んで</span><span>変換する日本語入力</span></h1>
+<p>前後の文章に合う字を選ぶ、ニューラルかな漢字変換（Zenzai）の日本語入力です。打ち間違いの補正も、文章の見直しも、英訳も、手元のパソコンの中だけで動きます。Windows と Linux で、無料で使えます。</p>
 <div class="buttons">
 <a class="go" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Windows 版をダウンロード</a>
 <a class="go second" href="#linux">Linux に入れる</a>
@@ -190,22 +258,58 @@ footer code { overflow-wrap: anywhere; }
 </div>
 <small>最新版は @VERSION@（Intel・AMD 用）。ARM のパソコンでは <a href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-arm64-setup.exe">ARM 版</a> を使います。</small>
 </div>
-<div class="demo" id="demo" role="img" aria-label="「きょうはいいてんきですね」を変換すると、「今日はいい天気ですね」が最初の候補に出る様子">
-<div class="field"><span></span><u>今日はいい天気ですね</u><i></i></div>
-<ol><li class="on"><span>1</span>今日はいい天気ですね</li><li><span>2</span>今日は良い天気ですね</li><li><span>3</span>きょうはいい天気ですね</li><li><span>4</span>今日はイイ天気ですね</li><li><span>5</span>きょうはいいてんきですね</li></ol>
+<div class="demo" id="demo" role="img" aria-label="「かぜがつよいひにかぜをひいた」を変換すると、「風が強い日に風邪をひいた」が最初の候補に出る様子">
+<div class="field"><span></span><u>風が強い日に風邪をひいた</u><i></i></div>
+<ol><li class="on"><span>1</span>風が強い日に風邪をひいた</li><li><span>2</span>風が強い日に風邪を引いた</li><li><span>3</span>風邪が強い日に風邪をひいた</li><li><span>4</span>風邪が強い日に風邪を引いた</li><li><span>5</span>風が強い日に風をひいた</li></ol>
 </div>
 </div>
 </header>
 
 <main>
-<section class="band">
-<h2>できること</h2>
-<div class="does">
+<section class="band" id="accuracy">
+<h2>同じ読みでも、文に合う字が出る</h2>
+<p class="lead">語を 1 つずつではなく、文章として読んで字を選びます。長い文をまとめて打っても、選び直す手間が減ります。</p>
+<div class="right">
+<ul class="pairs">
+<li><span>くすりが<b>きく</b>までおんがくを<b>きく</b></span><strong>薬が<b>効く</b>まで音楽を<b>聴く</b></strong></li>
+<li><span>しゃしんを<b>とって</b>めもを<b>とる</b></span><strong>写真を<b>撮って</b>メモを<b>取る</b></strong></li>
+<li><span>さいばんの<b>しょうにん</b>になる</span><strong>裁判の<b>証人</b>になる</strong></li>
+<li><span>ちちの<b>きげん</b>がわるい</span><strong>父の<b>機嫌</b>が悪い</strong></li>
+</ul>
 <div>
-<dl><dt>犯人を｜おう</dt><dd>犯人を追う</dd><dt>責任を｜おう</dt><dd>責任を負う</dd></dl>
-<h3>前後の文章で選ぶ</h3>
-<p>同じ読みの語も、前後の文章に合うものが先に出ます。候補の横に短い意味も並びます。</p>
+<table class="bars">
+<caption>200 問のうち、最初の候補が正しかった割合</caption>
+<tr class="rest"><th scope="row">辞書だけで変換したとき</th><td><i style="--of: 54.5"></i>54.5%</td></tr>
+<tr><th scope="row">Aster</th><td><i style="--of: 87.5"></i>87.5%</td></tr>
+<tr><th scope="row">Aster に、言語モデルを足したとき</th><td><i style="--of: 90.5"></i>90.5%</td></tr>
+</table>
+<p class="note">かな漢字変換の評価用の問題集 <a href="https://github.com/azooKey/AJIMEE-Bench">AJIMEE-Bench</a> を、Aster 0.32.0 で測りました。1 番上は、同じ辞書を使い、モデルを使わずに変換した結果です。言語モデル（約 100 MB）は、使う人だけが<a href="https://github.com/katabame/aster/blob/main/docs/conversion.md#言語モデルで候補を並べ直す">後から足せます</a>。</p>
+<p><a href="try/">自分の文を、ブラウザーで変換してみる</a></p>
 </div>
+</div>
+</section>
+
+<section class="band tint" id="light">
+<h2>次のキーを打つ前に、変換が終わる</h2>
+<p class="lead">ライブ変換では、1 打鍵ごとに文の全体を変換し直します。それでも、かかるのは 0.01&nbsp;秒あまりです。</p>
+<figure class="lane">
+<figcaption>1 秒に 6 回の速さで、続けて打つとき</figcaption>
+<div role="img" aria-label="キーを打ってから次のキーを打つまでの 167 ミリ秒のうち、変換にかかるのは 14 ミリ秒"><kbd>K</kbd><i style="--of: 8.4"></i><kbd>A</kbd></div>
+<p><span><b>変換 14 ミリ秒</b></span><span>次のキーまで 167 ミリ秒</span></p>
+</figure>
+<dl class="facts">
+<div><dt>GPU</dt><dd>いりません</dd><dd class="note">CPU だけで動きます。あれば使うこともできます。</dd></div>
+<div><dt>インターネット</dt><dd>いりません</dd><dd class="note">つながっていなくても、変換も学習もできます。</dd></div>
+<div><dt>変換モデル</dt><dd>74 MB</dd><dd class="note">かな漢字変換のためだけに作られた、小さなモデルです。</dd></div>
+<div><dt>メモリ</dt><dd>約 220 MB</dd><dd class="note">確保したままにするのは 40 MB ほどです。残りはファイルの写しで、足りなくなれば OS が空けます。</dd></div>
+</dl>
+<p class="note how">変換の時間は、Ryzen AI MAX+ 395 のパソコンで、CPU のスレッドを 4 つだけ使って測った中央値です（16 なら 9 ミリ秒）。カーソルの左に文章がある状態で、10〜22 文字の文を打ちました。メモリは、Linux の Fcitx5 で増えた分です。どちらも Aster 0.32.0 で測りました。</p>
+</section>
+
+<section class="band" id="features">
+<h2>打つ、直す、整える。これひとつで</h2>
+<p class="lead">書く途中で辞書や電卓、翻訳サイトを開くことが減ります。</p>
+<div class="does">
 <div>
 <dl><dt><code>kyouhagithubnipushsuru</code></dt><dd>今日はgithubにpushする</dd><dt><code>git push origin main</code></dt><dd>git push origin main</dd></dl>
 <h3>英語もそのまま打つ</h3>
@@ -217,29 +321,88 @@ footer code { overflow-wrap: anywhere; }
 <p>キーの順番が入れ替わったり、隣のキーを打ったりしても、直した読みを候補に出します。</p>
 </div>
 <div>
+<dl><dt>以外と簡単だった</dt><dd>意外と簡単だった</dd><dt>約10分ほどかかる</dt><dd>約10分かかる</dd></dl>
+<h3>書いた文章を見直す</h3>
+<p>誤変換、脱字、ら抜き、慣用句の誤りを 1 つずつ見つけます。チャットで送る前に確かめることもできます。</p>
+</div>
+<div>
+<dl><dt>これは重要な本だ。昨日、図書館で読んだ。</dt><dd>これは重要な本です。昨日、図書館で読みました。</dd></dl>
+<h3>文体と敬語を整える</h3>
+<p>文章を選んで、です・ます と だ・である をそろえたり、尊敬語や謙譲語にしたり、語を言い換えたりできます。</p>
+</div>
+<div>
+<dl><dt>明日の会議は3時からです</dt><dd lang="en">The meeting tomorrow starts at 3 pm.</dd></dl>
+<h3>日本語で打って、英語で入れる</h3>
+<p>翻訳も、このパソコンの中だけで行います。英語の文章を日本語にすることもできます（翻訳のモデルは、使う人だけが取得します）。</p>
+</div>
+<div>
 <dl><dt><code>14:35-15:10</code></dt><dd>35分</dd><dt>すし</dt><dd>🍣</dd></dl>
 <h3>計算、日付、絵文字</h3>
 <p>「3えいぎょうびご」で日付、郵便番号で住所、「りんご」で apple。調べに行かずに入れられます。</p>
 </div>
 <div>
-<dl><dt>これは重要な本だ。昨日、図書館で読んだ。</dt><dd>これは重要な本です。昨日、図書館で読みました。</dd></dl>
-<h3>書いた文章を整える</h3>
-<p>文章を選んで、文体や表記をそろえたり、語を言い換えたり、誤変換を探したりできます。</p>
+<dl><dt>いながきくるみ</dt><dd>稲垣来泉</dd><dt>えーぴーあい</dt><dd>API</dd></dl>
+<h3>名前も一度で出す</h3>
+<p>Wikipedia の見出しから作った、人名・作品名・地名など 69 万件の辞書を持っています。</p>
 </div>
 <div>
 <dl><dt>「齋藤」を 1 度選ぶと</dt><dd>齋藤さんに贈る</dd></dl>
 <h3>選んだ語を覚える</h3>
-<p>選んだ候補は、ほかの文でも先に出ます。Mozc、Google 日本語入力、MS-IME の辞書も取り込めます。</p>
+<p>選んだ候補は、ほかの文でも先に出ます。自分で書いた Word や PDF の文書から、よく使う語をまとめて覚えることもできます。</p>
 </div>
+<div>
+<dl><dt>さんずいあお</dt><dd>清</dd></dl>
+<h3>読めない漢字を探す</h3>
+<p>部品の名前を打つか、マウスやペンで書いて探せます。変換中の語の読みと意味も調べられます。</p>
+</div>
+</div>
+
+<div class="more">
+<h3>ほかにもできること</h3>
+<dl class="all">
+<div><dt><a href="https://github.com/katabame/aster/blob/main/docs/input.md">打ち方</a></dt><dd>ローマ字（表の編集、AZIK）、JIS かな、親指シフト（NICOLA）、新下駄配列や薙刀式の定義ファイル、ローマ字の同時押し、絵文字コード（:+1:）</dd></div>
+<div><dt><a href="https://github.com/katabame/aster/blob/main/docs/conversion.md">変換</a></dt><dd>ライブ変換、入力中の予測、文節ごとの選び直し、確定の取り消し、再変換、住所と町名、和暦と西暦、単位の換算、顔文字と記号、ふりがな、候補の横に出る短い意味</dd></div>
+<div><dt><a href="https://github.com/katabame/aster/blob/main/docs/conversion.md#文章の見直し">文章</a></dt><dd>表記をそろえる、日付や数の書き方を変える、表や URL を整えて貼り付ける、手元の LLM に書き換えや返信を頼む、ファイルとエディターでの見直し</dd></div>
+<div><dt><a href="https://github.com/katabame/aster/blob/main/docs/dictionary.md">辞書と学習</a></dt><dd>ユーザー辞書、用途別の辞書、定型文と穴埋め、連絡先の取り込み、ほかの端末との共有と暗号化、自動バックアップ</dd></div>
+<div><dt><a href="https://github.com/katabame/aster/blob/main/docs/settings.md">設定</a></dt><dd>キーの割り当て、アプリごとの設定、候補ウィンドウの色と文字の大きさ（Windows）、打った文字数と速さの記録、試し打ちの欄</dd></div>
+</dl>
 </div>
 </section>
 
 <section class="here band">
 <h2>入力した内容を、外に送りません</h2>
+<div>
 <p>変換も学習も、手元のパソコンの中だけで行います。通信するのは、Aster の更新（確認とダウンロード）と、モデルや辞書を取得するときだけです。<a href="https://github.com/katabame/aster#プライバシー">プライバシー</a></p>
+<p>広告も、アカウントの登録もありません。<a href="https://github.com/katabame/aster">ソースコード</a>は MIT License で公開しています。</p>
+</div>
 </section>
 
-<section class="band install">
+<section class="band" id="switch">
+<h2>いまの日本語入力から、そのまま移れる</h2>
+<div class="moves">
+<div>
+<h3>登録した語を引き継ぐ</h3>
+<p>Mozc と Google 日本語入力のユーザー辞書は、ボタンを押すだけで取り込めます。MS-IME と ATOK の辞書は、書き出したファイルから取り込みます。</p>
+</div>
+<div>
+<h3>慣れたキーで打つ</h3>
+<p>変換中のキーを、MS-IME 風か ATOK 風にまとめて変えられます。打ち方とキーは、設定画面の「はじめに」で、試しながら選べます。</p>
+</div>
+<div>
+<h3>いつでも戻せる</h3>
+<p>いまの日本語入力は、そのまま残ります。切り替えて使い比べて、合わなければ元のものを使えます。</p>
+</div>
+</div>
+<div class="asked">
+<h3>よくある質問</h3>
+<details><summary>古いパソコンでも動きますか？</summary><p>Intel は Haswell（2013 年）以降、AMD は Excavator（2015 年）以降の、AVX2 に対応した CPU で動きます。ARM では、ARM 版の Windows 11 のパソコンや、Raspberry Pi 5（Linux）などで動きます。</p></details>
+<details><summary>インターネットにつながっていなくても使えますか？</summary><p>使えます。Linux では、最初にモデルと辞書（約 210 MB）を取得するときだけ必要です。Windows では、インストーラに入っています。</p></details>
+<details><summary>Mac やスマートフォンでも使えますか？</summary><p>いまは Windows と Linux だけです。入れる前に試すだけなら、<a href="try/">ブラウザー版</a>がパソコンの Chrome、Edge、Firefox、Safari で動きます。</p></details>
+<details><summary>ほかのパソコンと、学習した語を共有できますか？</summary><p>できます。Syncthing やクラウドストレージで同期しているフォルダーを選ぶと、学習とユーザー辞書を共有します。Windows と Linux の間でも使え、合言葉で暗号化できます。</p></details>
+</div>
+</section>
+
+<section class="band install" id="install">
 <div id="windows">
 <h2>Windows 10 / 11</h2>
 <a class="go" href="https://github.com/katabame/aster/releases/download/v@VERSION@/aster-@VERSION@-windows-x64-setup.exe">Aster @VERSION@ をダウンロード</a>
@@ -303,7 +466,7 @@ fcitx5 -rd
 <a href="https://github.com/katabame/aster/blob/main/docs/licenses.md">データの出典とライセンス</a>
 </p>
 <p id="key">パッケージの<a href="aster.asc">署名の鍵</a>の指紋: <code>BD23 B96C FF46 383C A7BE 5E71 709E 1FE3 CB9E AD2B</code></p>
-<p>Aster のソースコードは MIT License です。</p>
+<p>Aster のソースコードは MIT License です。変換モデルは、Miwa-Keita さんの <a href="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf">zenz-v3.2-small</a>（CC BY-SA 4.0）です。</p>
 </footer>
 
 <script>
@@ -325,14 +488,16 @@ fcitx5 -rd
     };
     box.append(button);
   }
-
   // [what is left of the caret, what each key shows, the candidates]: as aster-cli gives them.
   const examples = [
-    ['', 'k ky きょ きょう きょうh きょうは きょうはい きょうはいい きょうはいいt きょうはいいて きょうはいいてn きょうはいいてんk きょうはいいてんき きょうはいいてんきd きょうはいいてんきで きょうはいいてんきでs きょうはいいてんきです きょうはいいてんきですn きょうはいいてんきですね',
-      ['今日はいい天気ですね', '今日は良い天気ですね', 'きょうはいい天気ですね', '今日はイイ天気ですね', 'きょうはいいてんきですね']],
+    ['', 'k か かz かぜ かぜg かぜが かぜがt かぜがつ かぜがつy かぜがつよ かぜがつよい かぜがつよいh かぜがつよいひ かぜがつよいひn かぜがつよいひに かぜがつよいひにk かぜがつよいひにか かぜがつよいひにかz かぜがつよいひにかぜ かぜがつよいひにかぜw かぜがつよいひにかぜを かぜがつよいひにかぜをh かぜがつよいひにかぜをひ かぜがつよいひにかぜをひい かぜがつよいひにかぜをひいt かぜがつよいひにかぜをひいた',
+      ['風が強い日に風邪をひいた', '風が強い日に風邪を引いた', '風邪が強い日に風邪をひいた', '風邪が強い日に風邪を引いた', '風が強い日に風をひいた']],
     ['', 'k ky きょ きょう きょうh きょうは きょうはg きょうはぎ きょうはぎt きょうはぎth きょうはぎてゅ きょうはぎてゅb きょうはぎてゅbn きょうはぎてゅbに きょうはぎてゅbにp きょうはぎてゅbにぷ きょうはぎてゅbにぷs きょうはぎてゅbにぷsh きょうはぎてゅbにぷshs きょうはぎてゅbにぷshす きょうはぎてゅbにぷshすr きょうはぎてゅbにぷshする',
       ['今日はgithubにpushする', 'きょうはgithubにpushする', 'キョウはgithubにpushする']],
-    ['責任を', 'お おう', ['負う', 'おう', '追う', '応', '王']],
+    ['責任を', 'お おう',
+      ['負う', 'おう', '追う', '応', '王']],
+    ['', 'k く くs くす くすr くすり くすりg くすりが くすりがk くすりがき くすりがきk くすりがきく くすりがきくm くすりがきくま くすりがきくまd くすりがきくまで くすりがきくまでお くすりがきくまでおn くすりがきくまでおん くすりがきくまでおんg くすりがきくまでおんが くすりがきくまでおんがk くすりがきくまでおんがく くすりがきくまでおんがくw くすりがきくまでおんがくを くすりがきくまでおんがくをk くすりがきくまでおんがくをき くすりがきくまでおんがくをきk くすりがきくまでおんがくをきく',
+      ['薬が効くまで音楽を聴く', '薬が効くまで音楽を聞く', 'クスリが効くまで音楽を聴く', '薬が効くまで音楽をきく', 'クスリが効くまで音楽を聞く']],
   ];
   const demo = document.getElementById('demo');
   const [before, typed] = demo.querySelectorAll('.field span, .field u');
