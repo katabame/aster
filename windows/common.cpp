@@ -5,6 +5,7 @@
 #include "kanachords.h"
 #include "ownnotation.h"
 #include "romajiedit.h"
+#include "languagemodel.h"
 #include "translation.h"
 #include "utf8.h"
 
@@ -379,6 +380,10 @@ std::wstring translatorPath() {
         }
     }
     return {};
+}
+
+std::wstring languageModelPath() {
+    return userFile(L"ASTER_LANGUAGE_MODEL", widen(kLanguageModelFile).c_str(), localDirectory);
 }
 
 std::wstring Settings::path() { return userFile(L"ASTER_CONFIG", L"config.ini"); }

@@ -70,16 +70,19 @@ constexpr Row kRows[] = {
       "ライブ変換で迷った同音語を、打っている間に知らせる", "false"}},
     {{P::Conversion, K::Check, "CheckHomophones", "同音の誤変換らしい語を、確定した後に知らせる",
       "false"}},
-    {{P::Conversion, K::Number, "NumCandidates", "モデルが出す候補の数", "6", 1, 16}},
-    {{P::Conversion, K::Number, "BeamWidth", "探索の幅（大きいほど遅い）", "6", 1, 16}},
-    {{P::Conversion, K::Number, "Threads", "変換に使うスレッド数（0: 自動）", "0", 0, 64}},
     {{P::Conversion, K::Text, "Profile", "プロフィール（変換の参考にする。例: 山田/エンジニア）", ""}},
     {{P::Conversion, K::Text, "AppProfiles",
       "アプリごとのプロフィール（例: Code.exe = 山田/エンジニア; OUTLOOK.EXE = 山田/営業）", ""},
      On::Both,
      "アプリごとのプロフィール（例: foot, code = 山田/エンジニア; thunderbird = 山田/営業）"},
-    {{P::Conversion, K::Check, "UseGpu", "変換に GPU を使う（Vulkan。使えないときは CPU で動く）",
+
+    {{P::Model, K::Number, "NumCandidates", "モデルが出す候補の数", "6", 1, 16}},
+    {{P::Model, K::Number, "BeamWidth", "探索の幅（大きいほど遅い）", "6", 1, 16}},
+    {{P::Model, K::Number, "Threads", "変換に使うスレッド数（0: 自動）", "0", 0, 64}},
+    {{P::Model, K::Check, "UseGpu", "変換に GPU を使う（Vulkan。使えないときは CPU で動く）",
       "false"}},
+    {{P::Model, K::Check, "UseLanguageModel",
+      "言語モデルで候補を並べ直す（同音語の取り違えを減らす。モデルの取得が必要）", "false"}},
 
     {{P::Candidates, K::Number, "PageSize", "1 ページの候補の数", "9", 1, 10}},
     {{P::Candidates, K::Check, "ShowMeanings", "選んでいる候補の意味を表示する", "true"}},
@@ -236,6 +239,7 @@ const char *nameOf(SettingsPage page) {
     switch (page) {
     case P::Input: return "入力";
     case P::Conversion: return "変換";
+    case P::Model: return "モデル";
     case P::Candidates: return "候補";
     case P::Style: return "文字の書き方";
     case P::Notation: return "表記";

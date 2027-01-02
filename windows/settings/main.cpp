@@ -27,6 +27,8 @@
 #include "chordwindow.h"
 #include "guidewindow.h"
 #include "keypresetwindow.h"
+#include "languagemodel.h"
+#include "modelpage.h"
 #include "handwritingwindow.h"
 #include "trialfield.h"
 #include "timingwindow.h"
@@ -44,7 +46,6 @@
 #include "textwordswindow.h"
 #include "update.h"
 #include "translation.h"
-#include "translatorpage.h"
 #include "updatespage.h"
 #include "usagegraph.h"
 #include "userdictionary.h"
@@ -76,7 +77,7 @@ namespace {
 
 // Those of SettingsPage. (The last is what a search found, not in the list.)
 enum Page {
-    kInput, kConversion, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
+    kInput, kConversion, kModel, kCandidates, kStyle, kNotation, kView, kKeys, kWords, kBlocked,
     kLearning, kAssistant, kApps, kUsage, kUpdates, kDiagnosis, kOther, kFound, kPageCount
 };
 static_assert(kOther == static_cast<int>(SettingsPage::Other));
@@ -358,7 +359,9 @@ public:
             return false;
         }
         updates_.emplace(hwnd_, source_, [this] { return closeForUpdate(); });
-        translator_.emplace(hwnd_);
+        translator_.emplace(hwnd_, ModelPage::Purpose::Translate);
+        languageModel_.emplace(hwnd_, ModelPage::Purpose::Rank);
+        languageModel_->onFetched = [] { tellServer(protocol::Type::Preload); }; // (it looks for it)
         createControls();
         translator_->fill();
         updates_->attach(font_, dpi_);
@@ -506,6 +509,10 @@ private:
                 add(page, L"BUTTON", text, WS_TABSTOP | BS_AUTOCHECKBOX, kLeft, top,
                     kInner, 24, id);
                 top += 28;
+                if (std::string_view(field.key) == "UseGpu") { // (and what became of it)
+                    add(page, L"STATIC", L"", 0, kLeft + 20, top, kInner - 20, 40, kIdGpuStatus);
+                    top += 48;
+                }
                 break;
             case Kind::Number:
                 add(page, L"STATIC", text, SS_CENTERIMAGE, kLeft, top, 270, 24, label);
@@ -600,7 +607,17 @@ private:
         }
 
         // (Below the last of them.)
-        add(kConversion, L"STATIC", L"", 0, kLeft + 20, y[kConversion] + 2, kInner - 20, 40, kIdGpuStatus);
+        add(kModel, L"STATIC",
+            L"小さな日本語の言語モデル（llm-jp-3-150m。Apache License 2.0、約 100 MB）が、上位の候補のうちどれが"
+            L"ありそうかを調べて、同音語の取り違えを減らします。このパソコンの中だけで動き、文章はどこにも送りません。"
+            L"使っている間は、メモリを約 150 MB 使います。",
+            0, kLeft + 20, y[kModel] + 2, kInner - 20, 60, -1);
+        add(kModel, L"BUTTON", L"取得する(&L)", WS_TABSTOP, kLeft + 20, y[kModel] + 70, 120, 28,
+            kIdLanguageModel);
+        add(kModel, L"STATIC", L"", 0, kLeft + 152, y[kModel] + 75, kInner - 152, 40,
+            kIdLanguageModelStatus);
+        add(kModel, PROGRESS_CLASSW, L"", 0, kLeft + 20, y[kModel] + 120, kInner - 20, 14,
+            kIdLanguageModelProgress);
 
         // Spellings.
         HWND spellings = add(kNotation, WC_LISTVIEWW, L"",
@@ -908,7 +925,7 @@ private:
     }
 
     void showPage(int page) {
-        if (page == kConversion) {
+        if (page == kModel) {
             showGpu();
             SetTimer(hwnd_, kGpuTimer, 1000, nullptr); // (it takes a moment)
         } else {
@@ -936,6 +953,7 @@ private:
             showDiagnosis();
         }
         translator_->show(); // (its progress is seen on its page only)
+        languageModel_->show();
         if (page == kUpdates) {
             // (Who does not want Aster to look for them is not to be surprised, either.)
             updates_->open(SendMessageW(fieldNamed("CheckForUpdates"), BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -992,6 +1010,7 @@ private:
               {L"自分の表記を決める（サーバー / サーバ など）", kNotation, kIdOwnNotation},
               {L"表記のひな形から選ぶ（公用文、技術文書、小説）", kNotation, kIdNotationStyles},
               {L"学習した候補から、いつもの表記を探す", kNotation, kIdNotationLearned},
+              {L"言語モデルを取得する、削除する（同音語の取り違えを減らす）", kModel, kIdLanguageModel},
               {L"学習をすべて消去する", kLearning, kIdClearHistory},
               {L"文章から学ぶ（自分で書いたテキスト、Word、PDF、フォルダー）", kLearning, kIdLearnFrom},
               {L"学習した候補を探して削除する、よく選ぶ候補を見る", kLearning, kIdHistorySearch},
@@ -2385,6 +2404,9 @@ private:
                     return narrow(translatorPath(model.file));
                 }
             }
+            if (name == kLanguageModelFile) {
+                return narrow(languageModelPath());
+            }
             return narrow(installed + L"\\data\\" + widen(name));
         };
         what.fetch = "Aster のインストーラをもう一度実行してください。";
@@ -2925,6 +2947,7 @@ private:
         case kIdReleases:
         case kIdReleasePage: updates_->command(id, code); break;
         case kIdTranslator: translator_->press(); break;
+        case kIdLanguageModel: languageModel_->press(); break;
         case kIdTranslatorModel:
             if (code == CBN_SELCHANGE) {
                 translator_->choose();
@@ -3017,6 +3040,8 @@ private:
                 self->updates_->tick();
             } else if (self && wParam == kTranslatorTimer) {
                 self->translator_->tick();
+            } else if (self && wParam == kLanguageModelTimer) {
+                self->languageModel_->tick();
             }
             return 0;
         case kShowUpdates:
@@ -3063,7 +3088,7 @@ private:
 
     const update::Source source_;
     std::optional<UpdatesPage> updates_;
-    std::optional<TranslatorPage> translator_;
+    std::optional<ModelPage> translator_, languageModel_;
     std::vector<backup::Made> backups_;
     std::optional<TrialField> trial_;
     bool updated_ = false;

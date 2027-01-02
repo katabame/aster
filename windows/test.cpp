@@ -805,6 +805,22 @@ void serverTests(const std::wstring &server) {
         backend.submit(request(32, U"にほんご"));
         expect("server-gpu-off-result", results.waitFor(32, result, 60) && result.modelAvailable);
         expect("server-gpu-forgotten", !std::filesystem::exists(gpuState));
+        // The language model: with another file in its place, it converts without it.
+        const auto ranker = std::filesystem::temp_directory_path() / "aster-test-ranker.gguf";
+        std::ofstream(ranker, std::ios::binary) << "not a model";
+        std::ofstream(config, std::ios::binary) << "[Aster]\r\nUseLanguageModel=true\r\n";
+        runServerCommand(server, L"--shutdown");
+        SetEnvironmentVariableW(L"ASTER_LANGUAGE_MODEL", ranker.wstring().c_str());
+        Sleep(500);
+        backend.submit(request(33, U"にほんご"));
+        expect("server-no-ranker", results.waitFor(33, result, 60) && result.modelAvailable &&
+                                       !result.candidates.empty() && result.candidates[0] == "日本語",
+               join(result.candidates));
+        runServerCommand(server, L"--shutdown");
+        SetEnvironmentVariableW(L"ASTER_LANGUAGE_MODEL", nullptr);
+        Sleep(500);
+        std::error_code gone;
+        std::filesystem::remove(ranker, gone);
     }
     std::wifstream check(history);
     expect("server-history-saved", check.good(), "history file not written");

@@ -199,6 +199,7 @@ add_library(aster-input STATIC
   src/assistanttext.cpp
   src/assistant.cpp
   src/translation.cpp
+  src/unigram.cpp
   src/update.cpp
   src/releasenotes.cpp
   src/usage.cpp
@@ -279,6 +280,7 @@ if(NOT ASTER_TIP_ONLY)
   # Converter core: zenz on llama.cpp ----------------------------------------
   add_library(aster-core STATIC
     src/zenz.cpp
+    src/languagemodel.cpp
     src/translator.cpp
     src/worker.cpp
     src/localbackend.cpp
@@ -410,7 +412,7 @@ if(ASTER_BUILD_WINDOWS)
       windows/settings/textwordswindow.cpp windows/settings/contactswindow.cpp
       windows/settings/keypresetwindow.cpp
       windows/settings/updater.cpp
-      windows/settings/updatespage.cpp windows/settings/translatorpage.cpp
+      windows/settings/updatespage.cpp windows/settings/modelpage.cpp
       windows/settings/usagegraph.cpp windows/settings/trialfield.cpp
       windows/settings/guidewindow.cpp)
     aster_version_resource(aster-settings VFT_APP "Aster settings" aster-settings.exe

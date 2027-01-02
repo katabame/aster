@@ -105,6 +105,11 @@ ZenzOptions optionsOf(const Settings &settings) {
     if (settings.getBool("EnableNames", true)) {
         options.namesPath = findDataFile(settings, "", "ASTER_NAMES", "names.tsv");
     }
+    if (const std::string path = narrow(languageModelPath());
+        settings.getBool("UseLanguageModel", false) &&
+        GetFileAttributesW(widen(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        options.languageModelPath = path;
+    }
     options.threads = settings.getInt("Threads", 0, 0, 64);
     options.beamWidth = settings.getInt("BeamWidth", 6, 1, 16);
     return options;

@@ -3,6 +3,7 @@
 #include "dictionary.h"
 #include "homophones.h"
 #include "kanjireadings.h"
+#include "languagemodel.h"
 #include "lattice.h"
 #include "learnedwords.h"
 #include "longreading.h"
@@ -54,11 +55,23 @@ struct Ranking {
     float nameCost = 7650.0f;
     float nameAtMost = -0.3f;
     float nameWeight = 0.3f;
+    // The language model is asked about so many of the best, that are behind by no more than
+    // this (with each key by less: more of them makes it slower, and not better), and how much
+    // it says counts (data.languageModel).
+    int modelTexts = 6;
+    float modelReach = 4.0f;
+    float modelReachTyped = 2.0f;
+    float modelWeight = 0.5f;
 
     float weightFor(size_t kana) const {
         return std::max(latticeLeast, latticeWeight - latticeFall * static_cast<float>(kana));
     }
 };
+
+// How likely texts are between what is on their left and on their right (LanguageModel::score).
+using TextScorer = std::function<std::vector<float>(
+    const std::string &left, const std::vector<std::string> &texts, const std::string &right,
+    const std::function<bool()> &cancelled)>;
 
 // What conversion uses besides the model; each may be null.
 struct ConversionData {
@@ -72,6 +85,7 @@ struct ConversionData {
     const LearnedWords *learned = nullptr; // of what the user chose before
     const Dictionary *names = nullptr;     // that the dictionary does not have
     const Towns *towns = nullptr;          // of addresses
+    TextScorer languageModel = {};         // says which of the best is meant
 };
 
 // Runs zenz on a dedicated thread. Only the newest request matters: a new
@@ -168,6 +182,11 @@ public:
                                       const std::u32string &reading, const std::u32string &text,
                                       const std::function<bool()> &cancelled,
                                       const ConversionData &data);
+    // Has the language model put those of `ranked` in order that are nearly as likely as the
+    // best: each has the place, and the rank, of another of them then.
+    static void askLanguageModel(std::vector<ZenzCandidate> &ranked, const ZenzCondition &condition,
+                                 const ConversionData &data, float reach,
+                                 const std::function<bool()> &cancelled = {});
     // Puts the first candidate for `reading` with the words the user chose
     // before in place of its own first, if it is nearly as likely, or second.
     // `score` tells how likely texts are (natural logarithms).
@@ -206,6 +225,7 @@ private:
 
     // Worker thread state.
     std::unique_ptr<Zenz> zenz_;
+    std::unique_ptr<LanguageModel> languageModel_;
     std::unique_ptr<Dictionary> dictionary_;
     std::unique_ptr<Dictionary> names_;
     std::unique_ptr<Towns> towns_;

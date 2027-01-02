@@ -548,6 +548,7 @@ void deletedLetterTests();
 void evaluationTests();
 void gpuStateTests();
 void modelTests();
+void languageModelTests();
 void segmentTests();
 void inflectionTests();
 void alphaTests();

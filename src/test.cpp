@@ -301,6 +301,7 @@ int main(int argc, char **argv) {
     evaluationTests();
     gpuStateTests();
     modelTests();
+    languageModelTests();
     historyContextTests();
     backupTests();
     autoBackupTests();

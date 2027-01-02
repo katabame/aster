@@ -38,6 +38,10 @@ std::vector<About> abouts() {
             {"meanings", QStringLiteral("意味"), QStringLiteral("選んだ候補の意味の表示に使います。")},
             {"names", QStringLiteral("固有名詞"),
              QStringLiteral("人名、作品名、地名などの候補を増やします。")},
+            {"language-model", QStringLiteral("言語モデル（候補の並べ直し）"),
+             QStringLiteral("約 100 MB、Apache License 2.0。「モデル」のページで「言語モデルで候補を並べ直す」を有効にすると、"
+                            "同音語の取り違えが減ります。使っている間はメモリを約 150 MB 使います。"),
+             true},
             {"translate", QStringLiteral("翻訳のモデル（CAT-Translate）"),
              QStringLiteral("約 530 MB、MIT ライセンス。取得すると、Alt+; の一覧の「英語にする」で、変換中の文や選択した"
                             "文章を英語にできます。このパソコンの中だけで動き、使っている間はメモリを約 800 MB 使います。"),

@@ -11,6 +11,7 @@
 #include "gpustate.h"
 #include "kanachords.h"
 #include "keyspage.h"
+#include "languagemodel.h"
 #include "lattice.h"
 #include "notationdialog.h"
 #include "passphrasedialog.h"
@@ -322,6 +323,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     chordFit_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     fields_[P::Input]->addBelow("ChordTiming", chordFit_);
     addPage(P::Conversion, scrolled(fieldsOf(P::Conversion)));
+    addPage(P::Model, scrolled(fieldsOf(P::Model)));
     addPage(P::Candidates, scrolled(fieldsOf(P::Candidates)));
     addPage(P::Style, scrolled(fieldsOf(P::Style)));
     addPage(P::Notation, notationPage());
@@ -367,7 +369,7 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
     });
 
     // What became of the GPU, as long as it is wanted. (It takes a moment.)
-    fields_[P::Conversion]->tell("UseGpu", [data] {
+    fields_[P::Model]->tell("UseGpu", [data] {
         const GpuState state = readGpuState((data + QStringLiteral("/gpu-state.txt")).toStdString());
         return state.kind == GpuState::Kind::None ? QString() : qs(gpuStateText(state));
     });
@@ -378,10 +380,19 @@ SettingsWindow::SettingsWindow(backup::Paths paths, const DataFiles &files, upda
                    ? QString()
                    : QStringLiteral("名前のデータがまだありません。「データ」のページで「固有名詞」を取得してください。");
     });
+    fields_[P::Model]->tell("UseLanguageModel", [this, data] {
+        const QString file = QString::fromLatin1(kLanguageModelFile);
+        const bool there = QFile::exists(data + QLatin1Char('/') + file) || !namedPath(kLanguageModelFile).empty();
+        return there || confValue(readFile(paths_.settings).value_or(""), "UseLanguageModel") != "True"
+                   ? QString()
+                   : QStringLiteral("モデルがまだありません。「データ」のページで「言語モデル」を取得してください。");
+    });
     auto *looking = new QTimer(this);
     connect(looking, &QTimer::timeout, this, [this] {
-        if (isActiveWindow() && pages_->currentIndex() == rows_[P::Conversion]) {
-            fields_[P::Conversion]->load();
+        for (const P page : {P::Conversion, P::Model}) {
+            if (isActiveWindow() && pages_->currentIndex() == rows_[page]) {
+                fields_[page]->load();
+            }
         }
     });
     looking->start(1000);
@@ -956,6 +967,9 @@ void SettingsWindow::learnFromTexts(bool folder) {
     }
     if (confValue(settings, "EnableNames") != "False") {
         arguments << QStringLiteral("--names");
+    }
+    if (confValue(settings, "UseLanguageModel") == "True") {
+        arguments << QStringLiteral("--language-model");
     }
     if (const std::string latin = confValue(settings, "LatinNames"); latin != "none") {
         arguments << QStringLiteral("--latin") << (latin.empty() ? QStringLiteral("all") : qs(latin));
@@ -1607,6 +1621,9 @@ TrialWidget *SettingsWindow::makeTrial(SettingValue value, QWidget *parent) {
         }
         if (value("EnableNames") != "false") {
             arguments << QStringLiteral("--names");
+        }
+        if (value("UseLanguageModel") == "true") {
+            arguments << QStringLiteral("--language-model");
         }
         if (const std::string name = value("RomajiTable"); !name.empty()) {
             if (value("KeepRepeatedLetters") == "true") {

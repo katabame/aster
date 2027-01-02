@@ -5,6 +5,7 @@
 #include "gpustate.h"
 #include "romaji.h"
 #include "settingfields.h"
+#include "languagemodel.h"
 #include "translation.h"
 #include "update.h"
 #include "utf8.h"
@@ -120,6 +121,14 @@ std::vector<Finding> diagnose(const Installed &what) {
                            whole ? sizeOf(size) : "ファイルが壊れています",
                            whole ? "" : "取得し直してください。"});
         }
+    }
+    if (const auto size = sizeAt(what.data(kLanguageModelFile)); size > 0 || isOn(what, "UseLanguageModel")) {
+        const bool whole = size >= kSmallest;
+        out.push_back({whole ? Kind::Good : Kind::Bad, "言語モデル",
+                       whole      ? sizeOf(size)
+                       : size > 0 ? "ファイルが壊れています"
+                                  : "使う設定ですが、まだ取得していません",
+                       whole ? "" : "設定画面で取得してください。"});
     }
     if (isOn(what, "UseGpu")) {
         const GpuState state = readGpuState(what.gpuState);

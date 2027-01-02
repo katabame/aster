@@ -23,7 +23,7 @@ constexpr wchar_t kPassphraseClass[] = L"AsterSettingsPassphrase";
 // To the window: shows the page of new versions (aster-settings --updates, when one is open).
 constexpr UINT kShowUpdates = WM_APP + 4;
 // Its timers.
-constexpr UINT_PTR kGpuTimer = 1, kUpdatesTimer = 2, kTranslatorTimer = 3;
+constexpr UINT_PTR kGpuTimer = 1, kUpdatesTimer = 2, kTranslatorTimer = 3, kLanguageModelTimer = 4;
 
 enum SettingsControl : int {
     // (IDOK and IDCANCEL are 1 and 2.)
@@ -103,6 +103,9 @@ enum SettingsControl : int {
     kIdTranslatorStatus,
     kIdTranslatorProgress,
     kIdTranslatorModel,
+    kIdLanguageModel,
+    kIdLanguageModelStatus,
+    kIdLanguageModelProgress,
     kIdNotationLearned,
     kIdNotationStyles,
     // The window of one word.

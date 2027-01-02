@@ -135,25 +135,6 @@ void silentLog(ggml_log_level level, const char *text, void *) {
     }
 }
 
-// Has the threads sleep once there is nothing to compute any more. (They watch for more
-// work for a while, as there is within one conversion.)
-class Rest {
-public:
-    explicit Rest([[maybe_unused]] ggml_threadpool *pool) : pool_(pool) {}
-    ~Rest() {
-#ifdef ASTER_THREADPOOL
-        if (pool_) {
-            ggml_threadpool_pause(pool_);
-        }
-#endif
-    }
-    Rest(const Rest &) = delete;
-    Rest &operator=(const Rest &) = delete;
-
-private:
-    [[maybe_unused]] ggml_threadpool *pool_;
-};
-
 struct Beam {
     std::vector<int> tokens; // generated tokens
     std::string text;        // and what they stand for
@@ -274,6 +255,34 @@ void readyLlama(bool gpu) {
     (void)ready;
 }
 
+ggml_threadpool *keepThreads([[maybe_unused]] llama_context *context, [[maybe_unused]] int threads) {
+#ifdef ASTER_THREADPOOL
+    auto options = ggml_threadpool_params_default(threads);
+    options.paused = true;
+    ggml_threadpool *kept = ggml_threadpool_new(&options);
+    llama_attach_threadpool(context, kept, nullptr);
+    return kept;
+#else
+    return nullptr;
+#endif
+}
+
+void endThreads([[maybe_unused]] ggml_threadpool *threads) {
+#ifdef ASTER_THREADPOOL
+    if (threads) {
+        ggml_threadpool_free(threads);
+    }
+#endif
+}
+
+Rest::~Rest() {
+#ifdef ASTER_THREADPOOL
+    if (threads_) {
+        ggml_threadpool_pause(threads_);
+    }
+#endif
+}
+
 Zenz::Zenz() = default;
 
 Zenz::~Zenz() { unload(); }
@@ -286,11 +295,7 @@ void Zenz::unload() {
     if (model_ && !lost_) {
         llama_model_free(model_);
     }
-#ifdef ASTER_THREADPOOL
-    if (pool_) {
-        ggml_threadpool_free(pool_);
-    }
-#endif
+    endThreads(pool_);
     ctx_ = nullptr;
     model_ = nullptr;
     pool_ = nullptr;
@@ -461,15 +466,7 @@ bool Zenz::loadOn(bool gpu, std::string *error) {
         model_ = nullptr;
         return false;
     }
-#ifdef ASTER_THREADPOOL
-    // (Without OpenMP llama.cpp makes its threads anew for every token.)
-    if (!gpu) {
-        auto threads = ggml_threadpool_params_default(threads_);
-        threads.paused = true;
-        pool_ = ggml_threadpool_new(&threads);
-        llama_attach_threadpool(ctx_, pool_, nullptr);
-    }
-#endif
+    pool_ = gpu ? nullptr : keepThreads(ctx_, threads_);
     pieces_.resize(static_cast<size_t>(llama_vocab_n_tokens(vocab_)));
     for (size_t t = 0; t < pieces_.size(); ++t) {
         char piece[256]; // (nothing for a control token)

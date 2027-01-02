@@ -169,7 +169,7 @@ void dataTests() {
 if [ "$1" = --versions ]; then
     printf '%s\t%s\t%s\n' model 2 zenz-test.gguf dictionary 5 test-dictionary.tsv \
         english 1 test-english.txt meanings 1 test-meanings.tsv names 3 test-names.tsv \
-        translate 1 test-cat.gguf plamo 1 test-plamo.gguf plamo-2b 1 test-plamo-2b.gguf
+        language-model 1 test-lm.gguf translate 1 test-cat.gguf plamo 1 test-plamo.gguf plamo-2b 1 test-plamo-2b.gguf
     exit 0
 fi
 cd "$(dirname "$0")/../aster"
@@ -936,7 +936,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     paths.settings = data + "/aster.conf";
     paths.userDictionary = data + "/user-dictionary.tsv";
     paths.history = data + "/history.tsv";
-    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nEnableNames=True\nNotation=\"ください, できる\"\n"
+    std::ofstream(paths.settings) << "UseGpu=True\nThreads=4\nEnableNames=True\nUseLanguageModel=True\nNotation=\"ください, できる\"\n"
                                      "ModelPath=~/other.gguf\n";
     qputenv("PATH", (dir + "/bin:" + before).c_str());
     auto write = [&](const std::string &script) {
@@ -991,7 +991,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
     start->click();
     expect("texts-arguments", read(data + "/arguments"),
            "-m\n" + QDir::homePath().toStdString() +
-               "/other.gguf\n-t\n4\n--notation\nください, できる\n--gpu\n--names\n--latin\nall\n--text-words\n"
+               "/other.gguf\n-t\n4\n--notation\nください, できる\n--gpu\n--names\n--language-model\n--latin\nall\n--text-words\n"
                "/a b.txt\n/c.txt\n");
     {
         // The field to try the settings in converts with the same files.
@@ -1001,7 +1001,7 @@ void textWordTests(const std::string &dir, const std::string &pictures) {
         QKeyEvent pressed(QEvent::KeyPress, Qt::Key_K, Qt::NoModifier, QStringLiteral("k"));
         QCoreApplication::sendEvent(child<QWidget>(window, "trial"), &pressed);
         const std::string want = "--backend\n-m\n" + QDir::homePath().toStdString() +
-                                 "/other.gguf\n--notation\nください, できる\n--latin\nall\n--names\n";
+                                 "/other.gguf\n--notation\nください, できる\n--latin\nall\n--names\n--language-model\n";
         waitFor([&] { return read(data + "/arguments") == want; });
         expect("trial-arguments", read(data + "/arguments"), want);
         aster::TrialWidget::makeBackend = fake;
@@ -1179,6 +1179,14 @@ void fieldTests(const std::string &pictures) {
     expect("gpu-told", told("UseGpu"), "GPU で動いています: Radeon");
     std::filesystem::remove(dir + "/gpu-state.txt");
     expect("gpu-off", told("UseGpu"), "");
+    // (The model is only for those who want it, and they have to fetch it.)
+    expect("language-model-off", told("UseLanguageModel"), "");
+    child<QCheckBox>(window, "UseLanguageModel")->click();
+    expect("language-model-on", setting("UseLanguageModel") + told("UseLanguageModel").substr(0, 24), "Trueモデルがまだあり");
+    std::ofstream(dir + "/llm-jp-3-150m.gguf") << "model";
+    expect("language-model-there", told("UseLanguageModel"), "");
+    std::filesystem::remove(dir + "/llm-jp-3-150m.gguf");
+    child<QCheckBox>(window, "UseLanguageModel")->click();
 
     // Keys.
     auto *keys = child<QTableWidget>(window, "keys");

@@ -27,6 +27,8 @@ jobs:
   # `run`: the run that already built the packages of this commit, if any.
   find:
     name: Find the packages
+    # (Not for the language model, which has a release of its own: nothing is attached to it.)
+    if: ${{ !startsWith(github.event.release.tag_name, 'language-model-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

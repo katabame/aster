@@ -293,6 +293,157 @@ void modelTests() {
     expect("model-score", scores[0] > -0.5f && scores[0] > scores[1] + 2.0f ? "ok" : "ng", "ok");
 }
 
+// What says which of the best candidates is meant; with the model of $ASTER_LANGUAGE_MODEL, if there
+// is one.
+void languageModelTests() {
+    {
+        // The best way to cut a text; what is in no piece is cut into bytes.
+        aster::Unigram pieces;
+        pieces.add("今日", 1, -5.0f);
+        pieces.add("今", 2, -4.0f);
+        pieces.add("日", 3, -4.0f);
+        pieces.add("日は", 4, -2.0f);
+        pieces.add("は", 5, -2.0f);
+        pieces.add("▁", 6, -1.0f);
+        expect("unigram-not-whole", pieces.isWhole() ? "y" : "n", "n");
+        for (int byte = 0; byte < 256; ++byte) {
+            pieces.addByte(static_cast<unsigned char>(byte), 1000 + byte);
+        }
+        auto cut = [&](const char *text) {
+            std::string all;
+            for (const int id : pieces.cut(text)) all += std::to_string(id) + " ";
+            return all;
+        };
+        expect("unigram-whole", pieces.isWhole() ? "y" : "n", "y");
+        expect("unigram-best", cut("今日は"), "2 4 "); // (-6, and not -7)
+        expect("unigram-space", cut(" 今日"), "6 1 ");
+        expect("unigram-bytes", cut("今é日"), "2 1195 1169 3 ");
+        expect("unigram-none", cut(""), "");
+        expect("unigram-byte", std::to_string(pieces.byteOf(1169)) + " " + std::to_string(pieces.byteOf(3)), "169 -1");
+    }
+    {
+        // What several texts have in common is read once, and what was read before not at all.
+        auto show = [](const std::vector<std::vector<int>> &texts, const std::vector<int> &read) {
+            const auto plan = aster::planReading(texts, read);
+            std::string all = std::to_string(plan.same) + ":";
+            for (const auto &token : plan.tokens) {
+                all += " " + std::to_string(token.id) + "@" + std::to_string(token.position) + "(";
+                for (const int text : token.texts) all += std::to_string(text);
+                all += std::string(")") + (token.asked ? "?" : "");
+            }
+            for (const auto &steps : plan.steps) {
+                all += " |";
+                for (const auto &step : steps) all += " " + std::to_string(step.id) + "<" + std::to_string(step.after);
+            }
+            return all;
+        };
+        const std::vector<std::vector<int>> texts = {{1, 2, 3}, {1, 2, 4, 5, 7}, {1, 2, 4, 6, 7}};
+        expect("plan-all", show(texts, {}),
+               "2: 1@0(012) 2@1(012)? 4@2(12)? 5@3(1)? 6@3(2)? | 3<1 | 4<1 5<2 7<3 | 4<1 6<2 7<4");
+        expect("plan-read", show(texts, {1, 2, 4, 5}), "2: 2@1(012)? 4@2(12)? 5@3(1)? 6@3(2)? | 3<0 | 4<0 5<1 7<2 | 4<0 6<1 7<3");
+        expect("plan-other", show(texts, {9, 2}).substr(0, 8), "2: 1@0(0");
+        // (The same piece after different ones is not the same.)
+        expect("plan-apart", show({{1, 3, 5, 6}, {1, 4, 5, 6}}, {}),
+               "1: 1@0(01)? 3@1(0)? 4@1(1)? 5@2(0)? 5@2(1)? | 3<0 5<1 6<3 | 4<0 5<2 6<4");
+        expect("plan-begins", show({{1, 2}, {1, 2, 3}}, {}), "2: 1@0(01) 2@1(01)? | | 3<1");
+        expect("plan-same", show({{1, 2}, {1, 2}}, {1, 2}), "2: 2@1(01) | |");
+        expect("plan-none", show({}, {1}), "0:");
+    }
+    {
+        // The sum of many, several at a time.
+        for (const size_t count : {1, 15, 16, 17, 1000, 56805}) {
+            std::vector<float> numbers(count);
+            double sum = 0.0;
+            for (size_t i = 0; i < count; ++i) {
+                numbers[i] = static_cast<float>((i * 7919) % 1000) * 0.03f - 25.0f;
+                sum += std::exp(static_cast<double>(numbers[i]));
+            }
+            const double off = std::abs(static_cast<double>(aster::logSumExp(numbers.data(), count)) - std::log(sum));
+            expect("log-sum " + std::to_string(count), off < 2e-4 ? "y" : std::to_string(off), "y");
+        }
+    }
+    {
+        // It is asked about those that are nearly as likely, and only these change places.
+        std::string asked;
+        aster::ConversionData data;
+        std::map<std::string, float> says;
+        data.languageModel = [&](const std::string &left, const std::vector<std::string> &texts,
+                                 const std::string &right, const std::function<bool()> &) {
+            asked = left + "|";
+            std::vector<float> out;
+            for (const auto &text : texts) {
+                asked += text + " ";
+                out.push_back(says[text]);
+            }
+            asked += "|" + right;
+            return says.empty() ? std::vector<float>() : out;
+        };
+        data.ranking.modelWeight = 0.5f;
+        aster::ZenzCondition condition;
+        condition.leftContext = "前";
+        condition.rightContext = "後";
+        auto rank = [&](std::vector<aster::ZenzCandidate> ranked) {
+            aster::ConversionWorker::askLanguageModel(ranked, condition, data, 3.0f);
+            std::string all;
+            for (const auto &c : ranked) {
+                char text[32];
+                std::snprintf(text, sizeof(text), "%.1f ", static_cast<double>(c.logProb));
+                all += c.text + text;
+            }
+            return all;
+        };
+        const std::vector<aster::ZenzCandidate> ranked = {{"機械", -2.0f}, {"機会", -1.0f}, {"奇怪", -9.0f}, {"器械", -3.5f}};
+        says = {{"機械", -10.0f}, {"機会", -14.0f}, {"器械", -20.0f}};
+        expect("meant", rank(ranked), "機械-1.0 機会-2.0 奇怪-9.0 器械-3.5 ");
+        expect("meant-asked", asked, "前|機会 機械 器械 |後");
+        says["機会"] = -11.0f; // (not enough)
+        expect("meant-not", rank(ranked), "機械-2.0 機会-1.0 奇怪-9.0 器械-3.5 ");
+        says.clear(); // (it does not know)
+        expect("meant-unknown", rank(ranked), "機械-2.0 機会-1.0 奇怪-9.0 器械-3.5 ");
+        asked.clear();
+        expect("meant-sure", rank({{"機械", -1.0f}, {"機会", -5.0f}}) + asked, "機械-1.0 機会-5.0 ");
+        data.languageModel = {};
+        expect("meant-none", rank(ranked), "機械-2.0 機会-1.0 奇怪-9.0 器械-3.5 ");
+    }
+    const char *path = std::getenv("ASTER_LANGUAGE_MODEL");
+    if (!path || !*path) {
+        std::cout << "no ASTER_LANGUAGE_MODEL: the language model is not tested\n";
+        return;
+    }
+    aster::LanguageModel model;
+    std::string error;
+    expect("language-model-not-there", model.load("/nowhere.gguf", 2, &error) ? "y" : "n", "n");
+    expect("language-model-load", model.load(path, 2, &error) ? "ok" : error, "ok");
+    auto best = [&](const std::string &left, const std::vector<std::string> &texts, const std::string &right = {}) {
+        const auto scores = model.score(left, texts, right);
+        return scores.empty() ? std::string("none")
+                              : texts[static_cast<size_t>(std::max_element(scores.begin(), scores.end()) - scores.begin())];
+    };
+    expect("language-model-best", best("", {"機会が止まる", "機械が止まる", "奇怪が止まる"}), "機械が止まる");
+    expect("language-model-left", best("川にかかる", {"箸を渡る", "橋を渡る", "端を渡る"}), "橋を渡る");
+    expect("language-model-right", best("", {"箸", "橋", "端"}, "でご飯を食べる"), "箸");
+    // What it has read before changes nothing (but for how the last digits are rounded).
+    const std::vector<std::string> texts = {"今日は医者に行く", "今日は石屋に行く", "今日は医者にいく"};
+    const auto after = model.score("川にかかる", texts, "");
+    aster::LanguageModel fresh;
+    fresh.load(path, 2);
+    const auto first = fresh.score("川にかかる", texts, "");
+    bool near = after.size() == 3 && first.size() == 3;
+    for (size_t i = 0; near && i < 3; ++i) {
+        near = std::abs((after[i] - after[0]) - (first[i] - first[0])) < 1.0f;
+    }
+    expect("language-model-again", near ? "y" : "n", "y");
+    // (Full width is not another text.)
+    const auto wide = fresh.score("", {"３時ＡＢ", "3時AB"}, "");
+    expect("language-model-width", wide.size() == 2 && wide[0] == wide[1] ? "y" : "n", "y");
+    std::string half;
+    for (int i = 0; i < 400; ++i) half += "長い文";
+    expect("language-model-long", best("", {half + "。", half + "！"}), "none");
+    expect("language-model-stopped", std::to_string(model.score("", texts, "", [] { return true; }).size()), "0");
+    expect("language-model-goes-on", best("", {"機会が止まる", "機械が止まる"}), "機械が止まる");
+    expect("language-model-one", std::to_string(model.score("", {"一つ"}, "").size()), "0");
+}
+
 void segmentTests() {
     using aster::Key;
     using S = aster::Key::Sym;

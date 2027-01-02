@@ -12,6 +12,7 @@
 #include "evaluation.h"
 #include "http.h"
 #include "importwords.h"
+#include "languagemodel.h"
 #include "learntext.h"
 #include "lsp.h"
 #include "worker.h"
@@ -631,6 +632,8 @@ void usage() {
                  "  --chord-table FILE  the same with a table of chords (see data/chords-standard.tsv)\n"
                  "  --table FILE  -T, -E and -r with another romaji table (see data/romaji-azik.tsv)\n"
                  "  --names  use names.tsv, too (as EnableNames does)\n"
+                 "  --language-model  have that model put the best candidates in order (as\n"
+                 "      UseLanguageModel does; aster-download-model --only language-model fetches it)\n"
                  "  --gpu  run the model on the GPU (if llama.cpp was built for one)\n"
                  "  --stats  what was learned (from ~/.local/share/aster), and the texts chosen most\n"
                  "  --history [TEXT]  what was learned: count, reading, text (those with TEXT)\n"
@@ -684,6 +687,10 @@ bool setRanking(const std::string &setting, aster::Ranking &ranking) {
     else if (name == "nameCost") ranking.nameCost = value;
     else if (name == "nameAtMost") ranking.nameAtMost = value;
     else if (name == "nameWeight") ranking.nameWeight = value;
+    else if (name == "modelTexts") ranking.modelTexts = static_cast<int>(value);
+    else if (name == "modelReach") ranking.modelReach = value;
+    else if (name == "modelReachTyped") ranking.modelReachTyped = value;
+    else if (name == "modelWeight") ranking.modelWeight = value;
     else return false;
     return true;
 }
@@ -963,6 +970,13 @@ int main(int argc, char **argv) {
         else if (a == "--names") {
             if (!names.load(findDataFile("ASTER_NAMES", "names.tsv"))) {
                 std::cerr << "no names.tsv: run aster-download-model --only names\n";
+            }
+        }
+        else if (a == "--language-model") {
+            options.languageModelPath = findDataFile("ASTER_LANGUAGE_MODEL", aster::kLanguageModelFile);
+            if (options.languageModelPath.empty()) {
+                std::cerr << "no " << aster::kLanguageModelFile
+                          << ": run aster-download-model --only language-model\n";
             }
         }
         else if (a == "--notation") preferred = next();
@@ -1331,6 +1345,17 @@ int main(int argc, char **argv) {
                                lattice.available() && !noLattice ? &lattice : nullptr,
                                user.empty() ? nullptr : &user, &connection, &notation, ranking};
     data.names = names.loaded() ? &names : nullptr;
+    aster::LanguageModel languageModel;
+    if (!options.languageModelPath.empty()) {
+        if (!languageModel.load(options.languageModelPath, options.threads, &error)) {
+            std::cerr << error << "\n";
+            return 1;
+        }
+        data.languageModel = [&languageModel](const std::string &left, const std::vector<std::string> &texts,
+                                              const std::string &right, const std::function<bool()> &stopped) {
+            return languageModel.score(left, texts, right, stopped);
+        };
+    }
     aster::Towns towns;
     if (const std::string path = findSourceData("ASTER_TOWNS", "towns.tsv");
         !path.empty() && towns.load(path)) {

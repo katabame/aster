@@ -285,6 +285,7 @@ bool ConversionWorker::ensureModel() {
     }
     loadedGeneration_ = generation;
     zenz_.reset();
+    languageModel_.reset();
     learned_.clear();
     learnedFrom_.reset();
     lattice_.reset();
@@ -371,6 +372,14 @@ bool ConversionWorker::ensureModel() {
         return false;
     }
     zenz_ = std::move(zenz);
+    if (!options.languageModelPath.empty()) {
+        auto model = std::make_unique<LanguageModel>();
+        if (model->load(options.languageModelPath, options.threads, &error)) {
+            languageModel_ = std::move(model);
+        } else {
+            onError_(error);
+        }
+    }
     return true;
 }
 
@@ -440,6 +449,12 @@ void ConversionWorker::run() {
                             user.get(), connection_.get(), notation.get()};
         data.names = names_.get();
         data.towns = towns_.get();
+        if (languageModel_) {
+            data.languageModel = [this](const std::string &left, const std::vector<std::string> &texts,
+                                        const std::string &right, const std::function<bool()> &stopped) {
+                return languageModel_->score(left, texts, right, stopped);
+            };
+        }
         const MixedData mixed{data.dictionary, data.connection, data.lattice,
                               data.user,       english_.get(),  englishNames_.get(),
                               findEnglish_ && !(romaji && romaji->standsAlone()), findTokens_};
@@ -831,6 +846,44 @@ ConversionWorker::withNames(Zenz &zenz, const ConversionData &data, const std::u
     return out;
 }
 
+void ConversionWorker::askLanguageModel(std::vector<ZenzCandidate> &ranked,
+                                        const ZenzCondition &condition, const ConversionData &data,
+                                        float reach, const std::function<bool()> &cancelled) {
+    if (!data.languageModel || ranked.size() < 2) {
+        return;
+    }
+    std::vector<size_t> best(ranked.size());
+    std::iota(best.begin(), best.end(), size_t{0});
+    std::stable_sort(best.begin(), best.end(),
+                     [&](size_t a, size_t b) { return likelier(ranked[a], ranked[b]); });
+    best.resize(std::min(best.size(), static_cast<size_t>(data.ranking.modelTexts)));
+    const float least = ranked[best.front()].logProb - reach;
+    std::erase_if(best, [&](size_t i) { return ranked[i].logProb < least; });
+    if (best.size() < 2) {
+        return; // (it is sure)
+    }
+    std::vector<std::string> texts;
+    std::vector<float> ranks;
+    for (const size_t i : best) {
+        texts.push_back(ranked[i].text);
+        ranks.push_back(ranked[i].logProb);
+    }
+    const auto said =
+        data.languageModel(condition.leftContext, texts, condition.rightContext, cancelled);
+    if (said.empty()) {
+        return;
+    }
+    std::vector<size_t> order(best.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return ranks[a] + data.ranking.modelWeight * said[a] >
+               ranks[b] + data.ranking.modelWeight * said[b];
+    });
+    for (size_t place = 0; place < order.size(); ++place) {
+        ranked[best[order[place]]].logProb = ranks[place];
+    }
+}
+
 std::vector<std::string> ConversionWorker::convertWithDictionary(
     Zenz &zenz, const ConversionData &data, const std::string &reading,
     const ZenzCondition &condition, int numCandidates, const std::function<bool()> &cancelled) {
@@ -887,10 +940,12 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
             }
         };
         // Scoring takes time: the lattice's conversions join only when
-        // zenz missed its best one (else its costs just re-rank).
+        // zenz missed its best one (else its costs just re-rank), or where
+        // the language model is to have something to choose from.
         if (!fromLattice.empty() &&
-            std::none_of(ranked.begin(), ranked.end(),
-                         [&](const auto &c) { return c.text == fromLattice.front(); })) {
+            ((quickly && data.languageModel) ||
+             std::none_of(ranked.begin(), ranked.end(),
+                          [&](const auto &c) { return c.text == fromLattice.front(); }))) {
             std::for_each(fromLattice.begin(), fromLattice.end(), addWord);
         }
         // (The same word may be there with several parts of speech.)
@@ -904,7 +959,8 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
         if (quickly && !ranked.empty()) {
             // Only the best is shown: those that cannot be that are not scored.
             constexpr float kRounding = 0.01f;
-            const float best = ranked.front().logProb - behind(ranked.front().text) - kRounding;
+            const float best = ranked.front().logProb - behind(ranked.front().text) - kRounding -
+                               (data.languageModel ? data.ranking.modelReachTyped : 0.0f);
             std::erase_if(words, [&](const std::string &word) {
                 const auto at = std::find(others.begin(), others.end(), word) - others.begin();
                 const float most = atMost[static_cast<size_t>(at)];
@@ -926,6 +982,8 @@ std::vector<std::string> ConversionWorker::convertWithDictionary(
     for (auto &c : ranked) {
         c.logProb -= behind(c.text);
     }
+    askLanguageModel(ranked, condition, data,
+                     quickly ? data.ranking.modelReachTyped : data.ranking.modelReach, cancelled);
     if (data.names && !ranked.empty()) {
         const auto best = std::min_element(ranked.begin(), ranked.end(), likelier);
         addCandidates(ranked, withNames(zenz, data, reading32, condition,

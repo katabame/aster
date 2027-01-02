@@ -211,7 +211,7 @@ bool isLocal(std::string_view key, std::string_view value) {
         }
     }
     for (const std::string_view local : {"ModelPath", "DictionaryPath", "ExtrasPath", "SyncFolder",
-                                         "Threads", "UseGpu", "AssistantUrl", "AssistantModel"}) {
+                                         "Threads", "UseGpu", "UseLanguageModel", "AssistantUrl", "AssistantModel"}) {
         if (key == local) {
             return true;
         }

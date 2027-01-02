@@ -221,6 +221,7 @@ FCITX_CONFIGURATION(
     fcitx::Option<std::string> appProfiles{this, "AppProfiles", settingLabel("AppProfiles"), ""};
     fcitx::Option<bool> useContext{this, "UseContext", settingLabel("UseContext"), true};
     fcitx::Option<bool> enableNames{this, "EnableNames", settingLabel("EnableNames"), true};
+    fcitx::Option<bool> useLanguageModel{this, "UseLanguageModel", settingLabel("UseLanguageModel"), false};
     fcitx::Option<int, fcitx::IntConstrain> numCandidates{
         this, "NumCandidates", settingLabel("NumCandidates"), 6, fcitx::IntConstrain(1, 16)};
     fcitx::Option<int, fcitx::IntConstrain> beamWidth{

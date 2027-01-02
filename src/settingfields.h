@@ -14,6 +14,7 @@ namespace aster {
 enum class SettingsPage {
     Input,
     Conversion,
+    Model, // what converts, and how fast
     Candidates,
     Style,
     Notation,

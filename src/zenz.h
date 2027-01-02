@@ -41,6 +41,7 @@ struct ZenzOptions {
     bool gpu = false;
     std::string gpuState; // optional file to keep a GpuState in (gpustate.h)
     std::string connectionCache; // optional file to keep Mozc's costs in (Connection::load; worker)
+    std::string languageModelPath; // optional, ranks the best candidates again (LanguageModel; worker)
     std::string stamp;   // another: the files changed, so they are loaded again
 
     bool operator==(const ZenzOptions &) const = default;

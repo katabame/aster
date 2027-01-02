@@ -107,6 +107,8 @@ backup::Paths backupPaths();
 // this name is, or would be.
 std::wstring translatorPath();
 std::wstring translatorPath(const char *file);
+// Where the model is, or is to be, that ranks the candidates again (languagemodel.h).
+std::wstring languageModelPath();
 
 // The current user's SID as a string (S-1-5-21-...).
 std::wstring userSidString();

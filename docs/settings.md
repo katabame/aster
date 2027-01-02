@@ -49,6 +49,7 @@ EnableEmoji=false
 |---|---|
 | [ライブ変換](input.md#ライブ変換): 入力しながら変換する | `LiveConversion` |
 | [句点で確定する](input.md#句点で確定する): ライブ変換中に 。！？ を打つと確定する | `CommitOnPeriod` |
+| [言語モデルで並べ直す](conversion.md#言語モデルで候補を並べ直す): 同音語の取り違えを減らす（モデルの取得が必要） | `UseLanguageModel` |
 | [続きの予測](conversion.md#続きの予測): 確定した後に、続きの言葉を出す | `PredictNext` |
 | [文全体の予測](conversion.md#文全体の予測): 分けて確定した文を、次から予測に出す | `PredictPhrases` |
 | [迷った同音語](conversion.md#迷った同音語): 打っている間に、もう一方の同音語を知らせる | `HintHomophones` |
@@ -79,6 +80,7 @@ EnableEmoji=false
 | `UseContext` | 有効 | カーソルの前（と後ろ）の文章を変換に使う |
 | `Profile` | 空 | 変換の参考にするプロフィール（例: `山田/エンジニア`） |
 | `AppProfiles` | 空 | アプリごとのプロフィール（例: `Code.exe, foot = 山田/エンジニア; thunderbird = 山田/営業`）。書いていないアプリでは `Profile` を使う |
+| `UseLanguageModel` | 無効 | 小さな言語モデルで、上位の[候補を並べ直す](conversion.md#言語モデルで候補を並べ直す)。モデルは別に取得する |
 | `LiveConversion` | 無効 | [ライブ変換](input.md#ライブ変換)を使う |
 | `CommitOnPeriod` | 無効 | ライブ変換中に 。！？ を打つと、[その文を確定する](input.md#句点で確定する) |
 | `EnablePrediction` | 有効 | 入力中に予測候補を出す |
@@ -98,7 +100,7 @@ EnableEmoji=false
 
 Linux では、GPU の Vulkan のドライバーが必要です（多くの環境で最初から入っています。Fedora は `mesa-vulkan-drivers`、Ubuntu は `mesa-vulkan-drivers`、Arch は `vulkan-radeon`・`vulkan-intel` など、NVIDIA は専用のドライバー）。
 
-GPU で読み込めないときや、正しく変換できないときは CPU で動きます。どちらで動いているかは、設定画面の「変換」に表示します。GPU を試している間に Aster が落ちたときは、次から CPU で動かします。もう一度試すには、いったん無効にして（Windows では「適用」を押し）、有効に戻します。
+GPU で読み込めないときや、正しく変換できないときは CPU で動きます。どちらで動いているかは、設定画面の「モデル」に表示します。GPU を試している間に Aster が落ちたときは、次から CPU で動かします。もう一度試すには、いったん無効にして（Windows では「適用」を押し）、有効に戻します。
 
 ## 候補
 
@@ -281,6 +283,7 @@ Linux では、候補ウィンドウの色は Fcitx5 のテーマで、文字は
 | 意味 | `meanings.tsv` | `$ASTER_MEANINGS` |
 | 英単語 | `english.txt` | `$ASTER_ENGLISH` |
 | 固有名詞 | `names.tsv` | `$ASTER_NAMES` |
+| 言語モデル | `llm-jp-3-150m.gguf` | `$ASTER_LANGUAGE_MODEL` |
 | 翻訳のモデル | `plamo-3-translate-2b.gguf`、`plamo-3-translate-0.8b.gguf`、`cat-translate-0.8b.gguf`（先にあるものから使う） | `$ASTER_TRANSLATOR` |
 
 Mozc 方式の変換に使う `mozc-connection.txt` と `mozc-pos.txt` は、単語辞書と同じディレクトリから読みます。品詞のつながりの表は、速く読めるように `mozc-connection.bin`（Linux は `~/.cache/aster/`、Windows は `%LOCALAPPDATA%\Aster\`、約 14 MB）にも書きます。消しても、次に使うときに作り直します。辞書がなくても動きます。0.2.0 以前に取得した辞書には品詞がないので、`aster-download-model` で取得し直してください。
@@ -330,11 +333,11 @@ foot, WindowsTerminal.exe = LiveConversion=false, FullWidthSpace=false; WINWORD.
 
 ## モデルと辞書の取得
 
-Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 210 MB。ほかに、翻訳のモデルは 530 MB〜1.8 GB）。
+Linux では、モデルと辞書はパッケージに入っていません。設定画面の「データ」か、`aster-download-model` で取得します（約 210 MB。ほかに、候補を並べ直す言語モデルは約 100 MB、翻訳のモデルは 530 MB〜1.8 GB）。
 
-- 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞、翻訳のモデルのそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
-- [翻訳のモデル](conversion.md#英語にする)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。それぞれの「取得」か、`aster-download-model --only translate`（または `--only plamo`、`--only plamo-2b`）で取得します
-- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`、`translate`、`plamo`、`plamo-2b`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
+- 設定画面の「データ」には、モデル、単語辞書、英単語、意味、固有名詞、言語モデル、翻訳のモデルのそれぞれについて、あるか、新しくできるかを表示します。途中で止めても、今あるデータは残ります。取得したものは、Fcitx5 を再起動しなくても使われます
+- [言語モデル](conversion.md#言語モデルで候補を並べ直す)と[翻訳のモデル](conversion.md#英語にする)は、「足りないものを取得」にも、オプションのない `aster-download-model` にも含みません。それぞれの「取得」か、`aster-download-model --only language-model`（翻訳は `--only translate`、`--only plamo`、`--only plamo-2b`）で取得します
+- 一部だけ取得するには `aster-download-model --only model,dictionary`（ほかは `english`、`meanings`、`names`、`language-model`、`translate`、`plamo`、`plamo-2b`）。`--versions` は、取得できる版を表示します。取得した版は、データと同じディレクトリの `data-version.txt` に記録します
 - 取得先が混んでいるときや、途中で切れたときは、少し待ってやり直します（1 つのファイルにつき 4 回まで、長くて 3 分半ほど）。それでも取得できなければ、今あるデータを残して終わります
 - モデルがないまま使い始めると、一度だけ通知で知らせます
 

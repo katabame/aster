@@ -2339,6 +2339,9 @@ void AsterEngine::applyConfig() {
     if (*config_.enableNames) {
         options.namesPath = resolveDataFile("", "ASTER_NAMES", "names.tsv");
     } // (Without them all goes on as it did: nobody is told. The settings window does, and fetches them.)
+    if (*config_.useLanguageModel) {
+        options.languageModelPath = resolveDataFile("", "ASTER_LANGUAGE_MODEL", kLanguageModelFile);
+    }
     options.threads = *config_.threads;
     options.beamWidth = *config_.beamWidth;
     options.gpu = *config_.useGpu;
@@ -2351,7 +2354,8 @@ void AsterEngine::applyConfig() {
     options.connectionCache = cachePathOf("mozc-connection.bin");
     options.stamp = stampOf(options.modelPath) + stampOf(options.dictionaryPath) +
                     stampOf(options.englishPath) + stampOf(options.englishNamesPath) +
-                    stampOf(options.namesPath) + stampOf(options.townsPath);
+                    stampOf(options.namesPath) + stampOf(options.townsPath) +
+                    stampOf(options.languageModelPath);
     modelMissing_ = options.modelPath.empty();
     backend_->setOptions(options);
     backend_->setNotation(resolveDataFile("", "ASTER_NOTATION", "notation.tsv"), *config_.notation,

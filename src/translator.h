@@ -5,11 +5,12 @@
 // computer. It takes several hundred MB of memory, so it is in a program of
 // its own for as long as it is used (translation.h).
 
+#include "unigram.h"
+
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 struct llama_model;
@@ -48,18 +49,7 @@ private:
     std::vector<int> prompt(const std::string &text, const std::string &language) const;
     std::vector<int> tokenizePlamo(std::string_view text) const;
 
-    struct Hash {
-        using is_transparent = void;
-        size_t operator()(std::string_view text) const { return std::hash<std::string_view>()(text); }
-    };
-    struct Piece {
-        int id = -1;
-        float score = 0.0f;
-    };
-    std::unordered_map<std::string, Piece, Hash, std::equal_to<>> pieces_;
-    std::vector<int> bytes_;  // of what is in no piece
-    size_t longest_ = 0;      // piece, in bytes
-    float unknown_ = 0.0f;    // the score of what is in none
+    Unigram pieces_;
     Kind kind_ = Kind::Cat;
     int user_ = -1, assistant_ = -1, end_ = -1; // what marks the turns
     int begin_ = -1, tag_ = -1, key_ = -1, value_ = -1, message_ = -1; // the same of PLaMo

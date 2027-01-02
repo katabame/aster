@@ -207,14 +207,12 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
     }
     vocab_ = llama_model_get_vocab(model_);
     const int count = llama_vocab_n_tokens(vocab_);
-    bytes_.assign(256, -1);
-    pieces_.reserve(static_cast<size_t>(count));
-    float least = 0.0f;
+    pieces_.clear();
     for (int id = 0; id < count; ++id) {
         const std::string_view piece = llama_vocab_get_text(vocab_, id);
         const auto kind = llama_vocab_get_attr(vocab_, id);
         if (unsigned byte = 0; piece.size() == 6 && std::sscanf(piece.data(), "<0x%2X>", &byte) == 1) {
-            bytes_[byte & 0xFF] = id;
+            pieces_.addByte(static_cast<unsigned char>(byte), id);
         } else if ((kind & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_UNKNOWN |
                             LLAMA_TOKEN_ATTR_USER_DEFINED)) != 0) {
             for (const auto &[name, at] :
@@ -224,17 +222,13 @@ bool Translator::load(const std::string &path, int threads, std::string *error) 
                 *at = piece == name ? id : *at;
             }
         } else if (!piece.empty()) {
-            const float score = llama_vocab_get_score(vocab_, id);
-            least = std::min(least, score);
-            longest_ = std::max(longest_, piece.size());
-            pieces_.try_emplace(std::string(piece), Piece{id, score});
+            pieces_.add(piece, id, llama_vocab_get_score(vocab_, id));
         }
     }
-    unknown_ = least - 10.0f; // (as SentencePiece has it)
     kind_ = tag_ >= 0 ? Kind::Plamo : Kind::Cat;
     if ((kind_ == Kind::Cat ? user_ < 0 || assistant_ < 0 || end_ < 0
                             : begin_ < 0 || key_ < 0 || value_ < 0 || message_ < 0) ||
-        std::find(bytes_.begin(), bytes_.end(), -1) != bytes_.end()) {
+        !pieces_.isWhole()) {
         return fails("not a model for this: " + path);
     }
     cpus_ = cpuCount();
@@ -283,48 +277,7 @@ std::vector<int> Translator::tokenize(std::string_view given) const {
     if (kind_ == Kind::Plamo) {
         return tokenizePlamo(given);
     }
-    std::string text;
-    for (const char c : given) {
-        text += c == ' ' ? std::string(kSpace) : std::string(1, c);
-    }
-    // The way with the best sum of scores (Unigram).
-    struct Best {
-        float score = -std::numeric_limits<float>::infinity();
-        size_t from = 0;
-        int id = -1; // (-1: in no piece)
-    };
-    std::vector<Best> best(text.size() + 1);
-    best[0].score = 0.0f;
-    for (size_t i = 0; i < text.size(); i += lengthAt(text, i)) {
-        const size_t one = lengthAt(text, i);
-        bool known = false;
-        for (size_t end = i + one; end <= std::min(text.size(), i + longest_);
-             end += end < text.size() ? lengthAt(text, end) : 1) {
-            const auto piece = pieces_.find(std::string_view(text).substr(i, end - i));
-            if (piece == pieces_.end()) {
-                continue;
-            }
-            known = known || end == i + one;
-            if (const float score = best[i].score + piece->second.score; score > best[end].score) {
-                best[end] = {score, i, piece->second.id};
-            }
-        }
-        if (const float score = best[i].score + unknown_; !known && score > best[i + one].score) {
-            best[i + one] = {score, i, -1};
-        }
-    }
-    std::vector<int> tokens;
-    for (size_t end = text.size(); end > 0; end = best[end].from) {
-        if (best[end].id >= 0) {
-            tokens.push_back(best[end].id);
-            continue;
-        }
-        for (size_t i = end; i > best[end].from; --i) {
-            tokens.push_back(bytes_[static_cast<unsigned char>(text[i - 1])]);
-        }
-    }
-    std::reverse(tokens.begin(), tokens.end());
-    return tokens;
+    return pieces_.cut(given);
 }
 
 std::optional<std::string> Translator::translate(const std::string &text,
@@ -434,8 +387,8 @@ std::optional<std::string> Translator::translatePart(const std::string &text, co
                    : language == "en" ? typedEnglish(out, text)
                                       : tidyAnswer(out, text);
         }
-        if (const auto byte = std::find(bytes_.begin(), bytes_.end(), next); byte != bytes_.end()) {
-            out += static_cast<char>(byte - bytes_.begin());
+        if (const int byte = pieces_.byteOf(next); byte >= 0) {
+            out += static_cast<char>(byte);
         } else if ((llama_vocab_get_attr(vocab_, next) & LLAMA_TOKEN_ATTR_CONTROL) == 0) {
             out += llama_vocab_get_text(vocab_, next);
             for (size_t at = 0; (at = out.find(kSpace, at)) != std::string::npos;) {

@@ -14,6 +14,11 @@
 #   names.tsv             names of people, works, places and so on, from the
 #                         titles of the Japanese Wikipedia (see
 #                         names-LICENSE.txt)
+#   llm-jp-3-150m.gguf    small language model that puts the best candidates in
+#                         order, with the setting UseLanguageModel (Apache-2.0,
+#                         by the National Institute of Informatics; see
+#                         language-model-LICENSE.txt); only with
+#                         --only language-model
 #   cat-translate-0.8b.gguf  model that puts Japanese into English (MIT, by
 #                         CyberAgent; see cat-translate-LICENSE.txt); only with
 #                         --only translate
@@ -27,7 +32,7 @@
 #
 # Usage: aster-download-model [--only PART[,PART...]] [--versions]
 #   --only PART...   only these: model, dictionary, english, meanings, names,
-#                    translate, plamo, plamo-2b
+#                    language-model, translate, plamo, plamo-2b
 #   --accept-plamo-license  do not ask whether you agree to the terms of PLaMo
 #   --no-dictionary  the same as --only model
 #   --versions       only prints what there is to fetch: the name of each part,
@@ -43,7 +48,10 @@ ejdict_rev=bea8345bd7c1d094bb60f71972d2ed145c96f29f
 wordnet_rev=2b83ca74e2d4c38599056e147741a8dfbe7804fc
 names_rev=v2027.01.01.211526
 names_sha256=1d6994e3ffbe44ebe7a76ee64e02e56c07bb33035343ebb78acd343db3717457
-# (Windows: windows/settings/translatorpage.cpp.)
+# (Windows: windows/settings/modelpage.cpp, for all of these. The first is a release of this
+# repository: build-language-model.py makes it.)
+language_model_rev=language-model-1
+language_model_sha256=512d4ee9145d89a55162f1d0b7df89964e8b629803c5c8f7289196f28ad341cd
 translate_rev=c770a1944b55223ccbe766c770882c30c9866445
 translate_sha256=4218077dd3189e2037b8535c1135d9365c4231861ae7d88a56dc5538468a1bc2
 translate_license_rev=b555f93ef67846b6ed2773e0d2f16ceb0d30adb9
@@ -59,6 +67,7 @@ versions() {
         english "$wordfreq_rev-1" english.txt \
         meanings "$ejdict_rev-$wordnet_rev-1" meanings.tsv \
         names "$names_rev-1" names.tsv \
+        language-model "$language_model_rev" llm-jp-3-150m.gguf \
         translate "$translate_rev" cat-translate-0.8b.gguf \
         plamo "$plamo_rev" plamo-3-translate-0.8b.gguf \
         plamo-2b "$plamo_2b_rev" plamo-3-translate-2b.gguf
@@ -76,14 +85,14 @@ while [ $# -gt 0 ]; do
         ;;
     --accept-plamo-license) agreed=true ;;
     --versions) versions; exit 0 ;;
-    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 for part in $(echo "$parts" | tr , ' '); do
     case $part in
-    model | dictionary | english | meanings | names | translate | plamo | plamo-2b) ;;
+    model | dictionary | english | meanings | names | language-model | translate | plamo | plamo-2b) ;;
     *) echo "unknown part: $part" >&2; exit 2 ;;
     esac
 done
@@ -360,6 +369,22 @@ mv "$work/names.tsv" "$dest/names.tsv"
 } > "$dest/names-LICENSE.txt"
 fetched names
 echo "saved: $dest/names.tsv ($(wc -l < "$dest/names.tsv") names)"
+fi
+
+# The model that says which of the best candidates is meant.
+if wants language-model; then
+echo "Downloading the language model..."
+release="https://github.com/katabame/aster/releases/download/$language_model_rev"
+get "$work/language-model-LICENSE.txt" "$release/language-model-LICENSE.txt"
+get "$work/language-model.gguf" "$release/llm-jp-3-150m.gguf" --progress-bar
+if command -v sha256sum > /dev/null; then
+    echo "$language_model_sha256  $work/language-model.gguf" | sha256sum -c > /dev/null
+fi
+mv "$work/language-model.gguf" "$dest/llm-jp-3-150m.gguf"
+mv "$work/language-model-LICENSE.txt" "$dest/language-model-LICENSE.txt"
+fetched language-model
+echo "saved: $dest/llm-jp-3-150m.gguf"
+echo "used with UseLanguageModel=True (Fcitx5: the settings of Aster)"
 fi
 
 # The model that puts Japanese into English, for the entry of that name in the list of Alt+;.

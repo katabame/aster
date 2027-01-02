@@ -1,5 +1,6 @@
 // Integration test: loads the aster addon into an in-process Fcitx5 instance
 // with the test frontend and feeds key events.
+#include "languagemodel.h"
 #include "settingfields.h"
 #include "testserver.h"
 #include "utf8.h"
@@ -2222,6 +2223,31 @@ void setup(TestRunner &t) {
         t.steps.push_back(step([=] {
             const std::string state = gpuState();
             FCITX_ASSERT(wanted ? state == "gpu" || state == "cpu" : state.empty()) << state;
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+            (*app)->press(Key("Escape"));
+        }));
+    }
+    //     So is the language model. Without its file, or with another one in its place, Aster
+    //     converts as it does without it.
+    for (const int how : {0, 1, 2}) {
+        t.steps.push_back(arrive(150000));
+        t.steps.push_back(step([=] {
+            const auto file = std::filesystem::path(getenv("XDG_DATA_HOME")) / "aster" / ::aster::kLanguageModelFile;
+            if (how == 1) {
+                std::ofstream(file) << "not a model";
+            } else {
+                std::filesystem::remove(file);
+            }
+            set("UseLanguageModel", how < 2);
+            (*app)->start("前");
+            (*app)->type("n i h o n g o space");
+        }));
+        t.steps.push_back([=, tries = std::make_shared<int>(0)] {
+            FCITX_ASSERT(++*tries < 8000) << (*app)->composed;
+            return (*app)->composed == "日本語";
+        });
+        t.steps.push_back(step([=] {
             (*app)->press(Key("Escape"));
             (*app)->press(Key("Escape"));
             (*app)->press(Key("Escape"));

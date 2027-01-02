@@ -185,6 +185,50 @@ std::string cutOff(HWND window) {
     return look.found;
 }
 
+// What is over another thing in a window, or beyond its edge. (Only what is not there yet, or too
+// much of it, is seen in a picture at once.)
+std::string overlapping(HWND window) {
+    struct Thing {
+        HWND window;
+        RECT place;
+    };
+    std::vector<Thing> things;
+    auto see = [](HWND child, LPARAM to) -> BOOL {
+        auto &things = *reinterpret_cast<std::vector<Thing> *>(to);
+        RECT place{};
+        const HWND parent = GetParent(child);
+        if (IsWindowVisible(child) && (things.empty() || GetParent(things.front().window) == parent) &&
+            GetWindowRect(child, &place)) {
+            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT *>(&place), 2);
+            things.push_back({child, place});
+        }
+        return TRUE;
+    };
+    EnumChildWindows(window, see, reinterpret_cast<LPARAM>(&things));
+    RECT all{};
+    GetClientRect(window, &all);
+    auto name = [](const Thing &thing) {
+        wchar_t text[40] = {}, type[40] = {};
+        SendMessageW(thing.window, WM_GETTEXT, 40, reinterpret_cast<LPARAM>(text));
+        GetClassNameW(thing.window, type, 40);
+        return "[" + narrow(type) + " " + narrow(text) + "]";
+    };
+    std::string found;
+    for (size_t i = 0; i < things.size(); ++i) {
+        RECT shared{};
+        if (things[i].place.right > all.right + 1 || things[i].place.bottom > all.bottom + 1) {
+            found += name(things[i]) + " beyond the edge ";
+        }
+        for (size_t k = 0; k < i; ++k) {
+            if (IntersectRect(&shared, &things[i].place, &things[k].place) &&
+                shared.right - shared.left > 2 && shared.bottom - shared.top > 2) {
+                found += name(things[k]) + name(things[i]) + " ";
+            }
+        }
+    }
+    return found;
+}
+
 void capture(HWND window, const std::filesystem::path &path) {
     RECT rc{};
     GetClientRect(window, &rc);
@@ -223,6 +267,7 @@ void capture(HWND window, const std::filesystem::path &path) {
     wchar_t type[64] = {};
     GetClassNameW(window, type, 64);
     if (lstrcmpW(type, L"#32770") != 0) { // (a message box makes itself large enough)
+        expect("apart " + narrow(path.stem().wstring()), overlapping(window), "");
         const std::string cut = cutOff(window), name = "fits " + narrow(path.stem().wstring());
         if (underWine()) { // (with another font)
             std::cout << (cut.empty() ? "ok   " : "note ") << name << (cut.empty() ? "" : ": " + cut) << "\n";
@@ -1005,7 +1050,7 @@ int wmain(int argc, wchar_t **argv) {
         write(config, before + "UseGpu=true\r\n");
         write(gpu, "gpu\tRadeon Test\n");
         Run run(program);
-        showPage(run.window, L"変換");
+        showPage(run.window, L"モデル");
         auto told = [&] {
             wchar_t text[300] = {};
             SendMessageW(GetDlgItem(run.window, kIdGpuStatus), WM_GETTEXT, 300,
@@ -1662,9 +1707,47 @@ int wmain(int argc, wchar_t **argv) {
                   answer == IDOK ? "取得済みです（3 MB）。" : "まだ取得していません（3 MB）。");
         }
         std::filesystem::remove(model, gone);
+        // The one that ranks the candidates again is fetched beside its setting.
+        const std::filesystem::path ranker = chords.parent_path() / L"aster-test-language-model.gguf";
+        std::filesystem::remove(ranker, gone);
+        SetEnvironmentVariableW(L"ASTER_LANGUAGE_MODEL", ranker.wstring().c_str());
+        SetEnvironmentVariableW(L"ASTER_LANGUAGE_MODEL_SOURCE",
+                                widen(server.address() + "/model " + std::to_string(bytes.size()) + " " + sum).c_str());
         press(run.window, IDCANCEL);
         expect("translator-closes", run.ended() ? "y" : "n", "y");
         SetEnvironmentVariableW(L"ASTER_TRANSLATOR_SOURCE", nullptr);
+        Run other(program);
+        showPage(other.window, L"モデル");
+        auto says = [&](const std::string &what, const std::string &want, const std::string &button) {
+            auto shown = [&](int id) {
+                wchar_t now[300] = {};
+                SendMessageW(GetDlgItem(other.window, id), WM_GETTEXT, 300, reinterpret_cast<LPARAM>(now));
+                return narrow(now);
+            };
+            waitFor([&] { return shown(kIdLanguageModelStatus) == want ? other.window : nullptr; });
+            expect(what, shown(kIdLanguageModelStatus) + "|" + shown(kIdLanguageModel), want + "|" + button);
+        };
+        says("language-model-none", "言語モデル: まだ取得していません（3 MB）。", "取得する(&L)");
+        serve(slow);
+        press(other.window, kIdLanguageModel);
+        waitFor([&] {
+            wchar_t now[60] = {};
+            SendMessageW(GetDlgItem(other.window, kIdLanguageModelStatus), WM_GETTEXT, 60, reinterpret_cast<LPARAM>(now));
+            return narrow(now).starts_with("言語モデル: 取得しています… 1 / 3") ? other.window : nullptr;
+        });
+        if (argc > 1) {
+            capture(other.window, std::filesystem::path(argv[1]) / "settings-language-model.bmp");
+        }
+        press(other.window, kIdLanguageModel);
+        says("language-model-stopped", "言語モデル: 中止しました。", "取得する(&L)");
+        serve({200, bytes});
+        press(other.window, kIdLanguageModel);
+        says("language-model-fetched", "言語モデル: 取得済みです（3 MB）。", "削除(&L)...");
+        expect("language-model-there", contents(ranker) == bytes ? "y" : "n", "y");
+        std::filesystem::remove(ranker, gone);
+        press(other.window, IDCANCEL);
+        expect("language-model-closes", other.ended() ? "y" : "n", "y");
+        SetEnvironmentVariableW(L"ASTER_LANGUAGE_MODEL_SOURCE", nullptr);
     }
     {
         // Words to learn in the user's texts, which this program finds here.

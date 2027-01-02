@@ -1079,9 +1079,9 @@ void longHistoryTests() {
         fs::remove(root / "data" / "names.tsv");
         settings = {{"SyncFolder", home + "/共有"}, {"ChordTable", "none.txt"},
                     {"LiveConversion", "True"}, {"EnableLearning", "True"}, {"BeamWidth", "x"},
-                    {"OffApps", "私のアプリ"}};
+                    {"OffApps", "私のアプリ"}, {"UseLanguageModel", "True"}};
         expect("diagnosis-settings", bad(),
-               "固有名詞=ありません（なくても変換できます） " + aster::settingLabel("ChordTable") +
+               "固有名詞=ありません（なくても変換できます） 言語モデル=使う設定ですが、まだ取得していません " + aster::settingLabel("ChordTable") +
                    "=読み込めません 共有するフォルダー=見つかりません 設定 BeamWidth=値に誤りがあります ");
         const auto findings = aster::diagnose(what);
         const std::string report = aster::reportOf(findings, what);
