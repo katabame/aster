@@ -78,10 +78,11 @@ public:
     // `maxCandidates` conversion results, best first. Thread-safe.
     // `cancelled` is polled between decoding steps; when it returns true the
     // search stops early and returns what it has found so far.
+    // `beams`: how many ways are followed at once (0: as the options have it).
     std::vector<ZenzCandidate> convert(const std::string &reading,
                                        const ZenzCondition &condition,
                                        int maxCandidates,
-                                       const std::function<bool()> &cancelled = {});
+                                       const std::function<bool()> &cancelled = {}, int beams = 0);
 
     // The most likely conversion alone, or none: each token is the likeliest that fits, and no
     // other way is tried. What it found for the reading before, a kana or so shorter, is read

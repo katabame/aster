@@ -36,6 +36,9 @@ constexpr size_t kLatticeOnlyPaths = 6;
 // be (see NamePlace::lead), at how many places, and how many at each.
 constexpr float kNamesLeast = -6.0f;
 constexpr size_t kNamePlaces = 3, kNamesAtPlace = 5;
+// How many ways a predicted reading is followed at once: with 2 as many predictions are right as
+// with 6.
+constexpr int kGuessBeams = 2;
 
 NameData nameDataOf(const ConversionData &data) {
     return {data.names, data.dictionary, data.connection, data.lattice, data.user};
@@ -416,9 +419,11 @@ void ConversionWorker::run() {
             (request->kind == RequestKind::Correction && // (while more is typed)
              request->kana.find(kSegmentsSeparator) != std::u32string::npos)) {
             // Wait briefly: while the user keeps typing, each key supersedes
-            // the previous prediction and nothing needs to be computed.
+            // the previous prediction and nothing needs to be computed. (Most of the time until
+            // the predictions of a text are there, so those wait for less.)
+            const std::chrono::milliseconds pause(request->kind == RequestKind::Prediction ? 20 : 60);
             std::unique_lock lock(mutex_);
-            if (cv_.wait_for(lock, std::chrono::milliseconds(60),
+            if (cv_.wait_for(lock, pause,
                              [this] { return stop_ || pending_.has_value(); })) {
                 continue;
             }
@@ -1110,13 +1115,13 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
         zenz.predictReading(reading, request.condition, 12, 0.3f, cancelled);
     const SegmentData words{data.dictionary, data.connection, data.lattice, data.user};
     // As the user writes: with the words chosen before, and in their notation.
-    auto convert = [&](const std::string &of, int count, int asked) {
+    auto convert = [&](const std::string &of, int count, int asked, int beams = 0) {
         std::vector<std::string> texts;
         if (cancelled && cancelled()) {
             return texts;
         }
         const std::u32string kana = toU32(of);
-        auto found = zenz.convert(of, request.condition, asked, cancelled);
+        auto found = zenz.convert(of, request.condition, asked, cancelled, beams);
         found.resize(std::min(found.size(), static_cast<size_t>(count)));
         if (data.names && !found.empty()) {
             const ZenzCandidate best = found.front();
@@ -1139,7 +1144,7 @@ std::vector<std::string> ConversionWorker::predict(Zenz &zenz, const ConversionR
     };
     std::vector<std::string> predicted;
     if (!extension.empty()) {
-        predicted = convert(reading + extension, limit, limit);
+        predicted = convert(reading + extension, limit, limit, kGuessBeams);
     }
     // (Of as many as a conversion asks for: zenz keeps them for Space, which comes next.)
     const std::vector<std::string> exact =

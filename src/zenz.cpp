@@ -785,7 +785,7 @@ std::vector<ZenzCandidate> Zenz::convertQuickly(const std::string &reading,
 std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                                          const ZenzCondition &condition,
                                          int maxCandidates,
-                                         const std::function<bool()> &cancelled) {
+                                         const std::function<bool()> &cancelled, int beams) {
     std::lock_guard lock(mutex_);
     std::vector<ZenzCandidate> results;
     if (!ctx_ || lost_ || reading.empty() || maxCandidates <= 0) {
@@ -807,7 +807,8 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     const std::u32string readingKana = toU32(reading);
     const Allowed allowed(readingKana);
     const int maxNewTokens = mostTokens(readingKana.size());
-    const int beamWidth = std::max(options_.beamWidth, 1);
+    const int widest = std::max(options_.beamWidth, 1);
+    const int beamWidth = beams > 0 ? std::min(beams, widest) : widest;
     if (static_cast<int>(promptTokens.size()) + maxNewTokens >= options_.nCtx) {
         return results;
     }
@@ -821,7 +822,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     const int nVocab = llama_vocab_n_tokens(vocab_);
     const int promptLength = static_cast<int>(promptTokens.size());
 
-    std::vector<Beam> beams(1); // (the prompt, in sequence 0)
+    std::vector<Beam> now(1); // (the prompt, in sequence 0)
     int bank = 0; // alternates between sequence id ranges [1, B] and [B+1, 2B]
 
     std::unordered_set<std::string> seen;
@@ -833,15 +834,15 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
     };
 
     bool finished = true;
-    for (int step = 0; step < maxNewTokens && !beams.empty(); ++step) {
+    for (int step = 0; step < maxNewTokens && !now.empty(); ++step) {
         if (cancelled && cancelled()) {
             finished = false;
             break;
         }
         std::vector<Expansion> expansions;
-        for (int b = 0; b < static_cast<int>(beams.size()); ++b) {
+        for (int b = 0; b < static_cast<int>(now.size()); ++b) {
             const float *logits = step == 0 ? promptLogits_.data()
-                                            : llama_get_logits_ith(ctx_, beams[b].logitsIndex);
+                                            : llama_get_logits_ith(ctx_, now[b].logitsIndex);
             if (!logits) {
                 continue;
             }
@@ -857,7 +858,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
             int accepted = 0;
             for (int i = 0; i < k && accepted <= beamWidth; ++i) {
                 const int token = likeliest[i];
-                const float lp = beams[b].logProb + logits[token] - logSum;
+                const float lp = now[b].logProb + logits[token] - logSum;
                 if (token == eos || llama_vocab_is_eog(vocab_, token)) {
                     expansions.push_back({b, token, lp});
                     ++accepted;
@@ -866,7 +867,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                 if (llama_vocab_is_control(vocab_, token)) {
                     continue;
                 }
-                if (!allowed.begins(beams[b].text + pieces_[static_cast<size_t>(token)])) {
+                if (!allowed.begins(now[b].text + pieces_[static_cast<size_t>(token)])) {
                     continue;
                 }
                 expansions.push_back({b, token, lp});
@@ -888,7 +889,7 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
                 e.logProb < results.back().logProb) {
                 break;
             }
-            const Beam &parent = beams[e.parent];
+            const Beam &parent = now[e.parent];
             if (e.token == eos || llama_vocab_is_eog(vocab_, e.token)) {
                 if (allowed.isWhole(parent.text) && seen.insert(parent.text).second) {
                     results.push_back({allowed.asTyped(parent.text), e.logProb});
@@ -943,12 +944,12 @@ std::vector<ZenzCandidate> Zenz::convert(const std::string &reading,
         for (size_t i = 0; i < next.size(); ++i) {
             next[i].logitsIndex = static_cast<int>(i);
         }
-        beams = std::move(next);
+        now = std::move(next);
         bank = 1 - bank;
     }
 
     keepPrompt();
-    if (finished) {
+    if (finished && beamWidth == widest) { // (else a search for the same may find others)
         known.asked = most;
         known.candidates = results;
     }
